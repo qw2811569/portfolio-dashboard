@@ -466,10 +466,9 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
     expect(saved.results.find((r) => r.code === '2330' && r.date === '2026-08-01')).toBeTruthy()
   })
 
-  it('Test 4: pins valid startDate once and retries resolution when previously null', async () => {
+  it('Test 4: pins valid startDate for me once and retries resolution when previously null', async () => {
     const resolveStartDate = vi
       .fn()
-      .mockResolvedValueOnce({ date: '2026-07-20', exact: true })
       .mockResolvedValueOnce({ date: null, exact: false })
       .mockResolvedValueOnce({ date: '2026-08-05', exact: true })
       .mockResolvedValue({ date: '2026-12-01', exact: true })
@@ -503,7 +502,6 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
     await collectExRights({
       startDate: '2026-08-01',
       endDate: '2026-08-10',
-      portfolioIds: ['me', '9990'],
       loadPortfolioHoldings: async () => [],
       resolveStartDate,
       fetchImpl: emptyFetch,
@@ -511,13 +509,12 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
     })
 
     let saved = await readExRightsSnapshot()
-    expect(saved.startDateByPortfolio).toEqual({ me: '2026-07-20', 9990: null })
-    expect(resolveStartDate).toHaveBeenCalledTimes(2)
+    expect(saved.startDateByPortfolio).toEqual({ me: null })
+    expect(resolveStartDate).toHaveBeenCalledTimes(1)
 
     await collectExRights({
       startDate: '2026-08-01',
       endDate: '2026-08-10',
-      portfolioIds: ['me', '9990'],
       loadPortfolioHoldings: async () => [{ code: '2330', qty: 2000 }],
       resolveStartDate,
       fetchImpl: emptyFetch,
@@ -525,13 +522,12 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
     })
 
     saved = await readExRightsSnapshot()
-    expect(saved.startDateByPortfolio).toEqual({ me: '2026-07-20', 9990: '2026-08-05' })
-    expect(resolveStartDate).toHaveBeenCalledTimes(3)
+    expect(saved.startDateByPortfolio).toEqual({ me: '2026-08-05' })
+    expect(resolveStartDate).toHaveBeenCalledTimes(2)
 
     await collectExRights({
       startDate: '2026-08-01',
       endDate: '2026-08-10',
-      portfolioIds: ['me', '9990'],
       loadPortfolioHoldings: async () => [{ code: '2317', qty: 1000 }],
       resolveStartDate,
       fetchImpl: emptyFetch,
@@ -539,8 +535,8 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
     })
 
     saved = await readExRightsSnapshot()
-    expect(saved.startDateByPortfolio).toEqual({ me: '2026-07-20', 9990: '2026-08-05' })
-    expect(resolveStartDate).toHaveBeenCalledTimes(3)
+    expect(saved.startDateByPortfolio).toEqual({ me: '2026-08-05' })
+    expect(resolveStartDate).toHaveBeenCalledTimes(2)
   })
 
   it('API: handles missing snapshot, strict startDate filter, code filter, validation, and errors', async () => {
@@ -575,44 +571,61 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
       sources: { twse: null, tpex: null },
     })
 
-    const readyHandler = createExRightsHandler({
-      readSnapshot: async () => ({
-        results: [
-          {
-            market: 'twse',
-            code: '2330',
-            date: '2026-08-01',
-            kind: 'cash',
-            cashPerShare: 3.5,
-            stockPerThousand: null,
-          },
-          {
-            market: 'twse',
-            code: '2330',
-            date: '2026-08-02',
-            kind: 'cash',
-            cashPerShare: 4,
-            stockPerThousand: null,
-          },
-          {
-            market: 'twse',
-            code: '2317',
-            date: '2026-08-05',
-            kind: 'cash',
-            cashPerShare: 5,
-            stockPerThousand: null,
-          },
-        ],
-        sources: {
-          twse: { through: '2026-08-10', fetchedAt: '2026-08-10T08:10:00Z', ok: true, why: null },
-          tpex: { through: '2026-08-10', fetchedAt: '2026-08-10T08:10:00Z', ok: true, why: null },
+    const readSpy = vi.fn(async () => ({
+      results: [
+        {
+          market: 'twse',
+          code: '2330',
+          date: '2026-08-01',
+          kind: 'cash',
+          cashPerShare: 3.5,
+          stockPerThousand: null,
         },
-        startDateByPortfolio: { me: '2026-08-01' },
-      }),
-    })
+        {
+          market: 'twse',
+          code: '2330',
+          date: '2026-08-02',
+          kind: 'cash',
+          cashPerShare: 4,
+          stockPerThousand: null,
+        },
+        {
+          market: 'twse',
+          code: '2317',
+          date: '2026-08-05',
+          kind: 'cash',
+          cashPerShare: 5,
+          stockPerThousand: null,
+        },
+      ],
+      sources: {
+        twse: { through: '2026-08-10', fetchedAt: '2026-08-10T08:10:00Z', ok: true, why: null },
+        tpex: { through: '2026-08-10', fetchedAt: '2026-08-10T08:10:00Z', ok: true, why: null },
+      },
+      startDateByPortfolio: { me: '2026-08-01', 9990: '2026-08-01' },
+    }))
+    const readyHandler = createExRightsHandler({ readSnapshot: readSpy })
+
+    for (const nonMe of ['9990', 'demoinsider', 'p-custom']) {
+      const nonMeRes = createMockRes()
+      await readyHandler(
+        { method: 'GET', query: { portfolioId: nonMe, codes: '2330' } },
+        nonMeRes
+      )
+      expect(nonMeRes.statusCode).toBe(200)
+      expect(nonMeRes.payload).toEqual({
+        status: 'ready',
+        portfolioId: nonMe,
+        startDate: null,
+        results: [],
+        sources: { twse: null, tpex: null },
+      })
+    }
+    expect(readSpy).toHaveBeenCalledTimes(0)
 
     const readyRes = createMockRes()
     await readyHandler({ method: 'GET', query: { portfolioId: 'me', codes: '2330' } }, readyRes)
+    expect(readSpy).toHaveBeenCalledTimes(1)
     expect(readyRes.statusCode).toBe(200)
     expect(readyRes.payload.status).toBe('ready')
     expect(readyRes.payload.startDate).toBe('2026-08-01')

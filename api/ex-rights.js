@@ -1,7 +1,7 @@
 // @ts-check
+import { OWNER_PORTFOLIO_ID } from '../src/constants.js'
 import { withApiAuth } from './_lib/auth-middleware.js'
 import { readExRightsSnapshot } from './_lib/ex-rights-store.js'
-import { resolveMetricStoragePolicyId } from './_lib/portfolio-policy.js'
 import { PortfolioAccessError, requirePortfolioOrLocalDev } from './_lib/require-portfolio.js'
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/u
@@ -40,8 +40,7 @@ export function createExRightsHandler(deps = {}) {
     if (!portfolioId) {
       return res.status(400).json({ error: 'portfolioId is required' })
     }
-    const policyId = resolveMetricStoragePolicyId(portfolioId)
-    if (!policyId) {
+    if (portfolioId !== OWNER_PORTFOLIO_ID) {
       return res.status(200).json({
         status: 'ready',
         portfolioId,
@@ -51,7 +50,7 @@ export function createExRightsHandler(deps = {}) {
       })
     }
     try {
-      requirePortfolioOrLocalDev(req, policyId, { allowMissing: false })
+      requirePortfolioOrLocalDev(req, OWNER_PORTFOLIO_ID, { allowMissing: false })
     } catch (error) {
       if (error instanceof PortfolioAccessError) {
         return res.status(error.status).json({ error: error.message, code: error.code })

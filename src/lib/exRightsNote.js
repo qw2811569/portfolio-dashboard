@@ -1,12 +1,26 @@
 // @ts-check
+import { OWNER_PORTFOLIO_ID } from '../constants.js'
 import { normalizeTradingDayKey } from './datetime.js'
 import { isEtfCode, getInstrumentTypeKey, isWarrantCode } from './instrumentTypes.js'
 import { resolveLastTradingDayKey } from './market.js'
 import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
+import { isViewModeEnabled } from './viewModeContract.js'
 
 const MISSING_COPY = '除權息資料還沒收到，累積損益可能少算股息。'
 const NULL_START_COPY = '不知道從哪天算起，除權息沒有標。'
-const AGGREGATE_COPY = '有持股除權息，累積損益可能少算。'
+const AGGREGATE_FIXED_COPY = '累積損益沒有算進股息和配股。'
+
+/**
+ * Only owner portfolio `me` in a non-aggregate-only view may request `/api/ex-rights`.
+ * @param {string | null | undefined} portfolioId
+ * @param {string | null | undefined} viewMode
+ */
+export function canFetchExRights(portfolioId, viewMode = 'retail') {
+  return (
+    String(portfolioId || '').trim() === OWNER_PORTFOLIO_ID &&
+    isViewModeEnabled('showHoldingsRows', viewMode)
+  )
+}
 
 /** @param {unknown} value */
 export function formatExRightsNumber(value) {
@@ -130,6 +144,9 @@ export function buildExRightsViewModel({
     cumulativeLines: /** @type {string[]} */ ([]),
     todayLines: /** @type {string[]} */ ([]),
   }
+  if (isAggregateOnly) {
+    return { ...empty, cumulativeLines: [AGGREGATE_FIXED_COPY], todayLines: [] }
+  }
   if (!exRightsState || exRightsState.status === 'idle' || exRightsState.status === 'loading') {
     return empty
   }
@@ -174,10 +191,6 @@ export function buildExRightsViewModel({
     if (currentQty == null || !heldBeforeExDate(code, currentQty, date, tradesByCode)) continue
     if (!eventsByCode.has(code)) eventsByCode.set(code, [])
     eventsByCode.get(code).push({ ...ev, code, date })
-  }
-  if (isAggregateOnly) {
-    const lines = [...(eventsByCode.size > 0 ? [AGGREGATE_COPY] : []), ...freshnessLines]
-    return { ...empty, cumulativeLines: lines, todayLines: lines }
   }
   const rowBadgeByCode = new Map()
   const detailLinesByCode = new Map()

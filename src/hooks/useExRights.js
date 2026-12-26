@@ -1,17 +1,24 @@
 // @ts-check
 import { useEffect, useState } from 'react'
 import { API_ENDPOINTS } from '../lib/apiEndpoints.js'
+import { canFetchExRights } from '../lib/exRightsNote.js'
+import { isViewModeEnabled } from '../lib/viewModeContract.js'
 
 /**
- * Fetch ex-rights records for the active portfolio's holdings.
+ * Fetch ex-rights records only for owner portfolio `me` when row-level display is enabled.
  * @param {string} portfolioId
  * @param {string[]} codes
+ * @param {{ viewMode?: string }} [options]
  */
-export function useExRights(portfolioId, codes = []) {
-  const normalizedCodes = Array.isArray(codes)
-    ? [...new Set(codes.map((c) => String(c || '').trim()).filter(Boolean))].sort().join(',')
-    : ''
-  const requestKey = portfolioId && normalizedCodes ? `${portfolioId}:${normalizedCodes}` : null
+export function useExRights(portfolioId, codes = [], { viewMode = 'retail' } = {}) {
+  const pid = String(portfolioId || '').trim()
+  const showRows = isViewModeEnabled('showHoldingsRows', viewMode)
+  const allowed = canFetchExRights(pid, viewMode)
+  const normalizedCodes =
+    allowed && Array.isArray(codes)
+      ? [...new Set(codes.map((c) => String(c || '').trim()).filter(Boolean))].sort().join(',')
+      : ''
+  const requestKey = allowed && normalizedCodes ? `${pid}:${normalizedCodes}` : null
   const [result, setResult] = useState({
     requestKey: null,
     status: 'idle',
@@ -23,7 +30,7 @@ export function useExRights(portfolioId, codes = []) {
     if (!requestKey) return undefined
     let active = true
     const controller = new AbortController()
-    const params = new URLSearchParams({ portfolioId, codes: normalizedCodes })
+    const params = new URLSearchParams({ portfolioId: pid, codes: normalizedCodes })
     fetch(`${API_ENDPOINTS.EX_RIGHTS}?${params.toString()}`, { signal: controller.signal })
       .then(async (response) => {
         const payload = await response.json().catch(() => null)
@@ -40,8 +47,23 @@ export function useExRights(portfolioId, codes = []) {
       active = false
       controller.abort()
     }
-  }, [normalizedCodes, portfolioId, requestKey])
+  }, [normalizedCodes, pid, requestKey])
 
+  if (!pid || !showRows) return { status: 'idle', data: null, error: null, loading: false }
+  if (!allowed) {
+    return {
+      status: 'ready',
+      data: {
+        status: 'ready',
+        portfolioId: pid,
+        startDate: null,
+        results: [],
+        sources: { twse: null, tpex: null },
+      },
+      error: null,
+      loading: false,
+    }
+  }
   if (!requestKey) return { status: 'idle', data: null, error: null, loading: false }
   if (result.requestKey !== requestKey)
     return { status: 'loading', data: null, error: null, loading: true }

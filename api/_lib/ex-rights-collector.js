@@ -14,7 +14,10 @@ import {
 } from './fixed-market-note-data.js'
 import { MORNING_NOTE_PORTFOLIOS } from './morning-note.js'
 import { parseRwdDate } from '../../scripts/lib/official-corporate-actions.mjs'
+import { OWNER_PORTFOLIO_ID } from '../../src/constants.js'
 import { parseFormattedNumber } from '../../src/lib/numericUtils.js'
+
+const OWNER_META = MORNING_NOTE_PORTFOLIOS[OWNER_PORTFOLIO_ID]
 
 const FETCH_TIMEOUT_MS = 20000
 const DEFAULT_DETAIL_DELAY_MS = 3000
@@ -208,50 +211,42 @@ function mergeMarket(
 }
 
 /**
- * Initialize missing `startDateByPortfolio` entries once and collect held stock codes.
+ * Initialize `startDateByPortfolio.me` once (retrying while null) and collect `me`'s held stock codes.
  * Shared by `collectExRights` and `scripts/collect-ex-rights.mjs` so fresh-machine runs resolve `--from`.
  */
 export async function resolvePortfolioStartDates({
   prev = null,
-  portfolioIds = Object.keys(MORNING_NOTE_PORTFOLIOS),
   heldCodes = null,
   loadPortfolioHoldings = null,
   resolveStartDate = resolveHoldingsLastChangedDate,
 } = {}) {
-  const startDateByPortfolio = {
-    ...(prev?.startDateByPortfolio && typeof prev.startDateByPortfolio === 'object'
-      ? prev.startDateByPortfolio
-      : {}),
-  }
+  const prevStartDate = isoOrNull(prev?.startDateByPortfolio?.[OWNER_PORTFOLIO_ID])
+  const startDateByPortfolio = { [OWNER_PORTFOLIO_ID]: prevStartDate }
   const mergedHeldCodes = new Set(
     (heldCodes ? Array.from(heldCodes) : []).map((c) => String(c || '').trim()).filter(Boolean)
   )
-  for (const id of portfolioIds) {
-    const hasStartDate = isoOrNull(startDateByPortfolio[id]) !== null
-    if (hasStartDate && heldCodes) continue
-    const meta = MORNING_NOTE_PORTFOLIOS[id]
-    const loaded = loadPortfolioHoldings
-      ? {
-          holdings: (await loadPortfolioHoldings(id)) || [],
-          lastChangedDate: null,
-          defaulted: false,
-        }
-      : meta
-        ? { ...(await loadHoldingsForPortfolio(meta).catch(() => null)), defaulted: true }
-        : { holdings: [], lastChangedDate: null, defaulted: false }
-    const holdings = Array.isArray(loaded?.holdings) ? loaded.holdings : []
-    for (const row of holdings) {
-      const code = String(row?.code || '').trim()
-      if (code) mergedHeldCodes.add(code)
-    }
-    if (!hasStartDate) {
-      const pre = loaded?.defaulted ? isoOrNull(loaded.lastChangedDate) : null
-      startDateByPortfolio[id] =
-        pre ??
-        isoOrNull(
-          (await resolveStartDate(meta?.snapshotKey || id, holdings).catch(() => null))?.date
-        )
-    }
+  if (prevStartDate !== null && heldCodes) {
+    return { startDateByPortfolio, heldCodes: mergedHeldCodes }
+  }
+  const loaded = loadPortfolioHoldings
+    ? {
+        holdings: (await loadPortfolioHoldings(OWNER_PORTFOLIO_ID)) || [],
+        lastChangedDate: null,
+        defaulted: false,
+      }
+    : { ...(await loadHoldingsForPortfolio(OWNER_META).catch(() => null)), defaulted: true }
+  const holdings = Array.isArray(loaded?.holdings) ? loaded.holdings : []
+  for (const row of holdings) {
+    const code = String(row?.code || '').trim()
+    if (code) mergedHeldCodes.add(code)
+  }
+  if (prevStartDate === null) {
+    const pre = loaded?.defaulted ? isoOrNull(loaded.lastChangedDate) : null
+    startDateByPortfolio[OWNER_PORTFOLIO_ID] =
+      pre ??
+      isoOrNull(
+        (await resolveStartDate(OWNER_META.snapshotKey, holdings).catch(() => null))?.date
+      )
   }
   return { startDateByPortfolio, heldCodes: mergedHeldCodes }
 }
@@ -260,7 +255,6 @@ export async function collectExRights({
   startDate,
   endDate,
   heldCodes = null,
-  portfolioIds = Object.keys(MORNING_NOTE_PORTFOLIOS),
   dryRun = false,
   detailDelayMs = DEFAULT_DETAIL_DELAY_MS,
   now = new Date(),
@@ -279,7 +273,6 @@ export async function collectExRights({
   const prev = await readSnapshot()
   const { startDateByPortfolio, heldCodes: mergedHeldCodes } = await resolvePortfolioStartDates({
     prev,
-    portfolioIds,
     heldCodes,
     loadPortfolioHoldings,
     resolveStartDate,

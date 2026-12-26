@@ -692,7 +692,6 @@ export async function runDailyEventsJob(options = {}) {
         const exOutcome = await exRightsRunner({
           startDate: exStartDate,
           endDate: todayKey,
-          heldCodes: new Set(stockCodes),
           now: today,
         })
         if (exOutcome?.sources?.twse && exOutcome?.sources?.tpex) {

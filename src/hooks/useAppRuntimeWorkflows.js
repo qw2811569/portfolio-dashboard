@@ -55,14 +55,6 @@ export function useAppRuntimeWorkflows({
 
   // HPI（decision §5）: one fetch per active portfolio, shared by Overview／hero／Daily
   const holdingsPriceIndexState = useHoldingsPriceIndex(activePortfolioId)
-  const holdingCodes = useMemo(
-    () =>
-      (Array.isArray(holdings) ? holdings : [])
-        .map((row) => String(row?.code || '').trim())
-        .filter(Boolean),
-    [holdings]
-  )
-  const exRightsState = useExRights(activePortfolioId, holdingCodes)
 
   const {
     todayMarketClock,
@@ -102,6 +94,15 @@ export function useAppRuntimeWorkflows({
     watchlistRows,
     renderViewMode,
   } = derived
+
+  const holdingCodes = useMemo(
+    () =>
+      (Array.isArray(holdings) ? holdings : [])
+        .map((row) => String(row?.code || '').trim())
+        .filter(Boolean),
+    [holdings]
+  )
+  const exRightsState = useExRights(activePortfolioId, holdingCodes, { viewMode: renderViewMode })
 
   const {
     tab,

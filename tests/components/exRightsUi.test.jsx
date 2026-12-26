@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 // @ts-check
-import { render, screen, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { render, renderHook, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HoldingsPanel } from '../../src/components/holdings/HoldingsPanel.jsx'
 import { HoldingsTable } from '../../src/components/holdings/HoldingsTable.jsx'
 import HoldingDetailPane from '../../src/components/holdings/HoldingDetailPane.jsx'
 import { DashboardPanel } from '../../src/components/overview/DashboardPanel.jsx'
+import { useExRights } from '../../src/hooks/useExRights.js'
 import { createPortfolioReadingsOwner } from '../../src/hooks/usePortfolioReadingsRuntime.js'
 import { buildExRightsViewModel } from '../../src/lib/exRightsNote.js'
 import { summarizeHoldingsGlance } from '../../src/lib/holdingsGlanceMetrics.js'
@@ -77,6 +78,60 @@ function buildDashboardReadings(holdings, portfolioId = 'me') {
 }
 
 describe('ex-rights UI integration', () => {
+  const originalFetch = globalThis.fetch
+  afterEach(() => {
+    globalThis.fetch = originalFetch
+  })
+
+  it('B1/M1: useExRights sends 0 fetches for custom, demoinsider, and aggregate-only, and 1 for me', async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        status: 'ready',
+        portfolioId: 'me',
+        startDate: '2026-07-01',
+        results: [],
+        sources: { twse: null, tpex: null },
+      }),
+    }))
+    globalThis.fetch = fetchMock
+
+    // Custom portfolio (p-*)
+    const customHook = renderHook(() => useExRights('p-custom', ['2330'], { viewMode: 'retail' }))
+    expect(fetchMock).toHaveBeenCalledTimes(0)
+    expect(customHook.result.current.status).toBe('ready')
+    expect(customHook.result.current.data?.startDate).toBeNull()
+    customHook.unmount()
+
+    // Demoinsider (示範乙)
+    const demoHook = renderHook(() =>
+      useExRights('p-demo', ['2330'], { viewMode: 'insider-compressed' })
+    )
+    expect(fetchMock).toHaveBeenCalledTimes(0)
+    demoHook.unmount()
+
+    // Aggregate-only (9990 and even me in insider-compressed)
+    const aggHook = renderHook(() =>
+      useExRights('9990', ['2330'], { viewMode: 'insider-compressed' })
+    )
+    expect(fetchMock).toHaveBeenCalledTimes(0)
+    aggHook.unmount()
+
+    const meAggHook = renderHook(() =>
+      useExRights('me', ['2330'], { viewMode: 'insider-compressed' })
+    )
+    expect(fetchMock).toHaveBeenCalledTimes(0)
+    meAggHook.unmount()
+
+    // Owner portfolio me
+    const meHook = renderHook(() => useExRights('me', ['2330', '2317'], { viewMode: 'owner' }))
+    await waitFor(() => expect(meHook.result.current.status).toBe('ready'))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(String(fetchMock.mock.calls[0][0])).toBe('/api/ex-rights?portfolioId=me&codes=2317%2C2330')
+    meHook.unmount()
+  })
+
   it('renders retail row badge, detail pane notes below 成本, and Holdings/Dashboard total notes', () => {
     const exRightsState = readyExRights([
       {
@@ -251,7 +306,7 @@ describe('ex-rights UI integration', () => {
       </HoldingsPanel>
     )
     expect(screen.getByTestId('holdings-ex-rights-note')).toHaveTextContent(
-      '有持股除權息，累積損益可能少算。'
+      '累積損益沒有算進股息和配股。'
     )
     for (const forbidden of [
       '2330',
@@ -260,15 +315,30 @@ describe('ex-rights UI integration', () => {
       '鴻海',
       '3.5',
       '50 股',
-      '股息',
+      '股息。',
       '配過股',
       '檔除權息',
+      '有持股除權息',
     ]) {
       expect(holdingsContainer.innerHTML).not.toContain(forbidden)
     }
     unmountHoldings()
 
-    const { container: dashContainer } = render(
+    // Aggregate-only today mode prints NO ex-rights note
+    const { unmount: unmountTodayAgg } = render(
+      <HoldingsPanel
+        activePortfolioId="9990"
+        holdings={sampleHoldings}
+        viewMode="insider-compressed"
+        metricMode="today"
+        resolvedTradingDay="2027-01-04"
+        exRightsView={exRightsView}
+      />
+    )
+    expect(screen.queryByTestId('holdings-ex-rights-note')).toBeNull()
+    unmountTodayAgg()
+
+    const { container: dashContainer, unmount: unmountDashCum } = render(
       <DashboardPanel
         portfolioId="9990"
         portfolioReadings={buildDashboardReadings(sampleHoldings, '9990')}
@@ -279,11 +349,11 @@ describe('ex-rights UI integration', () => {
         todayTotalPnl={0}
         todayPnlHasPriceData={false}
         resolvedTradingDay="2027-01-04"
-        exRightsState={exRightsState}
+        exRightsState={null}
       />
     )
     expect(screen.getByTestId('dashboard-ex-rights-note')).toHaveTextContent(
-      '有持股除權息，累積損益可能少算。'
+      '累積損益沒有算進股息和配股。'
     )
     for (const forbidden of [
       '2330',
@@ -292,12 +362,31 @@ describe('ex-rights UI integration', () => {
       '鴻海',
       '3.5',
       '50 股',
-      '股息',
+      '股息。',
       '配過股',
       '檔除權息',
+      '有持股除權息',
     ]) {
       expect(dashContainer.innerHTML).not.toContain(forbidden)
     }
+    unmountDashCum()
+
+    // Aggregate-only Dashboard today mode prints NO ex-rights note
+    render(
+      <DashboardPanel
+        portfolioId="9990"
+        portfolioReadings={buildDashboardReadings(sampleHoldings, '9990')}
+        holdings={sampleHoldings}
+        viewMode="insider-compressed"
+        totalVal={1030000}
+        totalCost={1150000}
+        todayTotalPnl={15000}
+        todayPnlHasPriceData={true}
+        resolvedTradingDay="2027-01-04"
+        exRightsState={null}
+      />
+    )
+    expect(screen.queryByTestId('dashboard-ex-rights-note')).toBeNull()
   })
 
   it('Test 10: shows missing, API 500, and stale through copy on Holdings and Dashboard', () => {

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // @ts-check
 import { isMainModule } from './lib/is-main-module.mjs'
+import { OWNER_PORTFOLIO_ID } from '../src/constants.js'
 import { todayTaipeiIso } from '../api/_lib/chips/build-record.js'
 import { collectExRights, resolvePortfolioStartDates } from '../api/_lib/ex-rights-collector.js'
 import { readExRightsSnapshot } from '../api/_lib/ex-rights-store.js'
@@ -54,11 +55,10 @@ export async function runCollectExRightsCli(argv = [], deps = {}) {
       ...(deps.loadPortfolioHoldings ? { loadPortfolioHoldings: deps.loadPortfolioHoldings } : {}),
       ...(deps.resolveStartDate ? { resolveStartDate: deps.resolveStartDate } : {}),
     })
-    const dates = Object.values(resolved.startDateByPortfolio)
-      .filter((value) => ISO_DATE_RE.test(String(value || '')))
-      .sort()
-    startDate =
-      dates.length > 0 ? shiftCalendarDay(String(dates[0]), 1) : shiftCalendarDay(endDate, -10)
+    const ownerStart = resolved.startDateByPortfolio[OWNER_PORTFOLIO_ID]
+    startDate = ISO_DATE_RE.test(String(ownerStart || ''))
+      ? shiftCalendarDay(String(ownerStart), 1)
+      : shiftCalendarDay(endDate, -10)
   }
 
   const result = await collectExRights({

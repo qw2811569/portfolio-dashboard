@@ -1,6 +1,10 @@
 // @ts-check
 import { describe, expect, it } from 'vitest'
-import { buildExRightsViewModel, formatExRightsNumber } from '../../src/lib/exRightsNote.js'
+import {
+  buildExRightsViewModel,
+  canFetchExRights,
+  formatExRightsNumber,
+} from '../../src/lib/exRightsNote.js'
 
 const freshSources = (through = '2026-12-30', from = '2026-07-02') => ({
   twse: { from, through, fetchedAt: '2026-12-30T08:10:00.000Z', ok: true, why: null },
@@ -333,8 +337,8 @@ describe('exRightsNote', () => {
     })
     expect(agg.rowBadgeByCode.size).toBe(0)
     expect(agg.detailLinesByCode.size).toBe(0)
-    expect(agg.cumulativeLines).toEqual(['有持股除權息，累積損益可能少算。'])
-    expect(agg.todayLines).toEqual(['有持股除權息，累積損益可能少算。'])
+    expect(agg.cumulativeLines).toEqual(['累積損益沒有算進股息和配股。'])
+    expect(agg.todayLines).toEqual([])
   })
 
   it('Test 8: ignores warrants and rights-issue while marking ETFs', () => {
@@ -550,6 +554,34 @@ describe('exRightsNote', () => {
         },
       ]),
     })
-    expect(aggUnknown.cumulativeLines).toEqual(['有持股除權息，累積損益可能少算。'])
+    expect(aggUnknown.cumulativeLines).toEqual(['累積損益沒有算進股息和配股。'])
+    expect(aggUnknown.todayLines).toEqual([])
+
+    const aggNoData = buildExRightsViewModel({
+      holdings: [],
+      displayDate: '2026-12-30',
+      isAggregateOnly: true,
+      exRightsState: null,
+    })
+    expect(aggNoData.cumulativeLines).toEqual(['累積損益沒有算進股息和配股。'])
+    expect(aggNoData.todayLines).toEqual([])
+
+    const aggError = buildExRightsViewModel({
+      holdings: [],
+      displayDate: '2026-12-30',
+      isAggregateOnly: true,
+      exRightsState: { status: 'error', data: null },
+    })
+    expect(aggError.cumulativeLines).toEqual(['累積損益沒有算進股息和配股。'])
+    expect(aggError.todayLines).toEqual([])
+  })
+
+  it('B1/M1: only owner portfolio me in non-aggregate mode can fetch /api/ex-rights', () => {
+    expect(canFetchExRights('me', 'owner')).toBe(true)
+    expect(canFetchExRights('me', 'retail')).toBe(true)
+    expect(canFetchExRights('me', 'insider-compressed')).toBe(false)
+    expect(canFetchExRights('p-custom', 'retail')).toBe(false)
+    expect(canFetchExRights('p-demo', 'insider-compressed')).toBe(false)
+    expect(canFetchExRights('9990', 'insider-compressed')).toBe(false)
   })
 })

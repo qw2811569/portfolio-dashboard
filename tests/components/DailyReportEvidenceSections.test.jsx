@@ -272,7 +272,7 @@ describe('components/DailyReportEvidenceSections', () => {
     ['fullwidth decimal ０．０００１', '０．０００１'],
     ['decimal 3.5', 3.5],
   ])(
-    'PD-85 #12: renders 筆數不明 (not 0 筆資料 / 基本面缺) when finmindDataCount is %s',
+    'PD-85 #12: renders 筆數不明 (not 0 筆資料 / 報告內沒有資料 / 基本面缺) when finmindDataCount is %s',
     (_label, badCount) => {
       const report = buildReport({
         fundamentalSummary: '',
@@ -287,6 +287,7 @@ describe('components/DailyReportEvidenceSections', () => {
       expect(evidence).toHaveTextContent('筆數不明')
       expect(evidence).toHaveTextContent('不知道有沒有收錄')
       expect(evidence).not.toHaveTextContent('0 筆資料')
+      expect(evidence).not.toHaveTextContent('報告內沒有資料')
       expect(evidence).not.toHaveTextContent('基本面缺')
       expect(evidence).not.toHaveTextContent('基本面資料已收錄。')
     }
@@ -322,7 +323,7 @@ describe('components/DailyReportEvidenceSections', () => {
         })}
       />
     )
-    expect(screen.getByTestId('daily-fundamentals-evidence')).toHaveTextContent('0 筆資料')
+    expect(screen.getByTestId('daily-fundamentals-evidence')).toHaveTextContent('報告內沒有資料')
     expect(screen.getByTestId('daily-fundamentals-evidence')).toHaveTextContent('基本面缺')
 
     rerender(

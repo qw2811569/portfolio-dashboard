@@ -859,9 +859,8 @@ export function summarizeChangeCounts(changes) {
     // change is null) is NOT 持平. `Number(null)` is a finite 0 that the old code counted as flat,
     // inflating the print KPI's "N 持平" with missing-data holdings. Skip unknowns; only a real finite
     // 0 is flat.
-    if (c?.changePct == null) continue
-    const pct = Number(c.changePct)
-    if (!Number.isFinite(pct)) continue
+    const pct = toNullableNumber(c?.changePct)
+    if (pct == null) continue
     if (pct > 3 || pct < -3) alertCount += 1
     if (pct > 0) positiveCount += 1
     else if (pct < 0) negativeCount += 1

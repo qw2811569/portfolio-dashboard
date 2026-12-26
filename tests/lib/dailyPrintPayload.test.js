@@ -2166,4 +2166,26 @@ describe('PD-80 TDD · payload honesty (P-T3, P-T4, STOCK_META, laggard, popup-b
       insufficientData: true,
     })
   })
+
+  it('O6: summarizeChangeCounts treats blank/missing/-- changePct as unknown, not flat, while keeping real 0 and numeric strings', () => {
+    expect(
+      summarizeChangeCounts([
+        { changePct: '' },
+        { changePct: '   ' },
+        { changePct: null },
+        { changePct: undefined },
+        { changePct: '--' },
+        {},
+        { changePct: 0 },
+        { changePct: '0' },
+        { changePct: '1.2' },
+        { changePct: '-3.5' },
+      ])
+    ).toEqual({
+      positiveCount: 1,
+      negativeCount: 1,
+      flatCount: 2,
+      alertCount: 1,
+    })
+  })
 })

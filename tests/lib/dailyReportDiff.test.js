@@ -445,4 +445,96 @@ describe('lib/dailyReportDiff.js', () => {
       })
     })
   })
+
+  describe('PD-85 #16 · empty or unreadable totalTodayPnl guard', () => {
+    it.each([
+      ['empty string', ''],
+      ['whitespace string', '   '],
+      ['em-dash', '—'],
+      ['null', null],
+      ['undefined', undefined],
+      ['boolean false', false],
+    ])('omits totalTodayPnl when current PnL is %s', (_label, badPnl) => {
+      const currentReport = {
+        id: 202,
+        date: '2026/04/11',
+        time: '18:40',
+        analysisStage: 't1-confirmed',
+        analysisVersion: 2,
+        aiInsight: 'note A',
+      }
+      if (badPnl !== undefined) currentReport.totalTodayPnl = badPnl
+      const diff = buildSameDayDailyReportDiff({
+        currentReport,
+        analysisHistory: [
+          {
+            id: 101,
+            date: '2026/04/11',
+            time: '14:03',
+            analysisStage: 't0-preliminary',
+            analysisVersion: 1,
+            aiInsight: 'note A',
+            totalTodayPnl: 1500,
+          },
+        ],
+      })
+      expect(diff?.changes.map((item) => item.key)).not.toContain('totalTodayPnl')
+    })
+
+    it('keeps genuine 0 vs 1500 and formatted 1,200 vs 1,500', () => {
+      const zeroDiff = buildSameDayDailyReportDiff({
+        currentReport: {
+          id: 202,
+          date: '2026/04/11',
+          time: '18:40',
+          analysisStage: 't1-confirmed',
+          analysisVersion: 2,
+          aiInsight: 'note A',
+          totalTodayPnl: 1500,
+        },
+        analysisHistory: [
+          {
+            id: 101,
+            date: '2026/04/11',
+            time: '14:03',
+            analysisStage: 't0-preliminary',
+            analysisVersion: 1,
+            aiInsight: 'note A',
+            totalTodayPnl: 0,
+          },
+        ],
+      })
+      expect(zeroDiff?.changes.find((item) => item.key === 'totalTodayPnl')).toMatchObject({
+        previous: '+0',
+        current: '+1,500',
+      })
+
+      const formattedDiff = buildSameDayDailyReportDiff({
+        currentReport: {
+          id: 202,
+          date: '2026/04/11',
+          time: '18:40',
+          analysisStage: 't1-confirmed',
+          analysisVersion: 2,
+          aiInsight: 'note A',
+          totalTodayPnl: '1,500',
+        },
+        analysisHistory: [
+          {
+            id: 101,
+            date: '2026/04/11',
+            time: '14:03',
+            analysisStage: 't0-preliminary',
+            analysisVersion: 1,
+            aiInsight: 'note A',
+            totalTodayPnl: '1,200',
+          },
+        ],
+      })
+      expect(formattedDiff?.changes.find((item) => item.key === 'totalTodayPnl')).toMatchObject({
+        previous: '+1,200',
+        current: '+1,500',
+      })
+    })
+  })
 })

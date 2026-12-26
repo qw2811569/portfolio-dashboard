@@ -127,64 +127,70 @@ describe('PD-85 item #20 · backup import schemaVersion validation', () => {
     ['string 3', '3', 3],
     ['fullwidth ３', '３', 3],
     ['genuine numeric 0', 0, 0],
-  ])('accepts valid pf-schema-version %s and displays it in the review dialog', async (_label, input, expected) => {
-    const validated = validateBackupImportPayload({
-      version: 1,
-      app: 'portfolio-dashboard',
-      storage: {
-        'pf-schema-version': input,
-        'pf-me-holdings-v2': [{ code: '9901', name: '測試甲', qty: 300, cost: 100 }],
-      },
-    })
-    expect(validated.schemaVersion).toBe(expected)
-
-    const dialogs = []
-    const requestConfirmation = vi.fn(async (dialog) => {
-      dialogs.push(dialog)
-      if (typeof dialog?.onBeforeConfirm === 'function') {
-        await dialog.onBeforeConfirm()
-        return true
-      }
-      return false
-    })
-    const { result } = renderHook(() =>
-      useLocalBackupWorkflow({
-        requestConfirmation,
-        flashSaved: vi.fn(),
+  ])(
+    'accepts valid pf-schema-version %s and displays it in the review dialog',
+    async (_label, input, expected) => {
+      const validated = validateBackupImportPayload({
+        version: 1,
+        app: 'portfolio-dashboard',
+        storage: {
+          'pf-schema-version': input,
+          'pf-me-holdings-v2': [{ code: '9901', name: '測試甲', qty: 300, cost: 100 }],
+        },
       })
-    )
-    const file = makeBackupFile({
-      version: 1,
-      app: 'portfolio-dashboard',
-      storage: {
-        'pf-schema-version': input,
-        'pf-me-holdings-v2': [{ code: '9901', name: '測試甲', qty: 300, cost: 100 }],
-      },
-    })
+      expect(validated.schemaVersion).toBe(expected)
 
-    await act(async () => {
-      await result.current.importLocalBackup({ target: { files: [file], value: 'backup.json' } })
-    })
+      const dialogs = []
+      const requestConfirmation = vi.fn(async (dialog) => {
+        dialogs.push(dialog)
+        if (typeof dialog?.onBeforeConfirm === 'function') {
+          await dialog.onBeforeConfirm()
+          return true
+        }
+        return false
+      })
+      const { result } = renderHook(() =>
+        useLocalBackupWorkflow({
+          requestConfirmation,
+          flashSaved: vi.fn(),
+        })
+      )
+      const file = makeBackupFile({
+        version: 1,
+        app: 'portfolio-dashboard',
+        storage: {
+          'pf-schema-version': input,
+          'pf-me-holdings-v2': [{ code: '9901', name: '測試甲', qty: 300, cost: 100 }],
+        },
+      })
 
-    expect(dialogs).toHaveLength(2)
-    expect(dialogs[1].message).toContain(`schemaVersion：${expected}`)
-  })
+      await act(async () => {
+        await result.current.importLocalBackup({ target: { files: [file], value: 'backup.json' } })
+      })
+
+      expect(dialogs).toHaveLength(2)
+      expect(dialogs[1].message).toContain(`schemaVersion：${expected}`)
+    }
+  )
 
   it.each([
     ['boolean true', true],
     ['empty string', ''],
-  ])('rejects backup payload.version=%s with backupUnsupportedVersion', (_label, badPayloadVersion) => {
-    expect(() =>
-      validateBackupImportPayload({
-        version: badPayloadVersion,
-        app: 'portfolio-dashboard',
-        storage: {
-          'pf-schema-version': 3,
-          'pf-me-holdings-v2': [{ code: '9901', name: '測試甲', qty: 300, cost: 100 }],
-        },
-      })
-    ).toThrow(APP_ERROR_MESSAGES.backupUnsupportedVersion(badPayloadVersion))
-  })
+  ])(
+    'rejects backup payload.version=%s with backupUnsupportedVersion',
+    (_label, badPayloadVersion) => {
+      expect(() =>
+        validateBackupImportPayload({
+          version: badPayloadVersion,
+          app: 'portfolio-dashboard',
+          storage: {
+            'pf-schema-version': 3,
+            'pf-me-holdings-v2': [{ code: '9901', name: '測試甲', qty: 300, cost: 100 }],
+          },
+        })
+      ).toThrow(APP_ERROR_MESSAGES.backupUnsupportedVersion(badPayloadVersion))
+    }
+  )
 
   it.each([1, '1'])('accepts backup payload.version=%j', (validVersion) => {
     const validated = validateBackupImportPayload({

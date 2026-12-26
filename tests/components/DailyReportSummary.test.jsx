@@ -223,32 +223,41 @@ describe('components/DailyReportSummary', () => {
     ['null', null],
     ['empty string', ''],
     ['em-dash', '—'],
-  ])(
-    'PD-85 #12: renders FinMind 數據筆數不明 when finmindDataCount is %s',
-    (_label, badCount) => {
-      const report = buildReport()
-      if (badCount === undefined) delete report.finmindDataCount
-      else report.finmindDataCount = badCount
-      render(<DailyReportSummary report={report} expanded onToggle={vi.fn()} />)
+  ])('PD-85 #12: renders FinMind 數據筆數不明 when finmindDataCount is %s', (_label, badCount) => {
+    const report = buildReport()
+    if (badCount === undefined) delete report.finmindDataCount
+    else report.finmindDataCount = badCount
+    render(<DailyReportSummary report={report} expanded onToggle={vi.fn()} />)
 
-      expect(screen.getByText('FinMind 數據筆數不明')).toBeInTheDocument()
-      expect(screen.queryByText('0 筆 FinMind 數據')).not.toBeInTheDocument()
-    }
-  )
+    expect(screen.getByText('FinMind 數據筆數不明')).toBeInTheDocument()
+    expect(screen.queryByText('0 筆 FinMind 數據')).not.toBeInTheDocument()
+  })
 
   it('PD-85 #12: renders formatted 1,234, genuine 0, and normal 3 for finmindDataCount', () => {
     const { rerender } = render(
-      <DailyReportSummary report={buildReport({ finmindDataCount: '1,234' })} expanded onToggle={vi.fn()} />
+      <DailyReportSummary
+        report={buildReport({ finmindDataCount: '1,234' })}
+        expanded
+        onToggle={vi.fn()}
+      />
     )
     expect(screen.getByText('1,234 筆 FinMind 數據')).toBeInTheDocument()
 
     rerender(
-      <DailyReportSummary report={buildReport({ finmindDataCount: 0 })} expanded onToggle={vi.fn()} />
+      <DailyReportSummary
+        report={buildReport({ finmindDataCount: 0 })}
+        expanded
+        onToggle={vi.fn()}
+      />
     )
     expect(screen.getByText('0 筆 FinMind 數據')).toBeInTheDocument()
 
     rerender(
-      <DailyReportSummary report={buildReport({ finmindDataCount: 3 })} expanded onToggle={vi.fn()} />
+      <DailyReportSummary
+        report={buildReport({ finmindDataCount: 3 })}
+        expanded
+        onToggle={vi.fn()}
+      />
     )
     expect(screen.getByText('3 筆 FinMind 數據')).toBeInTheDocument()
   })

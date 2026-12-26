@@ -413,9 +413,10 @@ describe('lib/dailyReportDiff.js', () => {
           },
         ],
       })
-      expect(
-        formattedDiff?.changes.find((item) => item.key === 'finmindDataCount')
-      ).toMatchObject({ previous: '7', current: '1,234' })
+      expect(formattedDiff?.changes.find((item) => item.key === 'finmindDataCount')).toMatchObject({
+        previous: '7',
+        current: '1,234',
+      })
 
       const zeroDiff = buildSameDayDailyReportDiff({
         currentReport: {
@@ -545,42 +546,39 @@ describe('lib/dailyReportDiff.js', () => {
       ['empty string', ''],
       ['em-dash', '—'],
       ['formatted 1,234', '1,234'],
-    ])(
-      '#14: preserves 4 updates when one report has analysisVersion=%s',
-      (_label, badVersion) => {
-        const previous = {
-          id: 101,
-          date: '2026/04/11',
-          time: '14:03',
-          analysisStage: 't0-preliminary',
-          analysisStageLabel: '收盤快版',
-          analysisVersion: 1,
-          aiInsight: '收盤快版結論',
-          finmindDataCount: 4,
-          needsReview: [],
-          totalTodayPnl: 100,
-        }
-        const current = {
-          id: 202,
-          date: '2026/04/11',
-          time: '18:40',
-          analysisStage: 't0-preliminary',
-          analysisStageLabel: '收盤快版',
-          aiInsight: '更新後結論',
-          finmindDataCount: 12,
-          needsReview: [{ id: 'rev-1' }],
-          totalTodayPnl: 500,
-        }
-        if (badVersion !== undefined) current.analysisVersion = badVersion
-
-        const diff = buildSameDayDailyReportDiff({
-          currentReport: current,
-          analysisHistory: [previous],
-        })
-        expect(diff).not.toBeNull()
-        expect(diff?.changeCount).toBe(4)
+    ])('#14: preserves 4 updates when one report has analysisVersion=%s', (_label, badVersion) => {
+      const previous = {
+        id: 101,
+        date: '2026/04/11',
+        time: '14:03',
+        analysisStage: 't0-preliminary',
+        analysisStageLabel: '收盤快版',
+        analysisVersion: 1,
+        aiInsight: '收盤快版結論',
+        finmindDataCount: 4,
+        needsReview: [],
+        totalTodayPnl: 100,
       }
-    )
+      const current = {
+        id: 202,
+        date: '2026/04/11',
+        time: '18:40',
+        analysisStage: 't0-preliminary',
+        analysisStageLabel: '收盤快版',
+        aiInsight: '更新後結論',
+        finmindDataCount: 12,
+        needsReview: [{ id: 'rev-1' }],
+        totalTodayPnl: 500,
+      }
+      if (badVersion !== undefined) current.analysisVersion = badVersion
+
+      const diff = buildSameDayDailyReportDiff({
+        currentReport: current,
+        analysisHistory: [previous],
+      })
+      expect(diff).not.toBeNull()
+      expect(diff?.changeCount).toBe(4)
+    })
 
     it('#18: orders 收盤快版 -> 資料確認版 when both lack analysisVersion and id (with and without time)', () => {
       const t0WithTime = {

@@ -793,28 +793,31 @@ describe('lib/reportUtils.js', () => {
       ['null', null],
       ['empty string', ''],
       ['em-dash', '—'],
-    ])('#14: keeps analysisVersion=null (not 1) when %s and avoids colliding with v1', (_label, badVer) => {
-      const v1 = {
-        id: 101,
-        date: '2026/05/16',
-        time: '14:03',
-        analysisStage: 't0-preliminary',
-        analysisVersion: 1,
-        totalTodayPnl: 100,
+    ])(
+      '#14: keeps analysisVersion=null (not 1) when %s and avoids colliding with v1',
+      (_label, badVer) => {
+        const v1 = {
+          id: 101,
+          date: '2026/05/16',
+          time: '14:03',
+          analysisStage: 't0-preliminary',
+          analysisVersion: 1,
+          totalTodayPnl: 100,
+        }
+        const noVer = {
+          id: 202,
+          date: '2026/05/16',
+          time: '18:40',
+          analysisStage: 't0-preliminary',
+          totalTodayPnl: 500,
+        }
+        if (badVer !== undefined) noVer.analysisVersion = badVer
+        expect(normalizeDailyReportEntry(noVer).analysisVersion).toBeNull()
+        const entries = normalizeAnalysisHistoryEntries([v1, noVer])
+        expect(entries).toHaveLength(2)
+        expect(entries.map((e) => e.totalTodayPnl)).toEqual([500, 100])
       }
-      const noVer = {
-        id: 202,
-        date: '2026/05/16',
-        time: '18:40',
-        analysisStage: 't0-preliminary',
-        totalTodayPnl: 500,
-      }
-      if (badVer !== undefined) noVer.analysisVersion = badVer
-      expect(normalizeDailyReportEntry(noVer).analysisVersion).toBeNull()
-      const entries = normalizeAnalysisHistoryEntries([v1, noVer])
-      expect(entries).toHaveLength(2)
-      expect(entries.map((e) => e.totalTodayPnl)).toEqual([500, 100])
-    })
+    )
 
     it.each([
       ['missing', undefined],
@@ -822,27 +825,30 @@ describe('lib/reportUtils.js', () => {
       ['empty string', ''],
       ['em-dash', '—'],
       ['formatted 1,234', '1,234'],
-    ])('#17: orders newer same-day report (+999) before id=100 (+100) when id=%s', (_label, badId) => {
-      const older = {
-        id: 100,
-        date: '2026/05/16',
-        time: '14:30',
-        analysisStage: 't1-confirmed',
-        analysisVersion: 1,
-        totalTodayPnl: 100,
-      }
-      const newer = {
-        date: '2026/05/16',
-        time: '18:40',
-        analysisStage: 't1-confirmed',
-        analysisVersion: 1,
-        totalTodayPnl: 999,
-      }
-      if (badId !== undefined) newer.id = badId
+    ])(
+      '#17: orders newer same-day report (+999) before id=100 (+100) when id=%s',
+      (_label, badId) => {
+        const older = {
+          id: 100,
+          date: '2026/05/16',
+          time: '14:30',
+          analysisStage: 't1-confirmed',
+          analysisVersion: 1,
+          totalTodayPnl: 100,
+        }
+        const newer = {
+          date: '2026/05/16',
+          time: '18:40',
+          analysisStage: 't1-confirmed',
+          analysisVersion: 1,
+          totalTodayPnl: 999,
+        }
+        if (badId !== undefined) newer.id = badId
 
-      const entries = normalizeAnalysisHistoryEntries([older, newer])
-      expect(entries[0].totalTodayPnl).toBe(999)
-    })
+        const entries = normalizeAnalysisHistoryEntries([older, newer])
+        expect(entries[0].totalTodayPnl).toBe(999)
+      }
+    )
 
     it('keeps multi-day history sorted by date descending before version', () => {
       const olderDayV2 = {

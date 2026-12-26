@@ -36,9 +36,7 @@ describe('PD-85 item #11 · DailyEventReviewSections confidence display', () => 
     ['divide by zero fraction', '8/0'],
     ['double percent', '80%%'],
   ])('EventAssessments hides confidence when value is %s (no 0% or NaN%)', (_label, confidence) => {
-    render(
-      <EventAssessments assessments={[buildAssessment(confidence)]} onNavigate={vi.fn()} />
-    )
+    render(<EventAssessments assessments={[buildAssessment(confidence)]} onNavigate={vi.fn()} />)
 
     expect(screen.getByText('台積電法說評估')).toBeInTheDocument()
     expect(screen.queryByText(/信心度/)).not.toBeInTheDocument()
@@ -56,9 +54,7 @@ describe('PD-85 item #11 · DailyEventReviewSections confidence display', () => 
     ['ratio 1', 1, '信心度 100%'],
     ['genuine zero 0', 0, '信心度 0%'],
   ])('EventAssessments formats %s as %s', (_label, confidence, expected) => {
-    render(
-      <EventAssessments assessments={[buildAssessment(confidence)]} onNavigate={vi.fn()} />
-    )
+    render(<EventAssessments assessments={[buildAssessment(confidence)]} onNavigate={vi.fn()} />)
 
     expect(screen.getByText(expected)).toBeInTheDocument()
   })

@@ -301,7 +301,9 @@ describe('components/DailyReportEvidenceSections', () => {
       />
     )
     expect(screen.getByTestId('daily-fundamentals-evidence')).toHaveTextContent('1,234 筆資料')
-    expect(screen.getByTestId('daily-fundamentals-evidence')).toHaveTextContent('基本面資料已收錄。')
+    expect(screen.getByTestId('daily-fundamentals-evidence')).toHaveTextContent(
+      '基本面資料已收錄。'
+    )
 
     rerender(
       <DailyReportEvidenceSections

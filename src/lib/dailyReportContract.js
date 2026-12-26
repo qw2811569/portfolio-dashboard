@@ -411,8 +411,7 @@ export function parseReportSavedTimeMs(report) {
       }
     }
   }
-  const dateRaw =
-    asText(record.marketDate) || asText(record.displayDate) || asText(record.date)
+  const dateRaw = asText(record.marketDate) || asText(record.displayDate) || asText(record.date)
   const dateMatch = dateRaw.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})/)
   const timeMatch = asText(record.time).match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?/)
   if (dateMatch && timeMatch) {

@@ -795,18 +795,8 @@ describe('components/DailyReadyState', () => {
     fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
 
     expect(open).toHaveBeenCalledTimes(2)
-    expect(open).toHaveBeenNthCalledWith(
-      1,
-      '/daily-report-print.html',
-      '_blank',
-      'noopener,noreferrer'
-    )
-    expect(open).toHaveBeenNthCalledWith(
-      2,
-      '/daily-report-print.html',
-      '_blank',
-      'noopener,noreferrer'
-    )
+    expect(open).toHaveBeenNthCalledWith(1, '/daily-report-print.html', '_blank')
+    expect(open).toHaveBeenNthCalledWith(2, '/daily-report-print.html', '_blank')
     vi.unstubAllGlobals()
   })
 
@@ -916,5 +906,22 @@ describe('components/DailyReadyState', () => {
     expect(
       within(screen.getByTestId('daily-analysis-diagnostics')).getByText(label)
     ).toBeInTheDocument()
+  })
+
+  it('m1: disables preview button with the same title and waiting copy as export button', () => {
+    renderReady({ benchmarkPending: true })
+    const previewBtn = screen.getByTestId('daily-preview-report-button')
+    const exportBtn = screen.getByTestId('daily-pdf-export-button')
+    expect(previewBtn).toBeDisabled()
+    expect(exportBtn).toBeDisabled()
+    expect(previewBtn.getAttribute('title')).toBe(exportBtn.getAttribute('title'))
+    expect(previewBtn.textContent).toBe('大盤比較載入中…')
+
+    cleanup()
+    renderReady({ canExportPdf: false })
+    expect(screen.getByTestId('daily-preview-report-button')).toBeDisabled()
+    expect(screen.getByTestId('daily-preview-report-button').getAttribute('title')).toBe(
+      screen.getByTestId('daily-pdf-export-button').getAttribute('title')
+    )
   })
 })

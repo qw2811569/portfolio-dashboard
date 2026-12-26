@@ -29,7 +29,8 @@ import { toNullableNumber } from './numericUtils.js'
  * content into browser history / referrers / screenshots. Instead the
  * caller writes a normalized payload into localStorage under a uuid-keyed
  * entry, opens `/daily-report-print.html?payloadKey=<uuid>`, and the print
- * page reads + removes the key on first parse.
+ * page reads the entry while leaving it in storage until its 15-minute TTL
+ * expires (so refresh and mobile tab restore keep working).
  *
  * Schema is intentionally narrow: enough for §3.6.B (P1/P2/P6/P7 binding)
  * and §3.6.C (P3-P5 deterministic theme curation) without exposing AI
@@ -49,7 +50,7 @@ export const PRINT_PAYLOAD_SCHEMA_VERSION = 1
 const AI_INSIGHT_MAX_CHARS = 20_000
 
 /**
- * @typedef {'not-printable' | 'no-storage' | 'quota-exceeded' | 'write-failed' | 'archive-context-not-synced'} WritePayloadFailureReason
+ * @typedef {'not-printable' | 'no-storage' | 'quota-exceeded' | 'payload-too-large' | 'write-failed' | 'archive-context-not-synced' | 'popup-blocked'} WritePayloadFailureReason
  * @typedef {{ id: string, reason: null } | { id: null, reason: WritePayloadFailureReason }} WriteDailyPrintPayloadResult
  * @typedef {'ai_semi' | 'semi_downstream' | 'finance' | 'other'} RollCallIndustryGroup
  * @typedef {{
@@ -87,6 +88,10 @@ const AI_INSIGHT_MAX_CHARS = 20_000
  *   (past-7-day hit-rate + streak) so the print page can render the real
  *   number instead of the placeholder copy.
  * @property {Record<string, any>} [holdingsPriceIndex] — normalized once by the Daily panel
+ * @property {string} [portfolioId]
+ * @property {string} [returnUrl] — safe relative path back to the daily panel
+ * @property {Record<string, any>} [renderContext]
+ * @property {boolean} [isPastArchiveExport]
  * @property {string} [viewMode] — when `'insider-compressed'` per-stock
  *   fields collapse to aggregate-only, matching the daily UI's
  *   compliance-compressed mode (Codex §3.7 commit 2 R1 #2).
@@ -379,7 +384,7 @@ function buildChangeLookup(changes) {
 /**
  * Format omitted-row reasons for daily print summaries and group headers.
  *
- * @param {{ missingPriceCount?: number, missingQtyCount?: number } | null | undefined} counts
+ * @param {{ missingPriceCount?: number, missingQtyCount?: number, missingPrevCloseCount?: number, missingOtherCount?: number } | null | undefined} counts
  * @param {string} [prefix='少算 ']
  * @returns {string}
  */
@@ -392,10 +397,70 @@ export function formatPrintOmissionSuffix(counts, prefix = '少算 ') {
     typeof counts?.missingQtyCount === 'number' && counts.missingQtyCount > 0
       ? counts.missingQtyCount
       : 0
+  const missingPrevCloseCount =
+    typeof counts?.missingPrevCloseCount === 'number' && counts.missingPrevCloseCount > 0
+      ? counts.missingPrevCloseCount
+      : 0
+  const missingOtherCount =
+    typeof counts?.missingOtherCount === 'number' && counts.missingOtherCount > 0
+      ? counts.missingOtherCount
+      : 0
   const parts = []
   if (missingPriceCount > 0) parts.push(`${prefix}${missingPriceCount} 檔無報價`)
   if (missingQtyCount > 0) parts.push(`${prefix}${missingQtyCount} 檔股數讀不到`)
+  if (missingPrevCloseCount > 0) parts.push(`${missingPrevCloseCount} 檔缺前一天收盤，不算漲跌`)
+  if (missingOtherCount > 0) parts.push(`${prefix}${missingOtherCount} 檔缺今日損益`)
   return parts.length > 0 ? `（${parts.join('、')}）` : ''
+}
+
+/**
+ * Single canonical missing-data classification for a roll-call row.
+ * Returns null when today's move is present.
+ *
+ * @param {Record<string, any>} holding
+ * @param {Record<string, any> | null} change
+ * @param {boolean} invalidQty
+ * @param {number | null} changePct
+ * @param {number | null} todayPnl
+ * @returns {'missing-qty' | 'missing-price' | 'missing-prev-close' | 'other' | null}
+ */
+function resolveRollCallMissingReason(holding, change, invalidQty, changePct, todayPnl) {
+  if (invalidQty) return 'missing-qty'
+  const priceVal = toNullableNumber(holding?.price ?? holding?.dayQuote?.price)
+  const hasClose =
+    !isMissingPriceLike(holding) && hasDayQuote(holding) && priceVal != null && priceVal > 0
+  if (!hasClose) return 'missing-price'
+  if (todayPnl != null) return null
+  if (change && changePct == null) return 'missing-prev-close'
+  return 'other'
+}
+
+/**
+ * Count missing reasons strictly from each row's `missingReason` field.
+ *
+ * @param {Array<Record<string, any>> | null | undefined} rows
+ * @returns {{ missingPriceCount: number, missingQtyCount: number, missingPrevCloseCount: number, missingOtherCount: number }}
+ */
+function countRollCallMissingReasons(rows) {
+  let missingPriceCount = 0
+  let missingQtyCount = 0
+  let missingPrevCloseCount = 0
+  let missingOtherCount = 0
+  for (const row of safeArray(rows)) {
+    const reason =
+      row?.missingReason !== undefined
+        ? row.missingReason
+        : row?.invalidQty
+          ? 'missing-qty'
+          : toNullableNumber(row?.todayPnl) == null
+            ? 'missing-price'
+            : null
+    if (reason === 'missing-qty') missingQtyCount += 1
+    else if (reason === 'missing-price') missingPriceCount += 1
+    else if (reason === 'missing-prev-close') missingPrevCloseCount += 1
+    else if (reason === 'other') missingOtherCount += 1
+  }
+  return { missingPriceCount, missingQtyCount, missingPrevCloseCount, missingOtherCount }
 }
 
 /**
@@ -415,15 +480,25 @@ export function buildRollCallRows(holdings, changes) {
       const change = changeByCode.get(code) || null
       const industry = rollCallIndustry(holding, change)
       const invalidQty = isInvalidQtyLike(holding) || change?.integrityIssue === 'invalid-qty'
+      const changePct = toNullableNumber(change?.changePct)
+      const todayPnl = toNullableNumber(change?.todayPnl)
+      const missingReason = resolveRollCallMissingReason(
+        holding,
+        change,
+        invalidQty,
+        changePct,
+        todayPnl
+      )
       return {
         code,
         name: firstNonEmptyString([holding?.name, change?.name, code]),
         industry,
         industryGroup: rollCallIndustryGroup(industry),
-        changePct: toNullableNumber(change?.changePct),
-        todayPnl: toNullableNumber(change?.todayPnl),
+        changePct,
+        todayPnl,
         cumulativePnl: holdingCumulativePnl(holding),
         daysHeld: null,
+        missingReason,
         ...(invalidQty ? { invalidQty: true } : {}),
       }
     })
@@ -519,7 +594,9 @@ function themeRowChangePct(row) {
  * @returns {RollCallRow | null}
  */
 function pickThemeEdgeRow(rows, mode) {
-  const sorted = rows.slice().sort((a, b) => {
+  const withTodayPnl = rows.filter((row) => toNullableNumber(row?.todayPnl) != null)
+  const pool = withTodayPnl.length > 0 ? withTodayPnl : rows
+  const sorted = pool.slice().sort((a, b) => {
     const pnlDiff = themeRowTodayPnl(a) - themeRowTodayPnl(b)
     if (pnlDiff !== 0) return mode === 'champion' ? -pnlDiff : pnlDiff
     const pctDiff = themeRowChangePct(a) - themeRowChangePct(b)
@@ -552,6 +629,14 @@ function composeThemeNarrative(
   }
   const champion = pickThemeEdgeRow(rows, 'champion')
   const laggard = pickThemeEdgeRow(rows, 'laggard')
+  const laggardTodayPnl = toNullableNumber(laggard?.todayPnl)
+  const showLaggard = Boolean(
+    laggard &&
+    champion &&
+    laggard.code !== champion.code &&
+    laggardTodayPnl != null &&
+    laggardTodayPnl < 0
+  )
   const omissionNote =
     groupContribution != null ? formatPrintOmissionSuffix(omissions, '少算 ') : ''
   const lines = [
@@ -565,11 +650,15 @@ function composeThemeNarrative(
         champion.changePct
       )}。`
     )
-  } else if (champion && laggard) {
+  } else if (champion && showLaggard && laggard) {
     lines.push(
       `領頭: ${champion.name || champion.code} ${formatSignedPctForNarrative(
         champion.changePct
       )}; 拖累: ${laggard.name || laggard.code} ${formatSignedPctForNarrative(laggard.changePct)}。`
+    )
+  } else if (champion) {
+    lines.push(
+      `領頭: ${champion.name || champion.code} ${formatSignedPctForNarrative(champion.changePct)}。`
     )
   }
   lines.push(`群平均報酬 ${formatSignedPctForNarrative(groupReturnPct)}。`)
@@ -630,6 +719,7 @@ export function buildThemeSections(rollCallRows, dailyReport) {
       todayPnl: toNullableNumber(rawRow.todayPnl),
       cumulativePnl: toNullableNumber(rawRow.cumulativePnl),
       daysHeld: toNullableNumber(rawRow.daysHeld),
+      ...(rawRow.missingReason !== undefined ? { missingReason: rawRow.missingReason } : {}),
       ...(invalidQty ? { invalidQty: true } : {}),
     })
     byGroup.get(industryGroup)?.push(row)
@@ -645,20 +735,17 @@ export function buildThemeSections(rollCallRows, dailyReport) {
     if (holdings.length === 0) return null
     let pricedTodayCount = 0
     let groupContributionSum = 0
-    let missingPriceCount = 0
-    let missingQtyCount = 0
     for (const row of holdings) {
       const pnl = toNullableNumber(row?.todayPnl)
-      if (pnl == null) {
-        if (row?.invalidQty) missingQtyCount += 1
-        else missingPriceCount += 1
-        continue
-      }
+      if (pnl == null) continue
       pricedTodayCount += 1
       groupContributionSum += pnl
     }
+    const { missingPriceCount, missingQtyCount, missingPrevCloseCount, missingOtherCount } =
+      countRollCallMissingReasons(holdings)
     const groupContribution = pricedTodayCount > 0 ? groupContributionSum : null
-    const missingTodayPnlCount = missingPriceCount + missingQtyCount
+    const missingTodayPnlCount =
+      missingPriceCount + missingQtyCount + missingPrevCloseCount + missingOtherCount
     const groupReturnPct = computeThemeReturnPct(holdings)
     const llmNarrative = normalizeThemeNarrative(themeNarratives?.[group.id])
     return {
@@ -669,12 +756,16 @@ export function buildThemeSections(rollCallRows, dailyReport) {
       missingTodayPnlCount,
       ...(missingPriceCount > 0 ? { missingPriceCount } : {}),
       ...(missingQtyCount > 0 ? { missingQtyCount } : {}),
+      ...(missingPrevCloseCount > 0 ? { missingPrevCloseCount } : {}),
+      ...(missingOtherCount > 0 ? { missingOtherCount } : {}),
       groupReturnPct,
       narrative:
         llmNarrative ||
         composeThemeNarrative(group.title, holdings, groupContribution, groupReturnPct, {
           missingPriceCount,
           missingQtyCount,
+          missingPrevCloseCount,
+          missingOtherCount,
         }),
     }
   }).filter((section) => section !== null)
@@ -729,7 +820,8 @@ function quotedHoldingMarketValue(holding) {
  * @returns {{ code: string, name: string, value: number, weightPct: number, industry: string } | null}
  */
 export function pickTopHolding(holdings, portfolioTotal) {
-  const safeTotal = Number.isFinite(portfolioTotal) && portfolioTotal > 0 ? portfolioTotal : 0
+  if (!Number.isFinite(portfolioTotal) || portfolioTotal <= 0) return null
+  const safeTotal = portfolioTotal
   let best = null
   let bestValue = 0
   for (const h of safeArray(holdings)) {
@@ -745,7 +837,7 @@ export function pickTopHolding(holdings, portfolioTotal) {
     code: String(best?.code || ''),
     name: String(best?.name || ''),
     value: bestValue,
-    weightPct: safeTotal > 0 ? (bestValue / safeTotal) * 100 : 0,
+    weightPct: (bestValue / safeTotal) * 100,
     industry: holdingIndustry(best),
   }
 }
@@ -839,9 +931,8 @@ export function summarizeChangeCounts(changes) {
     // change is null) is NOT 持平. `Number(null)` is a finite 0 that the old code counted as flat,
     // inflating the print KPI's "N 持平" with missing-data holdings. Skip unknowns; only a real finite
     // 0 is flat.
-    if (c?.changePct == null) continue
-    const pct = Number(c.changePct)
-    if (!Number.isFinite(pct)) continue
+    const pct = toNullableNumber(c?.changePct)
+    if (pct == null) continue
     if (pct > 3 || pct < -3) alertCount += 1
     if (pct > 0) positiveCount += 1
     else if (pct < 0) negativeCount += 1
@@ -850,8 +941,9 @@ export function summarizeChangeCounts(changes) {
   return { positiveCount, negativeCount, flatCount, alertCount }
 }
 
-function enrichChangeRows(changes, holdings, portfolioTotal) {
-  const safeTotal = Number.isFinite(portfolioTotal) && portfolioTotal > 0 ? portfolioTotal : 0
+function enrichChangeRows(changes, holdings, portfolioTotal, hideWeights = false) {
+  const safeTotal =
+    !hideWeights && Number.isFinite(portfolioTotal) && portfolioTotal > 0 ? portfolioTotal : 0
   /** @type {Map<string, { value: number, industry: string, hasQuote: boolean }>} */
   const byCode = new Map()
   for (const h of safeArray(holdings)) {
@@ -873,18 +965,19 @@ function enrichChangeRows(changes, holdings, portfolioTotal) {
       price: isFiniteNumber(c?.price) ? Number(c.price) : null,
       changePct: isFiniteNumber(c?.changePct) ? Number(c.changePct) : null,
       // SWEEP-45: a missing today P&L is UNKNOWN (null), not 0. The old `: 0` let a no-baseline row
-      // enter the PDF P8「明日預告」 ranking where pickP8Tag classifies `>= 0` as 貢獻最大/今日順風 —
+      // enter the PDF P8 biggest-movers ranking where pickP8Tag classifies `>= 0` as 貢獻最大/今日順風 —
       // presenting a holding with no today move as a positive contributor. Preserve null; the P8
       // renderer filters null out.
       todayPnl: isFiniteNumber(c?.todayPnl) ? Number(c.todayPnl) : null,
       type: c?.type ? String(c.type) : '股票',
       industry: meta.industry,
       value: meta.value,
-      weightPct: !meta.hasQuote
-        ? null
-        : safeTotal > 0 && meta.value > 0
-          ? (meta.value / safeTotal) * 100
-          : 0,
+      weightPct:
+        hideWeights || !meta.hasQuote || safeTotal <= 0
+          ? null
+          : meta.value > 0
+            ? (meta.value / safeTotal) * 100
+            : 0,
     }
   })
 }
@@ -921,10 +1014,81 @@ function generatePayloadId() {
  * missing so the renderer can render「資料累積中」 honestly instead of
  * fabricating a number.
  */
-export function buildAccountabilityDigest(analysisHistory) {
+function normalizeCutoffDateKey(value) {
+  if (value == null) return ''
+  const raw = String(value).trim()
+  if (!raw) return ''
+  const match = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/)
+  if (match) {
+    const year = Number(match[1])
+    const month = Number(match[2])
+    const day = Number(match[3])
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+    }
+    return ''
+  }
+  const parsed = Date.parse(raw)
+  if (!Number.isFinite(parsed)) return ''
+  return new Date(parsed).toISOString().slice(0, 10)
+}
+
+function resolveSafePrintReturnUrl(value, portfolioId, reportDate = '') {
+  const candidate = typeof value === 'string' ? value.trim() : ''
+  let safePid = String(portfolioId || '').trim()
+  let parsedDate = ''
+  if (candidate.startsWith('/') && !candidate.startsWith('//')) {
+    const qIdx = candidate.indexOf('?')
+    const pathname = qIdx >= 0 ? candidate.slice(0, qIdx) : candidate
+    const query = qIdx >= 0 ? candidate.slice(qIdx + 1) : ''
+    const pidMatch = pathname.match(/^\/portfolio\/([a-zA-Z0-9_-]{1,64})\/daily\/?$/)
+    if (pidMatch && !safePid) {
+      safePid = pidMatch[1]
+    }
+    if (query) {
+      try {
+        const params = new URLSearchParams(query)
+        parsedDate = normalizeCutoffDateKey(params.get('date'))
+      } catch {
+        parsedDate = ''
+      }
+    }
+  }
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(safePid)) {
+    safePid = 'me'
+  }
+  const validDate = parsedDate || normalizeCutoffDateKey(reportDate)
+  const basePath = `/portfolio/${encodeURIComponent(safePid)}/daily`
+  return validDate ? `${basePath}?date=${validDate}` : basePath
+}
+
+const FIXED_BODY_BLOCK_IDS = new Set([
+  'holdings-stale',
+  'top-movers',
+  'chips-flips',
+  'valuation-outliers',
+  'news',
+  'events',
+])
+
+export function buildAccountabilityDigest(analysisHistory, maxReportDate) {
   const empty = { pastDays: [], hitRate7d: null, hitRate30d: null, streakCorrect: 0 }
   if (!Array.isArray(analysisHistory) || analysisHistory.length === 0) return empty
-  const recent30 = pickRecentTradingEntries(analysisHistory, 30)
+  const hasCutoffArg = arguments.length >= 2 && maxReportDate !== undefined
+  const cutoffKey = hasCutoffArg ? normalizeCutoffDateKey(maxReportDate) : ''
+  if (hasCutoffArg && !cutoffKey) {
+    return { ...empty, insufficientData: true }
+  }
+  const scopedHistory = cutoffKey
+    ? analysisHistory.filter((entry) => {
+        const entryKey = normalizeCutoffDateKey(
+          entry?.date || entry?.marketDate || entry?.createdAt || entry?.timestamp
+        )
+        return Boolean(entryKey && entryKey <= cutoffKey)
+      })
+    : analysisHistory
+  if (scopedHistory.length === 0) return empty
+  const recent30 = pickRecentTradingEntries(scopedHistory, 30)
   const pastDays = recent30.map((entry) => {
     const score = scoreEntry(entry)
     const date = String(
@@ -965,8 +1129,8 @@ export function buildAccountabilityDigest(analysisHistory) {
     const ratePct = hasFallback ? score.fallbackRate : null
     return { date, predicted, actual, correct, ratePct }
   })
-  const details7 = computeWeeklyHitRateDetails(analysisHistory, { recentTradingDays: 7 })
-  const details30 = computeWeeklyHitRateDetails(analysisHistory, { recentTradingDays: 30 })
+  const details7 = computeWeeklyHitRateDetails(scopedHistory, { recentTradingDays: 7 })
+  const details30 = computeWeeklyHitRateDetails(scopedHistory, { recentTradingDays: 30 })
   let streakCorrect = 0
   for (const day of pastDays) {
     if (day.correct === true) streakCorrect += 1
@@ -1007,6 +1171,7 @@ export function normalizeDailyPrintPayload(ctx) {
   // cover + P2 aggregate today-in-brief.
   const isCompressed = viewMode === 'insider-compressed'
   const isFixedReport = isFixedFormatDailyReport(r)
+  const isPastLegacyArchive = !isFixedReport && Boolean(safeCtx.isPastArchiveExport)
   const fixedStatsBlock =
     isFixedReport && Array.isArray(r.fixedMarketNote?.blocks)
       ? r.fixedMarketNote.blocks.find((block) => block?.id === 'stats')
@@ -1014,33 +1179,40 @@ export function normalizeDailyPrintPayload(ctx) {
   const fixedStatItems = Array.isArray(fixedStatsBlock?.items) ? fixedStatsBlock.items : []
   const fixedMarketValueItem = fixedStatItems.find((item) => item?.key === 'marketValue') || null
   const fixedDayPnlItem = fixedStatItems.find((item) => item?.key === 'dayPnl') || null
+  const fixedMarketValueNote = isFixedReport
+    ? String(fixedMarketValueItem?.note || fixedStatsBlock?.coverage || '').trim()
+    : ''
+  const fixedStatsFootnote = isFixedReport ? String(fixedStatsBlock?.footnote || '').trim() : ''
   const safeChanges = safeArray(r.changes).map((change) => ({
     ...change,
     financialEvidence: sanitizeTargetFinancialEvidence(change.financialEvidence, {
       code: change.code,
     }),
   }))
-  // Fixed-format closing reports must print only numbers stored in the report itself, never live holdings.
-  const reportOnlyHoldings = isFixedReport
-    ? safeChanges
-        .filter((change) => String(change?.code || '').trim())
-        .map((change) => {
-          const qty = toNullableNumber(change?.qty)
-          const price = toNullableNumber(change?.price)
-          return {
-            code: change.code,
-            name: change.name,
-            type: change.type,
-            industry: change.industry,
-            sector: change.sector,
-            qty,
-            price,
-            value: qty != null && price != null && qty > 0 && price > 0 ? qty * price : null,
-            pnl: null,
-          }
-        })
-    : null
-  const effectiveHoldings = isFixedReport ? reportOnlyHoldings : safeCtx.holdings
+  // Fixed-format closing reports (and past legacy AI archives) must print only numbers stored in
+  // the report itself, never live holdings. Industry comes strictly from STOCK_META (fallback 其他).
+  const reportOnlyHoldings =
+    isFixedReport || isPastLegacyArchive
+      ? safeChanges
+          .filter((change) => String(change?.code || '').trim())
+          .map((change) => {
+            const qty = toNullableNumber(change?.qty)
+            const price = toNullableNumber(change?.price)
+            return {
+              code: change.code,
+              name: change.name,
+              type: change.type,
+              industry: stockMetaIndustry(change.code) || '其他',
+              sector: '',
+              qty,
+              price,
+              value: qty != null && price != null && qty > 0 && price > 0 ? qty * price : null,
+              pnl: null,
+            }
+          })
+      : null
+  const effectiveHoldings =
+    isFixedReport || isPastLegacyArchive ? reportOnlyHoldings : safeCtx.holdings
   const hasDayQuoteTags = safeArray(effectiveHoldings).some((h) => Boolean(h?.dayQuote))
   const holdingAggregate = hasDayQuoteTags
     ? summarizeDayValuation(effectiveHoldings)
@@ -1048,13 +1220,27 @@ export function normalizeDailyPrintPayload(ctx) {
   const providedTotalVal = isFiniteNumber(safeCtx.totalVal) ? Number(safeCtx.totalVal) : null
   const totalVal = isFixedReport
     ? toNullableNumber(fixedMarketValueItem?.rawValue)
-    : isUnpricedAggregate(holdingAggregate)
-      ? null
-      : (providedTotalVal ?? holdingAggregate.pricedValue)
-  const missingPriceCount = isFixedReport
-    ? safeArray(effectiveHoldings).filter(isMissingPriceLike).length
-    : holdingAggregate.missingPriceCount
-  const missingQtyCount = isFixedReport ? 0 : holdingAggregate.invalidQtyCount || 0
+    : isPastLegacyArchive
+      ? isFiniteNumber(r.totalVal)
+        ? Number(r.totalVal)
+        : null
+      : isUnpricedAggregate(holdingAggregate)
+        ? null
+        : (providedTotalVal ?? holdingAggregate.pricedValue)
+  const rollCallRows = buildRollCallRows(effectiveHoldings, r.changes).map((row) =>
+    isFixedReport ? { ...row, cumulativePnl: null } : row
+  )
+  const rollCallCounts = countRollCallMissingReasons(rollCallRows)
+  const missingPriceCount = rollCallCounts.missingPriceCount
+  const missingQtyCount = rollCallCounts.missingQtyCount
+  const missingPrevCloseCount = rollCallCounts.missingPrevCloseCount
+  const missingOtherCount = rollCallCounts.missingOtherCount
+  const fixedHasPartialQuotes =
+    isFixedReport &&
+    (missingPriceCount > 0 ||
+      (isFiniteNumber(r.dataCoverage?.quotedCount) &&
+        isFiniteNumber(r.dataCoverage?.quotableCount) &&
+        r.dataCoverage.quotedCount < r.dataCoverage.quotableCount))
   const allTodayPnlMissing =
     r.pricedTodayPnlCount === 0 &&
     isFiniteNumber(r.missingTodayPnlCount) &&
@@ -1095,37 +1281,64 @@ export function normalizeDailyPrintPayload(ctx) {
         (useLiveTaggedValuation
           ? toNullableNumber(holdingAggregate.today?.todayRetPct)
           : toNullableNumber(legacyReturnValuation?.today?.todayRetPct)))
-  const enrichedChanges = enrichChangeRows(safeChanges, effectiveHoldings, totalVal)
-  const rollCallRows = buildRollCallRows(effectiveHoldings, r.changes).map((row) =>
-    isFixedReport ? { ...row, cumulativePnl: null } : row
-  )
-  const fixedSummary = isFixedReport
-    ? String(r.summary || '').trim() || summarizeFixedMarketNote(r.fixedMarketNote).summary
-    : ''
+  const hasPartialQuotes =
+    fixedHasPartialQuotes || (isPastLegacyArchive && (missingPriceCount > 0 || missingQtyCount > 0))
+  const hasValidMarketValue = totalVal != null && Number.isFinite(totalVal) && totalVal > 0
+  const hideWeights = !hasValidMarketValue || hasPartialQuotes
+  const enrichedChanges = enrichChangeRows(safeChanges, effectiveHoldings, totalVal, hideWeights)
+  const fixedSummary =
+    isFixedReport && !isCompressed
+      ? String(r.summary || '').trim() || summarizeFixedMarketNote(r.fixedMarketNote).summary
+      : ''
   const fixedPlainText =
     isFixedReport && !isCompressed
       ? String(r.plainText || '').trim() || renderFixedMarketNotePlainText(r.fixedMarketNote)
       : ''
+  const fixedBodyBlocks =
+    isFixedReport && !isCompressed && Array.isArray(r.fixedMarketNote?.blocks)
+      ? r.fixedMarketNote.blocks.filter((block) => block && FIXED_BODY_BLOCK_IDS.has(block.id))
+      : []
   const fixedMissingBlock =
-    isFixedReport && Array.isArray(r.fixedMarketNote?.blocks)
+    isFixedReport && !isCompressed && Array.isArray(r.fixedMarketNote?.blocks)
       ? r.fixedMarketNote.blocks.find((block) => block?.id === 'missing')
       : null
   const fixedMissingItems =
-    fixedMissingBlock && Array.isArray(fixedMissingBlock.items)
+    !isCompressed && fixedMissingBlock && Array.isArray(fixedMissingBlock.items)
       ? fixedMissingBlock.items.map((item) => String(item || '').trim()).filter(Boolean)
       : []
+  const resolvedPortfolioId = String(
+    safeCtx.renderContext?.portfolioId || safeCtx.portfolioId || ''
+  )
+  const resolvedReturnUrl = resolveSafePrintReturnUrl(
+    safeCtx.returnUrl,
+    resolvedPortfolioId,
+    r.marketDate || r.displayDate || r.date || ''
+  )
+  const safeMarketValueNote = isCompressed ? '' : fixedMarketValueNote
+  const safeStatsFootnote = isCompressed ? '' : fixedStatsFootnote
+  const rawIndustryAllocation = isCompressed
+    ? []
+    : buildIndustryAllocation(effectiveHoldings, r.changes, totalVal)
+  const industryAllocation = hideWeights
+    ? rawIndustryAllocation.map((row) => ({ ...row, weightPct: null }))
+    : rawIndustryAllocation
   return {
     schemaVersion: PRINT_PAYLOAD_SCHEMA_VERSION,
     createdAtMs: now,
     expiresAtMs: now + PRINT_PAYLOAD_TTL_MS,
     sourceReportId: String(r.id || ''),
     portfolioName: String(safeCtx.portfolioName || '') || '我的組合',
+    returnUrl: resolvedReturnUrl,
     viewMode,
+    partialQuotes: hasPartialQuotes,
     ...(isFixedReport
       ? {
           reportFormat: FIXED_DAILY_REPORT_FORMAT,
           fixedSummary,
           fixedMissingItems,
+          fixedMarketValueNote: safeMarketValueNote,
+          fixedStatsFootnote: safeStatsFootnote,
+          fixedBodyBlocks,
           plainText: fixedPlainText,
         }
       : {}),
@@ -1136,23 +1349,23 @@ export function normalizeDailyPrintPayload(ctx) {
     holdingsCount: safeArray(effectiveHoldings).length,
     missingPriceCount,
     missingQtyCount,
+    missingPrevCloseCount,
+    missingOtherCount,
     portfolioReturnPct,
     analysisStage: String(r.analysisStage || ''),
-    analysisStageLabel: String(r.analysisStageLabel || ''),
+    analysisStageLabel: isCompressed ? '' : String(r.analysisStageLabel || ''),
     analysisVersion: isFiniteNumber(r.analysisVersion) ? Number(r.analysisVersion) : 0,
     isQuickPdf: Boolean(safeCtx.isQuickPdf),
     finmindConfirmation:
-      r.finmindConfirmation && typeof r.finmindConfirmation === 'object'
+      !isCompressed && r.finmindConfirmation && typeof r.finmindConfirmation === 'object'
         ? r.finmindConfirmation
         : null,
     changes: isCompressed ? [] : enrichedChanges,
     rollCallRows: isCompressed ? [] : rollCallRows,
     themeSections: isCompressed ? [] : buildThemeSections(rollCallRows, r),
     topContributors: isCompressed ? [] : pickTopContributors(r.changes),
-    topHolding: isCompressed ? null : pickTopHolding(effectiveHoldings, totalVal),
-    industryAllocation: isCompressed
-      ? []
-      : buildIndustryAllocation(effectiveHoldings, r.changes, totalVal),
+    topHolding: isCompressed || hideWeights ? null : pickTopHolding(effectiveHoldings, totalVal),
+    industryAllocation,
     changeSummary: isCompressed
       ? { positiveCount: 0, negativeCount: 0, flatCount: 0, alertCount: 0 }
       : summarizeChangeCounts(r.changes),
@@ -1176,12 +1389,15 @@ export function normalizeDailyPrintPayload(ctx) {
         ? aiInsightRaw.slice(0, AI_INSIGHT_MAX_CHARS)
         : aiInsightRaw,
     groupedHoldings: isCompressed ? [] : groupByIndustry(effectiveHoldings),
-    portfolioId: String(safeCtx.renderContext?.portfolioId || safeCtx.portfolioId || ''),
+    portfolioId: resolvedPortfolioId,
     holdingsPriceIndex:
       safeCtx.holdingsPriceIndex || safeCtx.renderContext?.holdingsPriceIndex || null,
     accountability: isCompressed
       ? { pastDays: [], hitRate7d: null, hitRate30d: null, streakCorrect: 0 }
-      : buildAccountabilityDigest(safeCtx.analysisHistory),
+      : buildAccountabilityDigest(
+          safeCtx.analysisHistory,
+          r.marketDate || r.displayDate || r.date || ''
+        ),
     // Sprint 5 Phase 2 C1 R4 (Codex + Qwen P3) — include the accuracy
     // debrief audit so print / PDF consumers can render "AI cited X of Y
     // past mistakes" the same way the UI does. Compressed mode (the
@@ -1411,14 +1627,16 @@ export function resolvePdfExportErrorMessage(reason) {
     return '這台的儲存空間已滿，今天印不出來。先按「備份」存一份。不要清除這個網站的資料，別的投組只存在這裡。'
   }
   if (reason === 'payload-too-large') {
-    // Qwen R1 A5 — actionable copy. The previous message ended in
-    // "請聯絡開發" which gives the user no recovery step. Direct the
-    // user at the predictable workaround: the in-app preview report
-    // displays the same content without going through localStorage.
-    return '今日報告體積超過瀏覽器列印傳遞上限。請改用「預覽報告」直接在頁面內檢視，或先清理瀏覽器中舊的列印分頁再重試。'
+    return '這份報告太長，沒辦法用列印頁輸出。'
+  }
+  if (reason === 'popup-blocked') {
+    return '瀏覽器擋住了新分頁。'
   }
   if (reason === 'write-failed') {
     return '瀏覽器儲存寫入失敗（可能權限被擋）。請重新整理或改用一般視窗後重試。'
+  }
+  if (reason === 'source-report-not-found') {
+    return '找不到這一天的原始報告，沒辦法輸出'
   }
   if (reason === 'archive-context-not-synced') {
     return '歷史持倉快照尚未同步，暫不輸出 PDF。請切回今日報告再試。'
@@ -1436,18 +1654,14 @@ export function resolvePdfExportErrorMessage(reason) {
  *
  * @param {DailyPrintPayloadInput} ctx
  * @param {Storage} [storage]
- * @param {DailyPrintPayload} [normalizedPayload] — same object sent to VM PDF
+ * @param {DailyPrintPayload} [normalizedPayload] — optional pre-normalized object
  * @returns {WriteDailyPrintPayloadResult}
  */
 export function writeDailyPrintPayload(ctx, storage, normalizedPayload) {
-  // 2026-06-09 dogfood revert (paired with dailyReportSurfaceSelection.js):
-  // The cross-date archive-context defence-in-depth gate refused every past
-  // archive PDF the user opened when the dashboard was still on today's
-  // context. User explicitly flagged this — past 收盤分析 PDFs must
-  // always export. The PDF template serializes the report's own snapshot
-  // so the cross-date export is content-correct. The legacy
-  // `isPrintableDailyReport(dailyReport)` substance gate still rejects
-  // unfit reports.
+  // PD-80 P1: DailyReportPanel resolves the unsanitized report from
+  // `resolvedAnalysisHistory` / `dailyReport` before calling here so
+  // historical exports keep sold holdings instead of reflecting live holdings.
+  // The `isPrintableDailyReport` substance gate still rejects unfit reports.
   if (
     !isPrintableDailyReport(ctx?.dailyReport, {
       isPastArchiveExport: Boolean(ctx?.isPastArchiveExport),
@@ -1508,58 +1722,4 @@ export function writeDailyPrintPayload(ctx, storage, normalizedPayload) {
       return { id: null, reason: 'quota-exceeded' }
     }
   }
-}
-
-/**
- * Print-page-side read: locate the payload by id, parse, remove the key
- * (read-once), and hand the parsed object back. Wrong / missing / expired
- * payloads return `null` so the print page can render its incomplete-analysis
- * blank state. Pure helper — does not touch DOM.
- *
- * @param {string | null | undefined} payloadId
- * @param {Storage} [storage]
- * @returns {DailyPrintPayload | null}
- */
-export function readDailyPrintPayloadFromStorage(payloadId, storage) {
-  const target =
-    storage === undefined
-      ? typeof globalThis.localStorage !== 'undefined'
-        ? globalThis.localStorage
-        : null
-      : storage
-  if (!target || !payloadId) return null
-  const key = `${PRINT_PAYLOAD_KEY_PREFIX}${payloadId}`
-  let raw = ''
-  try {
-    raw = target.getItem(key) || ''
-  } catch {
-    return null
-  }
-  if (!raw) return null
-  let parsed = null
-  try {
-    parsed = JSON.parse(raw)
-  } catch {
-    try {
-      target.removeItem(key)
-    } catch {
-      /* ignore */
-    }
-    return null
-  }
-  const expiresAt = isFiniteNumber(parsed?.expiresAtMs) ? Number(parsed.expiresAtMs) : 0
-  if (!parsed || expiresAt <= Date.now()) {
-    try {
-      target.removeItem(key)
-    } catch {
-      /* ignore */
-    }
-    return null
-  }
-  try {
-    target.removeItem(key)
-  } catch {
-    /* read-once intent · ignore removal failure */
-  }
-  return parsed
 }

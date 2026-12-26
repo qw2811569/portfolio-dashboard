@@ -14,7 +14,6 @@ import {
   isPrintableDailyReport,
   pruneExpiredPrintPayloads,
   pruneOldestPrintPayloads,
-  readDailyPrintPayloadFromStorage,
   resolvePdfExportErrorMessage,
   sumHoldingsMarketValue,
   summarizeChangeCounts,
@@ -1116,10 +1115,12 @@ describe('dailyPrintPayload · v2 handoff §3.7 bridge', () => {
       expect(resolvePdfExportErrorMessage('not-printable')).toContain('今日報告未滿足列印條件')
       expect(resolvePdfExportErrorMessage('no-storage')).toContain('瀏覽器禁用本機儲存')
       expect(resolvePdfExportErrorMessage('write-failed')).toContain('瀏覽器儲存寫入失敗')
-      expect(resolvePdfExportErrorMessage('payload-too-large')).toContain('體積超過')
-      // Qwen R1 A5 — actionable copy, no dead-end "請聯絡開發".
-      expect(resolvePdfExportErrorMessage('payload-too-large')).toContain('預覽報告')
+      expect(resolvePdfExportErrorMessage('payload-too-large')).toContain(
+        '這份報告太長，沒辦法用列印頁輸出'
+      )
+      expect(resolvePdfExportErrorMessage('payload-too-large')).not.toContain('預覽報告')
       expect(resolvePdfExportErrorMessage('payload-too-large')).not.toContain('請聯絡開發')
+      expect(resolvePdfExportErrorMessage('popup-blocked')).toContain('瀏覽器擋住了新分頁')
       expect(resolvePdfExportErrorMessage(null)).toContain('瀏覽器儲存空間暫時不可用')
       expect(resolvePdfExportErrorMessage('unknown')).toContain('瀏覽器儲存空間暫時不可用')
     })
@@ -1228,40 +1229,6 @@ describe('dailyPrintPayload · v2 handoff §3.7 bridge', () => {
       for (let i = 1; i <= 10; i += 1) {
         expect(realStore.has(`${PRINT_PAYLOAD_KEY_PREFIX}stale-${i}`)).toBe(false)
       }
-    })
-  })
-
-  describe('readDailyPrintPayloadFromStorage', () => {
-    it('returns parsed payload and removes the key (read-once)', () => {
-      const storage = makeMemoryStorage()
-      const { id } = writeDailyPrintPayload({ dailyReport: SAMPLE_REPORT }, storage)
-      const parsed = readDailyPrintPayloadFromStorage(id, storage)
-      expect(parsed?.sourceReportId).toBe('daily-2026-05-07')
-      // read-once: subsequent read returns null
-      expect(readDailyPrintPayloadFromStorage(id, storage)).toBeNull()
-    })
-
-    it('returns null on missing / null / undefined ids without touching storage', () => {
-      const storage = makeMemoryStorage({
-        [`${PRINT_PAYLOAD_KEY_PREFIX}other`]: JSON.stringify({ expiresAtMs: Date.now() + 1000 }),
-      })
-      expect(readDailyPrintPayloadFromStorage('', storage)).toBeNull()
-      expect(readDailyPrintPayloadFromStorage(null, storage)).toBeNull()
-      expect(readDailyPrintPayloadFromStorage(undefined, storage)).toBeNull()
-      // unrelated entry untouched
-      expect(storage.getItem(`${PRINT_PAYLOAD_KEY_PREFIX}other`)).toBeTruthy()
-    })
-
-    it('drops and returns null on expired payloads', () => {
-      const storage = makeMemoryStorage({
-        [`${PRINT_PAYLOAD_KEY_PREFIX}expired`]: JSON.stringify({
-          schemaVersion: 1,
-          expiresAtMs: Date.now() - 1,
-          sourceReportId: 'daily-old',
-        }),
-      })
-      expect(readDailyPrintPayloadFromStorage('expired', storage)).toBeNull()
-      expect(storage.getItem(`${PRINT_PAYLOAD_KEY_PREFIX}expired`)).toBeNull()
     })
   })
 
@@ -1849,6 +1816,444 @@ describe('dailyPrintPayload · v2 handoff §3.7 bridge', () => {
       expect(both[0].missingPriceCount).toBe(2)
       expect(both[0].missingQtyCount).toBe(1)
       expect(both[0].narrative).toContain('（少算 2 檔無報價、少算 1 檔股數讀不到）')
+    })
+  })
+})
+
+describe('PD-80 TDD · payload honesty (P-T3, P-T4, STOCK_META, laggard, popup-blocked)', () => {
+  it('P-T3: accountability digest for a 2026/12/18 report excludes entries after 2026-12-18', () => {
+    const history = [
+      { id: 1, date: '2026/12/23', eventAssessments: [{ correct: true }] },
+      { id: 2, date: '2026/12/22', eventAssessments: [{ correct: true }] },
+      { id: 3, date: '2026/12/21', eventAssessments: [{ correct: true }] },
+      { id: 4, date: '2026/12/18', eventAssessments: [{ correct: false }] },
+      { id: 5, date: '2026/12/14', eventAssessments: [{ correct: true }] },
+    ]
+    const payload = normalizeDailyPrintPayload({
+      dailyReport: { id: 'ai-1218', date: '2026/12/18', marketDate: '2026-12-18' },
+      analysisHistory: history,
+    })
+    expect(payload.accountability.pastDays[0].date).toBe('2026/12/18')
+    expect(payload.accountability.pastDays.map((d) => d.date)).toEqual(['2026/12/18', '2026/12/14'])
+    expect(payload.accountability.hitRate7d).toBe(50)
+    expect(payload.accountability.hitRate30d).toBe(50)
+  })
+
+  it('P-T4: fixed report with partial quotes carries note/footnote and hides topHolding and industry weightPct', () => {
+    const fixedPartial = {
+      id: 'fixed-partial',
+      date: '2026/12/21',
+      marketDate: '2026-12-21',
+      reportFormat: 'fixed',
+      analysisStage: 't0-preliminary',
+      totalTodayPnl: 2000,
+      pricedTodayPnlCount: 1,
+      missingTodayPnlCount: 1,
+      dataCoverage: { quotedCount: 1, quotableCount: 2 },
+      changes: [
+        { code: '2308', name: '台達電', qty: 1000, price: 100, changePct: 2, todayPnl: 2000 },
+        { code: '9901', name: '測試甲', qty: 1000, price: null, changePct: null, todayPnl: null },
+      ],
+      fixedMarketNote: {
+        schemaVersion: 1,
+        kind: 'closing',
+        dataDate: '2026-12-21',
+        blocks: [
+          {
+            id: 'stats',
+            type: 'stats',
+            coverage: '1/2 檔有報價',
+            footnote: '三個數字不含 1 檔沒有 12/21 收盤價的持股。',
+            items: [
+              { key: 'dayPnl', label: '當日損益', rawValue: 2000, rawPct: 2.04 },
+              {
+                key: 'marketValue',
+                label: '市值',
+                rawValue: 100000,
+                note: '1/2 檔有報價',
+                rawPct: null,
+              },
+            ],
+          },
+        ],
+      },
+    }
+    const payload = normalizeDailyPrintPayload({
+      dailyReport: fixedPartial,
+      holdings: [
+        { code: '2308', name: '台達電', industry: '錯誤產業' },
+        { code: '9901', name: '測試甲', industry: '錯誤產業' },
+      ],
+    })
+    expect(payload.totalVal).toBe(100000)
+    expect(payload.fixedMarketValueNote).toBe('1/2 檔有報價')
+    expect(payload.fixedStatsFootnote).toBe('三個數字不含 1 檔沒有 12/21 收盤價的持股。')
+    expect(payload.topHolding).toBeNull()
+    expect(payload.industryAllocation.every((row) => row.weightPct === null)).toBe(true)
+  })
+
+  it('uses STOCK_META industry for fixed reports and ignores live holdings industry', () => {
+    const payload = normalizeDailyPrintPayload({
+      dailyReport: {
+        id: 'fixed-meta',
+        date: '2026/12/21',
+        reportFormat: 'fixed',
+        changes: [
+          {
+            code: '2308',
+            name: '台達電',
+            industry: '報告錯誤產業',
+            qty: 1000,
+            price: 100,
+            todayPnl: 1000,
+          },
+          {
+            code: '9901',
+            name: '測試甲',
+            industry: '報告錯誤產業',
+            qty: 1000,
+            price: 50,
+            todayPnl: 500,
+          },
+        ],
+        fixedMarketNote: {
+          schemaVersion: 1,
+          kind: 'closing',
+          dataDate: '2026-12-21',
+          blocks: [
+            {
+              id: 'stats',
+              type: 'stats',
+              items: [
+                { key: 'dayPnl', rawValue: 1500, rawPct: 1.01 },
+                { key: 'marketValue', rawValue: 150000, note: '2/2 檔有報價' },
+              ],
+            },
+          ],
+        },
+      },
+      holdings: [
+        { code: '2308', industry: '現金' },
+        { code: '9901', industry: '金融' },
+      ],
+    })
+    expect(payload.rollCallRows.find((r) => r.code === '2308')?.industry).toBe('AI/伺服器')
+    expect(payload.rollCallRows.find((r) => r.code === '9901')?.industry).toBe('其他')
+  })
+
+  it('omits 拖累 in theme narrative when the worst row did not lose money or is missing todayPnl', () => {
+    const sections = buildThemeSections(
+      [
+        {
+          code: '9901',
+          name: '測試甲',
+          industry: '半導體',
+          industryGroup: 'ai_semi',
+          changePct: 3,
+          todayPnl: 3000,
+        },
+        {
+          code: '9902',
+          name: '測試乙',
+          industry: '半導體',
+          industryGroup: 'ai_semi',
+          changePct: 0,
+          todayPnl: 0,
+        },
+      ],
+      {}
+    )
+    expect(sections[0].narrative).not.toContain('拖累')
+  })
+
+  it('maps popup-blocked and drops 預覽報告 from payload-too-large', () => {
+    expect(resolvePdfExportErrorMessage('popup-blocked')).toContain('瀏覽器擋住了新分頁')
+    expect(resolvePdfExportErrorMessage('payload-too-large')).not.toContain('預覽報告')
+  })
+
+  it('m3: payload-too-large says report is too long and drops clean-tabs advice', () => {
+    const msg = resolvePdfExportErrorMessage('payload-too-large')
+    expect(msg).toContain('這份報告太長，沒辦法用列印頁輸出')
+    expect(msg).not.toContain('清理')
+    expect(msg).not.toContain('分頁')
+  })
+
+  it('M2: omits topHolding and all weightPct when market value is null/0 or quotes are partial (legacy AI)', () => {
+    const legacyNoMv = normalizeDailyPrintPayload({
+      dailyReport: {
+        id: 'legacy-no-mv',
+        date: '2026/12/18',
+        marketDate: '2026-12-18',
+        analysisStage: 't1-confirmed',
+        changes: [
+          { code: '2330', name: '台積電', qty: 1000, price: 1000, changePct: 1, todayPnl: 10000 },
+        ],
+      },
+      isPastArchiveExport: true,
+    })
+    expect(legacyNoMv.totalVal).toBeNull()
+    expect(legacyNoMv.topHolding).toBeNull()
+    expect(legacyNoMv.industryAllocation.every((row) => row.weightPct === null)).toBe(true)
+    expect(legacyNoMv.changes.every((row) => row.weightPct === null)).toBe(true)
+
+    const legacyZeroMv = normalizeDailyPrintPayload({
+      dailyReport: {
+        id: 'legacy-zero-mv',
+        date: '2026/12/18',
+        marketDate: '2026-12-18',
+        totalVal: 0,
+        analysisStage: 't1-confirmed',
+        changes: [
+          { code: '2330', name: '台積電', qty: 1000, price: 1000, changePct: 1, todayPnl: 10000 },
+        ],
+      },
+      isPastArchiveExport: true,
+    })
+    expect(legacyZeroMv.topHolding).toBeNull()
+    expect(legacyZeroMv.industryAllocation.every((row) => row.weightPct === null)).toBe(true)
+    expect(legacyZeroMv.changes.every((row) => row.weightPct === null)).toBe(true)
+
+    const legacyPartial = normalizeDailyPrintPayload({
+      dailyReport: {
+        id: 'legacy-partial',
+        date: '2026/12/18',
+        marketDate: '2026-12-18',
+        totalVal: 100000,
+        analysisStage: 't1-confirmed',
+        changes: [
+          { code: '2330', name: '台積電', qty: 100, price: 1000, changePct: 1, todayPnl: 1000 },
+          { code: '2317', name: '鴻海', qty: 1000, price: null, changePct: null, todayPnl: null },
+        ],
+      },
+      isPastArchiveExport: true,
+    })
+    expect(legacyPartial.partialQuotes).toBe(true)
+    expect(legacyPartial.missingPriceCount).toBe(1)
+    expect(legacyPartial.topHolding).toBeNull()
+    expect(legacyPartial.industryAllocation.every((row) => row.weightPct === null)).toBe(true)
+    expect(legacyPartial.changes.every((row) => row.weightPct === null)).toBe(true)
+  })
+
+  it('M3: classifies each rollCallRow missingReason consistently across payload counts, themes, and ignores quotedCount-todayCoveredCount subtraction', () => {
+    const payload = normalizeDailyPrintPayload({
+      dailyReport: {
+        id: 'm3-missing-prev-close',
+        date: '2026/12/18',
+        marketDate: '2026-12-18',
+        reportFormat: 'fixed',
+        analysisStage: 't1-confirmed',
+        changes: [
+          { code: '3017', name: '奇鋐', qty: 1000, price: 600, changePct: 3.45, todayPnl: 8000 },
+          { code: '2308', name: '台達電', qty: 1000, price: 420, changePct: null, todayPnl: null },
+        ],
+        fixedMarketNote: {
+          schemaVersion: 1,
+          kind: 'closing',
+          dataDate: '2026-12-18',
+          blocks: [
+            {
+              id: 'stats',
+              type: 'stats',
+              coverage: '2/2 檔有報價',
+              items: [
+                { key: 'marketValue', rawValue: 1020000, note: '2/2 檔有報價' },
+                { key: 'dayPnl', rawValue: 8000, rawPct: 0.79 },
+              ],
+            },
+          ],
+        },
+      },
+    })
+    expect(payload.missingPriceCount).toBe(0)
+    expect(payload.missingPrevCloseCount).toBe(1)
+    const row2308 = payload.rollCallRows.find((r) => r.code === '2308')
+    const row3017 = payload.rollCallRows.find((r) => r.code === '3017')
+    expect(row2308.missingReason).toBe('missing-prev-close')
+    expect(row3017.missingReason).toBeNull()
+    expect(payload.themeSections[0].missingPrevCloseCount).toBe(1)
+    expect(payload.themeSections[0].missingPriceCount).toBeUndefined()
+    expect(payload.themeSections[0].narrative).toContain('缺前一天收盤')
+    expect(payload.themeSections[0].narrative).not.toContain('無報價')
+
+    // Missing price only
+    const missingPriceOnly = normalizeDailyPrintPayload({
+      dailyReport: {
+        id: 'm3-missing-price',
+        date: '2026/12/18',
+        marketDate: '2026-12-18',
+        reportFormat: 'fixed',
+        analysisStage: 't1-confirmed',
+        changes: [
+          { code: '3017', name: '奇鋐', qty: 1000, price: 600, changePct: 2, todayPnl: 4000 },
+          { code: '2308', name: '台達電', qty: 1000, price: null, changePct: null, todayPnl: null },
+        ],
+      },
+    })
+    expect(missingPriceOnly.missingPriceCount).toBe(1)
+    expect(missingPriceOnly.missingPrevCloseCount).toBe(0)
+    expect(missingPriceOnly.rollCallRows.find((r) => r.code === '2308').missingReason).toBe(
+      'missing-price'
+    )
+    expect(missingPriceOnly.themeSections[0].narrative).toContain('無報價')
+    expect(missingPriceOnly.themeSections[0].narrative).not.toContain('缺前一天收盤')
+
+    // Both missing price AND missing prev close in same industry
+    const both = normalizeDailyPrintPayload({
+      dailyReport: {
+        id: 'm3-both',
+        date: '2026/12/18',
+        marketDate: '2026-12-18',
+        reportFormat: 'fixed',
+        analysisStage: 't1-confirmed',
+        changes: [
+          { code: '3017', name: '奇鋐', qty: 1000, price: 600, changePct: 2, todayPnl: 4000 },
+          { code: '2308', name: '台達電', qty: 1000, price: 420, changePct: null, todayPnl: null },
+          { code: '2313', name: '華通', qty: 1000, price: 0, changePct: null, todayPnl: null },
+        ],
+      },
+    })
+    expect(both.missingPriceCount).toBe(1)
+    expect(both.missingPrevCloseCount).toBe(1)
+    const semi = both.themeSections.find((s) => s.id === 'semi_downstream')
+    expect(semi.narrative).toContain('1 檔無報價')
+    expect(semi.narrative).toContain('1 檔缺前一天收盤')
+
+    // dataCoverage subtraction quotedCount - todayCoveredCount must NOT fabricate missingPrevCloseCount
+    const noSub = normalizeDailyPrintPayload({
+      dailyReport: {
+        id: 'm3-no-subtraction',
+        date: '2026/12/18',
+        marketDate: '2026-12-18',
+        reportFormat: 'fixed',
+        analysisStage: 't1-confirmed',
+        dataCoverage: { totalCount: 2, quotedCount: 2, todayCoveredCount: 1 },
+        changes: [
+          { code: '3017', name: '奇鋐', qty: 1000, price: 600, changePct: 2, todayPnl: 4000 },
+          { code: '2308', name: '台達電', qty: 1000, price: 420, changePct: 1, todayPnl: 4200 },
+        ],
+      },
+    })
+    expect(noSub.missingPrevCloseCount).toBe(0)
+  })
+
+  it('M4: scrubs PRIVATE_SENTINEL from entire compressed payload and strips arbitrary query params from returnUrl for all portfolios', () => {
+    const SENTINEL = 'PRIVATE_SENTINEL'
+    const compressed = normalizeDailyPrintPayload({
+      dailyReport: {
+        id: 'm4-compressed',
+        date: '2026/12/18',
+        marketDate: '2026-12-18',
+        reportFormat: 'fixed',
+        analysisStage: 't1-confirmed',
+        analysisStageLabel: SENTINEL,
+        summary: `摘要含 ${SENTINEL}`,
+        plainText: `正文含 ${SENTINEL}`,
+        aiInsight: `AI含 ${SENTINEL}`,
+        finmindConfirmation: { status: 'confirmed', note: SENTINEL },
+        tomorrowActionCard: { title: SENTINEL },
+        anomalies: [{ name: SENTINEL }],
+        eventCorrelations: [{ name: SENTINEL }],
+        eventAssessments: [{ title: SENTINEL }],
+        needsReview: [{ title: SENTINEL }],
+        accuracyDebriefAudit: {
+          provided: true,
+          complied: false,
+          citedDates: ['2026-12-17'],
+          citedTitles: [SENTINEL],
+        },
+        changes: [
+          { code: '9999', name: SENTINEL, qty: 100, price: 100, changePct: 1, todayPnl: 100 },
+        ],
+        fixedMarketNote: {
+          schemaVersion: 1,
+          kind: 'closing',
+          dataDate: '2026-12-18',
+          complianceMode: 'insider',
+          blocks: [
+            { id: 'summary', type: 'summary', text: SENTINEL },
+            {
+              id: 'stats',
+              type: 'stats',
+              coverage: SENTINEL,
+              footnote: SENTINEL,
+              items: [
+                { key: 'marketValue', rawValue: 10000, note: SENTINEL },
+                { key: 'dayPnl', rawValue: 100, rawPct: 1 },
+              ],
+            },
+            {
+              id: 'missing',
+              type: 'list',
+              title: '缺漏',
+              items: [`沒算進損益和市值：${SENTINEL}。`],
+            },
+          ],
+        },
+      },
+      holdings: [{ code: '9999', name: SENTINEL, qty: 100, price: 100 }],
+      viewMode: 'insider-compressed',
+      portfolioId: 'demo',
+      returnUrl: `/portfolio/demo/daily?expandedStock=${SENTINEL}&date=2026-12-18`,
+    })
+    expect(JSON.stringify(compressed)).not.toContain(SENTINEL)
+    expect(compressed.returnUrl).toBe('/portfolio/demo/daily?date=2026-12-18')
+
+    const retail = normalizeDailyPrintPayload({
+      dailyReport: {
+        id: 'm4-retail',
+        date: '2026/12/18',
+        marketDate: '2026-12-18',
+        analysisStage: 't1-confirmed',
+        changes: [],
+      },
+      portfolioId: 'me',
+      returnUrl: '/portfolio/me/daily?expandedStock=2330&date=2026-12-18&extra=bad',
+    })
+    expect(retail.returnUrl).toBe('/portfolio/me/daily?date=2026-12-18')
+  })
+
+  it('§11.5: unreadable report date yields insufficientData accountability instead of full history', () => {
+    const payload = normalizeDailyPrintPayload({
+      dailyReport: {
+        id: 'bad-date-acc',
+        date: 'invalid-date',
+        marketDate: '',
+        analysisStage: 't1-confirmed',
+        changes: [],
+      },
+      analysisHistory: [
+        { date: '2026/12/18', hitRate: 80 },
+        { date: '2026/12/23', hitRate: 100 },
+      ],
+    })
+    expect(payload.accountability).toEqual({
+      pastDays: [],
+      hitRate7d: null,
+      hitRate30d: null,
+      streakCorrect: 0,
+      insufficientData: true,
+    })
+  })
+
+  it('O6: summarizeChangeCounts treats blank/missing/-- changePct as unknown, not flat, while keeping real 0 and numeric strings', () => {
+    expect(
+      summarizeChangeCounts([
+        { changePct: '' },
+        { changePct: '   ' },
+        { changePct: null },
+        { changePct: undefined },
+        { changePct: '--' },
+        {},
+        { changePct: 0 },
+        { changePct: '0' },
+        { changePct: '1.2' },
+        { changePct: '-3.5' },
+      ])
+    ).toEqual({
+      positiveCount: 1,
+      negativeCount: 1,
+      flatCount: 2,
+      alertCount: 1,
     })
   })
 })

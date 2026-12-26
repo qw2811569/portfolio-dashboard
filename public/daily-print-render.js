@@ -20,6 +20,7 @@
   'use strict'
 
   var BLANK_COPY = '今日分析未完成 · 請從持倉看板重新進入 PDF 輸出流程，等資料齊全後再輸出'
+  var EXPIRED_COPY = '這個列印頁過期了，回收盤分析再按一次輸出 PDF'
   var ROLL_CALL_PLACEHOLDER = '—'
   var ROLL_CALL_GROUP_ROW_CAP = 5
   var ROLL_CALL_GROUPS = [
@@ -38,31 +39,34 @@
   }
 
   function fmtMoney(n) {
-    if (n == null || isNaN(Number(n))) return '--'
-    return Number(Math.round(n)).toLocaleString()
+    var num = toRollCallNumber(n)
+    if (num == null) return '--'
+    return Number(Math.round(num)).toLocaleString()
   }
 
   function fmtSignedMoney(n) {
-    if (n == null || isNaN(Number(n))) return '--'
-    var num = Number(Math.round(n))
-    return (num >= 0 ? '+' : '') + num.toLocaleString()
+    var num = toRollCallNumber(n)
+    if (num == null) return '--'
+    var rounded = Number(Math.round(num))
+    return (rounded >= 0 ? '+' : '') + rounded.toLocaleString()
   }
 
   function fmtSignedPct(n, digits) {
-    if (n == null || isNaN(Number(n))) return '--'
-    var num = Number(n)
+    var num = toRollCallNumber(n)
+    if (num == null) return '--'
     var fixed = num.toFixed(typeof digits === 'number' ? digits : 2)
     return (num >= 0 ? '+' : '') + fixed + '%'
   }
 
   function fmtPct(n, digits) {
-    if (n == null || isNaN(Number(n))) return '--'
-    var num = Number(n)
+    var num = toRollCallNumber(n)
+    if (num == null) return '--'
     return num.toFixed(typeof digits === 'number' ? digits : 0) + '%'
   }
 
   function toRollCallNumber(value) {
-    if (value == null || value === '' || typeof value === 'boolean') return null
+    if (value == null || typeof value === 'boolean') return null
+    if (typeof value === 'string' && value.trim() === '') return null
     var num = Number(value)
     return Number.isFinite(num) ? num : null
   }
@@ -106,17 +110,125 @@
     return typeof payload.expiresAtMs === 'number' && payload.expiresAtMs <= Date.now()
   }
 
-  function isPrintablePayload(payload) {
-    return Boolean(payload && typeof payload === 'object' && payload.schemaVersion === 1)
+  function parseReportDate(reportDate) {
+    if (!reportDate) return null
+    var raw = String(reportDate).replace(/\//g, '-').slice(0, 10)
+    var m = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+    if (!m) return null
+    var y = parseInt(m[1], 10)
+    var mo = parseInt(m[2], 10)
+    var d = parseInt(m[3], 10)
+    if (y < 1900 || y > 2999 || mo < 1 || mo > 12 || d < 1 || d > 31) return null
+    var dt = new Date(y, mo - 1, d)
+    if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return null
+    return { year: y, month: mo, day: d }
   }
 
-  function renderBlankState() {
+  function isNonNegativeInt(v) {
+    return typeof v === 'number' && isFinite(v) && Math.floor(v) === v && v >= 0
+  }
+
+  function isPrintablePayload(payload) {
+    if (!payload || typeof payload !== 'object' || payload.schemaVersion !== 1) return false
+    if (!parseReportDate(payload.reportDate)) return false
+    if (!isNonNegativeInt(payload.holdingsCount)) return false
+    if (payload.viewMode === 'insider-compressed') {
+      if (typeof payload.portfolioName !== 'string') return false
+      if (
+        payload.totalVal !== null &&
+        (typeof payload.totalVal !== 'number' || !isFinite(payload.totalVal))
+      ) {
+        return false
+      }
+      if (
+        payload.totalTodayPnl !== null &&
+        (typeof payload.totalTodayPnl !== 'number' || !isFinite(payload.totalTodayPnl))
+      ) {
+        return false
+      }
+      return true
+    }
+    var summary = payload.changeSummary
+    if (!summary || typeof summary !== 'object') return false
+    if (
+      !isNonNegativeInt(summary.positiveCount) ||
+      !isNonNegativeInt(summary.negativeCount) ||
+      !isNonNegativeInt(summary.flatCount)
+    ) {
+      return false
+    }
+    if (payload.themeSections != null) {
+      if (!Array.isArray(payload.themeSections)) return false
+      for (var i = 0; i < payload.themeSections.length; i += 1) {
+        var sec = payload.themeSections[i]
+        if (sec != null && (!sec || typeof sec !== 'object' || !Array.isArray(sec.holdings))) {
+          return false
+        }
+      }
+    }
+    return true
+  }
+
+  function sanitizeDailyReturnPath(rawPath, fallbackPid) {
+    var safePid = /^[a-zA-Z0-9_-]{1,64}$/.test(String(fallbackPid || '').trim())
+      ? String(fallbackPid).trim()
+      : ''
+    var validDate = ''
+    var str = typeof rawPath === 'string' ? rawPath.trim() : ''
+    if (str && str.charAt(0) === '/' && str.charAt(1) !== '/') {
+      var qIdx = str.indexOf('?')
+      var pathname = qIdx >= 0 ? str.slice(0, qIdx) : str
+      var query = qIdx >= 0 ? str.slice(qIdx + 1) : ''
+      var m = pathname.match(/^\/portfolio\/([a-zA-Z0-9_-]{1,64})\/daily\/?$/)
+      if (m && !safePid) safePid = m[1]
+      if (query && typeof URLSearchParams === 'function') {
+        try {
+          var qp = new URLSearchParams(query)
+          var rawDate = String(qp.get('date') || '').trim()
+          var dm = rawDate.match(/^(\d{4})[-/](\d{2})[-/](\d{2})$/)
+          if (dm) validDate = dm[1] + '-' + dm[2] + '-' + dm[3]
+        } catch (e) {
+          validDate = ''
+        }
+      }
+    }
+    if (!safePid) return ''
+    var base = '/portfolio/' + encodeURIComponent(safePid) + '/daily'
+    return validDate ? base + '?date=' + validDate : base
+  }
+
+  function resolveSafeReturnUrl(payload) {
+    var pid = payload && typeof payload.portfolioId === 'string' ? payload.portfolioId.trim() : ''
+    var fromPayload = sanitizeDailyReturnPath(payload && payload.returnUrl, pid)
+    if (fromPayload) return fromPayload
+    try {
+      if (typeof document !== 'undefined' && document.referrer && typeof window !== 'undefined') {
+        var refUrl = new URL(document.referrer, window.location.origin)
+        if (refUrl.origin === window.location.origin) {
+          var fromRef = sanitizeDailyReturnPath(refUrl.pathname + refUrl.search, pid)
+          if (fromRef) return fromRef
+        }
+      }
+    } catch (e) {
+      /* ignore malformed referrer */
+    }
+    return '/portfolio/me/daily'
+  }
+
+  function renderBlankState(message, payload) {
     if (!document.body) return
     document.body.className = ''
     document.body.innerHTML = ''
     var blank = document.createElement('div')
     blank.className = 'daily-print-blank'
-    blank.textContent = BLANK_COPY
+    var text = document.createElement('span')
+    text.textContent = message || BLANK_COPY
+    blank.appendChild(text)
+    var link = document.createElement('a')
+    link.className = 'daily-print-back-link'
+    link.href = resolveSafeReturnUrl(payload)
+    link.textContent = '回收盤分析'
+    blank.appendChild(link)
     document.body.appendChild(blank)
   }
 
@@ -133,18 +245,6 @@
     if (!document.body) return
     document.body.classList.toggle('print-quick', Boolean(quick))
     setAllText('quick-pdf-label', quick ? '快版' : '')
-  }
-
-  function parseReportDate(reportDate) {
-    if (!reportDate) return null
-    var raw = String(reportDate).replace(/\//g, '-').slice(0, 10)
-    var parts = raw.split('-')
-    if (parts.length !== 3) return null
-    var y = parseInt(parts[0], 10)
-    var m = parseInt(parts[1], 10)
-    var d = parseInt(parts[2], 10)
-    if (!y || !m || !d) return null
-    return { year: y, month: m, day: d }
   }
 
   var ROMAN_MONTH = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII']
@@ -239,9 +339,11 @@
   }
 
   function fmtSignedPp(value, fractionDigits) {
-    var fixed = Math.abs(value).toFixed(fractionDigits)
-    if (value > 0) return '+' + fixed + 'pp'
-    if (value < 0) return '-' + fixed + 'pp'
+    var num = toRollCallNumber(value)
+    if (num == null) return '--'
+    var fixed = Math.abs(num).toFixed(fractionDigits)
+    if (num > 0) return '+' + fixed + 'pp'
+    if (num < 0) return '-' + fixed + 'pp'
     return '+0.' + new Array(fractionDigits + 1).join('0') + 'pp'
   }
 
@@ -288,97 +390,240 @@
     for (var j = 0; j < 4; j += 1) setAllText('hpi-disclosure-' + j, '')
   }
 
+  function countMissingReasons(rows) {
+    var missingPriceCount = 0
+    var missingQtyCount = 0
+    var missingPrevCloseCount = 0
+    var missingOtherCount = 0
+    var list = Array.isArray(rows) ? rows : []
+    for (var i = 0; i < list.length; i += 1) {
+      var row = list[i]
+      var reason =
+        row && row.missingReason !== undefined
+          ? row.missingReason
+          : row && row.invalidQty
+            ? 'missing-qty'
+            : toRollCallNumber(row && row.todayPnl) == null
+              ? 'missing-price'
+              : null
+      if (reason === 'missing-qty') missingQtyCount += 1
+      else if (reason === 'missing-price') missingPriceCount += 1
+      else if (reason === 'missing-prev-close') missingPrevCloseCount += 1
+      else if (reason === 'other') missingOtherCount += 1
+    }
+    return {
+      missingPriceCount: missingPriceCount,
+      missingQtyCount: missingQtyCount,
+      missingPrevCloseCount: missingPrevCloseCount,
+      missingOtherCount: missingOtherCount,
+    }
+  }
+
   function formatOmissionSuffix(payload, prefix) {
     var missingPriceCount =
-      typeof payload.missingPriceCount === 'number' && payload.missingPriceCount > 0
+      typeof payload?.missingPriceCount === 'number' && payload.missingPriceCount > 0
         ? payload.missingPriceCount
         : 0
     var missingQtyCount =
-      typeof payload.missingQtyCount === 'number' && payload.missingQtyCount > 0
+      typeof payload?.missingQtyCount === 'number' && payload.missingQtyCount > 0
         ? payload.missingQtyCount
+        : 0
+    var missingPrevCloseCount =
+      typeof payload?.missingPrevCloseCount === 'number' && payload.missingPrevCloseCount > 0
+        ? payload.missingPrevCloseCount
+        : 0
+    var missingOtherCount =
+      typeof payload?.missingOtherCount === 'number' && payload.missingOtherCount > 0
+        ? payload.missingOtherCount
         : 0
     var parts = []
     if (missingPriceCount > 0) parts.push(prefix + missingPriceCount + ' 檔無報價')
     if (missingQtyCount > 0) parts.push(prefix + missingQtyCount + ' 檔股數讀不到')
+    if (missingPrevCloseCount > 0) parts.push(missingPrevCloseCount + ' 檔缺前一天收盤，不算漲跌')
+    if (missingOtherCount > 0) parts.push(prefix + missingOtherCount + ' 檔缺今日損益')
     return parts.length > 0 ? '（' + parts.join('、') + '）' : ''
   }
 
+  function buildCoverageStatusText(payload) {
+    if (payload.viewMode === 'insider-compressed') {
+      return '合規壓縮模式' + formatOmissionSuffix(payload, '少算 ')
+    }
+    var summary = payload.changeSummary
+    var base =
+      summary.positiveCount + ' 漲 ' + summary.negativeCount + ' 跌 ' + summary.flatCount + ' 持平'
+    return base + formatOmissionSuffix(payload, '少算 ')
+  }
+
+  function applyKpiValueFit(bindKey, text) {
+    var nodes = document.querySelectorAll('[data-print-bind="' + bindKey + '"]')
+    var len = String(text == null ? '' : text).length
+    var cls = len >= 12 ? 'val-len-12' : len >= 7 ? 'val-len-' + len : ''
+    for (var i = 0; i < nodes.length; i += 1) {
+      var el = nodes[i]
+      el.style.fontSize = ''
+      for (var n = 7; n <= 12; n += 1) {
+        el.classList.remove('val-len-' + n)
+      }
+      if (cls) el.classList.add(cls)
+      fitSingleKpiElement(el)
+    }
+  }
+
+  function fitSingleKpiElement(el) {
+    if (!el || typeof window === 'undefined' || !el.clientWidth) return
+    if (el.scrollWidth <= el.clientWidth) return
+    var cs = window.getComputedStyle ? window.getComputedStyle(el) : null
+    var size = cs && parseFloat(cs.fontSize) ? parseFloat(cs.fontSize) : 24
+    while (el.scrollWidth > el.clientWidth && size > 14) {
+      size = Math.max(14, size - 1)
+      el.style.fontSize = size + 'px'
+    }
+  }
+
+  function fitAllKpiValues() {
+    var keys = ['kpi-today-pnl', 'kpi-top-contrib-code', 'kpi-total-val']
+    for (var k = 0; k < keys.length; k += 1) {
+      var nodes = document.querySelectorAll('[data-print-bind="' + keys[k] + '"]')
+      for (var i = 0; i < nodes.length; i += 1) {
+        fitSingleKpiElement(nodes[i])
+      }
+    }
+  }
+
+  function applyToneClasses(bindKey, value) {
+    var nodes = document.querySelectorAll('[data-print-bind="' + bindKey + '"]')
+    var num = typeof value === 'number' && isFinite(value) ? value : null
+    for (var i = 0; i < nodes.length; i += 1) {
+      nodes[i].classList.remove('pos', 'neg', 'cta')
+      if (num != null && num > 0) nodes[i].classList.add('pos')
+      else if (num != null && num < 0) nodes[i].classList.add('neg')
+    }
+  }
+
   function bindKpis(payload) {
-    setAllText('kpi-today-pnl', fmtSignedMoney(payload.totalTodayPnl))
+    var todayPnlText = fmtSignedMoney(payload.totalTodayPnl)
+    setAllText('kpi-today-pnl', todayPnlText)
+    applyKpiValueFit('kpi-today-pnl', todayPnlText)
+    applyToneClasses('kpi-today-pnl', payload.totalTodayPnl)
     setAllText('kpi-today-pnl-sub', buildKpiTodayPnlSub(payload))
     if (payload.topContributors && payload.topContributors[0]) {
       var top = payload.topContributors[0]
       setAllText('kpi-top-contrib-code', top.code)
+      applyKpiValueFit('kpi-top-contrib-code', top.code)
       // Codex §3.6.B C2 R1 #4 — when the portfolio's net P&L is 0, or the single
       // contributor exceeds 100% of the net move or has the opposite sign, omit the
       // meaningless "占今日 N%" share (it would print values like 10000%).
-      var totalPnl = payload.totalTodayPnl
-      var totalAbs = Math.abs(totalPnl)
-      var topPnl = top.todayPnl
-      var sameSign = (totalPnl > 0 && topPnl > 0) || (totalPnl < 0 && topPnl < 0)
-      var contribPct = totalAbs > 0 ? Math.round((Math.abs(topPnl) / totalAbs) * 100) : null
-      if (totalAbs > 0 && sameSign && contribPct <= 100) {
+      var totalPnl = toRollCallNumber(payload.totalTodayPnl)
+      var totalAbs = totalPnl != null ? Math.abs(totalPnl) : null
+      var topPnl = toRollCallNumber(top.todayPnl)
+      var sameSign =
+        totalPnl != null &&
+        topPnl != null &&
+        ((totalPnl > 0 && topPnl > 0) || (totalPnl < 0 && topPnl < 0))
+      var contribPct =
+        totalAbs != null && totalAbs > 0 && topPnl != null
+          ? Math.round((Math.abs(topPnl) / totalAbs) * 100)
+          : null
+      if (totalAbs != null && totalAbs > 0 && sameSign && contribPct <= 100) {
         setAllText(
           'kpi-top-contrib-sub',
           top.name + ' ' + fmtSignedMoney(topPnl) + ' · 占今日 ' + contribPct + '%'
         )
-      } else if (totalAbs === 0) {
+      } else if (totalPnl === 0) {
         setAllText('kpi-top-contrib-sub', top.name + ' ' + fmtSignedMoney(topPnl) + ' · 今日淨額 0')
       } else {
         setAllText('kpi-top-contrib-sub', top.name + ' ' + fmtSignedMoney(topPnl))
       }
     } else {
       setAllText('kpi-top-contrib-code', '--')
+      applyKpiValueFit('kpi-top-contrib-code', '--')
       setAllText('kpi-top-contrib-sub', '今日無顯著貢獻者')
     }
-    setAllText('kpi-total-val', fmtMoney(payload.totalVal))
-    var summary = payload.changeSummary || {}
-    var omissionSuffix = formatOmissionSuffix(payload, '少算 ')
-    setAllText(
-      'kpi-total-val-sub',
-      payload.holdingsCount +
-        ' 檔 · ' +
-        (summary.positiveCount || 0) +
-        ' 漲 ' +
-        (summary.negativeCount || 0) +
-        ' 跌 ' +
-        (summary.flatCount || 0) +
-        ' 持平' +
-        omissionSuffix
-    )
+    var isFixed = payload && payload.reportFormat === 'fixed'
+    var isCompressed = payload && payload.viewMode === 'insider-compressed'
+    var totalValText = fmtMoney(payload.totalVal)
+    setAllText('kpi-total-val', totalValText)
+    applyKpiValueFit('kpi-total-val', totalValText)
+    setAllText('kpi-total-val-note', isCompressed ? '' : payload.fixedMarketValueNote || '')
+    setAllText('p2-stats-footnote', isCompressed ? '' : payload.fixedStatsFootnote || '')
+    var subText = payload.holdingsCount + ' 檔 · ' + buildCoverageStatusText(payload)
+    if (
+      payload.viewMode !== 'insider-compressed' &&
+      !isFixed &&
+      (payload.totalVal == null || payload.totalVal <= 0)
+    ) {
+      subText += ' · 這份報告沒有存當天市值'
+    }
+    setAllText('kpi-total-val-sub', subText)
   }
 
   function bindStatBlocks(payload) {
     var top = payload.topHolding
-    if (top) {
+    var hasValidMarketValue =
+      payload.totalVal != null && isFinite(payload.totalVal) && payload.totalVal > 0
+    var missingPriceCount =
+      typeof payload.missingPriceCount === 'number' && payload.missingPriceCount > 0
+        ? payload.missingPriceCount
+        : 0
+    if (payload.viewMode === 'insider-compressed') {
+      setAllText('stat-top-concentration', '--')
+      setAllText('stat-top-concentration-sub', '合規壓縮模式 · 不揭露個股')
+    } else if (!hasValidMarketValue && (payload.holdingsCount || 0) > 0) {
+      setAllText('stat-top-concentration', '--')
+      setAllText('stat-top-concentration-sub', '這份報告沒有存當天市值')
+    } else if (payload.partialQuotes) {
+      setAllText('stat-top-concentration', '--')
+      setAllText(
+        'stat-top-concentration-sub',
+        missingPriceCount > 0
+          ? '有 ' + missingPriceCount + ' 檔沒有報價，不算占比'
+          : '部分持股沒有報價，不算占比'
+      )
+    } else if (top && hasValidMarketValue && top.weightPct != null && isFinite(top.weightPct)) {
       var topOmissionSuffix = formatOmissionSuffix(payload, '未含 ')
       setAllText('stat-top-concentration', fmtPct(top.weightPct, 0))
       setAllText('stat-top-concentration-sub', top.name + ' 一檔' + topOmissionSuffix)
+    } else if (missingPriceCount > 0) {
+      setAllText('stat-top-concentration', '--')
+      setAllText('stat-top-concentration-sub', '有 ' + missingPriceCount + ' 檔沒有報價，不算占比')
     } else {
       setAllText('stat-top-concentration', '--')
       setAllText('stat-top-concentration-sub', '尚無持倉')
     }
     setAllText('stat-holdings-count', '' + payload.holdingsCount)
     setAllText('stat-portfolio-return', fmtSignedPct(payload.portfolioReturnPct, 2))
-    var summary = payload.changeSummary || {}
-    setAllText(
-      'stat-change-counts',
-      (summary.positiveCount || 0) +
-        ' 漲 / ' +
-        (summary.negativeCount || 0) +
-        ' 跌 / ' +
-        (summary.flatCount || 0) +
-        ' 持平'
-    )
+    applyToneClasses('stat-portfolio-return', payload.portfolioReturnPct)
+    setAllText('stat-change-counts', buildCoverageStatusText(payload))
+  }
+
+  function resolveDisplayStageLabel(payload) {
+    var stageLabel = payload.analysisStageLabel || ''
+    if (payload.isQuickPdf && stageLabel) return stageLabel + ' · 快版'
+    if (payload.analysisStage === 't0-preliminary') return '收盤版（籌碼還沒確認）'
+    if (payload.analysisStage === 't1-confirmed') return '確認版'
+    return stageLabel
+  }
+
+  function resolveTitleStageWord(payload) {
+    if (payload.analysisStage === 't0-preliminary') return '收盤版'
+    if (payload.analysisStage === 't1-confirmed') return '確認版'
+    return payload.analysisStageLabel || ''
   }
 
   function bindPortfolioMeta(payload) {
     setAllText('portfolio-name', payload.portfolioName || '我的組合')
-    var stageLabel = payload.analysisStageLabel || ''
-    setAllText(
-      'analysis-stage-label',
-      payload.isQuickPdf && stageLabel ? stageLabel + ' · 快版' : stageLabel
-    )
+    setAllText('analysis-stage-label', resolveDisplayStageLabel(payload))
+    var backBtn = document.getElementById('btn-back')
+    if (backBtn) backBtn.setAttribute('href', resolveSafeReturnUrl(payload))
+    var parsed = parseReportDate(payload.reportDate)
+    if (parsed) {
+      var pad = function (v) {
+        return v < 10 ? '0' + v : '' + v
+      }
+      var iso = parsed.year + '-' + pad(parsed.month) + '-' + pad(parsed.day)
+      var stageWord = resolveTitleStageWord(payload)
+      document.title = stageWord ? '收盤分析 ' + iso + ' ' + stageWord : '收盤分析 ' + iso
+    }
   }
 
   function themeHoldingMagnitude(row) {
@@ -429,15 +674,11 @@
   function themeSectionKicker(section) {
     if (!section) return 'No theme strong enough to lead this slot today.'
     return (
-      section.id +
-      ' · ' +
-      (Array.isArray(section.holdings) ? section.holdings.length : 0) +
-      ' holdings · today ' +
-      fmtRollCallMoney(section.groupContribution)
+      section.holdings.length + ' holdings · today ' + fmtRollCallMoney(section.groupContribution)
     )
   }
 
-  function appendThemeHoldingCard(container, row) {
+  function appendThemeHoldingCard(container, row, hideCumulative) {
     var card = document.createElement('div')
     card.className = 'stock-card theme-holding-card'
     var contri = document.createElement('div')
@@ -452,8 +693,11 @@
     name.appendChild(document.createTextNode(String(row?.name || row?.code || '未命名持倉')))
     var meta = document.createElement('div')
     meta.className = 'meta'
+    var cumVal = toRollCallNumber(row?.cumulativePnl)
     meta.textContent =
-      '累積 ' + fmtRollCallMoney(row?.cumulativePnl) + ' · 今日 ' + fmtRollCallPct(row?.changePct)
+      hideCumulative || cumVal == null
+        ? '今日 ' + fmtRollCallPct(row?.changePct)
+        : '累積 ' + fmtRollCallMoney(cumVal) + ' · 今日 ' + fmtRollCallPct(row?.changePct)
     card.appendChild(contri)
     card.appendChild(name)
     card.appendChild(meta)
@@ -467,7 +711,7 @@
     container.appendChild(card)
   }
 
-  function renderThemeSection(section, pageNumber) {
+  function renderThemeSection(section, pageNumber, isFixed) {
     var rank = pageNumber - 1
     var wrapper = document.createElement('div')
     wrapper.className = 'theme-section-card' + (section ? '' : ' is-empty')
@@ -495,7 +739,7 @@
       appendThemeEmptyCard(cards)
     } else {
       holdings.forEach(function (row) {
-        appendThemeHoldingCard(cards, row)
+        appendThemeHoldingCard(cards, row, isFixed)
       })
     }
 
@@ -515,12 +759,15 @@
     totals.className = 'theme-totals-strip'
     var groupOmission = ''
     if (section && toRollCallNumber(section.groupContribution) != null) {
+      var hasExplicitReasons =
+        Array.isArray(section.holdings) &&
+        section.holdings.some(function (h) {
+          return h && h.missingReason !== undefined
+        })
+      var sectionCounts = hasExplicitReasons ? countMissingReasons(section.holdings) : section
+      groupOmission = formatOmissionSuffix(sectionCounts, '少算 ')
       if (
-        (typeof section.missingPriceCount === 'number' && section.missingPriceCount > 0) ||
-        (typeof section.missingQtyCount === 'number' && section.missingQtyCount > 0)
-      ) {
-        groupOmission = formatOmissionSuffix(section, '少算 ')
-      } else if (
+        !groupOmission &&
         typeof section.missingTodayPnlCount === 'number' &&
         section.missingTodayPnlCount > 0
       ) {
@@ -530,8 +777,7 @@
     var totalsData = [
       {
         label: '持股',
-        value:
-          section && Array.isArray(section.holdings) ? section.holdings.length + ' 檔' : '0 檔',
+        value: section ? section.holdings.length + ' 檔' : '0 檔',
       },
       { label: '群淨貢獻', value: fmtRollCallMoney(section?.groupContribution) + groupOmission },
       { label: '群平均報酬', value: fmtSignedPct(section?.groupReturnPct, 2) },
@@ -561,6 +807,7 @@
   }
 
   function bindThemes(payload) {
+    var isFixed = Boolean(payload && payload.reportFormat === 'fixed')
     var containers = document.querySelectorAll('[data-print-list="theme-section"]')
     var sections = Array.isArray(payload.themeSections) ? payload.themeSections : []
     for (var rank = 0; rank < 3; rank += 1) {
@@ -573,7 +820,7 @@
       var container = containers[rank]
       if (!container) continue
       container.innerHTML = ''
-      container.appendChild(renderThemeSection(section, rank + 1))
+      container.appendChild(renderThemeSection(section, rank + 1, isFixed))
     }
   }
 
@@ -598,17 +845,35 @@
     return '今日逆風'
   }
 
+  function stripMarkdownForPrint(raw) {
+    return String(raw || '')
+      .split('\n')
+      .map(function (line) {
+        var trimmed = line.trim()
+        if (!trimmed || /^```/.test(trimmed)) return ''
+        return trimmed
+          .replace(/^#{1,6}\s+/, '')
+          .replace(/^>\s?/, '')
+          .replace(/^[-*]\s+/, '')
+          .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+          .replace(/(\*\*|__)(.+?)\1/g, '$2')
+          .replace(/`([^`]+)`/g, '$1')
+      })
+      .filter(Boolean)
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+  }
+
   /**
-   * v3 PR-G — §5 split into editor reflection / tomorrow preview /
+   * v3 PR-G — §5 split into editor reflection / biggest movers /
    * accountability log per user decision on UI-UX-SPEC realignment.
-   * Three independent slots replace the prior single「明日之問」
-   * lead/checks pair:
+   * Three independent slots:
    *
    *   - p8-editor-reflection  ← AI's narrative reflection (uses
    *     `payload.aiInsight` when present; falls back to a derived
    *     1-line summary).
-   *   - p8-checks-list        ← still 4 deterministic facts (existing
-   *     contract preserved; rendered under the「明日預告」 heading).
+   *   - p8-checks-list        ← 4 deterministic facts from today's biggest movers.
    *   - p8-accountability-summary ← real 7d / 30d accuracy from
    *     `analysisHistory`, with an honest accumulating state when no
    *     scored history exists yet.
@@ -632,11 +897,9 @@
             : '固定格式收盤分析（無 AI，無預測）。'
         editorEl.textContent = fixedSummary
       } else if (aiInsight) {
-        // First paragraph (or first 280 chars) of the AI insight as
-        // the editor reflection. Avoids rendering the full multi-page
-        // analysis here.
-        var firstPara = aiInsight.split(/\n{2,}/)[0]
-        var summary = firstPara.length > 280 ? firstPara.slice(0, 280).trim() + '…' : firstPara
+        // Strip heading/emphasis markers so raw markdown symbols never print.
+        var cleaned = stripMarkdownForPrint(aiInsight)
+        var summary = cleaned.length > 280 ? cleaned.slice(0, 280).trim() + '…' : cleaned
         editorEl.textContent = summary
       } else if (topContrib) {
         editorEl.textContent =
@@ -679,7 +942,9 @@
         var scoredDays7 = past7.filter(function (d) {
           return d && (d.correct === true || d.correct === false)
         }).length
-        if (scoredDays7 === 0 && hr7 == null && hr30 == null) {
+        if (acc && acc.insufficientData) {
+          accountabilityEl.textContent = '資料不足：報告日期無法判讀，不計算歷史命中率。'
+        } else if (scoredDays7 === 0 && hr7 == null && hr30 == null) {
           accountabilityEl.textContent = '資料累積中：尚未有足夠的歷史命中紀錄可計算。'
         } else {
           var parts = []
@@ -697,14 +962,14 @@
       }
     }
 
-    // B · 明日預告 (preserves existing p8-checks-list contract)
+    // B · 今天影響最大的幾檔 (preserves existing p8-checks-list contract)
     var listEl = document.querySelector('[data-print-list="p8-checks-list"]')
     if (!listEl) return
     listEl.innerHTML = ''
     var sorted = (Array.isArray(payload.changes) ? payload.changes : [])
       .slice()
       // SWEEP-45: a holding with no today move (todayPnl null/unknown — e.g. no 昨收 baseline) is NOT
-      // a 明日預告 contributor. Exclude it so pickP8Tag never tags an unknown as 貢獻最大/今日順風.
+      // a biggest-mover contributor. Exclude it so pickP8Tag never tags an unknown as 貢獻最大/今日順風.
       .filter(function (c) {
         return c && c.todayPnl != null && Number.isFinite(Number(c.todayPnl))
       })
@@ -769,6 +1034,7 @@
           todayPnl: toRollCallNumber(row?.todayPnl),
           cumulativePnl: toRollCallNumber(row?.cumulativePnl),
           daysHeld: toRollCallNumber(row?.daysHeld),
+          missingReason: row?.missingReason,
           invalidQty: Boolean(row?.invalidQty),
         }
       })
@@ -791,26 +1057,28 @@
       var groupRows = byGroup.get(group.key) || []
       var pricedCount = 0
       var todayTotalSum = 0
-      var missingPriceCount = 0
-      var missingQtyCount = 0
       groupRows.forEach(function (row) {
         var pnl = toRollCallNumber(row.todayPnl)
-        if (pnl == null) {
-          if (row.invalidQty) missingQtyCount += 1
-          else missingPriceCount += 1
-          return
-        }
+        if (pnl == null) return
         pricedCount += 1
         todayTotalSum += pnl
       })
+      var counts = countMissingReasons(groupRows)
+      var totalMissing =
+        counts.missingPriceCount +
+        counts.missingQtyCount +
+        counts.missingPrevCloseCount +
+        counts.missingOtherCount
       return {
         key: group.key,
         label: group.label,
         rows: groupRows,
         todayTotal: pricedCount > 0 ? todayTotalSum : null,
-        missingTodayPnlCount: missingPriceCount + missingQtyCount,
-        missingPriceCount: missingPriceCount,
-        missingQtyCount: missingQtyCount,
+        missingTodayPnlCount: totalMissing,
+        missingPriceCount: counts.missingPriceCount,
+        missingQtyCount: counts.missingQtyCount,
+        missingPrevCloseCount: counts.missingPrevCloseCount,
+        missingOtherCount: counts.missingOtherCount,
       }
     }).filter(function (entry) {
       return entry.rows.length > 0
@@ -852,7 +1120,7 @@
     return visible
   }
 
-  function appendRollCallDataRow(group, data) {
+  function appendRollCallDataRow(group, data, omitCum, omitDays) {
     var row = document.createElement('div')
     row.className = 'industry-row'
     var code = document.createElement('span')
@@ -868,23 +1136,27 @@
     var contri = document.createElement('span')
     contri.className = toneClass('contri', data.todayPnl)
     contri.textContent = fmtRollCallMoney(data.todayPnl)
-    var cumulative = document.createElement('span')
-    cumulative.className = toneClass('cum', data.cumulativePnl)
-    cumulative.textContent = fmtRollCallMoney(data.cumulativePnl)
-    var days = document.createElement('span')
-    days.className = 'days'
-    days.textContent =
-      data.daysHeld == null ? ROLL_CALL_PLACEHOLDER : Math.max(0, Math.round(data.daysHeld)) + 'd'
     row.appendChild(code)
     row.appendChild(name)
     row.appendChild(pct)
     row.appendChild(contri)
-    row.appendChild(cumulative)
-    row.appendChild(days)
+    if (!omitCum) {
+      var cumulative = document.createElement('span')
+      cumulative.className = toneClass('cum', data.cumulativePnl)
+      cumulative.textContent = fmtRollCallMoney(data.cumulativePnl)
+      row.appendChild(cumulative)
+    }
+    if (!omitDays) {
+      var days = document.createElement('span')
+      days.className = 'days'
+      days.textContent =
+        data.daysHeld == null ? ROLL_CALL_PLACEHOLDER : Math.max(0, Math.round(data.daysHeld)) + 'd'
+      row.appendChild(days)
+    }
     group.appendChild(row)
   }
 
-  function appendRollCallCollapseRow(group, hiddenCount) {
+  function appendRollCallCollapseRow(group, hiddenCount, omitCum, omitDays) {
     var row = document.createElement('div')
     row.className = 'industry-row is-collapsed'
     var cells = [
@@ -892,9 +1164,9 @@
       { className: 'name', text: '同組其餘持股' },
       { className: 'pct', text: ROLL_CALL_PLACEHOLDER },
       { className: 'contri', text: ROLL_CALL_PLACEHOLDER },
-      { className: 'cum', text: ROLL_CALL_PLACEHOLDER },
-      { className: 'days', text: ROLL_CALL_PLACEHOLDER },
     ]
+    if (!omitCum) cells.push({ className: 'cum', text: ROLL_CALL_PLACEHOLDER })
+    if (!omitDays) cells.push({ className: 'days', text: ROLL_CALL_PLACEHOLDER })
     cells.forEach(function (cell) {
       var span = document.createElement('span')
       span.className = cell.className
@@ -907,6 +1179,10 @@
   function renderRollCallTable(payload) {
     var container = document.querySelector('[data-print-list="roll-call-rows"]')
     if (!container) return
+    var omitCum = Boolean(payload && payload.reportFormat === 'fixed')
+    var omitDays = omitCum
+    container.classList.toggle('is-no-cum', omitCum)
+    container.classList.toggle('is-no-days', omitDays)
     var rows = normalizeRollCallRows(payload)
     container.innerHTML = '' // safe: we are about to write trusted, normalized text
     if (rows.length === 0) {
@@ -938,17 +1214,16 @@
       sum.appendChild(strong)
       if (entry.todayTotal != null && entry.missingTodayPnlCount > 0) {
         var rollCallOmission =
-          entry.missingPriceCount > 0 || entry.missingQtyCount > 0
-            ? formatOmissionSuffix(entry, '少算 ')
-            : '（少算 ' + entry.missingTodayPnlCount + ' 檔）'
+          formatOmissionSuffix(entry, '少算 ') || '（少算 ' + entry.missingTodayPnlCount + ' 檔）'
         sum.appendChild(document.createTextNode(rollCallOmission))
       }
       header.appendChild(sum)
       group.appendChild(header)
 
       displayRollCallRows(entry.rows, shouldCapRows).forEach(function (item) {
-        if (item.kind === 'collapse') appendRollCallCollapseRow(group, item.hiddenCount)
-        else appendRollCallDataRow(group, item.row)
+        if (item.kind === 'collapse')
+          appendRollCallCollapseRow(group, item.hiddenCount, omitCum, omitDays)
+        else appendRollCallDataRow(group, item.row, omitCum, omitDays)
       })
       container.appendChild(group)
     })
@@ -965,7 +1240,9 @@
     var host = document.querySelector('[data-print-bind="p2-fixed-brief"]')
     if (!host) return
     host.innerHTML = ''
-    if (!payload || payload.reportFormat !== 'fixed') return
+    if (!payload || payload.reportFormat !== 'fixed' || payload.viewMode === 'insider-compressed') {
+      return
+    }
     var summaryText =
       typeof payload.fixedSummary === 'string' && payload.fixedSummary.trim().length > 0
         ? payload.fixedSummary.trim()
@@ -997,36 +1274,249 @@
     }
   }
 
-  function renderDailyPrint(payload) {
-    if (!isPrintablePayload(payload) || isExpired(payload)) {
-      renderBlankState()
+  function isSafePrintHttpUrl(value) {
+    if (typeof value !== 'string') return false
+    var trimmed = value.trim()
+    if (!trimmed) return false
+    return /^https?:\/\//i.test(trimmed)
+  }
+
+  function appendFixedCellContent(td, cell) {
+    if (cell && typeof cell === 'object' && 'emphasis' in cell) {
+      var strong = document.createElement('strong')
+      strong.textContent = cell.emphasis == null ? '' : String(cell.emphasis)
+      td.appendChild(strong)
+      if (cell.text != null && String(cell.text).trim() !== '') {
+        td.appendChild(document.createTextNode(' ' + String(cell.text)))
+      }
       return
     }
-    var compressed = payload.viewMode === 'insider-compressed'
-    applyCompressedMode(compressed)
-    applyQuickMode(Boolean(payload.isQuickPdf))
-    bindCoverDates(payload.reportDate)
-    bindPortfolioMeta(payload)
-    bindKpis(payload)
-    bindHoldingsPriceIndex(payload)
-    bindStatBlocks(payload)
-    bindP2FixedBrief(payload)
-    bindThemes(payload)
-    bindP8(payload)
-    renderRollCallTable(payload)
-    if (compressed) {
-      setAllText('kpi-top-contrib-code', '--')
-      setAllText('kpi-top-contrib-sub', '合規壓縮模式 · 不揭露個股')
-      setAllText(
-        'kpi-total-val-sub',
-        payload.holdingsCount + ' 檔 · 合規壓縮模式' + formatOmissionSuffix(payload, '少算 ')
-      )
+    td.textContent = cell == null ? '' : String(cell)
+  }
+
+  function bindP6FixedBody(payload) {
+    var host = document.querySelector('[data-print-bind="p6-fixed-body"]')
+    if (!host) return
+    host.innerHTML = ''
+    var page = host.closest ? host.closest('.page') : null
+    var statGrid = page ? page.querySelector('.stat-grid-2') : null
+    if (page) page.classList.remove('has-fixed-body')
+    if (statGrid) statGrid.classList.remove('is-fixed-compact')
+    if (!payload || payload.reportFormat !== 'fixed' || payload.viewMode === 'insider-compressed') {
+      return
+    }
+    var blocks = Array.isArray(payload.fixedBodyBlocks) ? payload.fixedBodyBlocks : []
+    var renderedAny = false
+    if (blocks.length > 0) {
+      blocks.forEach(function (block) {
+        if (!block || typeof block !== 'object') return
+        if (block.type === 'callout') {
+          var callout = document.createElement('div')
+          callout.className = 'p6-fixed-callout'
+          if (block.title) {
+            var cTitle = document.createElement('div')
+            cTitle.className = 'p6-fixed-callout-title'
+            cTitle.textContent = String(block.title)
+            callout.appendChild(cTitle)
+          }
+          if (block.text) {
+            var cText = document.createElement('p')
+            cText.className = 'p6-fixed-text'
+            cText.textContent = String(block.text)
+            callout.appendChild(cText)
+          }
+          host.appendChild(callout)
+          renderedAny = true
+          return
+        }
+        var section = document.createElement('section')
+        section.className = 'p6-fixed-section'
+        if (block.title) {
+          var h3 = document.createElement('h3')
+          h3.className = 'p6-fixed-heading'
+          h3.textContent = String(block.title)
+          section.appendChild(h3)
+        }
+        if (block.type === 'notice') {
+          var np = document.createElement('p')
+          np.className = 'p6-fixed-text'
+          np.textContent = String(block.text || '')
+          section.appendChild(np)
+        } else if (block.type === 'table') {
+          var cols = Array.isArray(block.columns) ? block.columns : []
+          var rows = Array.isArray(block.rows) ? block.rows : []
+          if (rows.length === 0) {
+            var ep = document.createElement('p')
+            ep.className = 'p6-fixed-text'
+            ep.textContent = String(block.emptyText || '沒有。')
+            section.appendChild(ep)
+          } else {
+            var table = document.createElement('table')
+            table.className = 'p6-fixed-table'
+            var thead = document.createElement('thead')
+            var htr = document.createElement('tr')
+            cols.forEach(function (col) {
+              var th = document.createElement('th')
+              var isRight = col && typeof col === 'object' && col.align === 'right'
+              if (isRight) th.className = 'is-right'
+              th.textContent =
+                typeof col === 'string' ? col : col && col.label != null ? String(col.label) : ''
+              htr.appendChild(th)
+            })
+            thead.appendChild(htr)
+            table.appendChild(thead)
+            var tbody = document.createElement('tbody')
+            rows.forEach(function (row) {
+              if (!Array.isArray(row)) return
+              var tr = document.createElement('tr')
+              row.forEach(function (cell, cellIdx) {
+                var td = document.createElement('td')
+                var col = cols[cellIdx]
+                if (col && typeof col === 'object' && col.align === 'right') {
+                  td.className = 'is-right'
+                }
+                appendFixedCellContent(td, cell)
+                tr.appendChild(td)
+              })
+              tbody.appendChild(tr)
+            })
+            table.appendChild(tbody)
+            section.appendChild(table)
+          }
+        } else if (block.type === 'links') {
+          var items = Array.isArray(block.items) ? block.items : []
+          if (items.length === 0) {
+            var lp = document.createElement('p')
+            lp.className = 'p6-fixed-text'
+            lp.textContent = String(block.emptyText || '沒有。')
+            section.appendChild(lp)
+          } else {
+            var ul = document.createElement('ul')
+            ul.className = 'p6-fixed-list'
+            items.forEach(function (item) {
+              if (!item || typeof item !== 'object') return
+              var li = document.createElement('li')
+              if (item.stockName) {
+                li.appendChild(document.createTextNode(String(item.stockName) + '：'))
+              }
+              var titleText = String(item.title || '')
+              if (isSafePrintHttpUrl(item.url)) {
+                var a = document.createElement('a')
+                a.className = 'p6-fixed-link'
+                a.href = String(item.url).trim()
+                a.textContent = titleText
+                li.appendChild(a)
+              } else {
+                li.appendChild(document.createTextNode(titleText))
+              }
+              if (item.source) {
+                var src = document.createElement('span')
+                src.className = 'p6-fixed-meta'
+                src.textContent = '（' + String(item.source) + '）'
+                li.appendChild(src)
+              }
+              if (item.dateMd) {
+                var dm = document.createElement('span')
+                dm.className = 'p6-fixed-meta'
+                dm.textContent = ' ' + String(item.dateMd)
+                li.appendChild(dm)
+              }
+              ul.appendChild(li)
+            })
+            section.appendChild(ul)
+          }
+        } else if (block.type === 'list') {
+          var listItems = Array.isArray(block.items) ? block.items : []
+          if (listItems.length === 0) {
+            var mp = document.createElement('p')
+            mp.className = 'p6-fixed-text'
+            mp.textContent = String(block.emptyText || '沒有。')
+            section.appendChild(mp)
+          } else {
+            var mul = document.createElement('ul')
+            mul.className = 'p6-fixed-list'
+            listItems.forEach(function (entry) {
+              var li = document.createElement('li')
+              li.textContent = String(entry)
+              mul.appendChild(li)
+            })
+            section.appendChild(mul)
+          }
+        }
+        host.appendChild(section)
+        renderedAny = true
+      })
+    } else if (typeof payload.plainText === 'string' && payload.plainText.trim().length > 0) {
+      var pre = document.createElement('pre')
+      pre.className = 'p6-fixed-plaintext'
+      pre.textContent = payload.plainText.trim()
+      host.appendChild(pre)
+      renderedAny = true
+    }
+    if (renderedAny) {
+      if (page) page.classList.add('has-fixed-body')
+      if (statGrid) statGrid.classList.add('is-fixed-compact')
+    }
+  }
+
+  function hasPayloadKeyInUrl() {
+    try {
+      if (
+        typeof window !== 'undefined' &&
+        window.location &&
+        typeof URLSearchParams === 'function'
+      ) {
+        return new URLSearchParams(window.location.search || '').has('payloadKey')
+      }
+    } catch (e) {
+      /* ignore */
+    }
+    return false
+  }
+
+  function renderDailyPrint(payload, options) {
+    var loadState = options && options.loadState ? options.loadState : null
+    var hasKey = loadState === 'expired' || loadState === 'loaded' || hasPayloadKeyInUrl()
+    if (loadState === 'expired') {
+      renderBlankState(EXPIRED_COPY, payload)
+      return
+    }
+    if (!isPrintablePayload(payload)) {
+      renderBlankState(hasKey ? EXPIRED_COPY : BLANK_COPY, payload)
+      return
+    }
+    if (isExpired(payload)) {
+      renderBlankState(EXPIRED_COPY, payload)
+      return
+    }
+    try {
+      var compressed = payload.viewMode === 'insider-compressed'
+      applyCompressedMode(compressed)
+      applyQuickMode(Boolean(payload.isQuickPdf))
+      bindCoverDates(payload.reportDate)
+      bindPortfolioMeta(payload)
+      bindKpis(payload)
+      bindHoldingsPriceIndex(payload)
+      bindStatBlocks(payload)
+      bindP2FixedBrief(payload)
+      bindP6FixedBody(payload)
+      bindThemes(payload)
+      bindP8(payload)
+      renderRollCallTable(payload)
+      if (compressed) {
+        setAllText('kpi-top-contrib-code', '--')
+        setAllText('kpi-top-contrib-sub', '合規壓縮模式 · 不揭露個股')
+      }
+    } catch (err) {
+      renderBlankState(hasKey ? EXPIRED_COPY : BLANK_COPY, payload)
     }
   }
 
   // Expose for the print page bootstrap script + jsdom unit tests.
   if (typeof window !== 'undefined') {
     window.renderDailyPrint = renderDailyPrint
+    window.fitKpiValues = fitAllKpiValues
+    window.isValidDailyPrintPayload = isPrintablePayload
   }
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = { renderDailyPrint: renderDailyPrint }

@@ -188,7 +188,11 @@ describe('public/daily-print-render.js · §3.6.B renderer', () => {
 
     seedDomWithBlankLeakFixtures()
     renderDailyPrint({ ...SAMPLE_PAYLOAD, expiresAtMs: Date.now() - 1 })
-    expectBlankStateWithoutSampleLeakage()
+    expect(document.querySelector('.daily-print-blank')).not.toBeNull()
+    expect(document.body.textContent).toContain('這個列印頁過期了，回收盤分析再按一次輸出 PDF')
+    BLANK_FORBIDDEN_COPY.forEach((copy) => {
+      expect(document.body.textContent || '').not.toContain(copy)
+    })
   })
 
   it('binds every cover/header date surface from `reportDate` (Codex R0 #5)', () => {
@@ -336,7 +340,7 @@ describe('public/daily-print-render.js · §3.6.B renderer', () => {
       '+0.42%'
     )
     expect(document.querySelector('[data-print-bind="stat-change-counts"]').textContent).toBe(
-      '3 漲 / 1 跌 / 1 持平'
+      '3 漲 1 跌 1 持平'
     )
   })
 
@@ -614,6 +618,13 @@ describe('public/daily-print-render.js · §3.6.B renderer', () => {
     expect(document.querySelector('[data-print-bind="theme-2-page-header"]').textContent).toBe(
       '§ 2.3 · 金融'
     )
+    // V6: internal group IDs must not appear in theme subtitles
+    const theme0Kicker = document.querySelector('[data-print-bind="theme-0-zh-en"]').textContent
+    const theme1Kicker = document.querySelector('[data-print-bind="theme-1-zh-en"]').textContent
+    expect(theme0Kicker).toBe('2 holdings · today +4,110')
+    expect(theme1Kicker).toBe('1 holdings · today -200')
+    expect(theme0Kicker).not.toMatch(/ai_semi|_/)
+    expect(theme1Kicker).not.toMatch(/semi_downstream|_/)
     expect(document.body.textContent).not.toMatch(/mockup AI|the AI current|法說會|摩根|央行/)
     expect(document.body.textContent).not.toMatch(/NaN|undefined/)
   })
@@ -1242,5 +1253,801 @@ describe('public/daily-print-render.js · §3.6.B renderer', () => {
       .querySelectorAll('[data-print-list="theme-section"]')[0]
       .querySelector('.theme-totals-strip').textContent
     expect(stripText).toContain('（少算 2 檔無報價、少算 1 檔股數讀不到）')
+  })
+})
+
+describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, legacy missing stats)', () => {
+  it('P-T4: renders quote coverage note and footnote and hides top-1 % on partial quotes', () => {
+    document.body.innerHTML = `
+      <span data-print-bind="kpi-today-pnl">--</span>
+      <span data-print-bind="kpi-today-pnl-sub">--</span>
+      <span data-print-bind="kpi-total-val">--</span>
+      <span data-print-bind="kpi-total-val-sub">--</span>
+      <span data-print-bind="kpi-total-val-note"></span>
+      <p data-print-bind="p2-stats-footnote"></p>
+      <span data-print-bind="stat-top-concentration">--</span>
+      <span data-print-bind="stat-top-concentration-sub">--</span>
+      <span data-print-bind="stat-holdings-count">--</span>
+      <span data-print-bind="stat-portfolio-return">--</span>
+      <span data-print-bind="stat-change-counts">--</span>
+    `
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      reportFormat: 'fixed',
+      totalVal: 100000,
+      holdingsCount: 2,
+      missingPriceCount: 1,
+      partialQuotes: true,
+      topHolding: null,
+      fixedMarketValueNote: '1/2 檔有報價',
+      fixedStatsFootnote: '三個數字不含 1 檔沒有 12/21 收盤價的持股。',
+      changeSummary: { positiveCount: 1, negativeCount: 0, flatCount: 0, alertCount: 0 },
+    })
+    expect(document.querySelector('[data-print-bind="kpi-total-val-note"]').textContent).toBe(
+      '1/2 檔有報價'
+    )
+    expect(document.querySelector('[data-print-bind="p2-stats-footnote"]').textContent).toBe(
+      '三個數字不含 1 檔沒有 12/21 收盤價的持股。'
+    )
+    expect(
+      document.querySelector('[data-print-bind="stat-top-concentration"]').textContent
+    ).not.toContain('%')
+    expect(document.querySelector('[data-print-bind="stat-change-counts"]').textContent).toContain(
+      '1 檔無報價'
+    )
+  })
+
+  it('P4: renders fixed closing body (movers, chips, news) in p6-fixed-body and suppresses in insider-compressed', () => {
+    document.body.innerHTML = `
+      <div class="page"><div class="stat-grid-2"></div><div data-print-bind="p6-fixed-body"></div></div>
+    `
+    const payload = {
+      ...SAMPLE_PAYLOAD,
+      reportFormat: 'fixed',
+      fixedBodyBlocks: [
+        {
+          id: 'top-movers',
+          type: 'table',
+          title: '影響最大的六檔',
+          columns: ['股票', '漲跌'],
+          rows: [['台積電', '+4.2%']],
+          emptyText: '沒有。',
+        },
+        {
+          id: 'news',
+          type: 'links',
+          title: '跟你持股有關的新聞',
+          items: [
+            {
+              code: '2330',
+              stockName: '台積電',
+              title: '法說會重點',
+              url: 'https://example.com/n',
+              source: '測試報',
+            },
+          ],
+          emptyText: '沒有。',
+        },
+      ],
+    }
+    renderDailyPrint(payload)
+    const body = document.querySelector('[data-print-bind="p6-fixed-body"]')
+    expect(body.textContent).toContain('影響最大的六檔')
+    expect(body.textContent).toContain('台積電')
+    expect(body.textContent).toContain('法說會重點')
+
+    renderDailyPrint({ ...payload, viewMode: 'insider-compressed' })
+    expect(body.textContent).toBe('')
+  })
+
+  it('P8: strips ## markdown heading from AI insight and discloses unquoted count in change summary', () => {
+    seedDomWithThemes()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      holdingsCount: 7,
+      missingPriceCount: 1,
+      aiInsight: '## 今日總結\n\n權值股領漲。',
+      changeSummary: { positiveCount: 2, negativeCount: 4, flatCount: 0, alertCount: 1 },
+    })
+    expect(
+      document.querySelector('[data-print-bind="p8-editor-reflection"]').textContent
+    ).not.toContain('##')
+    expect(
+      document.querySelector('[data-print-bind="p8-editor-reflection"]').textContent
+    ).toContain('今日總結')
+    expect(document.querySelector('[data-print-bind="kpi-total-val-sub"]').textContent).toContain(
+      '1 檔無報價'
+    )
+    expect(document.querySelector('[data-print-bind="stat-change-counts"]').textContent).toContain(
+      '1 檔無報價'
+    )
+  })
+
+  it('sets document.title with date and stage and binds stage wording', () => {
+    seedDom()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      reportDate: '2026/12/23',
+      analysisStage: 't1-confirmed',
+      analysisStageLabel: '固定格式確認版',
+    })
+    expect(document.title).toBe('收盤分析 2026-12-23 確認版')
+    expect(document.querySelector('[data-print-bind="analysis-stage-label"]').textContent).toBe(
+      '確認版'
+    )
+
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      reportDate: '2026/12/23',
+      analysisStage: 't0-preliminary',
+      analysisStageLabel: '固定格式收盤版',
+    })
+    expect(document.title).toBe('收盤分析 2026-12-23 收盤版')
+    expect(document.querySelector('[data-print-bind="analysis-stage-label"]').textContent).toBe(
+      '收盤版（籌碼還沒確認）'
+    )
+  })
+
+  it('renders expired copy with back link for expired loadState or expired payload, and incomplete copy for missing', () => {
+    seedDom()
+    renderDailyPrint(null, { loadState: 'expired' })
+    expect(document.body.textContent).toContain('這個列印頁過期了，回收盤分析再按一次輸出 PDF')
+    expect(document.querySelector('a[href="/portfolio/me/daily"]')).not.toBeNull()
+
+    seedDom()
+    renderDailyPrint({ ...SAMPLE_PAYLOAD, expiresAtMs: Date.now() - 10 })
+    expect(document.body.textContent).toContain('這個列印頁過期了，回收盤分析再按一次輸出 PDF')
+    expect(document.body.textContent).not.toContain('今日分析未完成')
+
+    seedDom()
+    renderDailyPrint(null, { loadState: 'no-key' })
+    expect(document.body.textContent).toContain('今日分析未完成')
+  })
+
+  it('M5: routes wrong-schema, invalid-date, missing-holdingsCount, and render errors with payloadKey to expired screen', () => {
+    const expiredText = '這個列印頁過期了，回收盤分析再按一次輸出 PDF'
+    const badCases = [
+      {
+        schemaVersion: 99,
+        reportDate: '2026/12/23',
+        holdingsCount: 1,
+        expiresAtMs: Date.now() + 60_000,
+      },
+      { schemaVersion: 1, reportDate: '', holdingsCount: 1, expiresAtMs: Date.now() + 60_000 },
+      {
+        schemaVersion: 1,
+        reportDate: '2026-99-99',
+        holdingsCount: 1,
+        expiresAtMs: Date.now() + 60_000,
+      },
+      { schemaVersion: 1, reportDate: '2026/12/23', expiresAtMs: Date.now() + 60_000 },
+      {
+        schemaVersion: 1,
+        reportDate: '2026/12/23',
+        holdingsCount: 2,
+        expiresAtMs: Date.now() + 60_000,
+      },
+      {
+        schemaVersion: 1,
+        reportDate: '2026/12/23',
+        holdingsCount: 2,
+        changeSummary: { positiveCount: 1, negativeCount: 1 },
+        expiresAtMs: Date.now() + 60_000,
+      },
+      {
+        schemaVersion: 1,
+        reportDate: '2026/12/23',
+        holdingsCount: 2,
+        changeSummary: { positiveCount: -1, negativeCount: 1, flatCount: 0 },
+        expiresAtMs: Date.now() + 60_000,
+      },
+      {
+        schemaVersion: 1,
+        reportDate: '2026/12/23',
+        holdingsCount: 2,
+        changeSummary: { positiveCount: 1.5, negativeCount: 0, flatCount: 0 },
+        expiresAtMs: Date.now() + 60_000,
+      },
+      {
+        schemaVersion: 1,
+        reportDate: '2026/12/23',
+        holdingsCount: 2,
+        changeSummary: { positiveCount: 1, negativeCount: 1, flatCount: 0 },
+        themeSections: [{ id: 'ai_semi', title: 'AI', holdings: null }],
+        expiresAtMs: Date.now() + 60_000,
+      },
+    ]
+    for (const bad of badCases) {
+      seedDom()
+      renderDailyPrint(bad, { loadState: 'loaded' })
+      expect(document.querySelector('.daily-print-blank')).not.toBeNull()
+      expect(document.body.textContent).toContain(expiredText)
+      expect(document.body.textContent).not.toContain('今日分析未完成')
+      expect(document.body.textContent).not.toContain('0 漲 0 跌 0 持平')
+      expect(document.getElementById('btn-print')).toBeNull()
+    }
+
+    // Valid insider-compressed without changeSummary renders normally
+    seedDom()
+    renderDailyPrint(
+      {
+        schemaVersion: 1,
+        viewMode: 'insider-compressed',
+        reportDate: '2026/12/23',
+        portfolioName: '測試組合',
+        holdingsCount: 2,
+        totalVal: 100000,
+        totalTodayPnl: 1000,
+        expiresAtMs: Date.now() + 60_000,
+      },
+      { loadState: 'loaded' }
+    )
+    expect(document.querySelector('.daily-print-blank')).toBeNull()
+    expect(document.querySelector('[data-print-bind="stat-change-counts"]').textContent).toBe(
+      '合規壓縮模式'
+    )
+
+    // Genuine 0/0/0 changeSummary still prints 0 漲 0 跌 0 持平
+    seedDom()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      changeSummary: { positiveCount: 0, negativeCount: 0, flatCount: 0, alertCount: 0 },
+    })
+    expect(document.querySelector('[data-print-bind="stat-change-counts"]').textContent).toBe(
+      '0 漲 0 跌 0 持平'
+    )
+  })
+
+  it('legacy AI report without stored market value displays missing market value notice', () => {
+    seedDom()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      reportFormat: undefined,
+      totalVal: null,
+    })
+    expect(document.querySelector('[data-print-bind="kpi-total-val-sub"]').textContent).toContain(
+      '這份報告沒有存當天市值'
+    )
+  })
+
+  it('M2: prints missing-market-value or partial-quote copy on P6 and never prints 0%', () => {
+    seedDom()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      reportFormat: undefined,
+      totalVal: null,
+      topHolding: { code: '2330', name: '台積電', weightPct: 0, value: 1000 },
+    })
+    expect(document.querySelector('[data-print-bind="stat-top-concentration"]').textContent).toBe(
+      '--'
+    )
+    expect(
+      document.querySelector('[data-print-bind="stat-top-concentration-sub"]').textContent
+    ).toBe('這份報告沒有存當天市值')
+
+    seedDom()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      reportFormat: undefined,
+      totalVal: 0,
+      topHolding: null,
+    })
+    expect(document.querySelector('[data-print-bind="stat-top-concentration"]').textContent).toBe(
+      '--'
+    )
+    expect(
+      document.querySelector('[data-print-bind="stat-top-concentration-sub"]').textContent
+    ).toBe('這份報告沒有存當天市值')
+
+    seedDom()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      totalVal: 100000,
+      partialQuotes: true,
+      missingPriceCount: 2,
+      topHolding: null,
+    })
+    expect(document.querySelector('[data-print-bind="stat-top-concentration"]').textContent).toBe(
+      '--'
+    )
+    expect(
+      document.querySelector('[data-print-bind="stat-top-concentration-sub"]').textContent
+    ).toBe('有 2 檔沒有報價，不算占比')
+  })
+
+  it('M3: reads missingPriceCount directly, reports missingPrevCloseCount, hides counts in compressed mode, and keeps P2 and P6 identical', () => {
+    const cases = [
+      {
+        name: 'complete',
+        payload: {
+          ...SAMPLE_PAYLOAD,
+          holdingsCount: 2,
+          missingPriceCount: 0,
+          missingPrevCloseCount: 0,
+          changeSummary: { positiveCount: 1, negativeCount: 1, flatCount: 0, alertCount: 0 },
+        },
+        expectP6: '1 漲 1 跌 0 持平',
+        forbid: ['無報價', '缺前一天收盤'],
+      },
+      {
+        name: 'missing price',
+        payload: {
+          ...SAMPLE_PAYLOAD,
+          holdingsCount: 3,
+          missingPriceCount: 1,
+          missingPrevCloseCount: 0,
+          changeSummary: { positiveCount: 1, negativeCount: 1, flatCount: 0, alertCount: 0 },
+        },
+        expectP6: '1 漲 1 跌 0 持平（少算 1 檔無報價）',
+        forbid: ['缺前一天收盤'],
+      },
+      {
+        name: 'missing prev close',
+        payload: {
+          ...SAMPLE_PAYLOAD,
+          holdingsCount: 2,
+          missingPriceCount: 0,
+          missingPrevCloseCount: 1,
+          changeSummary: { positiveCount: 1, negativeCount: 0, flatCount: 0, alertCount: 0 },
+        },
+        expectP6: '1 漲 0 跌 0 持平（1 檔缺前一天收盤，不算漲跌）',
+        forbid: ['無報價'],
+      },
+      {
+        name: 'insider compressed',
+        payload: {
+          ...SAMPLE_PAYLOAD,
+          viewMode: 'insider-compressed',
+          holdingsCount: 2,
+          missingPriceCount: 0,
+          missingPrevCloseCount: 0,
+          changeSummary: { positiveCount: 0, negativeCount: 0, flatCount: 0, alertCount: 0 },
+        },
+        expectP6: '合規壓縮模式',
+        forbid: ['漲', '跌', '持平', '無報價'],
+      },
+    ]
+
+    for (const tc of cases) {
+      seedDom()
+      renderDailyPrint(tc.payload)
+      const p2 = document.querySelector('[data-print-bind="kpi-total-val-sub"]').textContent
+      const p6 = document.querySelector('[data-print-bind="stat-change-counts"]').textContent
+      expect(p6, tc.name).toBe(tc.expectP6)
+      expect(p2, tc.name).toBe(tc.payload.holdingsCount + ' 檔 · ' + p6)
+      for (const word of tc.forbid) {
+        expect(p2, `${tc.name} p2 forbids ${word}`).not.toContain(word)
+        expect(p6, `${tc.name} p6 forbids ${word}`).not.toContain(word)
+      }
+    }
+  })
+
+  it('M3 (R3): P2, P3, P6, and P7 report identical missingReason copy (missing-prev-close vs missing-price vs both)', () => {
+    const scenarios = [
+      {
+        name: 'prev close only',
+        rollCallRows: [
+          {
+            code: '3017',
+            name: '奇鋐',
+            industry: '散熱',
+            industryGroup: 'semi_downstream',
+            changePct: 3.45,
+            todayPnl: 8000,
+            missingReason: null,
+          },
+          {
+            code: '2308',
+            name: '台達電',
+            industry: '散熱',
+            industryGroup: 'semi_downstream',
+            changePct: null,
+            todayPnl: null,
+            missingReason: 'missing-prev-close',
+          },
+        ],
+        missingPriceCount: 0,
+        missingPrevCloseCount: 1,
+        missingQtyCount: 0,
+        missingOtherCount: 0,
+        changeSummary: { positiveCount: 1, negativeCount: 0, flatCount: 0, alertCount: 1 },
+        expectContains: '1 檔缺前一天收盤，不算漲跌',
+        forbid: ['無報價'],
+      },
+      {
+        name: 'missing price only',
+        rollCallRows: [
+          {
+            code: '3017',
+            name: '奇鋐',
+            industry: '散熱',
+            industryGroup: 'semi_downstream',
+            changePct: 2,
+            todayPnl: 4000,
+            missingReason: null,
+          },
+          {
+            code: '2308',
+            name: '台達電',
+            industry: '散熱',
+            industryGroup: 'semi_downstream',
+            changePct: null,
+            todayPnl: null,
+            missingReason: 'missing-price',
+          },
+        ],
+        missingPriceCount: 1,
+        missingPrevCloseCount: 0,
+        missingQtyCount: 0,
+        missingOtherCount: 0,
+        changeSummary: { positiveCount: 1, negativeCount: 0, flatCount: 0, alertCount: 0 },
+        expectContains: '少算 1 檔無報價',
+        forbid: ['缺前一天收盤'],
+      },
+      {
+        name: 'both missing price and missing prev close',
+        rollCallRows: [
+          {
+            code: '3017',
+            name: '奇鋐',
+            industry: '散熱',
+            industryGroup: 'semi_downstream',
+            changePct: 2,
+            todayPnl: 4000,
+            missingReason: null,
+          },
+          {
+            code: '2308',
+            name: '台達電',
+            industry: '散熱',
+            industryGroup: 'semi_downstream',
+            changePct: null,
+            todayPnl: null,
+            missingReason: 'missing-prev-close',
+          },
+          {
+            code: '2317',
+            name: '鴻海',
+            industry: '散熱',
+            industryGroup: 'semi_downstream',
+            changePct: null,
+            todayPnl: null,
+            missingReason: 'missing-price',
+          },
+        ],
+        missingPriceCount: 1,
+        missingPrevCloseCount: 1,
+        missingQtyCount: 0,
+        missingOtherCount: 0,
+        changeSummary: { positiveCount: 1, negativeCount: 0, flatCount: 0, alertCount: 0 },
+        expectContains: '少算 1 檔無報價、1 檔缺前一天收盤，不算漲跌',
+        forbid: [],
+      },
+    ]
+
+    for (const sc of scenarios) {
+      seedDomWithThemes()
+      renderDailyPrint({
+        ...SAMPLE_PAYLOAD,
+        reportFormat: 'fixed',
+        holdingsCount: sc.rollCallRows.length,
+        missingPriceCount: sc.missingPriceCount,
+        missingPrevCloseCount: sc.missingPrevCloseCount,
+        missingQtyCount: sc.missingQtyCount,
+        missingOtherCount: sc.missingOtherCount,
+        changeSummary: sc.changeSummary,
+        rollCallRows: sc.rollCallRows,
+        themeSections: [
+          makeThemeSection('semi_downstream', '半導體下游', {
+            holdings: sc.rollCallRows,
+            groupContribution: 8000,
+            missingTodayPnlCount: sc.missingPriceCount + sc.missingPrevCloseCount,
+            missingPriceCount: sc.missingPriceCount,
+            missingPrevCloseCount: sc.missingPrevCloseCount,
+            missingQtyCount: sc.missingQtyCount,
+            missingOtherCount: sc.missingOtherCount,
+            narrative: '群測試敘事。',
+          }),
+        ],
+      })
+      const p2 = document.querySelector('[data-print-bind="kpi-total-val-sub"]').textContent
+      const p3Strip = document
+        .querySelectorAll('[data-print-list="theme-section"]')[0]
+        .querySelector('.theme-totals-strip').textContent
+      const p6 = document.querySelector('[data-print-bind="stat-change-counts"]').textContent
+      const p7Header = document.querySelector(
+        '[data-print-list="roll-call-rows"] .industry-header'
+      ).textContent
+      expect(p2, `${sc.name} P2`).toContain(sc.expectContains)
+      expect(p3Strip, `${sc.name} P3`).toContain(sc.expectContains)
+      expect(p6, `${sc.name} P6`).toContain(sc.expectContains)
+      expect(p7Header, `${sc.name} P7`).toContain(sc.expectContains)
+      for (const word of sc.forbid) {
+        expect(p2, `${sc.name} P2 forbids ${word}`).not.toContain(word)
+        expect(p3Strip, `${sc.name} P3 forbids ${word}`).not.toContain(word)
+        expect(p6, `${sc.name} P6 forbids ${word}`).not.toContain(word)
+        expect(p7Header, `${sc.name} P7 forbids ${word}`).not.toContain(word)
+      }
+    }
+  })
+
+  it('M4: sanitizes returnUrl and referrer fallback and keeps compressed DOM free of PRIVATE_SENTINEL', () => {
+    const SENTINEL = 'PRIVATE_SENTINEL'
+    const originalReferrer = Object.getOwnPropertyDescriptor(document, 'referrer')
+    Object.defineProperty(document, 'referrer', {
+      configurable: true,
+      value: `${window.location.origin}/portfolio/demo/daily?expandedStock=${SENTINEL}&date=2026-12-18`,
+    })
+    try {
+      seedDom()
+      const back = document.createElement('a')
+      back.id = 'btn-back'
+      back.setAttribute('href', '/portfolio/me/daily')
+      document.body.appendChild(back)
+      const brief = document.createElement('div')
+      brief.setAttribute('data-print-bind', 'p2-fixed-brief')
+      document.body.appendChild(brief)
+      renderDailyPrint({
+        ...SAMPLE_PAYLOAD,
+        viewMode: 'insider-compressed',
+        reportFormat: 'fixed',
+        fixedSummary: SENTINEL,
+        fixedMissingItems: [SENTINEL],
+        fixedMarketValueNote: SENTINEL,
+        fixedStatsFootnote: SENTINEL,
+        plainText: SENTINEL,
+        returnUrl: '',
+        portfolioId: '',
+        changes: [],
+        rollCallRows: [],
+        themeSections: [],
+      })
+      expect(document.body.textContent).not.toContain(SENTINEL)
+      expect(document.title).not.toContain(SENTINEL)
+      const hrefs = Array.from(document.querySelectorAll('a[href]')).map((a) =>
+        a.getAttribute('href')
+      )
+      expect(hrefs.join(' ')).not.toContain(SENTINEL)
+      expect(hrefs).toContain('/portfolio/demo/daily?date=2026-12-18')
+    } finally {
+      if (originalReferrer) Object.defineProperty(document, 'referrer', originalReferrer)
+    }
+  })
+
+  it('§11.5: renders 資料不足 when accountability has insufficientData flag', () => {
+    seedDomWithThemes()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      reportFormat: undefined,
+      accountability: {
+        pastDays: [],
+        hitRate7d: null,
+        hitRate30d: null,
+        streakCorrect: 0,
+        insufficientData: true,
+      },
+    })
+    expect(
+      document.querySelector('[data-print-bind="p8-accountability-summary"]').textContent
+    ).toContain('資料不足')
+  })
+
+  it('V2: applies length-scaling classes to 7/8/9-digit and negative 7-digit KPI values so they stay on one line', () => {
+    const cases = [
+      {
+        totalVal: 3_054_000,
+        pnl: -1_234_567,
+        expectedTotalClass: 'val-len-9',
+        expectedPnlClass: 'val-len-10',
+      },
+      {
+        totalVal: 12_345_678,
+        pnl: 500_000,
+        expectedTotalClass: 'val-len-10',
+        expectedPnlClass: 'val-len-8',
+      },
+      {
+        totalVal: 123_456_789,
+        pnl: 1_234_567,
+        expectedTotalClass: 'val-len-11',
+        expectedPnlClass: 'val-len-10',
+      },
+    ]
+    for (const tc of cases) {
+      seedDom()
+      renderDailyPrint({
+        ...SAMPLE_PAYLOAD,
+        totalVal: tc.totalVal,
+        totalTodayPnl: tc.pnl,
+      })
+      const totalEl = document.querySelector('[data-print-bind="kpi-total-val"]')
+      const pnlEl = document.querySelector('[data-print-bind="kpi-today-pnl"]')
+      expect(totalEl.classList.contains(tc.expectedTotalClass), `${tc.totalVal}`).toBe(true)
+      expect(pnlEl.classList.contains(tc.expectedPnlClass), `${tc.pnl}`).toBe(true)
+    }
+  })
+
+  it('V3: toggles pos/neg classes dynamically on kpi-today-pnl and stat-portfolio-return without clobbering val-len classes', () => {
+    seedDom()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      totalTodayPnl: 1234567,
+      portfolioReturnPct: 1.5,
+    })
+    const pnlEl = document.querySelector('[data-print-bind="kpi-today-pnl"]')
+    const retEl = document.querySelector('[data-print-bind="stat-portfolio-return"]')
+    expect(pnlEl.classList.contains('pos')).toBe(true)
+    expect(pnlEl.classList.contains('neg')).toBe(false)
+    expect(pnlEl.classList.contains('cta')).toBe(false)
+    expect(pnlEl.classList.contains('val-len-10')).toBe(true)
+    expect(retEl.classList.contains('pos')).toBe(true)
+    expect(retEl.classList.contains('neg')).toBe(false)
+    expect(retEl.classList.contains('cta')).toBe(false)
+
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      totalTodayPnl: -1234567,
+      portfolioReturnPct: -1.5,
+    })
+    expect(pnlEl.classList.contains('neg')).toBe(true)
+    expect(pnlEl.classList.contains('pos')).toBe(false)
+    expect(retEl.classList.contains('neg')).toBe(true)
+    expect(retEl.classList.contains('pos')).toBe(false)
+
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      totalTodayPnl: 0,
+      portfolioReturnPct: 0,
+    })
+    expect(pnlEl.classList.contains('pos')).toBe(false)
+    expect(pnlEl.classList.contains('neg')).toBe(false)
+    expect(retEl.classList.contains('pos')).toBe(false)
+    expect(retEl.classList.contains('neg')).toBe(false)
+
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      totalTodayPnl: null,
+      portfolioReturnPct: null,
+    })
+    expect(pnlEl.classList.contains('pos')).toBe(false)
+    expect(pnlEl.classList.contains('neg')).toBe(false)
+    expect(retEl.classList.contains('pos')).toBe(false)
+    expect(retEl.classList.contains('neg')).toBe(false)
+  })
+
+  it('omits cumulativePnl column in P7 and 累積 label in P3-P5 cards for fixed-format reports', () => {
+    seedDomWithThemes()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      reportFormat: 'fixed',
+      rollCallRows: [
+        {
+          code: '2330',
+          name: '台積電',
+          industry: '半導體',
+          industryGroup: 'ai_semi',
+          changePct: 4.2,
+          todayPnl: 4200,
+          cumulativePnl: null,
+        },
+      ],
+      themeSections: [
+        makeThemeSection('ai_semi', 'AI · 半導體', {
+          groupContribution: 4200,
+          groupReturnPct: 4.2,
+          holdings: [
+            {
+              code: '2330',
+              name: '台積電',
+              changePct: 4.2,
+              todayPnl: 4200,
+              cumulativePnl: null,
+            },
+          ],
+        }),
+      ],
+    })
+    const rollCall = document.querySelector('[data-print-list="roll-call-rows"]')
+    expect(rollCall.classList.contains('is-no-cum')).toBe(true)
+    expect(rollCall.querySelectorAll('.cum')).toHaveLength(0)
+    const themeMeta = document.querySelector('[data-print-list="theme-0-cards"] .stock-card .meta')
+    expect(themeMeta.textContent).toBe('今日 +4.20%')
+    expect(themeMeta.textContent).not.toContain('累積')
+  })
+
+  it('V4: omits empty days column on fixed-format P7 rows and collapse row', () => {
+    seedDomWithThemes()
+    const rows = Array.from({ length: 22 }, (_, i) => ({
+      code: String(2300 + i),
+      name: `測試股${i}`,
+      industry: '半導體',
+      industryGroup: 'ai_semi',
+      changePct: 1.5,
+      todayPnl: 1500,
+      cumulativePnl: null,
+      daysHeld: null,
+    }))
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      reportFormat: 'fixed',
+      rollCallRows: rows,
+    })
+    const rollCall = document.querySelector('[data-print-list="roll-call-rows"]')
+    expect(rollCall.classList.contains('is-no-cum')).toBe(true)
+    expect(rollCall.classList.contains('is-no-days')).toBe(true)
+    expect(rollCall.querySelectorAll('.cum')).toHaveLength(0)
+    expect(rollCall.querySelectorAll('.days')).toHaveLength(0)
+    const dataRows = rollCall.querySelectorAll('.industry-row:not(.is-collapsed)')
+    expect(dataRows.length).toBeGreaterThan(0)
+    dataRows.forEach((row) => {
+      expect(row.textContent).not.toContain('—')
+    })
+    const collapseRow = rollCall.querySelector('.industry-row.is-collapsed')
+    expect(collapseRow).not.toBeNull()
+    expect(collapseRow.querySelectorAll('.days')).toHaveLength(0)
+  })
+
+  it('V5: does not coerce missing totalTodayPnl or empty/non-finite numeric fields to 0', () => {
+    seedDom()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      totalTodayPnl: null,
+      totalVal: null,
+      portfolioReturnPct: null,
+      topContributors: [{ code: '2330', name: '台積電', todayPnl: 15000 }],
+    })
+    expect(document.querySelector('[data-print-bind="kpi-today-pnl"]').textContent).toBe('--')
+    expect(document.querySelector('[data-print-bind="kpi-top-contrib-sub"]').textContent).toBe(
+      '台積電 +15,000'
+    )
+    expect(
+      document.querySelector('[data-print-bind="kpi-top-contrib-sub"]').textContent
+    ).not.toContain('今日淨額 0')
+
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      totalTodayPnl: undefined,
+      topContributors: [{ code: '2330', name: '台積電', todayPnl: 15000 }],
+    })
+    expect(document.querySelector('[data-print-bind="kpi-top-contrib-sub"]').textContent).toBe(
+      '台積電 +15,000'
+    )
+
+    // Truly 0 totalTodayPnl still prints 今日淨額 0
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      totalTodayPnl: 0,
+      topContributors: [{ code: '2330', name: '台積電', todayPnl: 15000 }],
+    })
+    expect(document.querySelector('[data-print-bind="kpi-top-contrib-sub"]').textContent).toBe(
+      '台積電 +15,000 · 今日淨額 0'
+    )
+
+    // Empty strings / null diffPct must render '--', never 0 / +0 / +0.00% / +0.00pp
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      totalVal: '',
+      totalTodayPnl: '',
+      portfolioReturnPct: '',
+      holdingsPriceIndex: {
+        status: 'admitted',
+        latestDate: '2026-05-07',
+        portfolioReturnPct: 1.0,
+        benchmarkReturnPct: 0.5,
+        diffPct: null,
+        excludedWarrantCount: 0,
+      },
+    })
+    expect(document.querySelector('[data-print-bind="kpi-total-val"]').textContent).toBe('--')
+    expect(document.querySelector('[data-print-bind="kpi-today-pnl"]').textContent).toBe('--')
+    expect(document.querySelector('[data-print-bind="stat-portfolio-return"]').textContent).toBe(
+      '--'
+    )
+    expect(document.querySelector('[data-print-bind="hpi-comparison"]').textContent).toContain(
+      '差 --'
+    )
+    expect(document.querySelector('[data-print-bind="hpi-comparison"]').textContent).not.toContain(
+      '0.00pp'
+    )
   })
 })

@@ -58,7 +58,7 @@ const normalizeText = normalizeRitualText
 
 export function openDailyReportPrintPage() {
   if (typeof window === 'undefined' || typeof window.open !== 'function') return
-  window.open(DAILY_REPORT_PRINT_PATH, '_blank', 'noopener,noreferrer')
+  window.open(DAILY_REPORT_PRINT_PATH, '_blank')
 }
 
 /**
@@ -502,6 +502,7 @@ export function HoldingsPerfBars({ holdings = [], dailyReport = null }) {
  *   exportBlockReason?: string | null,
  *   pdfExportStatus?: string,
  *   pdfExportReason?: string | null,
+ *   pdfBlockedUrl?: string | null,
  *   coverVariant?: string,
  *   onCoverVariantChange?: (variant: string) => void,
  *   printGateBenchmarkStatus?: string,
@@ -530,6 +531,7 @@ export function DailyReadyState({
   exportBlockReason = null,
   pdfExportStatus = 'idle',
   pdfExportReason = null,
+  pdfBlockedUrl = null,
   coverVariant = 'C',
   onCoverVariantChange,
   printGateBenchmarkStatus = 'idle',
@@ -815,13 +817,21 @@ export function DailyReadyState({
             type="button"
             className="btn ghost daily-ready-preview"
             data-testid="daily-preview-report-button"
-            disabled={actionDisabled}
+            disabled={exportDisabled}
+            aria-disabled={exportDisabled ? 'true' : undefined}
+            title={exportTitle}
+            style={{
+              cursor: exportDisabled ? 'not-allowed' : 'pointer',
+              opacity: exportDisabled ? 0.55 : 1,
+            }}
             onClick={() => {
+              if (exportDisabled) return
               if (onPreviewReport) onPreviewReport()
+              else if (onExportPdf) onExportPdf()
               else openDailyReportPrintPage()
             }}
           >
-            預覽報告
+            {benchmarkPending ? '大盤比較載入中…' : '預覽報告'}
           </button>
           <button
             type="button"
@@ -854,6 +864,15 @@ export function DailyReadyState({
           role="status"
         >
           {resolvePdfExportErrorMessage(pdfExportReason)}
+          {pdfExportReason === 'popup-blocked' && pdfBlockedUrl ? (
+            <a
+              href={pdfBlockedUrl}
+              className="daily-pdf-blocked-link"
+              data-testid="daily-pdf-blocked-link"
+            >
+              直接開啟列印頁
+            </a>
+          ) : null}
         </div>
       ) : null}
     </section>

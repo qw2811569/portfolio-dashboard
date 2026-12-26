@@ -73,10 +73,6 @@ export function backfillHoldingNamesFromQuotes(holdings, quotePrices) {
   return changed ? next : list
 }
 
-function openDailyReportPreview() {
-  window.open('/daily-report-print.html', '_blank', 'noopener,noreferrer')
-}
-
 /**
  * @param {unknown} activePortfolioId
  * @param {string | null} stockCode
@@ -884,7 +880,6 @@ export function usePortfolioPanelsContextComposer({
         marketSnapshot,
         previewEvents,
         portfolioName: activePortfolio?.displayName || activePortfolio?.name || '',
-        onPreviewReport: openDailyReportPreview,
         holdingsPriceIndexState,
       },
       research: {

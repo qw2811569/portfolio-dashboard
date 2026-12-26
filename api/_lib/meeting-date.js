@@ -55,7 +55,8 @@ function formatStrictIsoDate(year, month, day) {
 /**
  * Resolve a base date/timestamp into a Taipei `YYYY-MM-DD` key.
  * Naive date/datetime strings are treated as Asia/Taipei local time; timezone-bearing
- * ISO strings and `Date` instances are converted to Asia/Taipei.
+ * ISO strings, `Date` instances, and finite numeric millisecond timestamps are
+ * converted to Asia/Taipei.
  * @param {unknown} value
  * @returns {string}
  */
@@ -75,6 +76,9 @@ function resolveTaipeiBaseDateKey(value) {
     if (direct) return direct
     const parsedMs = Date.parse(trimmed)
     return Number.isFinite(parsedMs) ? formatTaipeiDate(new Date(parsedMs)) : ''
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return formatTaipeiDate(new Date(value))
   }
   if (value instanceof Date && Number.isFinite(value.getTime())) {
     return formatTaipeiDate(value)

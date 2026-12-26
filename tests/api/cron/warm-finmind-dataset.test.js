@@ -366,4 +366,66 @@ describe('runWarmer', () => {
     expect(result.failures).toHaveLength(1)
     expect(result.retriedCount).toBeUndefined()
   })
+
+  it('skips retrying a timed-out code when elapsed time equals the budget threshold', async () => {
+    let clock = 0
+    const fetchImpl = vi.fn(async (url) => {
+      clock += 60
+      if (clock === 60) {
+        throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+      }
+      return {
+        ok: true,
+        json: async () => warmFixture(url),
+      }
+    })
+    const result = await runWarmer({
+      dataset: 'institutional',
+      codes: ['2330', '2317'],
+      origin: 'http://localhost',
+      perStockPauseMs: 0,
+      fetchImpl,
+      nowMsFn: () => clock,
+      runBudgetMs: 170,
+      runReserveMs: 50, // threshold = 120ms (exact equality)
+    })
+
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+    expect(result.warmed).toBe(1)
+    expect(result.failures).toHaveLength(1)
+    expect(result.retriedCount).toBeUndefined()
+  })
+
+  it('skips retrying a timed-out code when the pre-retry pause crosses the budget threshold', async () => {
+    const startMs = Date.now()
+    let calls = 0
+    const fetchImpl = vi.fn(async (url) => {
+      calls += 1
+      if (calls === 1) {
+        throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+      }
+      // 100ms below the 1,500,000ms threshold before the 250ms retry pause; crosses during pause.
+      vi.setSystemTime(startMs + 1_499_900)
+      return {
+        ok: true,
+        json: async () => warmFixture(url),
+      }
+    })
+    const promise = runWarmer({
+      dataset: 'institutional',
+      codes: ['2330', '2317'],
+      origin: 'http://localhost',
+      perStockPauseMs: 250,
+      fetchImpl,
+      runBudgetMs: 1_800_000,
+      runReserveMs: 300_000, // threshold = 1,500,000ms
+    })
+    await vi.advanceTimersByTimeAsync(1_000)
+    const result = await promise
+
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+    expect(result.warmed).toBe(1)
+    expect(result.failures).toHaveLength(1)
+    expect(result.retriedCount).toBeUndefined()
+  })
 })

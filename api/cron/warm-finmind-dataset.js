@@ -523,9 +523,10 @@ export async function runWarmer(opts) {
   }
 
   // Retry only timed-out codes, at most once each, within the original run budget.
+  const retryThresholdMs = runBudgetMs - runReserveMs
   for (let i = 0; i < timedOutRetries.length; i += 1) {
     const { code, error: initialError } = timedOutRetries[i]
-    if (nowMsFn() - start > runBudgetMs - runReserveMs) {
+    if (nowMsFn() - start >= retryThresholdMs) {
       failures.push({ code, error: initialError })
       logger.warn?.(
         `[warm-finmind-dataset] ${dataset} ${code} retry skipped at run deadline: ${initialError}`
@@ -534,6 +535,13 @@ export async function runWarmer(opts) {
     }
     if (perStockPauseMs > 0) {
       await pause(perStockPauseMs)
+    }
+    if (nowMsFn() - start >= retryThresholdMs) {
+      failures.push({ code, error: initialError })
+      logger.warn?.(
+        `[warm-finmind-dataset] ${dataset} ${code} retry skipped at run deadline: ${initialError}`
+      )
+      continue
     }
     const retryStartedAt = Date.now()
     const retryResult = await warmStock(dataset, code, {

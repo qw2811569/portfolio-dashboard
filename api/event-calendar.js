@@ -459,15 +459,50 @@ function formatDateForFinMind(value = new Date()) {
   return resolveTaipeiDateKey(value) || ''
 }
 
-function coerceMonthDayToIso(month, day, baseDate = new Date()) {
-  const baseKey = resolveTaipeiDateKey(baseDate)
-  if (!baseKey) return null
-  const currentYear = Number(baseKey.slice(0, 4))
-  let candidate = formatIsoDate(currentYear, month, day)
-  if (candidate < addDateOnlyDays(baseKey, -30)) {
-    candidate = formatIsoDate(currentYear + 1, month, day)
+export function coerceMonthDayToIso(month, day, baseDate = new Date()) {
+  const m = toNullableNumber(month)
+  const d = toNullableNumber(day)
+  if (
+    m == null ||
+    d == null ||
+    !Number.isInteger(m) ||
+    !Number.isInteger(d) ||
+    m < 1 ||
+    m > 12 ||
+    d < 1 ||
+    d > 31
+  ) {
+    return null
   }
-  return candidate
+  const normalizedTs = typeof baseDate === 'string' ? normalizeNewsTimestamp(baseDate) : ''
+  const baseKey = (normalizedTs ? normalizedTs.slice(0, 10) : '') || resolveTaipeiDateKey(baseDate)
+  if (!baseKey) return null
+  const [baseYear, baseMonth, baseDay] = baseKey.split('-').map((part) => Number.parseInt(part, 10))
+  const baseMs = Date.UTC(baseYear, baseMonth - 1, baseDay)
+
+  let bestIso = null
+  let bestAbsDiff = Infinity
+  let bestMs = -Infinity
+
+  for (const year of [baseYear - 1, baseYear, baseYear + 1]) {
+    const candidateMs = Date.UTC(year, m - 1, d)
+    const probe = new Date(candidateMs)
+    if (
+      probe.getUTCFullYear() !== year ||
+      probe.getUTCMonth() !== m - 1 ||
+      probe.getUTCDate() !== d
+    ) {
+      continue
+    }
+    const absDiff = Math.abs(candidateMs - baseMs)
+    if (absDiff < bestAbsDiff || (absDiff === bestAbsDiff && candidateMs > bestMs)) {
+      bestAbsDiff = absDiff
+      bestMs = candidateMs
+      bestIso = `${year}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+    }
+  }
+
+  return bestIso
 }
 
 function extractFullDate(raw) {
@@ -502,7 +537,7 @@ function extractFullDate(raw) {
   return null
 }
 
-function extractIsoDateFromText(text = '', baseDate = new Date()) {
+export function extractIsoDateFromText(text = '', baseDate = new Date()) {
   const raw = normalizeText(text)
   if (!raw) return null
   const withYear = extractFullDate(raw)
@@ -510,7 +545,11 @@ function extractIsoDateFromText(text = '', baseDate = new Date()) {
 
   const monthDayMatch = raw.match(/(\d{1,2})\s*月\s*(\d{1,2})\s*日/)
   if (monthDayMatch) {
-    return coerceMonthDayToIso(Number(monthDayMatch[1]), Number(monthDayMatch[2]), baseDate)
+    return coerceMonthDayToIso(
+      Number.parseInt(monthDayMatch[1], 10),
+      Number.parseInt(monthDayMatch[2], 10),
+      baseDate
+    )
   }
 
   return null

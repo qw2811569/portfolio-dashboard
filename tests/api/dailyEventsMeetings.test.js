@@ -20,6 +20,8 @@ vi.mock('../../src/lib/cronLastSuccess.js', () => ({
 import { readDailyEventsSnapshot } from '../../api/_lib/daily-events-store.js'
 import { createFinMindMaintenanceError } from '../../api/_lib/finmind-maintenance.js'
 import {
+  MEETING_LOOKAHEAD_DAYS,
+  MEETING_RETENTION_PAST_DAYS,
   buildDatesToQueryForCode,
   evaluateMeetingMentions,
   getMeetingKind,
@@ -1726,5 +1728,153 @@ describe('E7 daily 16:10 meeting event persistence', () => {
       )
       expect(projected[0].meetingChangeNotice?.title, title).toBe('台積電1/14法說會延後至1/21')
     }
+  })
+
+  it('PD-84: resolves yearless meeting dates to the nearest year (future on tie), respects Taipei timezone, and prunes bogus persisted mentions', async () => {
+    expect(MEETING_RETENTION_PAST_DAYS).toBe(30)
+    expect(MEETING_LOOKAHEAD_DAYS).toBe(180)
+
+    const resolveDate = (newsDate, title) => {
+      const mentions = extractMeetingMentionsFromNewsRows(
+        [{ date: newsDate, title, link: 'https://example.com/n' }],
+        '2330',
+        { today: new Date('2027-01-05T12:00:00+08:00') }
+      )
+      return mentions[0]?.meetingDate ?? null
+    }
+
+    // Brief's three core cases
+    expect(resolveDate('2026-08-20 10:00:00', '台積電7月16日法說會重點整理')).toBe('2026-07-16')
+    expect(resolveDate('2027-01-05 10:00:00', '台積電12月29日法說會')).toBe('2026-12-29')
+    expect(resolveDate('2026-12-28 10:00:00', '台積電1月14日法說會')).toBe('2027-01-14')
+
+    // Year-boundary cases
+    expect(resolveDate('2026-12-31 10:00:00', '台積電1月2日法說會')).toBe('2027-01-02')
+    expect(resolveDate('2027-01-01 10:00:00', '台積電12月31日法說會')).toBe('2026-12-31')
+
+    // Leap day must never throw:
+    // - yearless 2/29 from 2027-02-20 resolves to 2028-02-29 (374d > 183d), then normalizeMeetingMention prunes it as implausible
+    // - explicit 2028年2月29日 is kept
+    // - from 2026-02-20, no year in [2025, 2026, 2027] is a leap year -> null
+    expect(() => resolveDate('2027-02-20 10:00:00', '台積電2月29日法說會')).not.toThrow()
+    expect(resolveDate('2027-02-20 10:00:00', '台積電2月29日法說會')).toBeNull()
+    expect(resolveDate('2027-02-20 10:00:00', '台積電2028年2月29日法說會')).toBe('2028-02-29')
+    expect(() => resolveDate('2026-02-20 10:00:00', '台積電2月29日法說會')).not.toThrow()
+    expect(resolveDate('2026-02-20 10:00:00', '台積電2月29日法說會')).toBeNull()
+
+    // Exact tie picks future (2028-01-01 -> 2027-07-02 is -183d, 2028-07-02 is +183d)
+    expect(resolveDate('2028-01-01 10:00:00', '台積電7月2日法說會')).toBe('2028-07-02')
+
+    // Taipei timezone: 2027-01-01 00:30+08:00 (= 2026-12-31T16:30:00Z) belongs to 2027-01-01
+    // From 2027-01-01: 2027-07-02 is 182d vs 2026-07-02 is 183d -> 2027-07-02
+    // From UTC 2026-12-31: 2026-07-02 would be 182d vs 2027-07-02 is 183d -> wrong 2026-07-02
+    expect(resolveDate('2027-01-01T00:30:00+08:00', '台積電7月2日法說會登場')).toBe('2027-07-02')
+    expect(resolveDate('2026-12-31T16:30:00Z', '台積電7月2日法說會登場')).toBe('2027-07-02')
+    expect(resolveDate('2027-01-01 00:30:00', '台積電7月2日法說會登場')).toBe('2027-07-02')
+    expect(resolveDate('2026-12-31T16:30:00Z', '台積電12月31日法說會登場')).toBe('2026-12-31')
+
+    // Boundary on persisted yearless lead days: 183 kept, 184 dropped
+    const boundaryResult = evaluateMeetingMentions(
+      [
+        {
+          code: '2330',
+          kind: 'conference',
+          meetingDate: '2027-07-01', // 183 days after 2026-12-30
+          newsAt: '2026-12-30 10:00:00',
+          title: '台積電7月1日法說會登場',
+          link: 'https://example.com/183',
+        },
+        {
+          code: '2454',
+          kind: 'conference',
+          meetingDate: '2027-07-02', // 184 days after 2026-12-30
+          newsAt: '2026-12-30 10:00:00',
+          title: '聯發科7月2日法說會登場',
+          link: 'https://example.com/184',
+        },
+      ],
+      { todayKey: '2027-02-01' }
+    )
+    expect(boundaryResult.retainedMentions.map((m) => m.code)).toEqual(['2330'])
+
+    // Persisted meetingMentions self-cleaning across runDailyEventsJob
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const runToday = new Date('2027-02-01T16:10:00+08:00')
+    vi.setSystemTime(runToday)
+    const seededMentions = [
+      {
+        code: '2330',
+        kind: 'conference',
+        meetingDate: '2027-07-30',
+        newsAt: '2026-12-30 10:00:00',
+        title: '台積電7月30日法說會重點整理',
+        link: 'https://example.com/bad-yearless',
+      },
+      {
+        code: '2454',
+        kind: 'conference',
+        meetingDate: '2027-07-30',
+        newsAt: '2026-12-30 10:00:00',
+        title: '聯發科 2027 年 7 月 30 日法說會登場',
+        link: 'https://example.com/good-ad',
+      },
+      {
+        code: '2317',
+        kind: 'conference',
+        meetingDate: '2027-07-30',
+        newsAt: '2026-12-30 10:00:00',
+        title: '鴻海 116 年 7 月 30 日法說會登場',
+        link: 'https://example.com/good-roc',
+      },
+      {
+        code: '2882',
+        kind: 'conference',
+        meetingDate: '2027-07-30',
+        newsAt: '2026-12-30 10:00:00',
+        title: '國泰金7月30日法說會登場',
+        detail: '預計 2027/07/30 召開法人說明會',
+        link: 'https://example.com/good-detail',
+      },
+      {
+        code: '2027',
+        kind: 'conference',
+        meetingDate: '2027-07-30',
+        newsAt: '2026-12-30 10:00:00',
+        title: '大成鋼(2027)創10年新高 7月30日法說會',
+        link: 'https://example.com/bad-stock-code',
+      },
+    ]
+    const previousSnapshot = {
+      generatedAt: '2027-01-31T08:10:00.000Z',
+      stockCodes: ['2330', '2454', '2317', '2882', '2027'],
+      meetingNewsCursorByCode: {
+        2330: '2027-01-31',
+        2454: '2027-01-31',
+        2317: '2027-01-31',
+        2882: '2027-01-31',
+        2027: '2027-01-31',
+      },
+      meetingMentions: seededMentions,
+      events: [],
+      sourceStatus: { 'twse-ex-rights': { status: 'ok', count: 0 } },
+    }
+    queryFinMindDataset.mockResolvedValue([])
+
+    const run = await runDailyEventsJob({
+      stockCodes: ['2330', '2454', '2317', '2882', '2027'],
+      previousSnapshot,
+      today: runToday,
+      dataDir: tempDir,
+      blobToken: '',
+    })
+    expect(run.status).toBe(200)
+
+    const stored = await readDailyEventsSnapshot()
+    expect(stored.meetingMentions.map((m) => m.code)).toEqual(['2317', '2454', '2882'])
+    const storedMeetingCodes = stored.events
+      .filter((e) => e.source === 'finmind-news' && e.date === '2027-07-30')
+      .flatMap((e) => e.stocks)
+      .sort()
+    expect(storedMeetingCodes).toEqual(['2317', '2454', '2882'])
   })
 })

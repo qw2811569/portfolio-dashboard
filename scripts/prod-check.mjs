@@ -256,21 +256,40 @@ const SERVER_HEALTH_CHECK_LABELS = Object.freeze({
 async function readOpsHealth(data, today, now) {
   const dir = path.join(data, 'server-health')
   let latestJsonDate = null
-  if ((await stat(dir))?.isDirectory()) {
-    for (const entry of await entries(dir)) {
-      if (!entry.isFile()) continue
-      const match = entry.name.match(/^(\d{4}-\d\d-\d\d)\.json$/)
-      if (!match) continue
-      const date = dateOf(match[1], today)
-      if (date) latestJsonDate = maxDate([latestJsonDate, date])
+  let dirReadError = false
+  try {
+    if ((await stat(dir))?.isDirectory()) {
+      for (const entry of await entries(dir)) {
+        if (!entry.isFile()) continue
+        const match = entry.name.match(/^(\d{4}-\d\d-\d\d)\.json$/)
+        if (!match) continue
+        const date = dateOf(match[1], today)
+        if (date) latestJsonDate = maxDate([latestJsonDate, date])
+      }
     }
+  } catch {
+    dirReadError = true
   }
-  const mdInfo = await nonempty(path.join(dir, 'latest.md'))
-  const latestMdDate = mdInfo && day(mdInfo.mtimeMs) <= today ? day(mdInfo.mtimeMs) : null
+  let latestMdDate = null
+  let mdReadError = false
+  try {
+    const mdInfo = await nonempty(path.join(dir, 'latest.md'))
+    latestMdDate = mdInfo && day(mdInfo.mtimeMs) <= today ? day(mdInfo.mtimeMs) : null
+  } catch {
+    mdReadError = true
+  }
   const latest = maxDate([latestJsonDate, latestMdDate])
+  if (dirReadError || mdReadError) {
+    return { latest: latest ?? null, status: 'read_error', detail: '報告讀不到內容' }
+  }
   if (!latest) return null
 
-  const parsed = await json(path.join(dir, `${latest}.json`))
+  let parsed
+  try {
+    parsed = await json(path.join(dir, `${latest}.json`))
+  } catch {
+    return { latest, status: 'read_error', detail: '報告讀不到內容' }
+  }
   const generatedMs = timestamp(parsed?.generatedAt)
   const validChecks =
     parsed &&
@@ -330,8 +349,13 @@ async function readOpsHealth(data, today, now) {
 
 async function readFinMindHealth(data, today, now) {
   const filePath = path.join(data, 'finmind-health/finmind-tier-health.json')
-  if (!(await nonempty(filePath))) return null
-  const saved = await json(filePath)
+  let saved
+  try {
+    if (!(await nonempty(filePath))) return null
+    saved = await json(filePath)
+  } catch {
+    return { latest: null, status: 'read_error', detail: '額度紀錄讀不到內容' }
+  }
   if (!saved || typeof saved !== 'object' || Array.isArray(saved)) {
     return { latest: null, status: 'read_error', detail: '額度紀錄讀不到內容' }
   }

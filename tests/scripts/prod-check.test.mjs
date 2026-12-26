@@ -2259,3 +2259,88 @@ it('ops-health rejects missing check, duplicate id, summary mismatch, missing ok
     detail: '報告讀不到內容',
   })
 })
+
+it('isolates ops-health and finmind-health I/O errors without aborting the 31-item report', async () => {
+  await writePassingServerHealth('2026-12-13')
+  writeHealthyFinMindTier('2026-12-13')
+  const reportDir = path.join(root, 'data/server-health')
+  const reportFile = path.join(reportDir, '2026-12-13.json')
+  const tierFile = path.join(root, 'data/finmind-health/finmind-tier-health.json')
+
+  const makeIoPreload = ({ denyReadFile, denyReaddir }) => `
+    import fs from 'node:fs'
+    const origReadFile = fs.promises.readFile.bind(fs.promises)
+    fs.promises.readFile = async (file, ...args) => {
+      if (${JSON.stringify(denyReadFile ?? '')} && String(file) === ${JSON.stringify(denyReadFile ?? '')}) {
+        throw Object.assign(new Error('denied'), { code: 'EACCES' })
+      }
+      return origReadFile(file, ...args)
+    }
+    const origReaddir = fs.promises.readdir.bind(fs.promises)
+    fs.promises.readdir = async (dir, ...args) => {
+      if (${JSON.stringify(denyReaddir ?? '')} && String(dir) === ${JSON.stringify(denyReaddir ?? '')}) {
+        throw Object.assign(new Error('io error'), { code: 'EIO' })
+      }
+      return origReaddir(dir, ...args)
+    }
+  `
+
+  // 1. JSON read denied via EACCES
+  const deniedJson = check(now, undefined, script, 200, makeIoPreload({ denyReadFile: reportFile }))
+  expect(deniedJson['ops-health']).toMatchObject({
+    status: 'read_error',
+    latest: '2026-12-13',
+    detail: '報告讀不到內容',
+  })
+  expect(deniedJson['finmind-health'].status).toBe('ok')
+  expect(deniedJson['svc-api'].status).toBe('ok')
+
+  // 2. server-health directory readdir throws EIO
+  const deniedDir = check(now, undefined, script, 200, makeIoPreload({ denyReaddir: reportDir }))
+  expect(deniedDir['ops-health']).toMatchObject({
+    status: 'read_error',
+    latest: '2026-12-13',
+    detail: '報告讀不到內容',
+  })
+  expect(deniedDir['finmind-health'].status).toBe('ok')
+  expect(deniedDir['svc-api'].status).toBe('ok')
+
+  // 3. finmind-tier-health.json read denied via EACCES
+  const deniedTier = check(now, undefined, script, 200, makeIoPreload({ denyReadFile: tierFile }))
+  expect(deniedTier['finmind-health']).toMatchObject({
+    status: 'read_error',
+    latest: null,
+    detail: '額度紀錄讀不到內容',
+  })
+  expect(deniedTier['ops-health'].status).toBe('ok')
+  expect(deniedTier['svc-api'].status).toBe('ok')
+
+  // 4. Real filesystem permission errors (non-root only)
+  if (typeof process.getuid === 'function' && process.getuid() !== 0) {
+    fs.chmodSync(reportFile, 0o000)
+    try {
+      const chmodJson = check()
+      expect(chmodJson['ops-health']).toMatchObject({
+        status: 'read_error',
+        latest: '2026-12-13',
+        detail: '報告讀不到內容',
+      })
+      expect(chmodJson['finmind-health'].status).toBe('ok')
+    } finally {
+      fs.chmodSync(reportFile, 0o644)
+    }
+
+    fs.chmodSync(reportDir, 0o000)
+    try {
+      const chmodDir = check()
+      expect(chmodDir['ops-health']).toMatchObject({
+        status: 'read_error',
+        latest: null,
+        detail: '報告讀不到內容',
+      })
+      expect(chmodDir['finmind-health'].status).toBe('ok')
+    } finally {
+      fs.chmodSync(reportDir, 0o755)
+    }
+  }
+})

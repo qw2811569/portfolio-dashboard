@@ -268,6 +268,9 @@ describe('components/DailyReportEvidenceSections', () => {
     ['null', null],
     ['empty string', ''],
     ['em-dash', '—'],
+    ['decimal string 0.0001', '0.0001'],
+    ['fullwidth decimal ０．０００１', '０．０００１'],
+    ['decimal 3.5', 3.5],
   ])(
     'PD-85 #12: renders 筆數不明 (not 0 筆資料 / 基本面缺) when finmindDataCount is %s',
     (_label, badCount) => {
@@ -284,6 +287,7 @@ describe('components/DailyReportEvidenceSections', () => {
       expect(evidence).toHaveTextContent('筆數不明')
       expect(evidence).not.toHaveTextContent('0 筆資料')
       expect(evidence).not.toHaveTextContent('基本面缺')
+      expect(evidence).not.toHaveTextContent('基本面資料已收錄。')
     }
   )
 

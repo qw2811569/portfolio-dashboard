@@ -223,6 +223,8 @@ describe('components/DailyReportSummary', () => {
     ['null', null],
     ['empty string', ''],
     ['em-dash', '—'],
+    ['decimal string 0.0001', '0.0001'],
+    ['decimal 3.5', 3.5],
   ])('PD-85 #12: renders FinMind 數據筆數不明 when finmindDataCount is %s', (_label, badCount) => {
     const report = buildReport()
     if (badCount === undefined) delete report.finmindDataCount

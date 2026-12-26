@@ -81,7 +81,7 @@ export function parseFormattedNumber(value) {
  */
 export function parseNonNegativeCount(value) {
   const parsed = parseFormattedNumber(value)
-  if (parsed == null || parsed < 0) return null
+  if (parsed == null || !Number.isSafeInteger(parsed) || parsed < 0) return null
   return parsed
 }
 

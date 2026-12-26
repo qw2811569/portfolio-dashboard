@@ -228,18 +228,17 @@ function normalizeAccuracyDebriefAudit(value) {
 function normalizeStockSignalMeta(value, fallback = {}) {
   const record = value && typeof value === 'object' && !Array.isArray(value) ? value : {}
   const has = (key) => Object.prototype.hasOwnProperty.call(record, key)
-  const nullableCount = (key) => parseNonNegativeCount(has(key) ? record[key] : fallback[key])
-  const optionalCount = (key) => parseNonNegativeCount(has(key) ? record[key] : fallback[key])
+  const readCount = (key) => parseNonNegativeCount(has(key) ? record[key] : fallback[key])
   const meta = {
     schemaVersion: Number(record.schemaVersion) || STOCK_SIGNAL_SCHEMA_VERSION,
     parserVersion: Number(record.parserVersion) || STOCK_SIGNAL_PARSER_VERSION,
     contractEnabled: Boolean(record.contractEnabled ?? fallback.contractEnabled),
-    targetCount: nullableCount('targetCount'),
-    parsedCount: nullableCount('parsedCount'),
-    validCount: nullableCount('validCount'),
-    missingCount: nullableCount('missingCount'),
-    invalidCount: nullableCount('invalidCount'),
-    extraCount: nullableCount('extraCount'),
+    targetCount: readCount('targetCount'),
+    parsedCount: readCount('parsedCount'),
+    validCount: readCount('validCount'),
+    missingCount: readCount('missingCount'),
+    invalidCount: readCount('invalidCount'),
+    extraCount: readCount('extraCount'),
     source: String(record.source || fallback.source || '').trim() || 'unknown',
     status: String(record.status || fallback.status || '').trim(),
     parseError: record.parseError ? String(record.parseError).slice(0, 160) : null,
@@ -251,7 +250,7 @@ function normalizeStockSignalMeta(value, fallback = {}) {
       ? fallback.failedCodes.map((code) => String(code || '').trim()).filter(Boolean)
       : []
   if (failedCodes.length > 0) meta.failedCodes = failedCodes
-  const rejectedCount = optionalCount('rejectedCount')
+  const rejectedCount = readCount('rejectedCount')
   if (rejectedCount != null) meta.rejectedCount = rejectedCount
   const failureReason = String(record.failureReason || fallback.failureReason || '')
     .trim()

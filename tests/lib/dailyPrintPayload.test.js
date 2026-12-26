@@ -14,7 +14,6 @@ import {
   isPrintableDailyReport,
   pruneExpiredPrintPayloads,
   pruneOldestPrintPayloads,
-  readDailyPrintPayloadFromStorage,
   resolvePdfExportErrorMessage,
   sumHoldingsMarketValue,
   summarizeChangeCounts,
@@ -1117,9 +1116,9 @@ describe('dailyPrintPayload · v2 handoff §3.7 bridge', () => {
       expect(resolvePdfExportErrorMessage('no-storage')).toContain('瀏覽器禁用本機儲存')
       expect(resolvePdfExportErrorMessage('write-failed')).toContain('瀏覽器儲存寫入失敗')
       expect(resolvePdfExportErrorMessage('payload-too-large')).toContain('體積超過')
-      // Qwen R1 A5 — actionable copy, no dead-end "請聯絡開發".
-      expect(resolvePdfExportErrorMessage('payload-too-large')).toContain('預覽報告')
+      expect(resolvePdfExportErrorMessage('payload-too-large')).not.toContain('預覽報告')
       expect(resolvePdfExportErrorMessage('payload-too-large')).not.toContain('請聯絡開發')
+      expect(resolvePdfExportErrorMessage('popup-blocked')).toContain('瀏覽器擋住了新分頁')
       expect(resolvePdfExportErrorMessage(null)).toContain('瀏覽器儲存空間暫時不可用')
       expect(resolvePdfExportErrorMessage('unknown')).toContain('瀏覽器儲存空間暫時不可用')
     })
@@ -1228,40 +1227,6 @@ describe('dailyPrintPayload · v2 handoff §3.7 bridge', () => {
       for (let i = 1; i <= 10; i += 1) {
         expect(realStore.has(`${PRINT_PAYLOAD_KEY_PREFIX}stale-${i}`)).toBe(false)
       }
-    })
-  })
-
-  describe('readDailyPrintPayloadFromStorage', () => {
-    it('returns parsed payload and removes the key (read-once)', () => {
-      const storage = makeMemoryStorage()
-      const { id } = writeDailyPrintPayload({ dailyReport: SAMPLE_REPORT }, storage)
-      const parsed = readDailyPrintPayloadFromStorage(id, storage)
-      expect(parsed?.sourceReportId).toBe('daily-2026-05-07')
-      // read-once: subsequent read returns null
-      expect(readDailyPrintPayloadFromStorage(id, storage)).toBeNull()
-    })
-
-    it('returns null on missing / null / undefined ids without touching storage', () => {
-      const storage = makeMemoryStorage({
-        [`${PRINT_PAYLOAD_KEY_PREFIX}other`]: JSON.stringify({ expiresAtMs: Date.now() + 1000 }),
-      })
-      expect(readDailyPrintPayloadFromStorage('', storage)).toBeNull()
-      expect(readDailyPrintPayloadFromStorage(null, storage)).toBeNull()
-      expect(readDailyPrintPayloadFromStorage(undefined, storage)).toBeNull()
-      // unrelated entry untouched
-      expect(storage.getItem(`${PRINT_PAYLOAD_KEY_PREFIX}other`)).toBeTruthy()
-    })
-
-    it('drops and returns null on expired payloads', () => {
-      const storage = makeMemoryStorage({
-        [`${PRINT_PAYLOAD_KEY_PREFIX}expired`]: JSON.stringify({
-          schemaVersion: 1,
-          expiresAtMs: Date.now() - 1,
-          sourceReportId: 'daily-old',
-        }),
-      })
-      expect(readDailyPrintPayloadFromStorage('expired', storage)).toBeNull()
-      expect(storage.getItem(`${PRINT_PAYLOAD_KEY_PREFIX}expired`)).toBeNull()
     })
   })
 
@@ -1850,5 +1815,160 @@ describe('dailyPrintPayload · v2 handoff §3.7 bridge', () => {
       expect(both[0].missingQtyCount).toBe(1)
       expect(both[0].narrative).toContain('（少算 2 檔無報價、少算 1 檔股數讀不到）')
     })
+  })
+})
+
+describe('PD-80 TDD · payload honesty (P-T3, P-T4, STOCK_META, laggard, popup-blocked)', () => {
+  it('P-T3: accountability digest for a 2026/12/18 report excludes entries after 2026-12-18', () => {
+    const history = [
+      { id: 1, date: '2026/12/23', eventAssessments: [{ correct: true }] },
+      { id: 2, date: '2026/12/22', eventAssessments: [{ correct: true }] },
+      { id: 3, date: '2026/12/21', eventAssessments: [{ correct: true }] },
+      { id: 4, date: '2026/12/18', eventAssessments: [{ correct: false }] },
+      { id: 5, date: '2026/12/14', eventAssessments: [{ correct: true }] },
+    ]
+    const payload = normalizeDailyPrintPayload({
+      dailyReport: { id: 'ai-1218', date: '2026/12/18', marketDate: '2026-12-18' },
+      analysisHistory: history,
+    })
+    expect(payload.accountability.pastDays[0].date).toBe('2026/12/18')
+    expect(payload.accountability.pastDays.map((d) => d.date)).toEqual([
+      '2026/12/18',
+      '2026/12/14',
+    ])
+    expect(payload.accountability.hitRate7d).toBe(50)
+    expect(payload.accountability.hitRate30d).toBe(50)
+  })
+
+  it('P-T4: fixed report with partial quotes carries note/footnote and hides topHolding and industry weightPct', () => {
+    const fixedPartial = {
+      id: 'fixed-partial',
+      date: '2026/12/21',
+      marketDate: '2026-12-21',
+      reportFormat: 'fixed',
+      analysisStage: 't0-preliminary',
+      totalTodayPnl: 2000,
+      pricedTodayPnlCount: 1,
+      missingTodayPnlCount: 1,
+      dataCoverage: { quotedCount: 1, quotableCount: 2 },
+      changes: [
+        { code: '2308', name: '台達電', qty: 1000, price: 100, changePct: 2, todayPnl: 2000 },
+        { code: '9901', name: '測試甲', qty: 1000, price: null, changePct: null, todayPnl: null },
+      ],
+      fixedMarketNote: {
+        schemaVersion: 1,
+        kind: 'closing',
+        dataDate: '2026-12-21',
+        blocks: [
+          {
+            id: 'stats',
+            type: 'stats',
+            coverage: '1/2 檔有報價',
+            footnote: '三個數字不含 1 檔沒有 12/21 收盤價的持股。',
+            items: [
+              { key: 'dayPnl', label: '當日損益', rawValue: 2000, rawPct: 2.04 },
+              {
+                key: 'marketValue',
+                label: '市值',
+                rawValue: 100000,
+                note: '1/2 檔有報價',
+                rawPct: null,
+              },
+            ],
+          },
+        ],
+      },
+    }
+    const payload = normalizeDailyPrintPayload({
+      dailyReport: fixedPartial,
+      holdings: [
+        { code: '2308', name: '台達電', industry: '錯誤產業' },
+        { code: '9901', name: '測試甲', industry: '錯誤產業' },
+      ],
+    })
+    expect(payload.totalVal).toBe(100000)
+    expect(payload.fixedMarketValueNote).toBe('1/2 檔有報價')
+    expect(payload.fixedStatsFootnote).toBe('三個數字不含 1 檔沒有 12/21 收盤價的持股。')
+    expect(payload.topHolding).toBeNull()
+    expect(payload.industryAllocation.every((row) => row.weightPct === null)).toBe(true)
+  })
+
+  it('uses STOCK_META industry for fixed reports and ignores live holdings industry', () => {
+    const payload = normalizeDailyPrintPayload({
+      dailyReport: {
+        id: 'fixed-meta',
+        date: '2026/12/21',
+        reportFormat: 'fixed',
+        changes: [
+          {
+            code: '2308',
+            name: '台達電',
+            industry: '報告錯誤產業',
+            qty: 1000,
+            price: 100,
+            todayPnl: 1000,
+          },
+          {
+            code: '9901',
+            name: '測試甲',
+            industry: '報告錯誤產業',
+            qty: 1000,
+            price: 50,
+            todayPnl: 500,
+          },
+        ],
+        fixedMarketNote: {
+          schemaVersion: 1,
+          kind: 'closing',
+          dataDate: '2026-12-21',
+          blocks: [
+            {
+              id: 'stats',
+              type: 'stats',
+              items: [
+                { key: 'dayPnl', rawValue: 1500, rawPct: 1.01 },
+                { key: 'marketValue', rawValue: 150000, note: '2/2 檔有報價' },
+              ],
+            },
+          ],
+        },
+      },
+      holdings: [
+        { code: '2308', industry: '現金' },
+        { code: '9901', industry: '金融' },
+      ],
+    })
+    expect(payload.rollCallRows.find((r) => r.code === '2308')?.industry).toBe('AI/伺服器')
+    expect(payload.rollCallRows.find((r) => r.code === '9901')?.industry).toBe('其他')
+  })
+
+  it('omits 拖累 in theme narrative when the worst row did not lose money or is missing todayPnl', () => {
+    const sections = buildThemeSections(
+      [
+        {
+          code: '9901',
+          name: '測試甲',
+          industry: '半導體',
+          industryGroup: 'ai_semi',
+          changePct: 3,
+          todayPnl: 3000,
+        },
+        {
+          code: '9902',
+          name: '測試乙',
+          industry: '半導體',
+          industryGroup: 'ai_semi',
+          changePct: 0,
+          todayPnl: 0,
+        },
+      ],
+      {}
+    )
+    expect(sections[0].narrative).not.toContain('拖累')
+  })
+
+  it('maps popup-blocked and drops 預覽報告 from payload-too-large', () => {
+    expect(resolvePdfExportErrorMessage('popup-blocked')).toContain('瀏覽器擋住了新分頁')
+    expect(resolvePdfExportErrorMessage('payload-too-large')).not.toContain('預覽報告')
   })
 })

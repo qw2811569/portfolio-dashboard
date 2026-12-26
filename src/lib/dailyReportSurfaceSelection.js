@@ -314,17 +314,13 @@ function selectExportPdf(ctx) {
   const reportKey = reportDateKeyOf(report)
   const renderContext = buildRenderContext({ report, ctx, sourceTier })
 
-  // 2026-06-09 dogfood fix · user-reported blocker:
-  // The Cluster C Stage 1 "archive-context-not-synced" hard block (which
-  // forced isExportable = false whenever a past-date archive was viewed
-  // and either holdings or morning-note context was still 'current')
-  // prevented users from exporting any historical 收盤分析 — even after
-  // the late-night analysis had completed and they wanted to print it
-  // tomorrow. The PDF template (daily-report-print.html) already
-  // serializes the report's own holdings / morning-note snapshot, so
-  // exporting a cross-date archive does NOT mix today's dashboard
-  // context into the PDF. Drop the hard block; the printable +
-  // stage-policy + trust gates still keep unfit reports out.
+  // 2026-06-09 dogfood fix · user-reported blocker (comment corrected PD-80 P1):
+  // The Cluster C Stage 1 "archive-context-not-synced" hard block prevented
+  // users from exporting any historical 收盤分析. Exporting relies on
+  // DailyReportPanel pulling the unsanitized report from resolvedAnalysisHistory
+  // (or dailyReport) and scoping text filtering to that report's own `changes`
+  // rather than live holdings; the printable + stage-policy + trust gates keep
+  // unfit reports out.
   //
   // If we later need to surface a "you're exporting yesterday's report
   // while looking at today's dashboard" advisory, do it as a soft

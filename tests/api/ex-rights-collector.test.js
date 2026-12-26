@@ -1178,4 +1178,53 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
       stockPerThousand: 50,
     })
   })
+
+  it('M5: marks unknown when TWSE detail URL or payload code/date mismatches summary row', async () => {
+    const fetchDetail = vi.fn(async (url) => {
+      const code = new URL(url).searchParams.get('STK_NO')
+      return {
+        ok: true,
+        payload: {
+          stat: 'ok',
+          fields: [
+            '股票代號',
+            '(每股配發現金股利)除息',
+            'A. 按普通股股東持股比例每千股無償配股',
+            'C. (有償) 現金增資',
+            '按股東持股比例每千股認購',
+          ],
+          data: [[code === '2454' ? '2317  ' : code, '2.5 元／股', '50 股', '0 股', '0 股']],
+        },
+      }
+    })
+    const rows = await parseTwseExRightsRows(
+      {
+        status: 'ok',
+        fields: ['資料日期', '股票代號', '權/息', '權值+息值', '詳細資料'],
+        rows: [
+          ['115年06月13日', '2330', '權息', '3.0', '2317,20260613'],
+          ['115年06月13日', '2317', '權息', '3.0', '2317,20260614'],
+          ['115年06月13日', '2454', '權息', '3.0', '2454,20260613'],
+        ],
+      },
+      {
+        heldCodes: new Set(['2330', '2317', '2454']),
+        detailDelayMs: 0,
+        fetchDetail,
+      }
+    )
+    // Wrong URL code (2330) and wrong URL date (2317) must not even call fetchDetail
+    expect(fetchDetail).toHaveBeenCalledTimes(1)
+    expect(String(fetchDetail.mock.calls[0][0])).toContain('STK_NO=2454')
+    for (const code of ['2330', '2317', '2454']) {
+      expect(rows.find((r) => r.code === code)).toEqual({
+        market: 'twse',
+        code,
+        date: '2026-06-13',
+        kind: 'unknown',
+        cashPerShare: null,
+        stockPerThousand: null,
+      })
+    }
+  })
 })

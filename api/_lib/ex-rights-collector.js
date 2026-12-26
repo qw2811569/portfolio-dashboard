@@ -80,6 +80,15 @@ function classifyRow({ cashVal, stockVal, rightsVal, rightsPer1k, rawKind = '' }
   return { kind: 'unknown', cashPerShare: null, stockPerThousand: null }
 }
 
+const detailMatchesRow = (detailUrl, code, date) => {
+  try {
+    const params = new URL(detailUrl).searchParams
+    return params.get('STK_NO') === code && params.get('T1') === date.replaceAll('-', '')
+  } catch {
+    return false
+  }
+}
+
 /** @param {any} parsed @param {{ heldCodes?: Set<string>, fetchDetail?: Function, detailDelayMs?: number, sleep?: Function }} [options] */
 export async function parseTwseExRightsRows(
   parsed,
@@ -111,10 +120,12 @@ export async function parseTwseExRightsRows(
       })
       continue
     }
-    const detailUrl =
+    const rawDetailUrl =
       rawKind.includes('權') && heldCodes.has(code)
         ? buildTwseDetailUrl('TWT49U', cell(row, fields, '詳細資料'))
         : null
+    const detailUrl =
+      rawDetailUrl && detailMatchesRow(rawDetailUrl, code, date) ? rawDetailUrl : null
     if (!detailUrl) {
       out.push(unknownRow('twse', code, date))
       continue
@@ -123,7 +134,7 @@ export async function parseTwseExRightsRows(
     fetched += 1
     const detail = await fetchDetail(detailUrl)
     const map = detail?.ok ? parseTwseDetail(detail.payload) : null
-    if (!map) {
+    if (!map || (map.has('股票代號') && map.get('股票代號') !== code)) {
       out.push(unknownRow('twse', code, date))
       continue
     }

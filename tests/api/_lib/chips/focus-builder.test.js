@@ -105,6 +105,66 @@ describe('buildFocusCard', () => {
   it('MIN_FOCUS_DIVERGENCE floor is the documented 0.2', () => {
     expect(MIN_FOCUS_DIVERGENCE).toBe(0.2)
   })
+
+  it('C12: keeps tag and body aligned when both price and chips move net positive out of sync', () => {
+    const card = buildFocusCard({
+      code: '2330',
+      name: '台積電',
+      priceSeries: priceSeries([100, 130, 125, 120, 115, 110, 108, 105], dates),
+      chipsSeries: chipsSeries([50, 40, 42, 45, 48, 52, 55, 58], dates),
+      chipsSource: 'tdcc',
+    })
+    expect(card).not.toBeNull()
+    expect(card.tone).toBe('good')
+    expect(card.tag).toBe('籌碼健康')
+    expect(card.body).toContain('同向走高')
+    expect(card.body).not.toContain('背離')
+    for (const banned of ['主力', '發動', '接刀', '恐慌', '翻多', '獲利', '該買', '該賣', '建議']) {
+      expect(card.headline + card.body).not.toContain(banned)
+    }
+  })
+
+  it('C12: labels net-negative same-direction series 價籌同弱 without claiming 量價背離', () => {
+    const card = buildFocusCard({
+      code: '2317',
+      name: '鴻海',
+      priceSeries: priceSeries([100, 70, 75, 80, 85, 90, 92, 95], dates),
+      chipsSeries: chipsSeries([50, 60, 58, 55, 52, 48, 45, 42], dates),
+      chipsSource: 'tdcc',
+    })
+    expect(card).not.toBeNull()
+    expect(card.tone).toBe('warn')
+    expect(card.tag).toBe('價籌同弱')
+    expect(card.tag).not.toBe('量價背離')
+    expect(card.body).toContain('同向走弱')
+    expect(card.body).not.toContain('背離')
+    expect(card.body).not.toContain('量')
+    for (const banned of ['主力', '發動', '接刀', '恐慌', '翻多', '獲利', '該買', '該賣', '建議']) {
+      expect(card.headline + card.body).not.toContain(banned)
+    }
+  })
+
+  it('C12: keeps 價與籌碼背離 for opposite-direction cards (出貨嫌疑 and 有人低接)', () => {
+    const distribution = buildFocusCard({
+      code: '3017',
+      name: '奇鋐',
+      priceSeries: priceSeries([100, 110, 120, 130, 140, 150, 160, 170], dates),
+      chipsSeries: chipsSeries([60, 58, 56, 54, 52, 50, 48, 46], dates),
+      chipsSource: 'tdcc',
+    })
+    expect(distribution.tag).toBe('出貨嫌疑')
+    expect(distribution.body).toContain('價與籌碼背離')
+
+    const accumulation = buildFocusCard({
+      code: '2330',
+      name: '台積電',
+      priceSeries: priceSeries([100, 95, 90, 85, 80, 75, 70, 65], dates),
+      chipsSeries: chipsSeries([0, 200, 400, 700, 1000, 1400, 1900, 2500], dates),
+      chipsSource: 'institutional_daily',
+    })
+    expect(accumulation.tag).toBe('有人低接')
+    expect(accumulation.body).toContain('價與籌碼背離')
+  })
 })
 
 describe('buildFocusCards', () => {

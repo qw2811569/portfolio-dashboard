@@ -77,12 +77,41 @@ function alignSeries(priceSeries, chipsSeries, minPoints) {
   return { close, chips: cval, startDate: dates[0], endDate: dates[dates.length - 1] }
 }
 
-/** tone + tag from the net directions (deterministic, never predictive). */
+/** tone, tag, and body conclusion from the same net-direction rule (deterministic, never predictive). */
 function classify(priceNetSign, chipsNetSign) {
-  if (priceNetSign > 0 && chipsNetSign > 0) return { tone: 'good', tag: '籌碼健康' }
-  if (priceNetSign > 0 && chipsNetSign < 0) return { tone: 'warn', tag: '出貨嫌疑' }
-  if (priceNetSign < 0 && chipsNetSign > 0) return { tone: 'warn', tag: '有人低接' }
-  return { tone: 'warn', tag: '量價背離' }
+  if (priceNetSign > 0 && chipsNetSign > 0) {
+    return {
+      tone: 'good',
+      tag: '籌碼健康',
+      conclusion: '價與籌碼同向走高，過程節奏不同步，僅供判讀。',
+    }
+  }
+  if (priceNetSign > 0 && chipsNetSign < 0) {
+    return {
+      tone: 'warn',
+      tag: '出貨嫌疑',
+      conclusion: '股價走高但籌碼減少，價與籌碼背離，僅供判讀。',
+    }
+  }
+  if (priceNetSign < 0 && chipsNetSign > 0) {
+    return {
+      tone: 'warn',
+      tag: '有人低接',
+      conclusion: '股價走低但籌碼增加，價與籌碼背離，僅供判讀。',
+    }
+  }
+  if (priceNetSign < 0 && chipsNetSign < 0) {
+    return {
+      tone: 'warn',
+      tag: '價籌同弱',
+      conclusion: '股價與籌碼同向走弱，過程節奏不同步，僅供判讀。',
+    }
+  }
+  return {
+    tone: 'warn',
+    tag: '走勢不同步',
+    conclusion: '價與籌碼起訖持平但過程不同步，僅供判讀。',
+  }
 }
 
 /**
@@ -125,15 +154,14 @@ export function evaluateFocusHolding(input, opts = {}) {
 
   if (priceDeltaPct == null) return unjudged
 
-  const { tone, tag } = classify(metrics.priceNetSign, metrics.chipsNetSign)
+  const { tone, tag, conclusion } = classify(metrics.priceNetSign, metrics.chipsNetSign)
   const priceText = fmtPct(priceDeltaPct)
   const chipsText = fmtDelta(chipsDelta, src.unit)
 
   // Template-only: interpolate measured fields, no free text, no prediction.
   const headline = `股價 ${nPoints} 期 ${priceText}，${src.chartLabel} ${chipsText}`
-  // Body quotes ONLY measured values + the window dates; "僅供判讀" avoids advice
-  // vocabulary entirely (the §3 lead carries the「不是買進建議」disclaimer).
-  const body = `視窗 ${aligned.startDate}→${aligned.endDate}：股價 ${priceText}、${src.chartLabel} ${chipsText}。價與籌碼背離，僅供判讀。`
+  // Body quotes ONLY measured values + the window dates + the matching classify() conclusion.
+  const body = `視窗 ${aligned.startDate}→${aligned.endDate}：股價 ${priceText}、${src.chartLabel} ${chipsText}。${conclusion}`
 
   const metricRefs = [
     { id: 'windowPoints', rawPath: 'metrics.windowPoints', text: String(nPoints) },

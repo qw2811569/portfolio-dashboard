@@ -237,21 +237,21 @@ const DAILY_EVENT_SOURCE_LABELS = Object.freeze({
   mops: '法說會',
 })
 
-const SERVER_HEALTH_CHECK_LABELS = Object.freeze({
-  'close-price': '官方收盤價',
-  'daily-snapshot': '每日持倉快照',
-  'daily-analysis': '收盤分析',
-  'morning-note': '晨報',
-  news: '持倉新聞',
-  events: '每日自動事件',
-  finmind: '資料額度與等級',
-  chips: '籌碼正確性',
-  'cron-marker-warm-finmind-price': '股價預熱',
-  'cron-marker-warm-finmind-institutional': '法人預熱',
-  'cron-marker-warm-finmind-margin': '融資券預熱',
-  'cron-marker-warm-finmind-valuation': '估值預熱',
-  'cron-marker-warm-finmind-shareholding': '外資持股預熱',
-})
+const SERVER_HEALTH_CHECK_LABELS = new Map([
+  ['close-price', '官方收盤價'],
+  ['daily-snapshot', '每日持倉快照'],
+  ['daily-analysis', '收盤分析'],
+  ['morning-note', '晨報'],
+  ['news', '持倉新聞'],
+  ['events', '每日自動事件'],
+  ['finmind', '資料額度與等級'],
+  ['chips', '籌碼正確性'],
+  ['cron-marker-warm-finmind-price', '股價預熱'],
+  ['cron-marker-warm-finmind-institutional', '法人預熱'],
+  ['cron-marker-warm-finmind-margin', '融資券預熱'],
+  ['cron-marker-warm-finmind-valuation', '估值預熱'],
+  ['cron-marker-warm-finmind-shareholding', '外資持股預熱'],
+])
 
 async function readOpsHealth(data, today, now) {
   const dir = path.join(data, 'server-health')
@@ -332,7 +332,7 @@ async function readOpsHealth(data, today, now) {
     return { latest, status: 'read_error', detail: '報告讀不到內容' }
   }
   const labelOf = (item) =>
-    SERVER_HEALTH_CHECK_LABELS[item.id] ?? item.id.trim().replace(/\s+/g, ' ')
+    SERVER_HEALTH_CHECK_LABELS.get(item.id) ?? item.id.trim().replace(/\s+/g, ' ')
   const parts = []
   if (failed.length > 0) {
     parts.push(`${parsed.checks.length} 項有 ${failed.length} 項沒過：${failed.map(labelOf).join('、')}`)

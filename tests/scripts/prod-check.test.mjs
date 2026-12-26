@@ -2461,3 +2461,26 @@ it('finmind-health fails on same-batch check-failed, tier conflicts, and unreada
     }
   )
 })
+
+it('ops-health prints prototype property ids like constructor and __proto__ verbatim', async () => {
+  const { report } = await generateRealServerHealthReport('2026-12-13T02:00:00+08:00')
+  const mutated = structuredClone(report)
+  mutated.checks[0].id = 'constructor'
+  mutated.checks[0].status = 'fail'
+  mutated.checks[1].id = '__proto__'
+  mutated.checks[1].status = 'warn'
+  mutated.ok = false
+  mutated.summary = {
+    ok: false,
+    total: mutated.checks.length,
+    passed: mutated.checks.length - 1,
+    failed: 1,
+  }
+  write('data/server-health/2026-12-13.json', mutated, '2026-12-13T02:00:00+08:00')
+  write('data/server-health/latest.md', 'report', '2026-12-13T02:00:00+08:00')
+  expect(check('2026-12-13T03:00:00+08:00')['ops-health']).toMatchObject({
+    status: 'stale',
+    latest: '2026-12-13',
+    detail: '13 項有 1 項沒過：constructor；警告：__proto__',
+  })
+})

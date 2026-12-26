@@ -1014,17 +1014,17 @@ function generatePayloadId() {
  * missing so the renderer can render「資料累積中」 honestly instead of
  * fabricating a number.
  */
-function normalizeCutoffDateKey(value) {
+export function normalizeCutoffDateKey(value) {
   if (value == null) return ''
   const raw = String(value).trim()
   if (!raw) return ''
   const match = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/)
   if (match) {
-    const year = Number(match[1])
-    const month = Number(match[2])
-    const day = Number(match[3])
-    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-      return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+    const year = match[1]
+    const month = match[2].padStart(2, '0')
+    const day = match[3].padStart(2, '0')
+    if (month >= '01' && month <= '12' && day >= '01' && day <= '31') {
+      return `${year}-${month}-${day}`
     }
     return ''
   }
@@ -1222,7 +1222,7 @@ export function normalizeDailyPrintPayload(ctx) {
     ? toNullableNumber(fixedMarketValueItem?.rawValue)
     : isPastLegacyArchive
       ? isFiniteNumber(r.totalVal)
-        ? Number(r.totalVal)
+        ? r.totalVal
         : null
       : isUnpricedAggregate(holdingAggregate)
         ? null

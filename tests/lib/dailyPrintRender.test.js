@@ -1400,9 +1400,19 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
   it('M5: routes wrong-schema, invalid-date, missing-holdingsCount, and render errors with payloadKey to expired screen', () => {
     const expiredText = '這個列印頁過期了，回收盤分析再按一次輸出 PDF'
     const badCases = [
-      { schemaVersion: 99, reportDate: '2026/12/23', holdingsCount: 1, expiresAtMs: Date.now() + 60_000 },
+      {
+        schemaVersion: 99,
+        reportDate: '2026/12/23',
+        holdingsCount: 1,
+        expiresAtMs: Date.now() + 60_000,
+      },
       { schemaVersion: 1, reportDate: '', holdingsCount: 1, expiresAtMs: Date.now() + 60_000 },
-      { schemaVersion: 1, reportDate: '2026-99-99', holdingsCount: 1, expiresAtMs: Date.now() + 60_000 },
+      {
+        schemaVersion: 1,
+        reportDate: '2026-99-99',
+        holdingsCount: 1,
+        expiresAtMs: Date.now() + 60_000,
+      },
       { schemaVersion: 1, reportDate: '2026/12/23', expiresAtMs: Date.now() + 60_000 },
     ]
     for (const bad of badCases) {
@@ -1434,9 +1444,9 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
       totalVal: null,
       topHolding: { code: '2330', name: '台積電', weightPct: 0, value: 1000 },
     })
-    expect(
-      document.querySelector('[data-print-bind="stat-top-concentration"]').textContent
-    ).toBe('--')
+    expect(document.querySelector('[data-print-bind="stat-top-concentration"]').textContent).toBe(
+      '--'
+    )
     expect(
       document.querySelector('[data-print-bind="stat-top-concentration-sub"]').textContent
     ).toBe('這份報告沒有存當天市值')
@@ -1448,9 +1458,9 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
       totalVal: 0,
       topHolding: null,
     })
-    expect(
-      document.querySelector('[data-print-bind="stat-top-concentration"]').textContent
-    ).toBe('--')
+    expect(document.querySelector('[data-print-bind="stat-top-concentration"]').textContent).toBe(
+      '--'
+    )
     expect(
       document.querySelector('[data-print-bind="stat-top-concentration-sub"]').textContent
     ).toBe('這份報告沒有存當天市值')
@@ -1463,9 +1473,9 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
       missingPriceCount: 2,
       topHolding: null,
     })
-    expect(
-      document.querySelector('[data-print-bind="stat-top-concentration"]').textContent
-    ).toBe('--')
+    expect(document.querySelector('[data-print-bind="stat-top-concentration"]').textContent).toBe(
+      '--'
+    )
     expect(
       document.querySelector('[data-print-bind="stat-top-concentration-sub"]').textContent
     ).toBe('有 2 檔沒有報價，不算占比')
@@ -1601,9 +1611,24 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
 
   it('V2: applies length-scaling classes to 7/8/9-digit and negative 7-digit KPI values so they stay on one line', () => {
     const cases = [
-      { totalVal: 3_054_000, pnl: -1_234_567, expectedTotalClass: 'val-len-9', expectedPnlClass: 'val-len-10' },
-      { totalVal: 12_345_678, pnl: 500_000, expectedTotalClass: 'val-len-10', expectedPnlClass: 'val-len-8' },
-      { totalVal: 123_456_789, pnl: 1_234_567, expectedTotalClass: 'val-len-11', expectedPnlClass: 'val-len-10' },
+      {
+        totalVal: 3_054_000,
+        pnl: -1_234_567,
+        expectedTotalClass: 'val-len-9',
+        expectedPnlClass: 'val-len-10',
+      },
+      {
+        totalVal: 12_345_678,
+        pnl: 500_000,
+        expectedTotalClass: 'val-len-10',
+        expectedPnlClass: 'val-len-8',
+      },
+      {
+        totalVal: 123_456_789,
+        pnl: 1_234_567,
+        expectedTotalClass: 'val-len-11',
+        expectedPnlClass: 'val-len-10',
+      },
     ]
     for (const tc of cases) {
       seedDom()

@@ -2093,7 +2093,9 @@ describe('PD-80 TDD · payload honesty (P-T3, P-T4, STOCK_META, laggard, popup-b
           citedDates: ['2026-12-17'],
           citedTitles: [SENTINEL],
         },
-        changes: [{ code: '9999', name: SENTINEL, qty: 100, price: 100, changePct: 1, todayPnl: 100 }],
+        changes: [
+          { code: '9999', name: SENTINEL, qty: 100, price: 100, changePct: 1, todayPnl: 100 },
+        ],
         fixedMarketNote: {
           schemaVersion: 1,
           kind: 'closing',
@@ -2111,7 +2113,12 @@ describe('PD-80 TDD · payload honesty (P-T3, P-T4, STOCK_META, laggard, popup-b
                 { key: 'dayPnl', rawValue: 100, rawPct: 1 },
               ],
             },
-            { id: 'missing', type: 'list', title: '缺漏', items: [`沒算進損益和市值：${SENTINEL}。`] },
+            {
+              id: 'missing',
+              type: 'list',
+              title: '缺漏',
+              items: [`沒算進損益和市值：${SENTINEL}。`],
+            },
           ],
         },
       },

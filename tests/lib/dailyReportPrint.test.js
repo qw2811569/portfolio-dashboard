@@ -224,8 +224,7 @@ describe('public/daily-report-print.html · v2 handoff §3.6.A skeleton', () => 
     const findFontFile = (family, weight) => {
       const block = fontFaceBlocks.find(
         (b) =>
-          b.includes(`font-family: '${family}'`) &&
-          new RegExp(`font-weight:\\s*${weight};`).test(b)
+          b.includes(`font-family: '${family}'`) && new RegExp(`font-weight:\\s*${weight};`).test(b)
       )
       const urlMatch = block?.match(/url\('(\/fonts\/[^']+\.woff2)'\)/)
       return urlMatch ? join(__dirname, '..', '..', 'public', urlMatch[1]) : null
@@ -465,9 +464,19 @@ describe('public/daily-report-print.html · v2 handoff §3.6.A skeleton', () => 
     }
 
     const badPayloads = [
-      { schemaVersion: 99, reportDate: '2026/12/23', holdingsCount: 1, expiresAtMs: Date.now() + 60_000 },
+      {
+        schemaVersion: 99,
+        reportDate: '2026/12/23',
+        holdingsCount: 1,
+        expiresAtMs: Date.now() + 60_000,
+      },
       { schemaVersion: 1, reportDate: '', holdingsCount: 1, expiresAtMs: Date.now() + 60_000 },
-      { schemaVersion: 1, reportDate: '2026-02-31', holdingsCount: 1, expiresAtMs: Date.now() + 60_000 },
+      {
+        schemaVersion: 1,
+        reportDate: '2026-02-31',
+        holdingsCount: 1,
+        expiresAtMs: Date.now() + 60_000,
+      },
       { schemaVersion: 1, reportDate: '2026/12/23', expiresAtMs: Date.now() + 60_000 },
     ]
     badPayloads.forEach((bad, idx) => {
@@ -508,7 +517,9 @@ describe('public/daily-report-print.html · v2 handoff §3.6.A skeleton', () => 
       /\.industry-row\s+\.pct,\s*\.industry-row\s+\.contri,\s*\.industry-row\s+\.cum\s*\{[^}]*color:\s*var\(--ink\)/
     )
     expect(html).not.toMatch(/class="val cta"[^>]*data-print-bind="kpi-today-pnl"/)
-    expect(html).not.toMatch(/style="color:\s*var\(--cta\);"[^>]*data-print-bind="stat-portfolio-return"/)
+    expect(html).not.toMatch(
+      /style="color:\s*var\(--cta\);"[^>]*data-print-bind="stat-portfolio-return"/
+    )
   })
 
   it('V4: defines 4-column grid layout when both cum and days columns are omitted', () => {

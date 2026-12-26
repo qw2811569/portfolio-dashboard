@@ -1316,8 +1316,7 @@ export function normalizeDailyPrintPayload(ctx) {
     rollCallRows: isCompressed ? [] : rollCallRows,
     themeSections: isCompressed ? [] : buildThemeSections(rollCallRows, r),
     topContributors: isCompressed ? [] : pickTopContributors(r.changes),
-    topHolding:
-      isCompressed || hideWeights ? null : pickTopHolding(effectiveHoldings, totalVal),
+    topHolding: isCompressed || hideWeights ? null : pickTopHolding(effectiveHoldings, totalVal),
     industryAllocation,
     changeSummary: isCompressed
       ? { positiveCount: 0, negativeCount: 0, flatCount: 0, alertCount: 0 }

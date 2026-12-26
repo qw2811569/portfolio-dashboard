@@ -163,8 +163,7 @@
   }
 
   function resolveSafeReturnUrl(payload) {
-    var pid =
-      payload && typeof payload.portfolioId === 'string' ? payload.portfolioId.trim() : ''
+    var pid = payload && typeof payload.portfolioId === 'string' ? payload.portfolioId.trim() : ''
     var fromPayload = sanitizeDailyReturnPath(payload && payload.returnUrl, pid)
     if (fromPayload) return fromPayload
     try {
@@ -1402,7 +1401,11 @@
 
   function hasPayloadKeyInUrl() {
     try {
-      if (typeof window !== 'undefined' && window.location && typeof URLSearchParams === 'function') {
+      if (
+        typeof window !== 'undefined' &&
+        window.location &&
+        typeof URLSearchParams === 'function'
+      ) {
         return new URLSearchParams(window.location.search || '').has('payloadKey')
       }
     } catch (e) {

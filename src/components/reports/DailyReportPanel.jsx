@@ -619,9 +619,13 @@ export function DailyReportPanel({
     const source = upgradeLegacyT1ReportContract(selection.report)
     const filtered = !showHoldingsRows
       ? redactReportForAggregateOnly(source)
-      : sanitizeDailyReportForHoldings(source, Array.isArray(source?.changes) ? source.changes : [], {
-          allowUnknownWhenEmpty: true,
-        })
+      : sanitizeDailyReportForHoldings(
+          source,
+          Array.isArray(source?.changes) ? source.changes : [],
+          {
+            allowUnknownWhenEmpty: true,
+          }
+        )
     return { report: filtered, notFound: false }
   }, [analysisHistory, dailyReport, exportDailyReport, resolvedAnalysisHistory, showHoldingsRows])
   const rawExportDailyReport = rawExportResolution.report

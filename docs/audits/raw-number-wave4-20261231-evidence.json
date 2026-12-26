@@ -1,7 +1,7 @@
 {
   "schema": "raw-number-vitest-mutation/v1",
-  "note": "這不是檢查程式自己產的 consumer receipt。每一筆：把那一處改回 Number()，只跑 tests 列的測試檔，記下哪幾條變紅。前 20 筆是上一批退場的重新確認，後 15 筆是這批。red 是空的，代表新舊寫法在那裡看不出差別；理由寫在 dispositions 的 override 和複審文件。整段已刪掉的不在這裡，因為沒有地方可以改回去。",
-  "sourceCommit": "38b0884ddaa884f6d93a3ace46ca44aa328a3c35",
+  "note": "這不是檢查程式自己產的 consumer receipt。每一筆：把那一處改回 Number()，只跑 tests 列的測試檔，記下哪幾條變紅。前 20 筆是上一批退場的重新確認，後 15 筆是這批。red 是空的，代表新舊寫法在那裡看不出差別；理由寫在 dispositions 的 override 和複審文件。整段已刪掉的不在這裡，因為沒有地方可以改回去。手動記成交的數量和價格兩筆，是在畫面呼叫的地方蓋掉解析結果，沒有改 helper 內部；它證明的是送出去的值會不同。",
+  "sourceCommit": "d23aa5b50067e786e4a1d9775f026eadd41219d2",
   "sourceManifest": [],
   "sourceManifestHash": null,
   "consumerManifest": null,
@@ -280,8 +280,11 @@
       "from": "parseNonNegativeCount(steps.finmindHydration?.requestedCodes)",
       "to": "Number(steps.finmindHydration?.requestedCodes)",
       "tests": ["tests/components/DailyReadyState.test.jsx"],
-      "ran": 53,
+      "ran": 56,
       "red": [
+        "components/DailyReadyState PD-85 #19: renders FinMind 檔數不明 (not /0 or -3 ratio) when requestedCodes is null and missingCodes is 3",
+        "components/DailyReadyState PD-85 #19: renders FinMind 檔數不明 (not /0 or -3 ratio) when requestedCodes is undefined and missingCodes is 3",
+        "components/DailyReadyState PD-85 #19: renders FinMind 檔數不明 (not /0 or -3 ratio) when requestedCodes is empty string and missingCodes is 3",
         "components/DailyReadyState PD-85 #19: formats 1,234 and preserves genuine 3/5 and 5/5 FinMind trace counts"
       ]
     },
@@ -290,7 +293,7 @@
       "from": "parseNonNegativeCount(steps.finmindHydration?.missingCodes)",
       "to": "Number(steps.finmindHydration?.missingCodes)",
       "tests": ["tests/components/DailyReadyState.test.jsx"],
-      "ran": 53,
+      "ran": 56,
       "red": [
         "components/DailyReadyState PD-85 #19: renders FinMind 檔數不明 (not FinMind 5/5) when missingCodes is missing",
         "components/DailyReadyState PD-85 #19: renders FinMind 檔數不明 (not FinMind 5/5) when missingCodes is null",

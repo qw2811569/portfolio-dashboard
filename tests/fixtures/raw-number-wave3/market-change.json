@@ -665,7 +665,7 @@
     },
     {
       "file": "src/components/reports/DailyReportPanel.jsx",
-      "sourceHash": "d862c938de263cb28877f2bd7b0d4e949bded88b19dfbe13829851dbec69cf28"
+      "sourceHash": "976252d192c78589137cbdb94ae9fab7359ed17fcbd72caa507c8469f264b163"
     },
     {
       "file": "src/components/reports/DailyReportSections.jsx",
@@ -2168,7 +2168,7 @@
       "sourceHash": "9237ba1d52657ee9833d197124ced55d62e4023cc536fc5984b00c35f1ce4664"
     }
   ],
-  "sourceManifestHash": "46f912e8b5d7714081ba081f7990d74ef0a83871b19f09bf9922681beda7f311",
+  "sourceManifestHash": "c339db9ff4eef6cbd0736218e7d8fd0c94ebcaba6355f991406fee8b431e78f3",
   "status": "M3_KILLED",
   "killed": [
     {

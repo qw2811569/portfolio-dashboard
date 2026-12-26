@@ -207,7 +207,7 @@ export async function resolvePortfolioStartDates({
     (heldCodes ? Array.from(heldCodes) : []).map((c) => String(c || '').trim()).filter(Boolean)
   )
   for (const id of portfolioIds) {
-    const hasStartDate = Object.hasOwn(startDateByPortfolio, id)
+    const hasStartDate = isoOrNull(startDateByPortfolio[id]) !== null
     if (hasStartDate && heldCodes) continue
     const meta = MORNING_NOTE_PORTFOLIOS[id]
     const loaded = loadPortfolioHoldings

@@ -466,11 +466,12 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
     expect(saved.results.find((r) => r.code === '2330' && r.date === '2026-08-01')).toBeTruthy()
   })
 
-  it('Test 4: computes startDate once per portfolio and never overwrites it on later runs', async () => {
+  it('Test 4: pins valid startDate once and retries resolution when previously null', async () => {
     const resolveStartDate = vi
       .fn()
       .mockResolvedValueOnce({ date: '2026-07-20', exact: true })
       .mockResolvedValueOnce({ date: null, exact: false })
+      .mockResolvedValueOnce({ date: '2026-08-05', exact: true })
       .mockResolvedValue({ date: '2026-12-01', exact: true })
 
     const emptyFetch = async (url) => {
@@ -524,8 +525,22 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
     })
 
     saved = await readExRightsSnapshot()
-    expect(saved.startDateByPortfolio).toEqual({ me: '2026-07-20', 9990: null })
-    expect(resolveStartDate).toHaveBeenCalledTimes(2)
+    expect(saved.startDateByPortfolio).toEqual({ me: '2026-07-20', 9990: '2026-08-05' })
+    expect(resolveStartDate).toHaveBeenCalledTimes(3)
+
+    await collectExRights({
+      startDate: '2026-08-01',
+      endDate: '2026-08-10',
+      portfolioIds: ['me', '9990'],
+      loadPortfolioHoldings: async () => [{ code: '2317', qty: 1000 }],
+      resolveStartDate,
+      fetchImpl: emptyFetch,
+      now: new Date('2026-08-12T16:10:00+08:00'),
+    })
+
+    saved = await readExRightsSnapshot()
+    expect(saved.startDateByPortfolio).toEqual({ me: '2026-07-20', 9990: '2026-08-05' })
+    expect(resolveStartDate).toHaveBeenCalledTimes(3)
   })
 
   it('API: handles missing snapshot, strict startDate filter, code filter, validation, and errors', async () => {

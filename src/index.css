@@ -5001,8 +5001,11 @@ textarea {
   }
 
   .holding-drawer-valuation-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
+  }
+
+  .holding-drawer-valuation-grid:has(.holding-drawer-dcell-sub) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .holding-drawer-fresh-chip,

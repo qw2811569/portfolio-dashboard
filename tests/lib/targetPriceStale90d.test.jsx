@@ -1190,13 +1190,19 @@ describe('PD-82 target price 90-day staleness unification and date display', () 
     expect(match, '.target-date-nowrap rule missing').not.toBeNull()
     expect(match[1]).toContain('white-space: nowrap')
     expect(match[1]).toContain('overflow-wrap: normal')
-    const mobileGridMatch = css.match(
-      /\.holding-drawer-valuation-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);[^}]*gap:\s*12px;/
+    const mobileGridPlainMatch = css.match(
+      /\.holding-drawer-valuation-grid\s*\{\s*gap:\s*12px;([^}]*)\}/
+    )
+    expect(mobileGridPlainMatch, 'plain mobile .holding-drawer-valuation-grid rule missing').not.toBeNull()
+    expect(mobileGridPlainMatch[0]).not.toContain('repeat(2,')
+    const mobileGridDatedMatch = css.match(
+      /\.holding-drawer-valuation-grid:has\(\.holding-drawer-dcell-sub\)\s*\{([^}]*)\}/
     )
     expect(
-      mobileGridMatch,
-      'mobile 2-col .holding-drawer-valuation-grid rule missing'
+      mobileGridDatedMatch,
+      'mobile dated :has(.holding-drawer-dcell-sub) 2-col rule missing'
     ).not.toBeNull()
+    expect(mobileGridDatedMatch[1]).toContain('grid-template-columns: repeat(2, minmax(0, 1fr))')
 
     const holding = makeHolding({ code: '2317', price: 180 })
     const expiredStat = buildStatisticSnapshot({

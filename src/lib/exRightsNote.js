@@ -183,6 +183,7 @@ export function buildExRightsViewModel({
   const detailLinesByCode = new Map()
   const cashCodes = new Set()
   const stockCodes = new Set()
+  const unknownCodes = new Set()
   const todayCodes = new Set()
   for (const [code, rawEvents] of eventsByCode.entries()) {
     const events = [...rawEvents].sort((a, b) => a.date.localeCompare(b.date))
@@ -192,12 +193,14 @@ export function buildExRightsViewModel({
     for (const ev of events) {
       if (ev.kind === 'cash' || ev.kind === 'both') cashCodes.add(code)
       if (ev.kind === 'stock' || ev.kind === 'both') stockCodes.add(code)
+      if (ev.kind === 'unknown') unknownCodes.add(code)
       if (displayKey && ev.date === displayKey) todayCodes.add(code)
     }
   }
   const parts = [
     cashCodes.size > 0 ? `累積損益沒有算進 ${cashCodes.size} 檔的股息` : '',
     stockCodes.size > 0 ? `${stockCodes.size} 檔配過股，股數要自己加` : '',
+    unknownCodes.size > 0 ? `${unknownCodes.size} 檔除權息內容不知道` : '',
   ].filter(Boolean)
   const cumulativeLines = [
     ...(parts.length > 0 ? [`${parts.join('；')}。`] : []),

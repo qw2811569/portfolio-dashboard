@@ -463,4 +463,93 @@ describe('exRightsNote', () => {
     expect(missingFrom.cumulativeLines).toContain('除權息資料還沒收到，累積損益可能少算股息。')
     expect(missingFrom.todayLines).toContain('除權息資料還沒收到，累積損益可能少算股息。')
   })
+
+  it('Note 1-4: discloses unknown-content holdings in cumulative summary while keeping unknown-amount cash in dividend segment', () => {
+    const unknownOnly = buildExRightsViewModel({
+      holdings: [{ code: '2330', qty: 1000 }],
+      displayDate: '2026-12-30',
+      exRightsState: readyState([
+        {
+          market: 'twse',
+          code: '2330',
+          date: '2026-08-20',
+          kind: 'unknown',
+          cashPerShare: null,
+          stockPerThousand: null,
+        },
+      ]),
+    })
+    expect(unknownOnly.cumulativeLines).toEqual(['1 檔除權息內容不知道。'])
+
+    const cashUnknownAmt = buildExRightsViewModel({
+      holdings: [{ code: '2330', qty: 1000 }],
+      displayDate: '2026-12-30',
+      exRightsState: readyState([
+        {
+          market: 'twse',
+          code: '2330',
+          date: '2026-08-12',
+          kind: 'cash',
+          cashPerShare: null,
+          stockPerThousand: null,
+        },
+      ]),
+    })
+    expect(cashUnknownAmt.cumulativeLines).toEqual(['累積損益沒有算進 1 檔的股息。'])
+
+    const combined = buildExRightsViewModel({
+      holdings: [
+        { code: '2330', qty: 1000 },
+        { code: '2317', qty: 1000 },
+        { code: '2454', qty: 1000 },
+      ],
+      displayDate: '2026-12-30',
+      exRightsState: readyState([
+        {
+          market: 'twse',
+          code: '2330',
+          date: '2026-08-12',
+          kind: 'cash',
+          cashPerShare: 3.5,
+          stockPerThousand: null,
+        },
+        {
+          market: 'twse',
+          code: '2317',
+          date: '2026-08-20',
+          kind: 'stock',
+          cashPerShare: null,
+          stockPerThousand: 50,
+        },
+        {
+          market: 'twse',
+          code: '2454',
+          date: '2026-08-25',
+          kind: 'unknown',
+          cashPerShare: null,
+          stockPerThousand: null,
+        },
+      ]),
+    })
+    expect(combined.cumulativeLines).toEqual([
+      '累積損益沒有算進 1 檔的股息；1 檔配過股，股數要自己加；1 檔除權息內容不知道。',
+    ])
+
+    const aggUnknown = buildExRightsViewModel({
+      holdings: [{ code: '2330', qty: 1000 }],
+      displayDate: '2026-12-30',
+      isAggregateOnly: true,
+      exRightsState: readyState([
+        {
+          market: 'twse',
+          code: '2330',
+          date: '2026-08-20',
+          kind: 'unknown',
+          cashPerShare: null,
+          stockPerThousand: null,
+        },
+      ]),
+    })
+    expect(aggUnknown.cumulativeLines).toEqual(['有持股除權息，累積損益可能少算。'])
+  })
 })

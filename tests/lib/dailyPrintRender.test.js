@@ -1521,6 +1521,49 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
     }
   })
 
+  it('M4: sanitizes returnUrl and referrer fallback and keeps compressed DOM free of PRIVATE_SENTINEL', () => {
+    const SENTINEL = 'PRIVATE_SENTINEL'
+    const originalReferrer = Object.getOwnPropertyDescriptor(document, 'referrer')
+    Object.defineProperty(document, 'referrer', {
+      configurable: true,
+      value: `${window.location.origin}/portfolio/demo/daily?expandedStock=${SENTINEL}&date=2026-12-18`,
+    })
+    try {
+      seedDom()
+      const back = document.createElement('a')
+      back.id = 'btn-back'
+      back.setAttribute('href', '/portfolio/me/daily')
+      document.body.appendChild(back)
+      const brief = document.createElement('div')
+      brief.setAttribute('data-print-bind', 'p2-fixed-brief')
+      document.body.appendChild(brief)
+      renderDailyPrint({
+        ...SAMPLE_PAYLOAD,
+        viewMode: 'insider-compressed',
+        reportFormat: 'fixed',
+        fixedSummary: SENTINEL,
+        fixedMissingItems: [SENTINEL],
+        fixedMarketValueNote: SENTINEL,
+        fixedStatsFootnote: SENTINEL,
+        plainText: SENTINEL,
+        returnUrl: '',
+        portfolioId: '',
+        changes: [],
+        rollCallRows: [],
+        themeSections: [],
+      })
+      expect(document.body.textContent).not.toContain(SENTINEL)
+      expect(document.title).not.toContain(SENTINEL)
+      const hrefs = Array.from(document.querySelectorAll('a[href]')).map((a) =>
+        a.getAttribute('href')
+      )
+      expect(hrefs.join(' ')).not.toContain(SENTINEL)
+      expect(hrefs).toContain('/portfolio/demo/daily?date=2026-12-18')
+    } finally {
+      if (originalReferrer) Object.defineProperty(document, 'referrer', originalReferrer)
+    }
+  })
+
   it('omits cumulativePnl column in P7 and 累積 label in P3-P5 cards for fixed-format reports', () => {
     seedDomWithThemes()
     renderDailyPrint({

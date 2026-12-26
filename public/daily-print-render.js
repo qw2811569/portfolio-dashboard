@@ -111,24 +111,45 @@
     return Boolean(payload && typeof payload === 'object' && payload.schemaVersion === 1)
   }
 
+  function sanitizeDailyReturnPath(rawPath, fallbackPid) {
+    var safePid = /^[a-zA-Z0-9_-]{1,64}$/.test(String(fallbackPid || '').trim())
+      ? String(fallbackPid).trim()
+      : ''
+    var validDate = ''
+    var str = typeof rawPath === 'string' ? rawPath.trim() : ''
+    if (str && str.charAt(0) === '/' && str.charAt(1) !== '/') {
+      var qIdx = str.indexOf('?')
+      var pathname = qIdx >= 0 ? str.slice(0, qIdx) : str
+      var query = qIdx >= 0 ? str.slice(qIdx + 1) : ''
+      var m = pathname.match(/^\/portfolio\/([a-zA-Z0-9_-]{1,64})\/daily\/?$/)
+      if (m && !safePid) safePid = m[1]
+      if (query && typeof URLSearchParams === 'function') {
+        try {
+          var qp = new URLSearchParams(query)
+          var rawDate = String(qp.get('date') || '').trim()
+          var dm = rawDate.match(/^(\d{4})[-/](\d{2})[-/](\d{2})$/)
+          if (dm) validDate = dm[1] + '-' + dm[2] + '-' + dm[3]
+        } catch (e) {
+          validDate = ''
+        }
+      }
+    }
+    if (!safePid) return ''
+    var base = '/portfolio/' + encodeURIComponent(safePid) + '/daily'
+    return validDate ? base + '?date=' + validDate : base
+  }
+
   function resolveSafeReturnUrl(payload) {
-    var candidate = payload && typeof payload.returnUrl === 'string' ? payload.returnUrl.trim() : ''
-    if (candidate && candidate.charAt(0) === '/' && candidate.charAt(1) !== '/') {
-      return candidate
-    }
-    var portfolioId =
+    var pid =
       payload && typeof payload.portfolioId === 'string' ? payload.portfolioId.trim() : ''
-    if (portfolioId) {
-      return '/portfolio/' + encodeURIComponent(portfolioId) + '/daily'
-    }
+    var fromPayload = sanitizeDailyReturnPath(payload && payload.returnUrl, pid)
+    if (fromPayload) return fromPayload
     try {
       if (typeof document !== 'undefined' && document.referrer && typeof window !== 'undefined') {
         var refUrl = new URL(document.referrer, window.location.origin)
-        if (
-          refUrl.origin === window.location.origin &&
-          (/^\/portfolio\/[^/]+\/daily/.test(refUrl.pathname) || /^\/daily/.test(refUrl.pathname))
-        ) {
-          return refUrl.pathname + refUrl.search
+        if (refUrl.origin === window.location.origin) {
+          var fromRef = sanitizeDailyReturnPath(refUrl.pathname + refUrl.search, pid)
+          if (fromRef) return fromRef
         }
       }
     } catch (e) {
@@ -397,9 +418,10 @@
       setAllText('kpi-top-contrib-sub', '今日無顯著貢獻者')
     }
     var isFixed = payload && payload.reportFormat === 'fixed'
+    var isCompressed = payload && payload.viewMode === 'insider-compressed'
     setAllText('kpi-total-val', fmtMoney(payload.totalVal))
-    setAllText('kpi-total-val-note', payload.fixedMarketValueNote || '')
-    setAllText('p2-stats-footnote', payload.fixedStatsFootnote || '')
+    setAllText('kpi-total-val-note', isCompressed ? '' : payload.fixedMarketValueNote || '')
+    setAllText('p2-stats-footnote', isCompressed ? '' : payload.fixedStatsFootnote || '')
     var subText = payload.holdingsCount + ' 檔 · ' + buildCoverageStatusText(payload)
     if (
       payload.viewMode !== 'insider-compressed' &&
@@ -1087,7 +1109,9 @@
     var host = document.querySelector('[data-print-bind="p2-fixed-brief"]')
     if (!host) return
     host.innerHTML = ''
-    if (!payload || payload.reportFormat !== 'fixed') return
+    if (!payload || payload.reportFormat !== 'fixed' || payload.viewMode === 'insider-compressed') {
+      return
+    }
     var summaryText =
       typeof payload.fixedSummary === 'string' && payload.fixedSummary.trim().length > 0
         ? payload.fixedSummary.trim()

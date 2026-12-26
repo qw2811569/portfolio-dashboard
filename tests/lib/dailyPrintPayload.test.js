@@ -2058,4 +2058,73 @@ describe('PD-80 TDD · payload honesty (P-T3, P-T4, STOCK_META, laggard, popup-b
     expect(payload.missingPriceCount).toBe(0)
     expect(payload.missingPrevCloseCount).toBe(1)
   })
+
+  it('M4: scrubs PRIVATE_SENTINEL from entire compressed payload and strips arbitrary query params from returnUrl for all portfolios', () => {
+    const SENTINEL = 'PRIVATE_SENTINEL'
+    const compressed = normalizeDailyPrintPayload({
+      dailyReport: {
+        id: 'm4-compressed',
+        date: '2026/12/18',
+        marketDate: '2026-12-18',
+        reportFormat: 'fixed',
+        analysisStage: 't1-confirmed',
+        analysisStageLabel: SENTINEL,
+        summary: `摘要含 ${SENTINEL}`,
+        plainText: `正文含 ${SENTINEL}`,
+        aiInsight: `AI含 ${SENTINEL}`,
+        finmindConfirmation: { status: 'confirmed', note: SENTINEL },
+        tomorrowActionCard: { title: SENTINEL },
+        anomalies: [{ name: SENTINEL }],
+        eventCorrelations: [{ name: SENTINEL }],
+        eventAssessments: [{ title: SENTINEL }],
+        needsReview: [{ title: SENTINEL }],
+        accuracyDebriefAudit: {
+          provided: true,
+          complied: false,
+          citedDates: ['2026-12-17'],
+          citedTitles: [SENTINEL],
+        },
+        changes: [{ code: '9999', name: SENTINEL, qty: 100, price: 100, changePct: 1, todayPnl: 100 }],
+        fixedMarketNote: {
+          schemaVersion: 1,
+          kind: 'closing',
+          dataDate: '2026-12-18',
+          complianceMode: 'insider',
+          blocks: [
+            { id: 'summary', type: 'summary', text: SENTINEL },
+            {
+              id: 'stats',
+              type: 'stats',
+              coverage: SENTINEL,
+              footnote: SENTINEL,
+              items: [
+                { key: 'marketValue', rawValue: 10000, note: SENTINEL },
+                { key: 'dayPnl', rawValue: 100, rawPct: 1 },
+              ],
+            },
+            { id: 'missing', type: 'list', title: '缺漏', items: [`沒算進損益和市值：${SENTINEL}。`] },
+          ],
+        },
+      },
+      holdings: [{ code: '9999', name: SENTINEL, qty: 100, price: 100 }],
+      viewMode: 'insider-compressed',
+      portfolioId: 'demo',
+      returnUrl: `/portfolio/demo/daily?expandedStock=${SENTINEL}&date=2026-12-18`,
+    })
+    expect(JSON.stringify(compressed)).not.toContain(SENTINEL)
+    expect(compressed.returnUrl).toBe('/portfolio/demo/daily?date=2026-12-18')
+
+    const retail = normalizeDailyPrintPayload({
+      dailyReport: {
+        id: 'm4-retail',
+        date: '2026/12/18',
+        marketDate: '2026-12-18',
+        analysisStage: 't1-confirmed',
+        changes: [],
+      },
+      portfolioId: 'me',
+      returnUrl: '/portfolio/me/daily?expandedStock=2330&date=2026-12-18&extra=bad',
+    })
+    expect(retail.returnUrl).toBe('/portfolio/me/daily?date=2026-12-18')
+  })
 })

@@ -1121,13 +1121,13 @@ export function DailyReportPanel({
       return
     }
     const reportForPdf = rawExportDailyReport
-    const currentReturnUrl =
-      typeof window !== 'undefined' &&
-      window.location?.pathname &&
-      window.location.pathname.startsWith('/') &&
-      !window.location.pathname.startsWith('//')
-        ? `${window.location.pathname}${window.location.search || ''}`
-        : `/portfolio/${encodeURIComponent(String(portfolioId || 'me').trim() || 'me')}/daily`
+    const rawPid = String(portfolioId || 'me').trim() || 'me'
+    const safePid = /^[a-zA-Z0-9_-]{1,64}$/.test(rawPid) ? rawPid : 'me'
+    const isoDate = /^\d{4}\/\d{2}\/\d{2}$/.test(exportSurfaceDateKey)
+      ? exportSurfaceDateKey.replace(/\//g, '-')
+      : ''
+    const baseReturnUrl = `/portfolio/${encodeURIComponent(safePid)}/daily`
+    const currentReturnUrl = isoDate ? `${baseReturnUrl}?date=${isoDate}` : baseReturnUrl
     const exportCtx = {
       dailyReport: reportForPdf,
       renderContext: exportSurfaceResult.renderContext,

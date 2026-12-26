@@ -962,13 +962,33 @@ function normalizeCutoffDateKey(value) {
   return new Date(parsed).toISOString().slice(0, 10)
 }
 
-function resolveSafePrintReturnUrl(value, portfolioId) {
+function resolveSafePrintReturnUrl(value, portfolioId, reportDate = '') {
   const candidate = typeof value === 'string' ? value.trim() : ''
+  let safePid = String(portfolioId || '').trim()
+  let parsedDate = ''
   if (candidate.startsWith('/') && !candidate.startsWith('//')) {
-    return candidate
+    const qIdx = candidate.indexOf('?')
+    const pathname = qIdx >= 0 ? candidate.slice(0, qIdx) : candidate
+    const query = qIdx >= 0 ? candidate.slice(qIdx + 1) : ''
+    const pidMatch = pathname.match(/^\/portfolio\/([a-zA-Z0-9_-]{1,64})\/daily\/?$/)
+    if (pidMatch && !safePid) {
+      safePid = pidMatch[1]
+    }
+    if (query) {
+      try {
+        const params = new URLSearchParams(query)
+        parsedDate = normalizeCutoffDateKey(params.get('date'))
+      } catch {
+        parsedDate = ''
+      }
+    }
   }
-  const safePid = String(portfolioId || 'me').trim() || 'me'
-  return `/portfolio/${encodeURIComponent(safePid)}/daily`
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(safePid)) {
+    safePid = 'me'
+  }
+  const validDate = parsedDate || normalizeCutoffDateKey(reportDate)
+  const basePath = `/portfolio/${encodeURIComponent(safePid)}/daily`
+  return validDate ? `${basePath}?date=${validDate}` : basePath
 }
 
 const FIXED_BODY_BLOCK_IDS = new Set([
@@ -1215,9 +1235,10 @@ export function normalizeDailyPrintPayload(ctx) {
   const rollCallRows = buildRollCallRows(effectiveHoldings, r.changes).map((row) =>
     isFixedReport ? { ...row, cumulativePnl: null } : row
   )
-  const fixedSummary = isFixedReport
-    ? String(r.summary || '').trim() || summarizeFixedMarketNote(r.fixedMarketNote).summary
-    : ''
+  const fixedSummary =
+    isFixedReport && !isCompressed
+      ? String(r.summary || '').trim() || summarizeFixedMarketNote(r.fixedMarketNote).summary
+      : ''
   const fixedPlainText =
     isFixedReport && !isCompressed
       ? String(r.plainText || '').trim() || renderFixedMarketNotePlainText(r.fixedMarketNote)
@@ -1227,17 +1248,23 @@ export function normalizeDailyPrintPayload(ctx) {
       ? r.fixedMarketNote.blocks.filter((block) => block && FIXED_BODY_BLOCK_IDS.has(block.id))
       : []
   const fixedMissingBlock =
-    isFixedReport && Array.isArray(r.fixedMarketNote?.blocks)
+    isFixedReport && !isCompressed && Array.isArray(r.fixedMarketNote?.blocks)
       ? r.fixedMarketNote.blocks.find((block) => block?.id === 'missing')
       : null
   const fixedMissingItems =
-    fixedMissingBlock && Array.isArray(fixedMissingBlock.items)
+    !isCompressed && fixedMissingBlock && Array.isArray(fixedMissingBlock.items)
       ? fixedMissingBlock.items.map((item) => String(item || '').trim()).filter(Boolean)
       : []
   const resolvedPortfolioId = String(
     safeCtx.renderContext?.portfolioId || safeCtx.portfolioId || ''
   )
-  const resolvedReturnUrl = resolveSafePrintReturnUrl(safeCtx.returnUrl, resolvedPortfolioId)
+  const resolvedReturnUrl = resolveSafePrintReturnUrl(
+    safeCtx.returnUrl,
+    resolvedPortfolioId,
+    r.marketDate || r.displayDate || r.date || ''
+  )
+  const safeMarketValueNote = isCompressed ? '' : fixedMarketValueNote
+  const safeStatsFootnote = isCompressed ? '' : fixedStatsFootnote
   const rawIndustryAllocation = isCompressed
     ? []
     : buildIndustryAllocation(effectiveHoldings, r.changes, totalVal)
@@ -1258,8 +1285,8 @@ export function normalizeDailyPrintPayload(ctx) {
           reportFormat: FIXED_DAILY_REPORT_FORMAT,
           fixedSummary,
           fixedMissingItems,
-          fixedMarketValueNote,
-          fixedStatsFootnote,
+          fixedMarketValueNote: safeMarketValueNote,
+          fixedStatsFootnote: safeStatsFootnote,
           fixedBodyBlocks,
           plainText: fixedPlainText,
         }
@@ -1274,11 +1301,11 @@ export function normalizeDailyPrintPayload(ctx) {
     missingPrevCloseCount,
     portfolioReturnPct,
     analysisStage: String(r.analysisStage || ''),
-    analysisStageLabel: String(r.analysisStageLabel || ''),
+    analysisStageLabel: isCompressed ? '' : String(r.analysisStageLabel || ''),
     analysisVersion: isFiniteNumber(r.analysisVersion) ? Number(r.analysisVersion) : 0,
     isQuickPdf: Boolean(safeCtx.isQuickPdf),
     finmindConfirmation:
-      r.finmindConfirmation && typeof r.finmindConfirmation === 'object'
+      !isCompressed && r.finmindConfirmation && typeof r.finmindConfirmation === 'object'
         ? r.finmindConfirmation
         : null,
     changes: isCompressed ? [] : enrichedChanges,

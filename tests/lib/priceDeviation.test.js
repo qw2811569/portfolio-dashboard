@@ -225,3 +225,42 @@ it.each([1, 2, 3, 4, 5])('retains owner composition at coverage tier %i', (count
     expect(meta.tooltip).toContain(`${count} 家券商共識`)
   }
 })
+
+it('M2: returns null for institutional statistics regardless of firm count or deviation', () => {
+  const deviations = [
+    { target: 105, price: 100 }, // +5%
+    { target: 112, price: 100 }, // +12%
+    { target: 125, price: 100 }, // +25%
+    { target: 75, price: 100 }, // -25%
+  ]
+  for (const firmsCount of [1, 3, 6]) {
+    for (const rateDate of ['2026-09-30', '2026-08-26']) {
+      for (const { target, price } of deviations) {
+        const sourceUrl = `https://reports.example/stat/${firmsCount}`
+        const meta = buildPriceDeviationBadgeMeta({
+          code: 'SYNTH',
+          price,
+          asOf: '2026-10-10',
+          targetAggregate: {
+            meanTarget: target,
+            firmsCount,
+            rateDate,
+            sourceUrl,
+            provenance: {
+              evidenceKind: 'verified-statistic',
+              sampleScope: `${firmsCount} firms`,
+              binding: {
+                code: 'SYNTH',
+                source: sourceUrl,
+                asOf: rateDate,
+                value: target,
+                sampleCount: firmsCount,
+              },
+            },
+          },
+        })
+        expect(meta, `firms=${firmsCount} date=${rateDate} target=${target}`).toBeNull()
+      }
+    }
+  }
+})

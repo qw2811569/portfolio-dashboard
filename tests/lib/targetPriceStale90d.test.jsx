@@ -1008,4 +1008,65 @@ describe('PD-82 target price 90-day staleness unification and date display', () 
     )
     v91.unmount()
   })
+
+  it('m1/O2: stale wording appears once with 距今 N 天 and no duplicate 已過時/僅供參考', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(TODAY_CLOCK)
+
+    const holding = makeHolding({ code: '9901', price: 100 })
+    const snap91 = buildStatisticSnapshot({
+      code: '9901',
+      meanTarget: 120,
+      firmsCount: 6,
+      rateDate: '2026-09-30',
+    })
+    const statDossier = {
+      code: '9901',
+      name: '測試股',
+      position: holding,
+      targets: [],
+      targetAggregate: snap91.targets.aggregate,
+      targetSource: 'cnyes',
+    }
+    const statDaily = formatTaiwanMarketSignals(
+      buildTaiwanMarketSignals({
+        holdings: [holding],
+        dossiers: [statDossier],
+        newsEvents: [],
+        today: TODAY,
+      }),
+      { now: TODAY }
+    )
+    expect(statDaily).toContain('距今 91 天')
+    expect(statDaily.split(STALE_LABEL).length - 1).toBe(1)
+    expect(statDaily).not.toMatch(/已過時|僅供參考/)
+
+    const reportDossier = {
+      code: '9901',
+      name: '測試股',
+      position: holding,
+      targets: [ownerAttestedRow({ code: '9901', firm: '測試券商', target: 140, date: '2026-09-30' })],
+    }
+    const reportDaily = formatTaiwanMarketSignals(
+      buildTaiwanMarketSignals({
+        holdings: [holding],
+        dossiers: [reportDossier],
+        newsEvents: [],
+        today: TODAY,
+      }),
+      { now: TODAY }
+    )
+    expect(reportDaily).toContain('報告日 2026-09-30(Wed)')
+    expect(reportDaily).toContain('距今 91 天')
+    expect(reportDaily.split(STALE_LABEL).length - 1).toBe(1)
+    expect(reportDaily).not.toMatch(/已過時|僅供參考/)
+
+    const bv = renderBreakdown(reportDossier)
+    const strip = screen.getByTestId('stock-breakdown-evidence-strip').textContent || ''
+    expect(strip).toContain('報告日 2026-09-30(Wed)')
+    expect(strip).toContain('距今 91 天')
+    expect(strip.split(STALE_LABEL).length - 1).toBe(1)
+    expect(strip).not.toMatch(/過時 \d+ 天|僅參考/)
+    bv.unmount()
+  })
 })

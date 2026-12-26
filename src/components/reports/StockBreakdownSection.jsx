@@ -339,17 +339,14 @@ function formatTargetConsensusStrip(evidence) {
         evidence.targetReadState.latestBrokerReportDate ?? evidence.targetReadState.latestReportDate
       )
       const staleLabel = formatTargetPriceStaleLabel(days) || '僅參考'
-      return days == null
-        ? [`目標價：過時`, reportDay ? `報告日 ${reportDay}` : '', staleLabel]
-            .filter(Boolean)
-            .join(' · ')
-        : [
-            `目標價：過時 ${Math.max(0, Math.round(days))} 天`,
-            reportDay ? `報告日 ${reportDay}` : '',
-            staleLabel,
-          ]
-            .filter(Boolean)
-            .join(' · ')
+      const body = [
+        reportDay ? `報告日 ${reportDay}` : '',
+        days != null ? `距今 ${Math.max(0, Math.round(days))} 天` : '',
+        staleLabel,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+      return `目標價：${body}`
     }
     if (evidence.targetPresence === 'reference-only') return '目標價：報告日期不明，已留作參考'
     return isSourceExplicitlyUncovered(evidence, 'target')

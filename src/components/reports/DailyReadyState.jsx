@@ -25,7 +25,7 @@ import {
   normalizeRitualText,
   parseConfidencePct,
 } from '../../lib/dailyRitualHelpers.js'
-import { toNullableNumber } from '../../lib/numericUtils.js'
+import { parseNonNegativeCount, toNullableNumber } from '../../lib/numericUtils.js'
 
 const READY_KICKER = RITUAL_KICKER
 const NARRATIVE_FALLBACK = READY_FALLBACKS.narrative
@@ -145,18 +145,19 @@ function resolveAnalysisTrace(report, analysisTrace) {
 
 function buildTraceRows(analysisTrace) {
   const steps = asRecord(analysisTrace?.steps)
-  // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-  const finmindRequested = Number(steps.finmindHydration?.requestedCodes) || 0
-  // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-  const finmindMissing = Number(steps.finmindHydration?.missingCodes) || 0
-  const finmindReady = Math.max(0, finmindRequested - finmindMissing)
+  const finmindRequested = parseNonNegativeCount(steps.finmindHydration?.requestedCodes)
+  const finmindMissing = parseNonNegativeCount(steps.finmindHydration?.missingCodes)
+  const finmindLabel =
+    finmindRequested == null || finmindMissing == null
+      ? 'FinMind 檔數不明'
+      : `FinMind ${Math.max(0, finmindRequested - finmindMissing).toLocaleString()}/${finmindRequested.toLocaleString()}`
   const aiBlindRowValue = steps.aiBlind?.skipped ? '—' : formatTraceMs(steps.aiBlind?.ms)
   const fallbackBrainStatusLabel = resolveFallbackBrainStatusLabel(steps.aiFallbackBrain?.status)
   const fallbackRowValue = fallbackBrainStatusLabel || formatTraceMs(steps.aiFallbackBrain?.ms)
   return [
     ['報價同步', steps.quoteSync?.ms],
     ['大盤指數', steps.indexFetch?.ms],
-    [`FinMind ${finmindReady}/${finmindRequested}`, steps.finmindHydration?.ms],
+    [finmindLabel, steps.finmindHydration?.ms],
     [resolveBlindTraceLabel(steps.aiBlind), aiBlindRowValue],
     [
       `主分析 AI${steps.aiMain?.firstDeltaMs ? ` · 首字 ${formatTraceMs(steps.aiMain.firstDeltaMs)}` : ''}`,

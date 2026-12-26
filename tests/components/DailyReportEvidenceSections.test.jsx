@@ -262,4 +262,76 @@ describe('components/DailyReportEvidenceSections', () => {
     expect(screen.getByTestId('daily-fundamentals-evidence')).toBeInTheDocument()
     expect(screen.getByTestId('daily-cross-portfolio-events')).toHaveTextContent('共同事件')
   })
+
+  it.each([
+    ['missing', undefined],
+    ['null', null],
+    ['empty string', ''],
+    ['em-dash', '—'],
+    ['decimal string 0.0001', '0.0001'],
+    ['fullwidth decimal ０．０００１', '０．０００１'],
+    ['decimal 3.5', 3.5],
+  ])(
+    'PD-85 #12: renders 筆數不明 (not 0 筆資料 / 基本面缺) when finmindDataCount is %s',
+    (_label, badCount) => {
+      const report = buildReport({
+        fundamentalSummary: '',
+        fundamentalInsight: '',
+        finmind: null,
+      })
+      if (badCount === undefined) delete report.finmindDataCount
+      else report.finmindDataCount = badCount
+      render(<DailyReportEvidenceSections {...buildProps({ report })} />)
+
+      const evidence = screen.getByTestId('daily-fundamentals-evidence')
+      expect(evidence).toHaveTextContent('筆數不明')
+      expect(evidence).toHaveTextContent('不知道有沒有收錄')
+      expect(evidence).not.toHaveTextContent('0 筆資料')
+      expect(evidence).not.toHaveTextContent('基本面缺')
+      expect(evidence).not.toHaveTextContent('基本面資料已收錄。')
+    }
+  )
+
+  it('PD-85 #12: parses formatted finmindDataCount="1,234" and preserves genuine 0 and normal 3', () => {
+    const { rerender } = render(
+      <DailyReportEvidenceSections
+        {...buildProps({
+          report: buildReport({
+            finmindDataCount: '1,234',
+            fundamentalSummary: '',
+            fundamentalInsight: '',
+            finmind: null,
+          }),
+        })}
+      />
+    )
+    expect(screen.getByTestId('daily-fundamentals-evidence')).toHaveTextContent('1,234 筆資料')
+    expect(screen.getByTestId('daily-fundamentals-evidence')).toHaveTextContent(
+      '基本面資料已收錄。'
+    )
+
+    rerender(
+      <DailyReportEvidenceSections
+        {...buildProps({
+          report: buildReport({
+            finmindDataCount: 0,
+            fundamentalSummary: '',
+            fundamentalInsight: '',
+            finmind: null,
+          }),
+        })}
+      />
+    )
+    expect(screen.getByTestId('daily-fundamentals-evidence')).toHaveTextContent('0 筆資料')
+    expect(screen.getByTestId('daily-fundamentals-evidence')).toHaveTextContent('基本面缺')
+
+    rerender(
+      <DailyReportEvidenceSections
+        {...buildProps({
+          report: buildReport({ finmindDataCount: 3 }),
+        })}
+      />
+    )
+    expect(screen.getByTestId('daily-fundamentals-evidence')).toHaveTextContent('3 筆資料')
+  })
 })

@@ -517,7 +517,24 @@ const T86_FIELDS = [
 ]
 const T86_CONSUMED_NUMBER_INDEXES = [2, 3, 4, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
 
+function parseT86DeclaredTotal(payload) {
+  if (!Object.hasOwn(payload, 'total') || payload.total == null) {
+    return { present: false, valid: true, total: null }
+  }
+  if (typeof payload.total === 'number') {
+    const valid = Number.isInteger(payload.total) && payload.total >= 0
+    return { present: true, valid, total: valid ? payload.total : null }
+  }
+  if (typeof payload.total === 'string') {
+    const trimmed = payload.total.trim()
+    const valid = /^\d+$/.test(trimmed)
+    return { present: true, valid, total: valid ? Number.parseInt(trimmed, 10) : null }
+  }
+  return { present: true, valid: false, total: null }
+}
+
 function isInstitutionalPayload(payload, queryDate) {
+  const declaredTotal = parseT86DeclaredTotal(payload)
   return (
     payload.stat === 'OK' &&
     typeof payload.date === 'string' &&
@@ -527,6 +544,7 @@ function isInstitutionalPayload(payload, queryDate) {
     Array.isArray(payload.fields) &&
     payload.fields.length === T86_FIELDS.length &&
     T86_FIELDS.every((field, index) => payload.fields[index] === field) &&
+    (!declaredTotal.present || (declaredTotal.valid && declaredTotal.total === payload.data.length)) &&
     Array.from(payload.data).every(
       (row) =>
         Array.isArray(row) &&
@@ -825,13 +843,18 @@ export async function fetchInstitutionalInvestors(
 
   const rows = payload.data
   const resolvedDate = normalizeRequestedDate(payload.date)
+  const declaredTotal = parseT86DeclaredTotal(payload)
 
   const observation = captureChipsRawObservation('twse', resolvedDate, 'twse:institutional')
-  return rows
+  const result = rows
     .map((row) =>
       attachChipsRawObservation(normalizeInstitutionalRow(row, resolvedDate), observation)
     )
     .filter((row) => row.code)
+  if (declaredTotal.present && declaredTotal.valid && declaredTotal.total === rows.length) {
+    Object.defineProperty(result, 't86TableComplete', { value: true })
+  }
+  return result
 }
 
 // -----------------------------------------------------------------------

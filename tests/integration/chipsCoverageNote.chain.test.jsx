@@ -112,27 +112,17 @@ function coreRecord(code, day) {
 
 /**
  * @param {string} date
- * @param {{ listedCatalog?: any[], missingClose?: string[], missingCloseByCode?: Record<string, string[]>, missingT86?: Record<string, string[]>, failure?: boolean }} [options]
+ * @param {{ listedCatalog?: any[], missingClose?: string[], missingT86?: Record<string, string[]>, failure?: boolean }} [options]
  */
 async function produce(date, options = {}) {
-  const {
-    listedCatalog = ONE_STOCK,
-    missingClose = [],
-    missingCloseByCode = {},
-    missingT86 = {},
-    failure = false,
-  } = options
+  const { listedCatalog = ONE_STOCK, missingClose = [], missingT86 = {}, failure = false } = options
   let status
   let body
   // Closed scheduled days return no close, like the producer trading-window witness.
   const fetchCloses = vi.fn(async (key) =>
     missingClose.includes(key) || nonTradingWeekdays.has(key)
       ? new Map()
-      : new Map(
-          listedCatalog
-            .filter((row) => !(missingCloseByCode[key] || []).includes(row.code))
-            .map((row) => [row.code, 100])
-        )
+      : new Map(listedCatalog.map((row) => [row.code, 100]))
   )
   const fetchT86 = vi.fn(async (key) =>
     listedCatalog
@@ -303,7 +293,7 @@ describe('#1338 coverage note: producer → serialized API → real hook → UI'
     await produce('2026-09-29', {
       listedCatalog: TEN_STOCKS,
       missingClose: ['2026-09-24'],
-      missingCloseByCode: { '2026-09-23': ['2303'] },
+      missingT86: { '2026-09-23': ['2303'] },
     })
     const payload = await mountPanel('2026-09-29')
     expect(payload.sectorFlow.provenance.coverage).toMatchObject({
@@ -323,7 +313,7 @@ describe('#1338 coverage note: producer → serialized API → real hook → UI'
     await produce('2026-09-29', {
       listedCatalog: TEN_STOCKS,
       missingClose: ['2026-09-24'],
-      missingCloseByCode: { '2026-09-23': ['2303'] },
+      missingT86: { '2026-09-23': ['2303'] },
     })
     await produce('2026-09-30', { failure: true })
     const payload = await mountPanel('2026-09-30')

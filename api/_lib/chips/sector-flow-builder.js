@@ -425,19 +425,19 @@ export async function computeSectorFlow(options = {}) {
       continue
     }
 
+    const isCompleteT86Table = t86Rows?.t86TableComplete === true
     let joinedCodeCount = 0
     let missingCodeCount = 0
     for (const code of catalogIndex.eligibleCodes) {
       const close = closes.get(code)
-      // When the full T86 table was fetched (t86ByCode.size > 0), a listed stock
-      // with a valid close that is omitted from T86 had zero institutional trading
-      // that day — treat it as 0. Missing close or malformed T86 rows remain missing.
-      if (close == null || malformedT86Codes.has(code)) {
+      const hasT86 = t86ByCode.has(code)
+      // Zero-fill omitted listed stocks only when upstream T86 declared `total === data.length`.
+      if (close == null || malformedT86Codes.has(code) || (!hasT86 && !isCompleteT86Table)) {
         missingStockCodes.add(code)
         missingCodeCount += 1
         continue
       }
-      const netShares = t86ByCode.has(code) ? t86ByCode.get(code) : 0
+      const netShares = hasT86 ? t86ByCode.get(code) : 0
       const notional = (netShares * close) / 100_000_000
       if (!Number.isFinite(notional)) {
         missingStockCodes.add(code)

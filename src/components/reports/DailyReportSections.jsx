@@ -25,18 +25,48 @@ const HOLDINGS_CHANGES_FILTERS = [
 ]
 
 /**
- * Per Codex §3.3 R0 consult #7 — calm-narrative copy is only valid when
- * the user is on the default 「今日異常」 chip. For other filters, others
- * is "everything outside the selected bucket" so a neutral phrasing keeps
- * the affordance honest.
+ * Describe collapsed rows using actual alert/move/missing counts instead of
+ * claiming every hidden row matched expectations with no movement.
  *
  * @param {'all' | 'alert' | 'pos' | 'neg'} filter
+ * @param {Array<{ isAlert?: boolean, changePct?: number | null }>} [others]
  * @returns {string}
  */
-function othersHelper(filter) {
-  if (filter === 'pos') return '不在「順風」分類'
-  if (filter === 'neg') return '不在「逆風」分類'
-  return '今天跟你預期一樣，沒有異動。'
+function othersHelper(filter, others = []) {
+  const rows = Array.isArray(others) ? others : []
+  let alertCount = 0
+  let upCount = 0
+  let downCount = 0
+  let flatCount = 0
+  let missingPctCount = 0
+
+  for (const row of rows) {
+    if (row?.isAlert === true) alertCount += 1
+    const pct = toNullableNumber(row?.changePct)
+    if (pct == null) missingPctCount += 1
+    else if (pct > 0) upCount += 1
+    else if (pct < 0) downCount += 1
+    else flatCount += 1
+  }
+
+  const prefix =
+    filter === 'pos'
+      ? '不在「順風」分類'
+      : filter === 'neg'
+        ? '不在「逆風」分類'
+        : '未列入「今日異常」'
+  const alertPart = filter !== 'alert' && alertCount > 0 ? `含 ${alertCount} 檔今日異常` : ''
+  const movementPart = [
+    upCount > 0 ? `${upCount} 檔上漲` : '',
+    downCount > 0 ? `${downCount} 檔下跌` : '',
+    flatCount > 0 ? `${flatCount} 檔平盤` : '',
+  ]
+    .filter(Boolean)
+    .join('、')
+  const missingPart = missingPctCount > 0 ? `${missingPctCount} 檔缺少漲跌資料` : ''
+  const parts = [alertPart, movementPart, missingPart].filter(Boolean)
+
+  return parts.length > 0 ? `${prefix}：${parts.join('，')}。` : `${prefix}。`
 }
 
 /**
@@ -323,7 +353,7 @@ export function HoldingsChanges({ changes, viewMode = 'retail' }) {
           },
           expanded
             ? `收起另外 ${others.length} 檔`
-            : `另外 ${others.length} 檔 · ${othersHelper(filter)}`
+            : `另外 ${others.length} 檔 · ${othersHelper(filter, others)}`
         ),
         expanded &&
           h(

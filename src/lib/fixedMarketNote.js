@@ -1212,6 +1212,7 @@ export function buildFixedMarketNote(input) {
       const code = String(row.code || '').trim()
       return !isUsableChipEntry(chipsMap?.[code]) || !isUsableChipEntry(prevChipsMap?.[code])
     }).length
+    const unchangedChipsCount = chipsEligibleRows.length - incompleteChipsCount
     blocks.push({
       id: 'chips-flips',
       type: 'table',
@@ -1224,7 +1225,9 @@ export function buildFixedMarketNote(input) {
           : !chipsMap || !prevChipsMap
             ? '缺少籌碼資料，無法比對。'
             : incompleteChipsCount > 0
-              ? `有資料的沒有變化，${incompleteChipsCount} 檔沒有前後兩天的籌碼可以比。`
+              ? unchangedChipsCount > 0
+                ? `${unchangedChipsCount} 檔沒變，${incompleteChipsCount} 檔前後兩天的籌碼不齊，無法比對。`
+                : `${incompleteChipsCount} 檔前後兩天的籌碼不齊，無法比對。`
               : '沒有。',
     })
   }

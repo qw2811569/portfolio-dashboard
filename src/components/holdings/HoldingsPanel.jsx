@@ -384,7 +384,7 @@ export function HoldingsPanel({
       : []
   const subline =
     reportPresentation?.subline ??
-    `${winsLosses.wins} 紅 ${winsLosses.losses} 綠 · ${stopLossPhrase}`
+    `${winsLosses.wins} 賺 ${winsLosses.losses} 賠 · ${stopLossPhrase}`
   const handleRetryAll = () => {
     if (typeof window !== 'undefined') {
       window.location.reload()

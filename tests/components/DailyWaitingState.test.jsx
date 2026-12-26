@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   DailyWaitingState,
   formatCountdownToOpen,
+  getMsUntilNextDailyRitual,
 } from '../../src/components/reports/DailyWaitingState.jsx'
 
 const cssSource = readFileSync('src/index.css', 'utf8')
@@ -617,5 +618,60 @@ describe('components/DailyWaitingState', () => {
     expect(
       screen.queryByTestId('daily-waiting-weekly-hit-rate-breakdown')?.textContent || ''
     ).not.toContain('2/5 天')
+  })
+
+  it.each([
+    [
+      'weekday morning',
+      '2026-12-29T10:00:00+08:00',
+      '12/29（二）22:35',
+      (12 * 60 + 35) * 60 * 1000,
+    ],
+    [
+      'weekday after 22:35',
+      '2026-12-29T23:00:00+08:00',
+      '12/30（三）22:35',
+      (23 * 60 + 35) * 60 * 1000,
+    ],
+    [
+      'Friday night skips weekend',
+      '2026-12-18T23:00:00+08:00',
+      '12/21（一）22:35',
+      (2 * 24 * 60 + 23 * 60 + 35) * 60 * 1000,
+    ],
+    [
+      'day before Constitution Day holiday',
+      '2026-12-24T23:00:00+08:00',
+      '12/28（一）22:35',
+      (3 * 24 * 60 + 23 * 60 + 35) * 60 * 1000,
+    ],
+    [
+      'Constitution Day holiday morning (HA repro)',
+      '2026-12-25T10:00:00+08:00',
+      '12/28（一）22:35',
+      (3 * 24 * 60 + 12 * 60 + 35) * 60 * 1000,
+    ],
+    [
+      'day before New Year holiday',
+      '2026-12-31T23:00:00+08:00',
+      '1/4（一）22:35',
+      (3 * 24 * 60 + 23 * 60 + 35) * 60 * 1000,
+    ],
+  ])('D8 countdown target: %s', (_label, nowIso, expectedLabel, expectedMs) => {
+    vi.useFakeTimers()
+    const nowMs = Date.parse(nowIso)
+    vi.setSystemTime(nowMs)
+
+    expect(getMsUntilNextDailyRitual(nowMs)).toBe(expectedMs)
+    render(
+      <DailyWaitingState
+        dailyReport={{ date: '2026/12/24', time: '22:35' }}
+        yesterdayReport={null}
+        holdings={[]}
+      />
+    )
+    const card = screen.getByTestId('daily-waiting-countdown-card')
+    expect(card).toHaveTextContent(expectedLabel)
+    expect(card).not.toHaveTextContent('08:30')
   })
 })

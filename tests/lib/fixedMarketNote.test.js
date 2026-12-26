@@ -1564,9 +1564,9 @@ describe('fixedMarketNote', () => {
         .find((b) => b.id === 'events')
         .items.some((line) => line.includes('12/25') && line.includes('休市'))
     ).toBe(true)
-    // 10. Chips flips incomplete count when 0 flips (9902「示範權證乙」is excluded as a warrant by isSkippedClosePriceInstrument, leaving 2317/2454/9901 = 3 eligible without both days)
+    // 10. Chips flips incomplete count when 0 flips (9902「示範權證乙」is excluded as a warrant by isSkippedClosePriceInstrument, leaving 2330 unchanged + 2317/2454/9901 = 3 eligible without both days)
     expect(edgeNote.blocks.find((b) => b.id === 'chips-flips').emptyText).toBe(
-      '有資料的沒有變化，3 檔沒有前後兩天的籌碼可以比。'
+      '1 檔沒變，3 檔前後兩天的籌碼不齊，無法比對。'
     )
     // Block 9 disclosures
     const edgeMissing = edgeNote.blocks.find((b) => b.id === 'missing').items
@@ -1866,5 +1866,78 @@ describe('fixedMarketNote', () => {
         items.some((line) => line.includes(`12/22 有新聞提到這場可能改期或取消：「${truncated}」`))
       ).toBe(true)
     }
+  })
+
+  it('D9: reports exact unchanged and pending chips counts instead of ambiguous copy', () => {
+    const fiveHoldings = [
+      { code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' },
+      { code: '2317', name: '鴻海', qty: 1000, cost: 150, type: '股票' },
+      { code: '2454', name: '聯發科', qty: 1000, cost: 1100, type: '股票' },
+      { code: '1101', name: '台泥', qty: 1000, cost: 35, type: '股票' },
+      { code: '1102', name: '亞泥', qty: 1000, cost: 40, type: '股票' },
+    ]
+    const fiveCloses = {
+      2330: { close: 1000, previousClose: 990 },
+      2317: { close: 160, previousClose: 158 },
+      2454: { close: 1200, previousClose: 1190 },
+      1101: { close: 36, previousClose: 36 },
+      1102: { close: 41, previousClose: 40 },
+    }
+    const baseInput = {
+      kind: 'closing',
+      dataDate: '2026-12-22',
+      holdings: fiveHoldings,
+      closePrices: fiveCloses,
+      chipsDate: '2026-12-22',
+      previousChipsDate: '2026-12-21',
+    }
+
+    // 3 unchanged, 2 missing previous day (today complete, previous day missing 2)
+    const missingPrior = buildFixedMarketNote({
+      ...baseInput,
+      chips: Object.fromEntries(
+        fiveHoldings.map((h) => [h.code, { verdict: '觀察', reason: '平' }])
+      ),
+      previousChips: {
+        2330: { verdict: '觀察', reason: '平' },
+        2317: { verdict: '觀察', reason: '平' },
+        2454: { verdict: '觀察', reason: '平' },
+      },
+    })
+    expect(missingPrior.blocks.find((b) => b.id === 'chips-flips').emptyText).toBe(
+      '3 檔沒變，2 檔前後兩天的籌碼不齊，無法比對。'
+    )
+
+    // 1 unchanged, 4 missing
+    const partial = buildFixedMarketNote({
+      ...baseInput,
+      chips: { 2330: { verdict: '觀察', reason: '平' } },
+      previousChips: { 2330: { verdict: '觀察', reason: '平' } },
+    })
+    expect(partial.blocks.find((b) => b.id === 'chips-flips').emptyText).toBe(
+      '1 檔沒變，4 檔前後兩天的籌碼不齊，無法比對。'
+    )
+
+    // 0 compared (current and previous do not overlap), all 5 missing a side
+    const noneArrived = buildFixedMarketNote({
+      ...baseInput,
+      chips: { 2330: { verdict: '觀察', reason: '平' } },
+      previousChips: { 2317: { verdict: '觀察', reason: '平' } },
+    })
+    expect(noneArrived.blocks.find((b) => b.id === 'chips-flips').emptyText).toBe(
+      '5 檔前後兩天的籌碼不齊，無法比對。'
+    )
+
+    // Normal control: all 5 arrived and unchanged
+    const allUnchanged = buildFixedMarketNote({
+      ...baseInput,
+      chips: Object.fromEntries(
+        fiveHoldings.map((h) => [h.code, { verdict: '觀察', reason: '平' }])
+      ),
+      previousChips: Object.fromEntries(
+        fiveHoldings.map((h) => [h.code, { verdict: '觀察', reason: '平' }])
+      ),
+    })
+    expect(allUnchanged.blocks.find((b) => b.id === 'chips-flips').emptyText).toBe('沒有。')
   })
 })

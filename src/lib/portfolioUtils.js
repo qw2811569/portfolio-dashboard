@@ -42,6 +42,10 @@ import {
   readPortfolioFieldWithMigration,
   isReadableDailyReportStorageValue,
 } from './localStorageCrypto.js'
+import {
+  clearLocalStorageWriteFailure,
+  reportLocalStorageWriteFailure,
+} from './localStorageQuotaNotice.js'
 import { projectStoredPortfolioTargetDates, validationError } from './portfolioReadings.js'
 import {
   hasStoredHoldingsKey,
@@ -172,9 +176,11 @@ export async function load(key, fallback) {
 function saveLocalStorageValue(key, data) {
   try {
     localStorage.setItem(key, JSON.stringify(data))
+    clearLocalStorageWriteFailure(key)
     return true
   } catch (err) {
     console.warn(`localStorage save error for key "${key}":`, err)
+    reportLocalStorageWriteFailure({ key, error: err })
     return false
   }
 }

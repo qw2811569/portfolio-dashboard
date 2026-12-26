@@ -683,17 +683,22 @@
   }
   .page.has-fixed-body {
     overflow: visible;
-    padding-bottom: 18mm;
+    padding-top: 16mm;
+    padding-bottom: 14mm;
+    display: flex;
+    flex-direction: column;
   }
   .page.has-fixed-body .pf {
     position: static;
-    margin-top: 8mm;
+    margin-top: auto;
+    padding-top: 3mm;
   }
   .p6-fixed-body {
-    margin-top: 6mm;
+    margin-top: 4mm;
+    margin-bottom: 5mm;
     display: flex;
     flex-direction: column;
-    gap: 4.5mm;
+    gap: 3.5mm;
   }
   .p6-fixed-body:empty { display: none; }
   .p6-fixed-section {

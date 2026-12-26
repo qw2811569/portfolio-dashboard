@@ -185,6 +185,8 @@ Hard rule: hero status 顯示 `資料已更新 · 截至 M/D 收盤`（盤中寫
 
 **Selector 與 witness**：每格小字有自己的 testid＝`<該格 value 的 testid>-helper`（`dashboard-today-pnl-metric-helper`、`dashboard-total-assets-value-helper`、`dashboard-weekly-hit-rate-value-helper`、`dashboard-attention-count-value-helper`）。測試**把 value 與小字當一組**驗：上面四張表的**每一列**至少 render 一次，斷言 value 與小字同時符合該列；另加 0／未知／非有限值、讀取中→完成的過場（不得錯配舊值）；「我」與示範乙各跑一次。只驗原始碼含新句不算。
 
+**長數字防重疊（2026-12-26 補 · M-6）**：四格數值達 9 字元以上（如八位數損益 `+$12,646,600`）時依長度縮字級（14 字元以上允許換行），欄位容器設 `minWidth: 0`，避免 1280 寬時與右側持倉總值重疊。
+
 ### 契約 7 · 首頁不得承諾資料會補（盤後新鮮度 R4）
 
 **Source**：`docs/decisions/2026-06-14-post-close-data-freshness-contract.md` R4 ＋ owner D3「缺資料的分支也要一起改」。

@@ -69,7 +69,20 @@ it.each([
   const latest = '2026-12-13'
   write('data/benchmark-snapshots/snapshot__benchmark__2026-12-13.json', { date: latest })
   write('data/valuation/sample.json', { computedAt: latest })
-  write('data/finmind-health/finmind-tier-health.json', { updatedAt: latest })
+  write('data/finmind-health/finmind-tier-health.json', {
+    schemaVersion: 1,
+    updatedAt: latest + 'T07:05:00+08:00',
+    markers: {
+      'finmind-tier-status': {
+        key: 'finmind-tier-status',
+        status: 'healthy',
+        severity: 'info',
+        checkedAt: latest + 'T07:05:00+08:00',
+        levelTitle: 'SponsorYear',
+        expiresAt: null,
+      },
+    },
+  })
   expect(check('2026-12-14T' + time + ':00+08:00')[id]).toMatchObject({ latest, expected, status })
 })
 

@@ -85,7 +85,7 @@
 | 2. `node scripts/compute-holdings-price-index.mjs --mode promote --target-date 2026-12-18` | exit `0`；每組正式 head 是 `2026-12-18`、`latestRecordKind` 是 `candidate`。 | 停止並查收據；**不可以改跑第 4 步**。 |
 | 3. `sleep 300`（從第 2 步結束起算） | 第 2 步已過關，且自程序結束起滿 300 秒（正式區租約 240 秒＋接管餘裕 30 秒＝270 秒）。 | 補足剩餘秒數再做第 4 步。 |
 | 4. `node scripts/compute-holdings-price-index.mjs --mode promote --target-date 2026-12-30` | exit `0`；每組正式 head 是 `2026-12-30`、`latestRecordKind` 是 `candidate`。 | 若為 `plan_busy`（exit `2`），等 5 分鐘用同一條指令重跑（不刪鎖、不改檔）；其餘失敗停止查收據。 |
-| 5. `GET /api/holdings-price-index?portfolioId=<組合>`（每個適用組合各查一次） | HTTP `200`、`status` 是 `ready`、`index.observationDate` 是 `2026-12-30`、`alignedDayCount` 是 `6`。 | 停止並查正式 head、大盤驗證與 API 紀錄；不視為啟用完成。 |
+| 5. `GET /api/holdings-price-index?portfolioId=<組合>`（每個適用組合各查一次） | HTTP `200`、`status` 是 `ready`、`index.observationDate` 是 `2026-12-30`、`index.alignedDayCount` 是 `6`。 | 停止並查正式 head、大盤驗證與 API 紀錄；不視為啟用完成。 |
 
 ## 自 2026-11-28(Sat) 補資料
 

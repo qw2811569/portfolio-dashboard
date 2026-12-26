@@ -29,6 +29,7 @@ import {
   mergeMeetingMentions,
   normalizeMeetingMention,
   projectMeetingsFromMentions,
+  readMeetingMentions,
 } from '../../api/_lib/daily-event-meetings.js'
 import { runDailyEventsJob } from '../../api/cron/collect-daily-events.js'
 import eventCalendarHandler, {
@@ -1771,86 +1772,16 @@ describe('E7 daily 16:10 meeting event persistence', () => {
     expect(resolveDate('2026-12-31T16:30:00Z', '台積電7月2日法說會登場')).toBe('2027-07-02')
     expect(resolveDate('2027-01-01 00:30:00', '台積電7月2日法說會登場')).toBe('2027-07-02')
     expect(resolveDate('2026-12-31T16:30:00Z', '台積電12月31日法說會登場')).toBe('2026-12-31')
-
-    // Persisted meetingMentions self-cleaning across runDailyEventsJob via shared parser recomputation
-    vi.useFakeTimers({ toFake: ['Date'] })
-    const runToday = new Date('2027-02-01T16:10:00+08:00')
-    vi.setSystemTime(runToday)
-    const seededMentions = [
-      {
-        code: '2330',
-        kind: 'conference',
-        meetingDate: '2027-07-30',
-        newsAt: '2026-12-30 10:00:00',
-        title: '台積電7月30日法說會重點整理',
-        link: 'https://example.com/bad-yearless',
-      },
-      {
-        code: '2454',
-        kind: 'conference',
-        meetingDate: '2027-07-30',
-        newsAt: '2026-12-30 10:00:00',
-        title: '聯發科 2027 年 7 月 30 日法說會登場',
-        link: 'https://example.com/good-ad',
-      },
-      {
-        code: '2317',
-        kind: 'conference',
-        meetingDate: '2027-07-30',
-        newsAt: '2026-12-30 10:00:00',
-        title: '鴻海 116 年 7 月 30 日法說會登場',
-        link: 'https://example.com/good-roc',
-      },
-      {
-        code: '2882',
-        kind: 'conference',
-        meetingDate: '2027-07-30',
-        newsAt: '2026-12-30 10:00:00',
-        title: '國泰金法說會時間公布',
-        detail: '國泰金2027/7月30日法說會登場',
-        link: 'https://example.com/good-detail',
-      },
-    ]
-    const previousSnapshot = {
-      generatedAt: '2027-01-31T08:10:00.000Z',
-      stockCodes: ['2330', '2454', '2317', '2882'],
-      meetingNewsCursorByCode: {
-        2330: '2027-01-31',
-        2454: '2027-01-31',
-        2317: '2027-01-31',
-        2882: '2027-01-31',
-      },
-      meetingMentions: seededMentions,
-      events: [],
-      sourceStatus: { 'twse-ex-rights': { status: 'ok', count: 0 } },
-    }
-    queryFinMindDataset.mockResolvedValue([])
-
-    const run = await runDailyEventsJob({
-      stockCodes: ['2330', '2454', '2317', '2882'],
-      previousSnapshot,
-      today: runToday,
-      dataDir: tempDir,
-      blobToken: '',
-    })
-    expect(run.status).toBe(200)
-
-    const stored = await readDailyEventsSnapshot()
-    expect(stored.meetingMentions.map((m) => m.code)).toEqual(['2317', '2454', '2882'])
-    const storedMeetingCodes = stored.events
-      .filter((e) => e.source === 'finmind-news' && e.date === '2027-07-30')
-      .flatMap((e) => e.stocks)
-      .sort()
-    expect(storedMeetingCodes).toEqual(['2317', '2454', '2882'])
   })
 
-  it('PD-84 R1-2: recomputes persisted meeting dates with the shared parser across fresh and stored paths', () => {
+  it('PD-84 R1-2: parses meeting dates consistently on fresh extraction and preserves stored mentions verbatim on readback', () => {
     const newsAt = '2026-12-30 10:00:00'
     const storedMeetingDate = '2027-07-30'
     const today = new Date('2026-12-30T12:00:00+08:00')
     const todayKey = '2027-02-01'
 
-    // 1. All 6 headlines from review-1.md 代跑 B — fresh and stored paths must agree identically
+    // 1. All 6 headlines from review-1.md 代跑 B — fresh extraction parses correctly,
+    // while readback preserves whatever meetingDate was persisted without recomputing.
     const reviewCases = [
       { text: '明年7月30日法說會', expectedDate: '2027-07-30', expectedVisible: 1 },
       { text: '2027年7月30日法說會', expectedDate: '2027-07-30', expectedVisible: 1 },
@@ -1866,6 +1797,12 @@ describe('E7 daily 16:10 meeting event persistence', () => {
         '2330',
         { today }
       )
+      expect(fresh[0]?.meetingDate ?? null, `fresh ${title}`).toBe(expectedDate)
+      expect(
+        evaluateMeetingMentions(fresh, { todayKey }).events,
+        `fresh visible ${title}`
+      ).toHaveLength(expectedVisible)
+
       const stored = normalizeMeetingMention({
         code: '2330',
         kind: 'conference',
@@ -1874,141 +1811,72 @@ describe('E7 daily 16:10 meeting event persistence', () => {
         meetingDate: storedMeetingDate,
         link: 'https://example.com/n',
       })
-      expect(fresh[0]?.meetingDate ?? null, `fresh ${title}`).toBe(expectedDate)
-      expect(stored?.meetingDate ?? null, `stored ${title}`).toBe(expectedDate)
-      expect(
-        evaluateMeetingMentions(fresh, { todayKey }).events,
-        `fresh visible ${title}`
-      ).toHaveLength(expectedVisible)
-      expect(
-        evaluateMeetingMentions(stored ? [stored] : [], { todayKey }).events,
-        `stored visible ${title}`
-      ).toHaveLength(expectedVisible)
+      expect(stored?.meetingDate ?? null, `stored preserved ${title}`).toBe(storedMeetingDate)
     }
 
-    // 2. Quarter-year text does NOT keep a bogus next-year meeting date
-    const bogusQuarter = normalizeMeetingMention({
+    // 2. readMeetingMentions preserves stored meetingDate verbatim (no readback recomputation)
+    const bogusYearless = {
       code: '2330',
       kind: 'conference',
-      title: '台積電2026年第二季 7月30日法說會',
+      title: '台積電7月30日法說會',
       newsAt,
       meetingDate: storedMeetingDate,
-      link: 'https://example.com/q2',
-    })
-    expect(bogusQuarter?.meetingDate).toBe('2026-07-30')
-    expect(evaluateMeetingMentions([bogusQuarter], { todayKey })).toEqual({
+      link: 'https://example.com/stored-verbatim',
+    }
+    const readBack = readMeetingMentions({ meetingMentions: [bogusYearless] })
+    expect(readBack).toHaveLength(1)
+    expect(readBack[0].meetingDate).toBe(storedMeetingDate)
+
+    // 3. Fresh quarter-year text does NOT produce a bogus next-year meeting date
+    const freshQuarter = extractMeetingMentionsFromNewsRows(
+      [{ title: '台積電2026年第二季 7月30日法說會', date: newsAt, link: 'https://example.com/q2' }],
+      '2330',
+      { today }
+    )
+    expect(freshQuarter[0]?.meetingDate).toBe('2026-07-30')
+    expect(evaluateMeetingMentions(freshQuarter, { todayKey })).toEqual({
       events: [],
       retainedMentions: [],
     })
 
-    // 3. Unparseable title/detail keeps stored date intact (never drops)
-    const unparseable = normalizeMeetingMention({
-      code: '2330',
-      kind: 'conference',
-      title: '台積電法說會重點摘要',
-      newsAt,
-      meetingDate: storedMeetingDate,
-      link: 'https://example.com/unparseable',
-    })
-    expect(unparseable?.meetingDate).toBe(storedMeetingDate)
+    // 4. Annual shareholder and extraordinary shareholder meetings on fresh extraction
+    const agmYearless = extractMeetingMentionsFromNewsRows(
+      [{ title: '鴻海7月30日股東常會', date: newsAt, link: 'https://example.com/agm-fix' }],
+      '2317',
+      { today }
+    )
+    expect(agmYearless[0]?.meetingDate).toBe('2026-07-30')
+    expect(evaluateMeetingMentions(agmYearless, { todayKey }).events).toHaveLength(0)
 
-    // 4. Detail has date while title has no date
-    const detailKeep = normalizeMeetingMention({
-      code: '2882',
-      kind: 'conference',
-      title: '國泰金法說會時間公布',
-      detail: '國泰金2027/7月30日法說會登場',
-      newsAt,
-      meetingDate: storedMeetingDate,
-      link: 'https://example.com/detail-keep',
-    })
-    expect(detailKeep?.meetingDate).toBe('2027-07-30')
-    expect(evaluateMeetingMentions([detailKeep], { todayKey }).events).toHaveLength(1)
+    const agmNextYear = extractMeetingMentionsFromNewsRows(
+      [{ title: '鴻海明年7月30日股東常會', date: newsAt, link: 'https://example.com/agm-keep' }],
+      '2317',
+      { today }
+    )
+    expect(agmNextYear[0]?.meetingDate).toBe('2027-07-30')
+    expect(evaluateMeetingMentions(agmNextYear, { todayKey }).events).toHaveLength(1)
 
-    const detailFix = normalizeMeetingMention({
-      code: '2882',
-      kind: 'conference',
-      title: '國泰金法說會重點整理',
-      detail: '國泰金7月30日法說會登場',
-      newsAt,
-      meetingDate: storedMeetingDate,
-      link: 'https://example.com/detail-fix',
-    })
-    expect(detailFix?.meetingDate).toBe('2026-07-30')
-    expect(evaluateMeetingMentions([detailFix], { todayKey })).toEqual({
-      events: [],
-      retainedMentions: [],
-    })
+    const egmYearless = extractMeetingMentionsFromNewsRows(
+      [{ title: '聯發科7月30日股東臨時會', date: newsAt, link: 'https://example.com/egm-fix' }],
+      '2454',
+      { today }
+    )
+    expect(egmYearless[0]?.meetingDate).toBe('2026-07-30')
+    expect(evaluateMeetingMentions(egmYearless, { todayKey }).events).toHaveLength(0)
 
-    // 5. Annual shareholder and extraordinary shareholder meetings
-    const agmFix = normalizeMeetingMention({
-      code: '2317',
-      kind: 'shareholder',
-      title: '鴻海7月30日股東常會',
-      newsAt,
-      meetingDate: storedMeetingDate,
-      link: 'https://example.com/agm-fix',
-    })
-    expect(agmFix?.meetingDate).toBe('2026-07-30')
-    expect(evaluateMeetingMentions([agmFix], { todayKey }).events).toHaveLength(0)
-
-    const agmKeep = normalizeMeetingMention({
-      code: '2317',
-      kind: 'shareholder',
-      title: '鴻海明年7月30日股東常會',
-      newsAt,
-      meetingDate: storedMeetingDate,
-      link: 'https://example.com/agm-keep',
-    })
-    expect(agmKeep?.meetingDate).toBe('2027-07-30')
-    expect(evaluateMeetingMentions([agmKeep], { todayKey }).events).toHaveLength(1)
-
-    const egmFix = normalizeMeetingMention({
-      code: '2454',
-      kind: 'shareholder-extraordinary',
-      title: '聯發科7月30日股東臨時會',
-      newsAt,
-      meetingDate: storedMeetingDate,
-      link: 'https://example.com/egm-fix',
-    })
-    expect(egmFix?.meetingDate).toBe('2026-07-30')
-    expect(evaluateMeetingMentions([egmFix], { todayKey }).events).toHaveLength(0)
-
-    const egmKeep = normalizeMeetingMention({
-      code: '2454',
-      kind: 'shareholder-extraordinary',
-      title: '聯發科116/7月30日股東臨時會',
-      newsAt,
-      meetingDate: storedMeetingDate,
-      link: 'https://example.com/egm-keep',
-    })
-    expect(egmKeep?.meetingDate).toBe('2027-07-30')
-    expect(evaluateMeetingMentions([egmKeep], { todayKey }).events).toHaveLength(1)
-
-    // 6. When recomputed date collides with an existing meeting, merge into one event
-    const mergedAfterFix = evaluateMeetingMentions(
+    const egmRoc = extractMeetingMentionsFromNewsRows(
       [
         {
-          code: '2330',
-          kind: 'conference',
-          title: '台積電1月14日法說會登場',
-          newsAt: '2026-12-28 10:00:00',
-          meetingDate: '2027-07-30',
-          link: 'https://example.com/wrong-date',
-        },
-        {
-          code: '2330',
-          kind: 'conference',
-          title: '台積電1月14日法說會登場',
-          newsAt: '2026-12-29 10:00:00',
-          meetingDate: '2027-01-14',
-          link: 'https://example.com/right-date',
+          title: '聯發科116/7月30日股東臨時會',
+          date: newsAt,
+          link: 'https://example.com/egm-keep',
         },
       ],
-      { todayKey: '2026-12-30' }
+      '2454',
+      { today }
     )
-    expect(mergedAfterFix.events).toHaveLength(1)
-    expect(mergedAfterFix.events[0].date).toBe('2027-01-14')
+    expect(egmRoc[0]?.meetingDate).toBe('2027-07-30')
+    expect(evaluateMeetingMentions(egmRoc, { todayKey }).events).toHaveLength(1)
   })
 
   it('PD-84 R1-1: recognizes 明年/今年/去年 directly before meeting dates and ignores non-date uses', () => {
@@ -2051,73 +1919,31 @@ describe('E7 daily 16:10 meeting event persistence', () => {
     expect(resolveFresh('2026-12-31T16:30:00Z', '台積電去年12月29日法說會')).toBe('2026-12-29')
   })
 
-  it('PD-84 R1-3: records meetingDateRecomputedCount in daily collection stats without company details', async () => {
+  it('PD-84 R2-1: does not emit meetingDateRecomputedCount in daily collection stats', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     const runToday = new Date('2027-02-01T16:10:00+08:00')
     vi.setSystemTime(runToday)
-    const previousSnapshot = {
-      generatedAt: '2027-01-31T08:10:00.000Z',
-      stockCodes: ['2330', '2454'],
-      meetingNewsCursorByCode: { 2330: '2027-01-31', 2454: '2027-01-31' },
-      meetingMentions: [
-        {
-          code: '2330',
-          kind: 'conference',
-          meetingDate: '2027-07-30',
-          newsAt: '2026-12-30 10:00:00',
-          title: '台積電7月30日法說會',
-          link: 'https://example.com/fix-1',
-        },
-        {
-          code: '2330',
-          kind: 'conference',
-          meetingDate: '2027-07-30',
-          newsAt: '2026-12-30 11:00:00',
-          title: '台積電2026年第二季 7月30日法說會',
-          link: 'https://example.com/fix-2',
-        },
-        {
-          code: '2454',
-          kind: 'conference',
-          meetingDate: '2027-07-30',
-          newsAt: '2026-12-30 10:00:00',
-          title: '聯發科2027/7月30日法說會',
-          link: 'https://example.com/ok',
-        },
-      ],
-      events: [],
-      sourceStatus: { 'twse-ex-rights': { status: 'ok', count: 0 } },
-    }
     queryFinMindDataset.mockResolvedValue([])
 
-    const run1 = await runDailyEventsJob({
-      stockCodes: ['2330', '2454'],
-      previousSnapshot,
+    const run = await runDailyEventsJob({
+      stockCodes: ['2330'],
+      previousSnapshot: {
+        generatedAt: '2027-01-31T08:10:00.000Z',
+        stockCodes: ['2330'],
+        meetingNewsCursorByCode: { 2330: '2027-01-31' },
+        meetingMentions: [],
+        events: [],
+        sourceStatus: { 'twse-ex-rights': { status: 'ok', count: 0 } },
+      },
       today: runToday,
       dataDir: tempDir,
       blobToken: '',
     })
-    expect(run1.status).toBe(200)
-    expect(run1.body.meetingDateRecomputedCount).toBe(2)
+    expect(run.status).toBe(200)
+    expect('meetingDateRecomputedCount' in run.body).toBe(false)
 
-    const stored1 = await readDailyEventsSnapshot()
-    expect(stored1.stats.meetingDateRecomputedCount).toBe(2)
-    expect(typeof stored1.stats.meetingDateRecomputedCount).toBe('number')
-    const statsText = JSON.stringify(stored1.stats)
-    for (const forbidden of ['2330', '2454', '台積電', '聯發科']) {
-      expect(statsText).not.toContain(forbidden)
-    }
-
-    const run2 = await runDailyEventsJob({
-      stockCodes: ['2330', '2454'],
-      today: runToday,
-      dataDir: tempDir,
-      blobToken: '',
-    })
-    expect(run2.status).toBe(200)
-    expect(run2.body.meetingDateRecomputedCount).toBe(0)
-    const stored2 = await readDailyEventsSnapshot()
-    expect(stored2.stats.meetingDateRecomputedCount).toBe(0)
+    const stored = await readDailyEventsSnapshot()
+    expect('meetingDateRecomputedCount' in stored.stats).toBe(false)
   })
 
   it('PD-84 R2-3: prefers explicit/relative year in detail when title only has month/day, keeps title otherwise', () => {

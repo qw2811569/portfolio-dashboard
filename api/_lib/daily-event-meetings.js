@@ -19,7 +19,6 @@ import {
   isExtraordinaryShareholderText,
 } from '../../src/lib/eventSemanticKey.js'
 import { OFFICIAL_SECURITY_NAMES } from '../../src/lib/securityNames.js'
-import { resolveMeetingDateForCompany } from './meeting-date.js'
 
 export const MEETING_BACKFILL_DAYS = 14
 export const MEETING_LOOKAHEAD_DAYS = 180
@@ -259,38 +258,24 @@ function normalizeMeetingKind(raw) {
 
 /**
  * Sanitize one raw mention record, returning null if required fields are missing/invalid.
+ * Stored `meetingDate` values are preserved verbatim without readback recomputation.
  * @param {any} raw
- * @param {{ onDateRecomputed?: () => void }} [options]
  * @returns {MeetingMention | null}
  */
-export function normalizeMeetingMention(raw, options = {}) {
+export function normalizeMeetingMention(raw) {
   if (!raw || typeof raw !== 'object') return null
   const code = String(raw.code || '')
     .trim()
     .toUpperCase()
   const kind = normalizeMeetingKind(raw.kind)
   const isNotice = raw.action === 'notice'
-  const storedMeetingDate = isNotice ? '' : normalizeMeetingDateKey(raw.meetingDate)
+  const meetingDate = isNotice ? '' : normalizeMeetingDateKey(raw.meetingDate)
   const newsAt = normalizeNewsTimestamp(raw.newsAt)
   const title = String(raw.title || '').trim()
   if (!code || !kind || !newsAt || !title) return null
-  if (!isNotice && !storedMeetingDate) return null
+  if (!isNotice && !meetingDate) return null
 
   const detail = String(raw.detail || '').trim()
-  let meetingDate = storedMeetingDate
-  if (!isNotice) {
-    const recomputedDate = resolveMeetingDateForCompany({
-      code,
-      kind,
-      title,
-      detail,
-      anchorDate: newsAt,
-    })
-    if (recomputedDate && recomputedDate !== storedMeetingDate) {
-      meetingDate = recomputedDate
-      options?.onDateRecomputed?.()
-    }
-  }
   const link = String(raw.link || '').trim()
   const souvenir = String(raw.souvenir || '').trim()
 
@@ -312,26 +297,16 @@ export function normalizeMeetingMention(raw, options = {}) {
 /**
  * Read sanitized `meetingMentions` from a snapshot (empty array when absent).
  * @param {any} snapshot
- * @param {{ recomputedCount?: number } | null} [statsOut]
  * @returns {MeetingMention[]}
  */
-export function readMeetingMentions(snapshot, statsOut = null) {
-  if (!Array.isArray(snapshot?.meetingMentions)) {
-    if (statsOut) statsOut.recomputedCount = 0
-    return []
-  }
-  let recomputedCount = 0
+export function readMeetingMentions(snapshot) {
+  if (!Array.isArray(snapshot?.meetingMentions)) return []
   /** @type {MeetingMention[]} */
   const list = []
   for (const raw of snapshot.meetingMentions) {
-    const normalized = normalizeMeetingMention(raw, {
-      onDateRecomputed: () => {
-        recomputedCount += 1
-      },
-    })
+    const normalized = normalizeMeetingMention(raw)
     if (normalized) list.push(normalized)
   }
-  if (statsOut) statsOut.recomputedCount = recomputedCount
   return list
 }
 

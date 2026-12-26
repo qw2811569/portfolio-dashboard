@@ -721,8 +721,7 @@ export function DailyReportPanel({
   // the raw `dailyReport` prop. PD-80: also run the 1200ms timeout for
   // past archive exports (including past preliminary fixed closing reports).
   const exportReportStage = String(exportDailyReport?.analysisStage || '').trim()
-  const benchmarkGateReportKey =
-    exportDailyReport?.id || exportDailyReport?.date || exportDailyReport?.marketDate || ''
+  const benchmarkGateReportKey = `${String(exportDailyReport?.id ?? '').trim()}|${exportSurfaceDateKey}`
   const benchmarkStatus = holdingsPriceIndexState?.status || 'idle'
   const isBenchmarkWaiting = benchmarkStatus === 'idle' || benchmarkStatus === 'loading'
   const shouldRunBenchmarkGate = exportReportStage === 't1-confirmed' || isPastArchiveExport
@@ -1116,7 +1115,6 @@ export function DailyReportPanel({
       .replace(/-/g, '/')
     if (!normalized) return
     setSelectedArchiveDate(normalized)
-    setExpiredGateSelection(null)
     setPdfExportStatus('idle')
     setPdfExportReason(null)
     setPdfBlockedUrl(null)

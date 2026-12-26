@@ -142,6 +142,7 @@ describe('components/DailyReportPanel · §3.7 daily PDF export button', () => {
   let originalLocalStorage
   let fetchSpy
   beforeEach(() => {
+    window.history.replaceState(null, '', '/')
     originalLocalStorage = globalThis.localStorage
     globalThis.localStorage = makeMemoryStorage()
     openSpy = vi
@@ -1042,6 +1043,7 @@ describe('PD-80 TDD · P-T1, P-T2, P-T5, P-T6, sync open & preview parity', () =
   }
 
   beforeEach(() => {
+    window.history.replaceState(null, '', '/')
     originalLocalStorage = globalThis.localStorage
     globalThis.localStorage = makeMemoryStorage()
     openSpy = vi
@@ -1630,6 +1632,48 @@ describe('PD-80 TDD · P-T1, P-T2, P-T5, P-T6, sync open & preview parity', () =
       })
       expect(screen.getByTestId('daily-pdf-export-button')).not.toBeDisabled()
       unmount()
+
+      // (d) R3 m2: two historical reports sharing the SAME id and stage on different dates
+      // (todayTradingDay is later than both) must still unlock B after 1200ms.
+      window.history.replaceState(null, '', '/')
+      const sharedA = buildFixedClosingFixture({
+        id: 'shared-m2',
+        date: '2026/12/21',
+        marketDate: '2026-12-21',
+        displayDate: '2026/12/21',
+        analysisStage: 't1-confirmed',
+      })
+      const sharedB = buildFixedClosingFixture({
+        id: 'shared-m2',
+        date: '2026/12/19',
+        marketDate: '2026-12-19',
+        displayDate: '2026/12/19',
+        analysisStage: 't1-confirmed',
+      })
+      render(
+        <DailyReportPanel
+          {...baseProps}
+          todayTradingDay="2027-01-04"
+          dailyReport={sharedA}
+          analysisHistory={[sharedB, sharedA]}
+          holdingsPriceIndexState={{ status: 'loading', data: null }}
+        />
+      )
+      expect(screen.getByTestId('daily-pdf-export-button')).toBeDisabled()
+      act(() => {
+        vi.advanceTimersByTime(1200)
+      })
+      expect(screen.getByTestId('daily-pdf-export-button')).not.toBeDisabled()
+      fireEvent.click(screen.getByRole('button', { name: '12/19' }))
+      expect(screen.getByTestId('daily-pdf-export-button')).toBeDisabled()
+      act(() => {
+        vi.advanceTimersByTime(1199)
+      })
+      expect(screen.getByTestId('daily-pdf-export-button')).toBeDisabled()
+      act(() => {
+        vi.advanceTimersByTime(1)
+      })
+      expect(screen.getByTestId('daily-pdf-export-button')).not.toBeDisabled()
     } finally {
       vi.useRealTimers()
     }

@@ -1,3 +1,4 @@
+import os from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 
 import {
@@ -815,6 +816,69 @@ describe('handler I/O guards', () => {
     expect(readObservation.mock.calls.map((c) => c[2])).toEqual([
       records[3].payload.observationDate,
     ])
+  })
+
+  it('local-only mode accepts local:<64hex> tokens and rejects numeric/blob/malformed tokens', async () => {
+    vi.stubEnv('PD_STORAGE_LOCAL_ONLY', '1')
+    vi.stubEnv('STORAGE_LOCAL_DATA_DIR', os.tmpdir())
+    try {
+      const store = (read) => ({ readWithVersion: async () => read })
+      const validLocal = `local:${'a'.repeat(64)}`
+      await expect(
+        readAuthoritative(store({ payload: { a: 1 }, versionToken: validLocal }), 'k')
+      ).resolves.toEqual({
+        payload: { a: 1 },
+        versionToken: validLocal,
+      })
+      for (const token of ['123', '0', 'blob:etag', '', null, 'local:short']) {
+        await expect(
+          readAuthoritative(store({ payload: { a: 1 }, versionToken: token }), 'k')
+        ).rejects.toMatchObject({
+          code: 'NON_GCS_TOKEN',
+        })
+      }
+      await expect(
+        readAuthoritative(store({ payload: null, versionToken: null }), 'k')
+      ).resolves.toBeNull()
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('local-only mode caches observations only when versionToken is local:<64hex>', async () => {
+    vi.stubEnv('PD_STORAGE_LOCAL_ONLY', '1')
+    vi.stubEnv('STORAGE_LOCAL_DATA_DIR', os.tmpdir())
+    try {
+      const validLocal = `local:${'b'.repeat(64)}`
+      const records = buildSeries('2026-08-03', LEVELS_25)
+      const byDate = new Map(records.map((r) => [r.payload.observationDate, r]))
+      const tokenFor = (date) => {
+        if (date === records[3].payload.observationDate) return '123'
+        if (date === records[4].payload.observationDate) return 'blob:etag'
+        return validLocal
+      }
+      const readObservation = vi.fn(async (_pid, _plan, date) => ({
+        payload: byDate.get(date),
+        versionToken: tokenFor(date),
+      }))
+      const { handler } = makeHandler({
+        records,
+        head: headFor(records),
+        world: benchmarkWorld(records),
+        overrides: { readObservation },
+      })
+      await call(handler)
+      expect(readObservation).toHaveBeenCalledTimes(25)
+      readObservation.mockClear()
+      const again = await call(handler)
+      expect(again.body.status).toBe('ready')
+      expect(readObservation.mock.calls.map((c) => c[2]).sort()).toEqual([
+        records[3].payload.observationDate,
+        records[4].payload.observationDate,
+      ])
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it('a read that never returns → storage_unavailable at the deadline', async () => {

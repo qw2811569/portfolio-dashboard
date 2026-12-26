@@ -4,6 +4,20 @@ import { parseFormattedNumber } from './numericUtils.js'
 import { calendarDaysBetween, formatTaipeiDate } from './datetime.js'
 import { computeFreshnessGrade, TARGETS_FRESHNESS_THRESHOLDS } from './dateUtils.js'
 
+export const TARGET_PRICE_STALE_DAYS = 90
+
+/** @param {unknown} ageDays */
+export function isTargetPriceStale(ageDays) {
+  return (
+    typeof ageDays === 'number' && Number.isFinite(ageDays) && ageDays > TARGET_PRICE_STALE_DAYS
+  )
+}
+
+/** @param {unknown} ageDays */
+export function formatTargetPriceStaleLabel(ageDays) {
+  return isTargetPriceStale(ageDays) ? `已過 ${TARGET_PRICE_STALE_DAYS} 天，只供參考` : ''
+}
+
 /** Report calendar days only: no timestamps, month precision or collection-date fallback. */
 /** @param {unknown} value */
 export function parseTargetReportDay(value) {
@@ -297,7 +311,10 @@ export function targetConsensusLabel(consensus) {
 /** @param {any} consensus */
 export function targetCompositionLabel(consensus) {
   if (consensus?.ownerAttestedFirmCount > 0) {
-    return `含本人登錄 ${consensus.ownerAttestedFirmCount} 家`
+    const day = formatTargetReportDay(consensus?.latestTargetDate)
+    return day
+      ? `含本人登錄 ${consensus.ownerAttestedFirmCount} 家 · 報告日 ${day}`
+      : `含本人登錄 ${consensus.ownerAttestedFirmCount} 家`
   }
   if (isStatisticConsensus(consensus)) {
     const stat =
@@ -355,14 +372,19 @@ export function summarizeTargetReadForPrompt(
   { today = null, consensus = null } = {}
 ) {
   const state = readTargetEligibility(dossier, { today })
-  const rows = state.rows.map(
-    (item) =>
-      `${item.firm || '券商未確認'} ${item.value ?? '數值無效'}（${item.eligible ? `本人登錄 evidenceKind=owner-attested 報告日 ${formatTargetReportDay(item.date)}` : item.dateStatus === 'conflict' ? '同日報告數值衝突，待釐清，僅供參考，不可計算距離' : '報告日期不明，僅供參考，不可計算距離'}；${item.source || '來源未提供'}）`
-  )
+  const rows = state.rows.map((item) => {
+    const staleLabel = item.eligible ? formatTargetPriceStaleLabel(item.ageDays) : ''
+    const statusText = item.eligible
+      ? `本人登錄 evidenceKind=owner-attested 報告日 ${formatTargetReportDay(item.date)}${staleLabel ? ` · ${staleLabel}` : ''}`
+      : item.dateStatus === 'conflict'
+        ? '同日報告數值衝突，待釐清，僅供參考，不可計算距離'
+        : '報告日期不明，僅供參考，不可計算距離'
+    return `${item.firm || '券商未確認'} ${item.value ?? '數值無效'}（${statusText}；${item.source || '來源未提供'}）`
+  })
   const ownerAttestedFirmCount = consensus?.ownerAttestedFirmCount ?? 0
   const summary =
     ownerAttestedFirmCount > 0
-      ? `含本人登錄 ${ownerAttestedFirmCount} 家`
+      ? targetCompositionLabel(consensus)
       : consensus && isStatisticConsensus(consensus)
         ? [
             `${targetConsensusLabel(consensus)} ${formatStatisticNumber(consensus.avgTarget)} 元`,
@@ -376,9 +398,7 @@ export function summarizeTargetReadForPrompt(
             ? [
                 `${targetConsensusLabel(state.aggregate)} ${formatStatisticNumber(state.aggregate.value)} 元`,
                 targetCompositionLabel(state.aggregate),
-                state.aggregate.ageDays != null && state.aggregate.ageDays > 90
-                  ? '已過 90 天，只供參考'
-                  : '',
+                formatTargetPriceStaleLabel(state.aggregate.ageDays),
               ]
                 .filter(Boolean)
                 .join(' · ')

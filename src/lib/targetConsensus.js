@@ -7,10 +7,13 @@
 import { toNullableNumber } from './numericUtils.js'
 import { calendarDaysBetween } from './datetime.js'
 import {
+  TARGET_PRICE_STALE_DAYS,
   readTargetEligibility,
   resolveTargetPriceAsOf,
   summarizeTargetReadForPrompt as summarizeReferences,
 } from './targetEligibility.js'
+
+export { TARGET_PRICE_STALE_DAYS }
 import { resolvePersonalTarget } from './targetProvenance.js'
 
 /** @param {unknown} value */
@@ -67,7 +70,7 @@ function computeFreshnessDays(today, latestTargetDate) {
   // viewer-independent — keeps THIS freshness in lock-step with dailyAnalysisRuntime's
   // signal.targetFreshnessDays (both go through the same canonical helper). The prior raw-ms
   // Date.parse floor drifted a day vs that value east of Taipei (Asia/Tokyo: 90 vs 91 — Codex R2).
-  return calendarDaysBetween(latestTargetDate, today)
+  return calendarDaysBetween(latestTargetDate, today ?? new Date())
 }
 
 /** @param {{targets?: any[], targetAggregate?: any, currentPrice?: any, today?: string | Date | null, freshnessDaysThreshold?: number, code?: string, currentPriceAsOf?: string | null, targetConflicts?: any[]}} [options] */
@@ -76,7 +79,7 @@ export function computeTargetConsensus({
   targetAggregate = null,
   currentPrice = null,
   today = null,
-  freshnessDaysThreshold = 90,
+  freshnessDaysThreshold = TARGET_PRICE_STALE_DAYS,
   code = '',
   currentPriceAsOf = null,
   targetConflicts = [],
@@ -209,7 +212,7 @@ export default computeTargetConsensus
 export function resolveOperationalTarget(
   holding = {},
   dossier = {},
-  { today = null, freshnessDaysThreshold = 30 } = {}
+  { today = null, freshnessDaysThreshold = TARGET_PRICE_STALE_DAYS } = {}
 ) {
   const code = holding?.code || dossier?.code || dossier?.position?.code || ''
   const holdingPrice = toPositiveNumber(holding?.price ?? holding?.currentPrice)

@@ -111,12 +111,14 @@ describe('PD-73 target statistic evidence and display rules', () => {
     cleanup()
   })
 
-  it('30d shows distance; 31d hides distance and keeps value/date/count without empty consensus copy', () => {
+  it('30d, 31d, and 90d show distance; 91d hides distance and keeps value/date/count without empty consensus copy', () => {
     vi.useFakeTimers()
     vi.setSystemTime(TODAY_CLOCK)
 
     const s30 = buildStatisticSnapshot({ rateDate: '2026-11-30', firmsCount: 6 })
     const s31 = buildStatisticSnapshot({ rateDate: '2026-11-29', firmsCount: 6 })
+    const s90 = buildStatisticSnapshot({ rateDate: '2026-10-01', firmsCount: 6 })
+    const s91 = buildStatisticSnapshot({ rateDate: '2026-09-30', firmsCount: 6 })
     const holding = { code: '9901', name: '測試股', qty: 100, cost: 90, price: 100, asOf: TODAY }
 
     const { rerender } = render(
@@ -149,21 +151,54 @@ describe('PD-73 target statistic evidence and display rules', () => {
       />
     )
     expect(screen.getByTestId('holding-target-consensus')).toHaveTextContent(
-      '機構統計平均 120 元 · 統計截至 2026-11-29(Sun)，6 家 · 已過 30 天，只供參考 · 鉅亨網'
+      '機構統計平均 120 元 · 統計截至 2026-11-29(Sun)，6 家 · 鉅亨網'
+    )
+    expect(screen.getByTestId('holding-target-distance')).toHaveTextContent('距統計平均')
+
+    rerender(
+      <TargetReferenceRows
+        holding={holding}
+        dossier={{
+          code: '9901',
+          targets: [],
+          targetAggregate: s90.targets.aggregate,
+          targetSource: 'cnyes',
+        }}
+      />
+    )
+    expect(screen.getByTestId('holding-target-consensus')).toHaveTextContent(
+      '機構統計平均 120 元 · 統計截至 2026-10-01(Thu)，6 家 · 鉅亨網'
+    )
+    expect(screen.getByTestId('holding-target-distance')).toHaveTextContent('距統計平均')
+
+    rerender(
+      <TargetReferenceRows
+        holding={holding}
+        dossier={{
+          code: '9901',
+          targets: [],
+          targetAggregate: s91.targets.aggregate,
+          targetSource: 'cnyes',
+        }}
+      />
+    )
+    expect(screen.getByTestId('holding-target-consensus')).toHaveTextContent(
+      '機構統計平均 120 元 · 統計截至 2026-09-30(Wed)，6 家 · 已過 90 天，只供參考 · 鉅亨網'
     )
     expect(screen.queryByTestId('holding-target-distance')).toBeNull()
     expect(screen.queryByText('目前無可核對的券商共識')).toBeNull()
     expect(screen.queryByTestId('holding-target-reference-row')).toBeNull()
   })
 
-  it('M1 & M3 & Item 1: real HoldingsTable expanded row keeps 30d/31d/89d/782d statistics visible without target marker or 已達目標', () => {
+  it('M1 & M3 & Item 1: real HoldingsTable expanded row keeps 30d/31d/90d/91d/782d statistics visible without target marker or 已達目標', () => {
     vi.useFakeTimers()
     vi.setSystemTime(TODAY_CLOCK)
 
     const cases = [
       { rateDate: '2026-11-30', expectedDay: '2026-11-30(Mon)', expired: false },
-      { rateDate: '2026-11-29', expectedDay: '2026-11-29(Sun)', expired: true },
-      { rateDate: '2026-10-02', expectedDay: '2026-10-02(Fri)', expired: true },
+      { rateDate: '2026-11-29', expectedDay: '2026-11-29(Sun)', expired: false },
+      { rateDate: '2026-10-01', expectedDay: '2026-10-01(Thu)', expired: false },
+      { rateDate: '2026-09-30', expectedDay: '2026-09-30(Wed)', expired: true },
       { rateDate: '2024-11-08', expectedDay: '2024-11-08(Fri)', expired: true },
     ]
     const holding = {
@@ -199,10 +234,10 @@ describe('PD-73 target statistic evidence and display rules', () => {
       )
       const panel = screen.getByTestId('holding-price-position-9901')
       const expected = c.expired
-        ? `機構統計平均 120 元 · 統計截至 ${c.expectedDay}，6 家 · 已過 30 天，只供參考`
+        ? `機構統計平均 120 元 · 統計截至 ${c.expectedDay}，6 家 · 已過 90 天，只供參考`
         : `機構統計平均 120 元 · 統計截至 ${c.expectedDay}，6 家`
       expect(panel).toHaveTextContent(expected)
-      if (!c.expired) expect(panel.textContent || '').not.toContain('已過 30 天')
+      if (!c.expired) expect(panel.textContent || '').not.toContain('已過 90 天')
       expect(panel.textContent || '').not.toContain('已達目標')
       expect(panel.querySelector('[data-marker="target"]')).toBeNull()
       unmount()
@@ -276,10 +311,10 @@ describe('PD-73 target statistic evidence and display rules', () => {
     expect(screen.getByTestId('holding-target-distance')).toHaveTextContent('距統計中位數')
     medianRender.unmount()
 
-    // Expired 31d without valuation bands -> no contradictory empty copy
-    renderDetail(buildStatisticSnapshot({ meanTarget: 120, firmsCount: 6, rateDate: '2026-11-29' }))
+    // Expired 91d without valuation bands -> no contradictory empty copy
+    renderDetail(buildStatisticSnapshot({ meanTarget: 120, firmsCount: 6, rateDate: '2026-09-30' }))
     expect(screen.queryByTestId('holding-drawer-valuation-empty')).toBeNull()
-    expect(screen.getByTestId('holding-target-consensus')).toHaveTextContent('已過 30 天，只供參考')
+    expect(screen.getByTestId('holding-target-consensus')).toHaveTextContent('已過 90 天，只供參考')
   })
 
   it('M5: fetchTargetPriceContext carries statistic source and rateDate into renderContextSummary', async () => {
@@ -448,7 +483,7 @@ describe('PD-73 target statistic evidence and display rules', () => {
 
     // Item 9: api/research.js buildPortfolioFallbackSummary
     const s5 = buildStatisticSnapshot({ rateDate: '2026-12-25', meanTarget: 120, firmsCount: 6 })
-    const s31 = buildStatisticSnapshot({ rateDate: '2026-11-29', meanTarget: 120, firmsCount: 6 })
+    const s91 = buildStatisticSnapshot({ rateDate: '2026-09-30', meanTarget: 120, firmsCount: 6 })
     const freshSummary = buildPortfolioFallbackSummary(
       { code: '9901', type: '股票' },
       {
@@ -468,12 +503,12 @@ describe('PD-73 target statistic evidence and display rules', () => {
         code: '9901',
         position: { code: '9901', price: 100, asOf: TODAY },
         targets: [],
-        targetAggregate: s31.targets.aggregate,
+        targetAggregate: s91.targets.aggregate,
       },
       {}
     )
     expect(staleSummary).toContain(
-      '機構統計平均 120 元 · 統計截至 2026-11-29(Sun)，6 家 · 已過 30 天，只供參考'
+      '機構統計平均 120 元 · 統計截至 2026-09-30(Wed)，6 家 · 已過 90 天，只供參考'
     )
     expect(staleSummary).not.toContain('目前無可核對的券商共識')
   })

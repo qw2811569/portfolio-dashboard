@@ -1,0 +1,722 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { buildCnyesAggregateItem } from '../../api/_lib/cnyes-target-price.js'
+import {
+  buildTargetPriceSnapshot,
+  withStatisticEvidence,
+} from '../../api/_lib/target-price-snapshot.js'
+import { buildPortfolioFallbackSummary } from '../../api/research.js'
+import { OverlayPortal, OverlayProvider } from '../../src/components/common/AppOverlay.jsx'
+import HoldingDetailPane from '../../src/components/holdings/HoldingDetailPane.jsx'
+import { TargetReferenceRows } from '../../src/components/holdings/HoldingDrillPane.jsx'
+import { HoldingsTable } from '../../src/components/holdings/HoldingsTable.jsx'
+import StockBreakdownSection from '../../src/components/reports/StockBreakdownSection.jsx'
+import { buildDashboardHeadline } from '../../src/lib/dashboardHeadline.js'
+import {
+  buildTaiwanMarketSignals,
+  formatTaiwanMarketSignals,
+} from '../../src/lib/dailyAnalysisRuntime.js'
+import {
+  completionReadings,
+  holding as completionHolding,
+  history as completionHistory,
+} from '../fixtures/holding-completion.js'
+import { buildHoldingCompletion } from '../../src/lib/holdingCompletion.js'
+import { buildHoldingDetailDossier } from '../../src/lib/holdingDetailDossier.js'
+import {
+  buildHoldingsFilterModel,
+  createDefaultHoldingsFilterState,
+  filterHoldingsByChipState,
+} from '../../src/lib/holdingsFilters.js'
+import {
+  computeTargetConsensus,
+  resolveOperationalTarget,
+  summarizeQualifiedTargetsForPrompt,
+} from '../../src/lib/targetConsensus.js'
+import {
+  TARGET_PRICE_STALE_DAYS,
+  formatTargetPriceStaleLabel,
+  isTargetPriceStale,
+} from '../../src/lib/targetEligibility.js'
+import { createPersonalTargetOrigin } from '../../src/lib/targetProvenance.js'
+import { rankTodayPriority } from '../../src/lib/todayPriorityRanking.js'
+
+const TODAY = '2026-12-30'
+const TODAY_CLOCK = new Date('2026-12-30T04:00:00Z')
+const STALE_LABEL = '已過 90 天，只供參考'
+
+function buildStatisticSnapshot({
+  code = '9901',
+  name = '測試股',
+  meanTarget = 120,
+  medianTarget = 130,
+  min = 100,
+  max = 160,
+  firmsCount = 6,
+  rateDate = '2026-12-25',
+} = {}) {
+  const aggregate = {
+    medianTarget,
+    meanTarget,
+    min,
+    max,
+    firmsCount,
+    numEst: firmsCount,
+    rateDate,
+  }
+  const item = buildCnyesAggregateItem({ code, name }, aggregate)
+  return withStatisticEvidence(
+    buildTargetPriceSnapshot({
+      stock: { code, name, type: '股票' },
+      analystPayload: {
+        items: [item],
+        aggregate,
+        targetPriceSource: 'cnyes',
+        fetchedAt: TODAY_CLOCK.toISOString(),
+      },
+      now: TODAY_CLOCK,
+    })
+  )
+}
+
+function ownerAttestedRow({
+  code = '9901',
+  firm = '測試券商',
+  target = 140,
+  date = '2026-12-25',
+} = {}) {
+  const sourceUrl = `https://reports.example/${code}/${encodeURIComponent(firm)}`
+  return {
+    code,
+    firm,
+    target,
+    date,
+    sourceUrl,
+    provenance: {
+      evidenceKind: 'owner-attested',
+      ingestionChannel: 'owner-form',
+      attestedBy: 'owner',
+      attestationId: `att-${code}-${firm}-${date}`,
+      binding: { code, firm, target, reportDate: date, source: sourceUrl },
+    },
+  }
+}
+
+function makeHolding({ code = '9901', price = 100, asOf = TODAY, extra = {} } = {}) {
+  return {
+    code,
+    name: '測試股',
+    type: '股票',
+    qty: 100,
+    cost: 90,
+    price,
+    value: price * 100,
+    asOf,
+    dayQuote: { state: 'close', current: true, asOf },
+    ...extra,
+  }
+}
+
+function renderBreakdown(dossier, { currentPrice = 100, today = TODAY } = {}) {
+  return render(
+    <StockBreakdownSection
+      holdings={[]}
+      acceptedRowKinds={['ai']}
+      dailyReport={{
+        id: `pd82-breakdown-${dossier.code}-${Math.random()}`,
+        analysisStatus: 'succeeded',
+        aiInsight: '個股判定完成。',
+        finmindDataCount: 1,
+        stockSignalMeta: { contractEnabled: true, targetCount: 1, validCount: 1 },
+        stockBreakdownRows: [
+          {
+            code: dossier.code,
+            name: '測試股',
+            signal: '穩 · 按計畫檢查',
+            isAnomaly: true,
+            todayPct: 0.5,
+            weight: 0.2,
+            verdict: '持續觀察。',
+            evidenceBullets: ['今日 +0.50%'],
+            rowKind: 'ai',
+            financialEvidence: {
+              targetReadEvidence: {
+                code: dossier.code,
+                targets: dossier.targets || [],
+                targetAggregate: dossier.targetAggregate || null,
+                currentPrice,
+                currentPriceAsOf: today,
+              },
+              targetConsensus: {
+                code: dossier.code,
+                contributions: (dossier.targets || []).map((row) => ({ ...row })),
+                statistic: dossier.targetAggregate || null,
+                currentPrice,
+                currentPriceAsOf: today,
+              },
+              valuation: {},
+              institutionalStreak: {},
+            },
+          },
+        ],
+      }}
+    />
+  )
+}
+
+function buildCompletionValues(dossier) {
+  const result = buildHoldingCompletion({
+    portfolioId: 'me',
+    readings: completionReadings([
+      completionHolding(dossier.code, { name: '測試股', qty: 10, cost: 90, price: 100 }),
+    ]),
+    history: completionHistory({
+      holdingDossiers: {
+        terminal: true,
+        value: [dossier],
+      },
+    }),
+  })
+  return (result.rows[0]?.target?.values || []).join(' ')
+}
+
+function renderDetail(dossier, holding) {
+  const detail = buildHoldingDetailDossier({
+    code: holding.code,
+    holdings: [holding],
+    holdingDossiers: [{ ...dossier, position: holding }],
+  })
+  return render(
+    <OverlayProvider>
+      <HoldingDetailPane
+        open
+        detail={detail}
+        portfolioTotalValue={holding.value || 10000}
+        onClose={() => {}}
+      />
+      <OverlayPortal />
+    </OverlayProvider>
+  )
+}
+
+describe('PD-82 target price 90-day staleness unification and date display', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+    cleanup()
+  })
+
+  it('exports TARGET_PRICE_STALE_DAYS = 90 and exact stale helpers', () => {
+    expect(TARGET_PRICE_STALE_DAYS).toBe(90)
+
+    for (const age of [0, 30, 31, 90]) {
+      expect(isTargetPriceStale(age)).toBe(false)
+      expect(formatTargetPriceStaleLabel(age)).toBe('')
+    }
+    for (const age of [91, 180]) {
+      expect(isTargetPriceStale(age)).toBe(true)
+      expect(formatTargetPriceStaleLabel(age)).toBe(STALE_LABEL)
+    }
+    for (const invalid of [null, undefined, NaN, Infinity, -Infinity, '91', true, {}]) {
+      expect(isTargetPriceStale(invalid)).toBe(false)
+      expect(formatTargetPriceStaleLabel(invalid)).toBe('')
+    }
+  })
+
+  it.each([
+    { age: 30, date: '2026-11-30', expectedDay: '2026-11-30(Mon)', stale: false },
+    { age: 31, date: '2026-11-29', expectedDay: '2026-11-29(Sun)', stale: false },
+    { age: 90, date: '2026-10-01', expectedDay: '2026-10-01(Thu)', stale: false },
+    { age: 91, date: '2026-09-30', expectedDay: '2026-09-30(Wed)', stale: true },
+  ])(
+    'verified statistic boundary age=$age ($date) agrees across all surfaces',
+    ({ date, expectedDay, stale }) => {
+      vi.useFakeTimers()
+      vi.setSystemTime(TODAY_CLOCK)
+
+      const holding = makeHolding({ code: '9901', price: 100 })
+      const snap = buildStatisticSnapshot({
+        code: '9901',
+        meanTarget: 120,
+        firmsCount: 6,
+        rateDate: date,
+      })
+      const dossier = {
+        code: '9901',
+        name: '測試股',
+        position: holding,
+        targets: [],
+        targetAggregate: snap.targets.aggregate,
+        targetSource: 'cnyes',
+      }
+
+      // Operational target resolver
+      const selected = resolveOperationalTarget(holding, dossier, { today: TODAY })
+      if (stale) {
+        expect(selected).toBeNull()
+      } else {
+        expect(selected?.value).toBe(120)
+        expect(selected?.consensus?.isStale).toBe(false)
+      }
+
+      // 持倉頁: HoldingsTable
+      const tableView = render(
+        <HoldingsTable
+          holdings={[holding]}
+          dossierByCode={new Map([['9901', dossier]])}
+          expandedStock="9901"
+          setExpandedStock={() => {}}
+          onOpenDetail={() => {}}
+          portfolioTotalValue={10000}
+        />
+      )
+      const panelText = screen.getByTestId('holding-price-position-9901').textContent || ''
+      expect(panelText).toContain(expectedDay)
+      expect(panelText).not.toContain('已過 30 天')
+      if (stale) expect(panelText).toContain(STALE_LABEL)
+      else expect(panelText).not.toContain(STALE_LABEL)
+      tableView.unmount()
+
+      // 詳情: TargetReferenceRows
+      const drillView = render(<TargetReferenceRows holding={holding} dossier={dossier} />)
+      const consensusText = screen.getByTestId('holding-target-consensus').textContent || ''
+      expect(consensusText).toContain(expectedDay)
+      expect(consensusText).not.toContain('已過 30 天')
+      if (stale) {
+        expect(consensusText).toContain(STALE_LABEL)
+        expect(screen.queryByTestId('holding-target-distance')).toBeNull()
+      } else {
+        expect(consensusText).not.toContain(STALE_LABEL)
+        expect(screen.getByTestId('holding-target-distance')).toHaveTextContent('距統計平均')
+      }
+      drillView.unmount()
+
+      // 詳情: HoldingDetailPane valuation grid
+      const detailView = renderDetail(dossier, holding)
+      if (stale) {
+        expect(screen.getByTestId('holding-target-consensus').textContent || '').toContain(
+          STALE_LABEL
+        )
+      } else {
+        const gridText = screen.getByTestId('holding-drawer-valuation-grid').textContent || ''
+        expect(gridText).toContain(`統計截至 ${expectedDay}`)
+        expect(gridText).not.toContain(STALE_LABEL)
+      }
+      detailView.unmount()
+
+      // 收盤分析: StockBreakdownSection
+      const breakdownView = renderBreakdown(dossier)
+      const stripText = screen.getByTestId('stock-breakdown-evidence-strip').textContent || ''
+      const kpiText =
+        within(document.body)
+          .getAllByTestId('stock-breakdown-kpi-cell')
+          .find((el) => el.getAttribute('data-kpi-key') === 'analystTarget')?.textContent || ''
+      expect(stripText).toContain(expectedDay)
+      expect(kpiText).toContain(expectedDay)
+      if (stale) {
+        expect(stripText).toContain(STALE_LABEL)
+        expect(kpiText).toContain(STALE_LABEL)
+      } else {
+        expect(stripText).not.toContain(STALE_LABEL)
+        expect(kpiText).not.toContain(STALE_LABEL)
+      }
+      breakdownView.unmount()
+
+      // 給 AI 的字: prompt, research fallback, daily signal
+      const promptText = summarizeQualifiedTargetsForPrompt(dossier, { today: TODAY })
+      const researchText = buildPortfolioFallbackSummary(
+        { code: '9901', type: '股票' },
+        dossier,
+        {}
+      )
+      const dailyText = formatTaiwanMarketSignals(
+        buildTaiwanMarketSignals({
+          holdings: [holding],
+          dossiers: [dossier],
+          newsEvents: [],
+          today: TODAY,
+        }),
+        { now: TODAY }
+      )
+      for (const aiText of [promptText, researchText, dailyText]) {
+        expect(aiText).toContain(expectedDay)
+        expect(aiText).not.toContain('已過 30 天')
+        if (stale) expect(aiText).toContain(STALE_LABEL)
+        else expect(aiText).not.toContain(STALE_LABEL)
+      }
+
+      // 補齊清單: holdingCompletion
+      const completionText = buildCompletionValues(dossier)
+      expect(completionText).toContain(expectedDay)
+      expect(completionText).not.toContain('已過 30 天')
+      if (stale) expect(completionText).toContain(STALE_LABEL)
+      else expect(completionText).not.toContain(STALE_LABEL)
+    }
+  )
+
+  it.each([
+    { age: 30, date: '2026-11-30', expectedDay: '2026-11-30(Mon)', stale: false },
+    { age: 31, date: '2026-11-29', expectedDay: '2026-11-29(Sun)', stale: false },
+    { age: 90, date: '2026-10-01', expectedDay: '2026-10-01(Thu)', stale: false },
+    { age: 91, date: '2026-09-30', expectedDay: '2026-09-30(Wed)', stale: true },
+  ])(
+    'owner-attested broker report boundary age=$age ($date) agrees across all surfaces',
+    ({ date, expectedDay, stale }) => {
+      vi.useFakeTimers()
+      vi.setSystemTime(TODAY_CLOCK)
+
+      const holding = makeHolding({ code: '9901', price: 100 })
+      const row = ownerAttestedRow({ code: '9901', firm: '測試券商', target: 140, date })
+      const dossier = {
+        code: '9901',
+        name: '測試股',
+        position: holding,
+        targets: [row],
+      }
+
+      // 持倉頁: HoldingsTable
+      const tableView = render(
+        <HoldingsTable
+          holdings={[holding]}
+          dossierByCode={new Map([['9901', dossier]])}
+          expandedStock="9901"
+          setExpandedStock={() => {}}
+          onOpenDetail={() => {}}
+          portfolioTotalValue={10000}
+        />
+      )
+      const panelText = screen.getByTestId('holding-price-position-9901').textContent || ''
+      expect(panelText).toContain(expectedDay)
+      if (stale) expect(panelText).toContain(STALE_LABEL)
+      else expect(panelText).not.toContain(STALE_LABEL)
+      tableView.unmount()
+
+      // 詳情: TargetReferenceRows
+      const drillView = render(<TargetReferenceRows holding={holding} dossier={dossier} />)
+      const rowStatus = screen.getByTestId('holding-target-date-status').textContent || ''
+      expect(rowStatus).toContain(expectedDay)
+      expect(rowStatus).not.toContain('過期，僅參考')
+      if (stale) {
+        expect(rowStatus).toContain(STALE_LABEL)
+        expect(screen.queryByTestId('holding-target-distance')).toBeNull()
+      } else {
+        expect(rowStatus).not.toContain(STALE_LABEL)
+        expect(screen.getByTestId('holding-target-consensus').textContent || '').toContain(
+          expectedDay
+        )
+        expect(screen.getByTestId('holding-target-distance')).toHaveTextContent('距券商目標')
+      }
+      drillView.unmount()
+
+      // 詳情: HoldingDetailPane valuation grid
+      const detailView = renderDetail(dossier, holding)
+      if (stale) {
+        expect(screen.getByTestId('holding-target-date-status').textContent || '').toContain(
+          STALE_LABEL
+        )
+      } else {
+        const gridText = screen.getByTestId('holding-drawer-valuation-grid').textContent || ''
+        expect(gridText).toContain(`報告日 ${expectedDay}`)
+        expect(gridText).not.toContain(STALE_LABEL)
+      }
+      detailView.unmount()
+
+      // 收盤分析: StockBreakdownSection
+      const breakdownView = renderBreakdown(dossier)
+      const stripText = screen.getByTestId('stock-breakdown-evidence-strip').textContent || ''
+      const kpiText =
+        within(document.body)
+          .getAllByTestId('stock-breakdown-kpi-cell')
+          .find((el) => el.getAttribute('data-kpi-key') === 'analystTarget')?.textContent || ''
+      expect(stripText).toContain(expectedDay)
+      expect(kpiText).toContain(expectedDay)
+      if (stale) {
+        expect(stripText).toContain(STALE_LABEL)
+        expect(kpiText).toContain(STALE_LABEL)
+      } else {
+        expect(stripText).not.toContain(STALE_LABEL)
+        expect(kpiText).not.toContain(STALE_LABEL)
+      }
+      breakdownView.unmount()
+
+      // 給 AI 的字: prompt, research fallback, daily signal
+      const promptText = summarizeQualifiedTargetsForPrompt(dossier, { today: TODAY })
+      const researchText = buildPortfolioFallbackSummary(
+        { code: '9901', type: '股票' },
+        dossier,
+        {}
+      )
+      const dailyText = formatTaiwanMarketSignals(
+        buildTaiwanMarketSignals({
+          holdings: [holding],
+          dossiers: [dossier],
+          newsEvents: [],
+          today: TODAY,
+        }),
+        { now: TODAY }
+      )
+      for (const aiText of [promptText, researchText, dailyText]) {
+        if (stale && aiText === researchText) continue
+        expect(aiText).toContain(expectedDay)
+        if (stale) expect(aiText).toContain(STALE_LABEL)
+        else expect(aiText).not.toContain(STALE_LABEL)
+      }
+
+      // 補齊清單: holdingCompletion
+      const completionText = buildCompletionValues(dossier)
+      expect(completionText).toContain(expectedDay)
+      if (stale) expect(completionText).toContain(STALE_LABEL)
+      else expect(completionText).not.toContain(STALE_LABEL)
+    }
+  )
+
+  it('non-age unusable targets never falsely display 已過 90 天，只供參考', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(TODAY_CLOCK)
+
+    // Case 1: 45-day-old statistic, but holding has NO asOf
+    const noAsOfHolding = {
+      code: '9901',
+      name: '測試股',
+      type: '股票',
+      qty: 100,
+      cost: 90,
+      price: 100,
+      value: 10000,
+      asOf: null,
+      dayQuote: null,
+    }
+    const stat45 = buildStatisticSnapshot({
+      code: '9901',
+      meanTarget: 120,
+      firmsCount: 6,
+      rateDate: '2026-11-15',
+    })
+    const statDossier = {
+      code: '9901',
+      name: '測試股',
+      position: noAsOfHolding,
+      targets: [],
+      targetAggregate: stat45.targets.aggregate,
+      targetSource: 'cnyes',
+    }
+    const v1 = render(<TargetReferenceRows holding={noAsOfHolding} dossier={statDossier} />)
+    expect(screen.queryByTestId('holding-target-distance')).toBeNull()
+    expect(screen.getByTestId('holding-target-consensus').textContent || '').not.toContain(
+      STALE_LABEL
+    )
+    expect(screen.getByTestId('holding-target-consensus').textContent || '').not.toContain(
+      '已過 30 天'
+    )
+    v1.unmount()
+
+    const t1 = render(
+      <HoldingsTable
+        holdings={[noAsOfHolding]}
+        dossierByCode={new Map([['9901', statDossier]])}
+        expandedStock="9901"
+        setExpandedStock={() => {}}
+        onOpenDetail={() => {}}
+        portfolioTotalValue={10000}
+      />
+    )
+    expect(screen.getByTestId('holding-price-position-9901').textContent || '').not.toContain(
+      STALE_LABEL
+    )
+    t1.unmount()
+
+    const r1 = buildPortfolioFallbackSummary({ code: '9901', type: '股票' }, statDossier, {})
+    expect(r1).not.toContain(STALE_LABEL)
+    expect(r1).not.toContain('已過 30 天')
+
+    // Case 2: 45-day-old high-dispersion owner-attested targets
+    const holding = makeHolding({ code: '9901', price: 100 })
+    const dispDossier = {
+      code: '9901',
+      name: '測試股',
+      position: holding,
+      targets: [
+        ownerAttestedRow({ code: '9901', firm: '甲券商', target: 86, date: '2026-11-15' }),
+        ownerAttestedRow({ code: '9901', firm: '乙券商', target: 1150, date: '2026-11-15' }),
+      ],
+    }
+    const v2 = render(<TargetReferenceRows holding={holding} dossier={dispDossier} />)
+    expect(screen.queryByTestId('holding-target-distance')).toBeNull()
+    expect(document.body.textContent || '').not.toContain(STALE_LABEL)
+    expect(document.body.textContent || '').not.toContain('過期，僅參考')
+    v2.unmount()
+  })
+
+  it('31–90d verified statistics still never trigger 上緣 / 到價 / 需復盤 judgments', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(TODAY_CLOCK)
+
+    const holding = makeHolding({ code: '9901', price: 150 })
+    const stat45 = buildStatisticSnapshot({
+      code: '9901',
+      meanTarget: 120,
+      medianTarget: 125,
+      max: 160,
+      firmsCount: 6,
+      rateDate: '2026-11-15',
+    })
+    const dossier = {
+      code: '9901',
+      name: '測試股',
+      position: holding,
+      targets: [],
+      targetAggregate: stat45.targets.aggregate,
+      freshness: { targets: 'stale' },
+    }
+    expect(resolveOperationalTarget(holding, dossier, { today: TODAY })?.upperBound).toBeNull()
+    expect(
+      rankTodayPriority({ holdings: [holding], holdingDossiers: [dossier], totalVal: 15000 }).items
+    ).toEqual([])
+    const headline = buildDashboardHeadline([dossier], { viewMode: 'insider-compressed' })
+    expect(headline.headline).not.toMatch(/已到上緣|接近估值上緣/)
+
+    const defaultState = createDefaultHoldingsFilterState()
+    const reviewState = {
+      ...defaultState,
+      filterGroups: { ...defaultState.filterGroups, review: ['needsReview'] },
+    }
+    const model = buildHoldingsFilterModel({
+      holdings: [holding],
+      holdingDossiers: [dossier],
+      state: reviewState,
+    })
+    expect(filterHoldingsByChipState(model.rows, reviewState)).toEqual([])
+  })
+
+  it('personal target price has no date and no stale label across all surfaces', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(TODAY_CLOCK)
+
+    const holding = makeHolding({
+      code: '9901',
+      price: 100,
+      extra: {
+        targetPrice: 150,
+        targetOrigin: createPersonalTargetOrigin('9901', 150),
+      },
+    })
+    const dossier = { code: '9901', name: '測試股', position: holding, targets: [] }
+
+    const t = render(
+      <HoldingsTable
+        holdings={[holding]}
+        dossierByCode={new Map([['9901', dossier]])}
+        expandedStock="9901"
+        setExpandedStock={() => {}}
+        onOpenDetail={() => {}}
+        portfolioTotalValue={10000}
+      />
+    )
+    const tableText = screen.getByTestId('holding-price-position-9901').textContent || ''
+    expect(tableText).not.toMatch(/\d{4}-\d{2}-\d{2}/)
+    expect(tableText).not.toContain(STALE_LABEL)
+    t.unmount()
+
+    const r = render(<TargetReferenceRows holding={holding} dossier={dossier} />)
+    expect(document.body.textContent || '').not.toMatch(/\d{4}-\d{2}-\d{2}/)
+    expect(document.body.textContent || '').not.toContain(STALE_LABEL)
+    r.unmount()
+
+    const d = renderDetail(dossier, holding)
+    const gridText = screen.getByTestId('holding-drawer-valuation-grid').textContent || ''
+    expect(gridText).toContain('個人目標價')
+    expect(gridText).not.toMatch(/\d{4}-\d{2}-\d{2}/)
+    expect(gridText).not.toContain(STALE_LABEL)
+    d.unmount()
+
+    const ai = buildPortfolioFallbackSummary({ code: '9901', type: '股票' }, dossier, {})
+    expect(ai).toBe('股票 | 需補研究 | 合格目標150 | FinMind缺')
+    expect(ai).not.toMatch(/\d{4}-\d{2}-\d{2}/)
+    expect(ai).not.toContain(STALE_LABEL)
+  })
+
+  it('uses Taipei calendar days across UTC midnight and holiday boundaries', () => {
+    vi.useFakeTimers()
+    const rateDate = '2026-10-01'
+    const snap = buildStatisticSnapshot({
+      code: '2330',
+      meanTarget: 120,
+      firmsCount: 6,
+      rateDate,
+    })
+    const makeDossier = (asOf) => ({
+      code: '2330',
+      name: '台積電',
+      position: makeHolding({ code: '2330', price: 100, asOf }),
+      targets: [],
+      targetAggregate: snap.targets.aggregate,
+      targetSource: 'cnyes',
+    })
+
+    // 2026-12-30 15:30Z = Taipei 2026-12-30 23:30 (age 90d), Tokyo 2026-12-31 00:30
+    const beforeTaipeiMidnight = new Date('2026-12-30T15:30:00Z')
+    vi.setSystemTime(beforeTaipeiMidnight)
+    const d90 = makeDossier('2026-12-30')
+    expect(
+      computeTargetConsensus({
+        code: '2330',
+        targetAggregate: snap.targets.aggregate,
+        currentPrice: 100,
+        currentPriceAsOf: '2026-12-30',
+        today: beforeTaipeiMidnight,
+      })
+    ).toMatchObject({ freshnessDays: 90, isStale: false })
+    expect(resolveOperationalTarget(d90.position, d90, { today: beforeTaipeiMidnight })?.value).toBe(
+      120
+    )
+    expect(summarizeQualifiedTargetsForPrompt(d90, { today: beforeTaipeiMidnight })).not.toContain(
+      STALE_LABEL
+    )
+    const v90 = render(<TargetReferenceRows holding={d90.position} dossier={d90} />)
+    expect(screen.getByTestId('holding-target-consensus').textContent || '').not.toContain(
+      STALE_LABEL
+    )
+    v90.unmount()
+
+    // 2026-12-30 16:30Z = Taipei 2026-12-31 00:30 (age 91d), UTC 2026-12-30 16:30
+    const afterTaipeiMidnight = new Date('2026-12-30T16:30:00Z')
+    vi.setSystemTime(afterTaipeiMidnight)
+    const d91 = makeDossier('2026-12-30')
+    expect(
+      computeTargetConsensus({
+        code: '2330',
+        targetAggregate: snap.targets.aggregate,
+        currentPrice: 100,
+        currentPriceAsOf: '2026-12-30',
+        today: afterTaipeiMidnight,
+      })
+    ).toBeNull()
+    expect(
+      resolveOperationalTarget(d91.position, d91, { today: afterTaipeiMidnight })
+    ).toBeNull()
+    expect(summarizeQualifiedTargetsForPrompt(d91, { today: afterTaipeiMidnight })).toContain(
+      STALE_LABEL
+    )
+    const v91 = render(<TargetReferenceRows holding={d91.position} dossier={d91} />)
+    expect(screen.getByTestId('holding-target-consensus').textContent || '').toContain(STALE_LABEL)
+    v91.unmount()
+
+    // Closed-market / holiday checks: 2026-12-25, 2026-12-26, 2027-01-01, 2027-01-04
+    const dChristmas = makeDossier('2026-12-24')
+    expect(
+      resolveOperationalTarget(dChristmas.position, dChristmas, { today: '2026-12-25' })?.consensus
+        ?.freshnessDays
+    ).toBe(85)
+    expect(
+      resolveOperationalTarget(dChristmas.position, dChristmas, { today: '2026-12-26' })?.consensus
+        ?.freshnessDays
+    ).toBe(86)
+    expect(
+      resolveOperationalTarget(dChristmas.position, dChristmas, { today: '2027-01-01' })
+    ).toBeNull()
+    expect(
+      resolveOperationalTarget(dChristmas.position, dChristmas, { today: '2027-01-04' })
+    ).toBeNull()
+  })
+})

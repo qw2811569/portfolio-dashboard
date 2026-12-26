@@ -2,6 +2,7 @@ import { summarizeQualifiedTargetsForPrompt } from '../src/lib/targetConsensus.j
 import { resolveOperationalTarget } from '../src/lib/targetConsensus.js'
 import {
   formatStatisticNumber,
+  formatTargetPriceStaleLabel,
   readTargetEligibility,
   targetCompositionLabel,
   targetConsensusLabel,
@@ -604,18 +605,23 @@ export function buildPortfolioFallbackSummary(stock, dossier, metaEntry) {
   )
   const selected = resolveOperationalTarget(dossier?.position || {}, dossier)
   const expiredStatistic = selected == null ? readTargetEligibility(dossier || {}).aggregate : null
+  const selectedComposition =
+    selected?.source === 'broker' ? targetCompositionLabel(selected?.consensus) : ''
   const targetText =
     selected?.consensus?.source === 'aggregate' && selected.value != null
       ? `${targetConsensusLabel(selected.consensus)} ${formatStatisticNumber(selected.value)} 元 · ${targetCompositionLabel(selected.consensus)}`
       : selected?.value != null
-        ? `合格目標${Math.round(selected.value)}`
+        ? [
+            `合格目標${Math.round(selected.value)}`,
+            selectedComposition,
+          ]
+            .filter(Boolean)
+            .join(' · ')
         : expiredStatistic
           ? [
               `${targetConsensusLabel(expiredStatistic)} ${formatStatisticNumber(expiredStatistic.value)} 元`,
               targetCompositionLabel(expiredStatistic),
-              expiredStatistic.ageDays != null && expiredStatistic.ageDays > 30
-                ? '已過 30 天，只供參考'
-                : '',
+              formatTargetPriceStaleLabel(expiredStatistic.ageDays),
             ]
               .filter(Boolean)
               .join(' · ')

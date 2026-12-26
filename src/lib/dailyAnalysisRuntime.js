@@ -1,6 +1,9 @@
 // @ts-check
 import {
   formatStatisticNumber,
+  formatTargetPriceStaleLabel,
+  formatTargetReportDay,
+  isTargetPriceStale,
   readTargetEligibility,
   resolveTargetPriceAsOf,
   targetCompositionLabel,
@@ -1671,6 +1674,7 @@ export function buildTaiwanMarketSignals({
         .map((event) => `${event.date || event.eventDate} ${event.title}`)
         .slice(0, 3),
       targetFreshnessDays,
+      targetDate: latestTarget?.date ?? null,
       targetReferenceValue: latestTarget?.singleReferenceValue ?? null,
       targetStatistic: latestTarget?.statistic ?? null,
       // 股 → 張. BOTH sources (TWSE T86 legacy + FinMind) report institutional
@@ -1854,15 +1858,15 @@ export function formatTaiwanMarketSignals(signals = [], { now = new Date() } = {
     const targetText = targetConsensusText
       ? `目標價: ${targetConsensusText}`
       : statSummary
-        ? signal.targetFreshnessDays > 90
-          ? `目標價: ${statSummary}（已過時 ${signal.targetFreshnessDays} 天，僅供參考；長期未更新 · 屬正常區間 · 非資料異常）`
+        ? isTargetPriceStale(signal.targetFreshnessDays)
+          ? `目標價: ${statSummary}（已過時 ${signal.targetFreshnessDays} 天，${formatTargetPriceStaleLabel(signal.targetFreshnessDays)}，僅供參考；長期未更新 · 屬正常區間 · 非資料異常）`
           : `目標價: ${statSummary}`
         : signal.targetPresence === 'reference-only'
           ? '目標價: 報告日期不明，已留作參考，不可計算距離'
           : signal.targetFreshnessDays == null
             ? '目標價: 無券商 cover（屬正常 · 小型股/權證/ETF 常見）'
-            : signal.targetFreshnessDays > 90
-              ? `目標價: ${signal.targetReferenceValue != null ? `單一來源 ${formatEvidenceNumber(signal.targetReferenceValue)} · ` : ''}券商 ${signal.targetFreshnessDays} 天前發報告（已過時 ${signal.targetFreshnessDays} 天，僅供參考；券商長期未更新 · 屬正常區間 · 非資料異常）`
+            : isTargetPriceStale(signal.targetFreshnessDays)
+              ? `目標價: ${signal.targetReferenceValue != null ? `單一來源 ${formatEvidenceNumber(signal.targetReferenceValue)} · ` : ''}${formatTargetReportDay(signal.targetDate) ? `報告日 ${formatTargetReportDay(signal.targetDate)} · ` : ''}券商 ${signal.targetFreshnessDays} 天前發報告（已過時 ${signal.targetFreshnessDays} 天，${formatTargetPriceStaleLabel(signal.targetFreshnessDays)}，僅供參考；券商長期未更新 · 屬正常區間 · 非資料異常）`
               : `目標價: 券商 ${signal.targetFreshnessDays} 天前更新`
     const flow = signal.institutionalFlow5d || {}
     const hasFlowValue = flow.foreign != null || flow.investmentTrust != null || flow.dealer != null

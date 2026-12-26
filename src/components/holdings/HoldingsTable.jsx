@@ -3,6 +3,8 @@ import { resolveOperationalTarget } from '../../lib/targetConsensus.js'
 import { hasPersonalTargetOrigin } from '../../lib/targetProvenance.js'
 import {
   formatStatisticNumber,
+  formatTargetPriceStaleLabel,
+  formatTargetReportDay,
   readTargetEligibility,
   targetCompositionLabel,
   targetConsensusLabel,
@@ -619,7 +621,8 @@ function HoldingEditorialExpandedDetails({
   const selectedTarget = resolveOperationalTarget(holding, dossier || {})
   const targetPrice = selectedTarget?.value ?? null
   const isStatisticTarget = selectedTarget?.consensus?.source === 'aggregate'
-  const qualifiedStatistic = readTargetEligibility(dossier || {}).aggregate
+  const targetEligibility = readTargetEligibility(dossier || {})
+  const qualifiedStatistic = targetEligibility.aggregate
   const targetComposition = targetCompositionLabel(selectedTarget?.consensus)
   const statToDisplay = isStatisticTarget
     ? selectedTarget.consensus
@@ -629,18 +632,24 @@ function HoldingEditorialExpandedDetails({
   const statLabel = statToDisplay ? targetConsensusLabel(statToDisplay) : ''
   const statValue = isStatisticTarget ? targetPrice : (statToDisplay?.value ?? null)
   const statComposition = statToDisplay ? targetCompositionLabel(statToDisplay) : ''
-  const statExpired =
-    !isStatisticTarget && statToDisplay?.ageDays != null && statToDisplay.ageDays > 30
+  const statStaleLabel = !isStatisticTarget ? formatTargetPriceStaleLabel(statToDisplay?.ageDays) : ''
+  const latestExpiredContribution =
+    !selectedTarget && !statToDisplay && targetEligibility.contributions.length > 0
+      ? [...targetEligibility.contributions].sort((a, b) => a.date.localeCompare(b.date)).at(-1)
+      : null
+  const expiredReportStaleLabel = latestExpiredContribution
+    ? formatTargetPriceStaleLabel(latestExpiredContribution.ageDays)
+    : ''
+  const expiredReportSummary =
+    latestExpiredContribution && expiredReportStaleLabel
+      ? `含本人登錄 ${targetEligibility.contributions.length} 家 · 報告日 ${formatTargetReportDay(latestExpiredContribution.date)} · ${expiredReportStaleLabel}`
+      : ''
   const targetSummaryLine =
     statLabel && statValue != null
-      ? [
-          `${statLabel} ${formatStatisticNumber(statValue)} 元`,
-          statComposition,
-          statExpired ? '已過 30 天，只供參考' : '',
-        ]
+      ? [`${statLabel} ${formatStatisticNumber(statValue)} 元`, statComposition, statStaleLabel]
           .filter(Boolean)
           .join(' · ')
-      : targetComposition
+      : targetComposition || expiredReportSummary
   const fiftyTwoWeek = useHolding52wRange(holding?.code)
 
   return h(

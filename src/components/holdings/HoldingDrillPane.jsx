@@ -1,5 +1,7 @@
 // @ts-check
 import {
+  TARGET_PRICE_STALE_DAYS,
+  formatTargetPriceStaleLabel,
   readTargetEligibility,
   formatTargetReportDay,
   targetCompositionLabel,
@@ -634,9 +636,10 @@ export function TargetReferenceRows({
     targets: dossier?.targets,
     targetAggregate: aggregate,
     targetConflicts: dossier?.targetConflicts,
-    freshnessDaysThreshold: 30,
+    freshnessDaysThreshold: TARGET_PRICE_STALE_DAYS,
   })
   const expiredStatistic = !broker && state.aggregate ? state.aggregate : null
+  const expiredStatStaleLabel = formatTargetPriceStaleLabel(expiredStatistic?.ageDays)
   const brokerLabel = broker
     ? targetConsensusLabel(broker) || (broker.isSingleSource ? '券商單一來源' : '合格券商共識')
     : ''
@@ -682,7 +685,14 @@ export function TargetReferenceRows({
           </>
         ) : expiredStatistic ? (
           <>
-            {`${targetConsensusLabel(expiredStatistic)} ${formatStatisticNumber(expiredStatistic.value)} 元 · ${targetCompositionLabel(expiredStatistic)} · 已過 30 天，只供參考 · `}
+            {[
+              `${targetConsensusLabel(expiredStatistic)} ${formatStatisticNumber(expiredStatistic.value)} 元`,
+              targetCompositionLabel(expiredStatistic),
+              expiredStatStaleLabel,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+            {' · '}
             <span data-testid="holding-target-source">{expiredStatSourceLabel}</span>
           </>
         ) : (
@@ -735,7 +745,9 @@ export function TargetReferenceRows({
             item.row?.date
               ? ` · 原登錄日期（未核對）${String(item.row.date)}`
               : ''}
-            {item.eligible && item.ageDays > 30 ? ' · 過期，僅參考' : ''}
+            {item.eligible && formatTargetPriceStaleLabel(item.ageDays)
+              ? ` · ${formatTargetPriceStaleLabel(item.ageDays)}`
+              : ''}
           </div>
         </div>
       ))}

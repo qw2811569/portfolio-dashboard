@@ -8,9 +8,13 @@ import { isViewModeEnabled } from '../lib/viewModeContract.js'
  * Fetch ex-rights records only for owner portfolio `me` when row-level display is enabled.
  * @param {string} portfolioId
  * @param {string[]} codes
- * @param {{ viewMode?: string }} [options]
+ * @param {{ viewMode?: string, refreshKey?: string }} [options]
  */
-export function useExRights(portfolioId, codes = [], { viewMode = 'retail' } = {}) {
+export function useExRights(
+  portfolioId,
+  codes = [],
+  { viewMode = 'retail', refreshKey = '' } = {}
+) {
   const pid = String(portfolioId || '').trim()
   const showRows = isViewModeEnabled('showHoldingsRows', viewMode)
   const allowed = canFetchExRights(pid, viewMode)
@@ -18,7 +22,8 @@ export function useExRights(portfolioId, codes = [], { viewMode = 'retail' } = {
     allowed && Array.isArray(codes)
       ? [...new Set(codes.map((c) => String(c || '').trim()).filter(Boolean))].sort().join(',')
       : ''
-  const requestKey = allowed && normalizedCodes ? `${pid}:${normalizedCodes}` : null
+  const requestKey =
+    allowed && normalizedCodes ? `${pid}:${normalizedCodes}:${String(refreshKey || '')}` : null
   const [result, setResult] = useState({
     requestKey: null,
     status: 'idle',

@@ -102,7 +102,14 @@ export function useAppRuntimeWorkflows({
         .filter(Boolean),
     [holdings]
   )
-  const exRightsState = useExRights(activePortfolioId, holdingCodes, { viewMode: renderViewMode })
+  const exRightsState = useExRights(activePortfolioId, holdingCodes, {
+    viewMode: renderViewMode,
+    refreshKey:
+      marketPriceSync?.marketDate ||
+      marketPriceCache?.marketDate ||
+      todayMarketClock?.marketDate ||
+      '',
+  })
 
   const {
     tab,

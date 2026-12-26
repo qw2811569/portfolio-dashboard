@@ -902,11 +902,10 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
     expect(saved.sources.twse.from).toBe('2026-07-19')
     expect(saved.sources.twse.through).toBe('2026-08-20')
 
-    // Failed TWSE run preserves both old from and old through; TPEx disconnected run resets from
+    // Failed TWSE run preserves both old from and old through; TPEx forward-disconnected run ALSO preserves old range
     await collectExRights({
       startDate: '2026-09-01',
       endDate: '2026-09-10',
-      portfolioIds: ['me'],
       loadPortfolioHoldings: async () => [],
       fetchImpl: async (url) => {
         if (String(url).includes('TWT49U')) return jsonResponse('boom', 500)
@@ -938,8 +937,32 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
     expect(saved.sources.twse.from).toBe('2026-07-19')
     expect(saved.sources.twse.through).toBe('2026-08-20')
     expect(saved.sources.tpex.ok).toBe(true)
-    expect(saved.sources.tpex.from).toBe('2026-09-01')
-    expect(saved.sources.tpex.through).toBe('2026-09-10')
+    expect(saved.sources.tpex.from).toBe('2026-07-19')
+    expect(saved.sources.tpex.through).toBe('2026-08-20')
+
+    // m1: backward-disconnected run merges rows but preserves old from/through
+    await collectExRights({
+      startDate: '2026-07-01',
+      endDate: '2026-07-10',
+      loadPortfolioHoldings: async () => [],
+      fetchImpl: emptyFetch('2026-07-01', '2026-07-10'),
+      now: new Date('2026-09-11T16:10:00+08:00'),
+    })
+    saved = await readExRightsSnapshot()
+    expect(saved.sources.tpex.from).toBe('2026-07-19')
+    expect(saved.sources.tpex.through).toBe('2026-08-20')
+
+    // m1: backward-abutting run pulls from earlier while keeping through
+    await collectExRights({
+      startDate: '2026-07-02',
+      endDate: '2026-07-18',
+      loadPortfolioHoldings: async () => [],
+      fetchImpl: emptyFetch('2026-07-02', '2026-07-18'),
+      now: new Date('2026-09-12T16:10:00+08:00'),
+    })
+    saved = await readExRightsSnapshot()
+    expect(saved.sources.tpex.from).toBe('2026-07-02')
+    expect(saved.sources.tpex.through).toBe('2026-08-20')
   })
 
   it('M2: keeps startDate null without calling resolveStartDate when owner holdings cannot be read', async () => {

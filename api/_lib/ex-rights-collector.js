@@ -270,10 +270,16 @@ function mergeMarket(
       count: rows.length,
     }
   }
-  const nextDay = prevThrough ? shiftCalendarDay(prevThrough, 1) : ''
-  const from = prevFrom && nextDay && startDate <= nextDay ? minIso(prevFrom, startDate) : startDate
+  const connects =
+    prevFrom &&
+    prevThrough &&
+    endDate >= shiftCalendarDay(prevFrom, -1) &&
+    startDate <= shiftCalendarDay(prevThrough, 1)
+  const from = !prevFrom || !prevThrough ? startDate : connects ? minIso(prevFrom, startDate) : prevFrom
+  const through =
+    !prevFrom || !prevThrough ? endDate : connects ? maxIso(prevThrough, endDate) : prevThrough
   return {
-    source: { from, through: maxIso(prevThrough, endDate), fetchedAt, ok: true, why: null },
+    source: { from, through, fetchedAt, ok: true, why: null },
     count: rows.length,
   }
 }

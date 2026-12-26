@@ -192,6 +192,7 @@ export function buildExRightsViewModel({
     const code = String(ev?.code || '').trim()
     const date = normalizeTradingDayKey(ev?.date)
     if (!code || !date || date <= startDate || ev.kind === 'rights-issue') continue
+    if (displayKey && date > displayKey) continue
     const currentQty = holdingQtyByCode.get(code)
     if (currentQty == null) continue
     if (invalidTradeCodes.has(code)) {

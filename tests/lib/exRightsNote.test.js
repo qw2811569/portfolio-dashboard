@@ -640,4 +640,34 @@ describe('exRightsNote', () => {
       '累積損益沒有算進 1 檔的股息；2 檔成交日期看不懂，除權息沒有標。',
     ])
   })
+
+  it('m2: excludes events after displayDate while keeping them when displayDate is null', () => {
+    const events = [
+      {
+        market: 'twse',
+        code: '2330',
+        date: '2027-01-04',
+        kind: 'cash',
+        cashPerShare: 3.5,
+        stockPerThousand: null,
+      },
+    ]
+    const holdings = [{ code: '2330', qty: 1000 }]
+    const behind = buildExRightsViewModel({
+      holdings,
+      displayDate: '2026-12-31',
+      exRightsState: readyState(events, { through: '2027-01-04' }),
+    })
+    expect(behind.rowBadgeByCode.has('2330')).toBe(false)
+    expect(behind.detailLinesByCode.has('2330')).toBe(false)
+    expect(behind.cumulativeLines).toEqual([])
+    expect(behind.todayLines).toEqual([])
+
+    const unknownDay = buildExRightsViewModel({
+      holdings,
+      displayDate: null,
+      exRightsState: readyState(events, { through: '2027-01-04' }),
+    })
+    expect(unknownDay.rowBadgeByCode.get('2330')).toBe('除息 3.5 元')
+  })
 })

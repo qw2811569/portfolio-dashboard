@@ -817,14 +817,21 @@ export function DailyReadyState({
             type="button"
             className="btn ghost daily-ready-preview"
             data-testid="daily-preview-report-button"
-            disabled={actionDisabled}
+            disabled={exportDisabled}
+            aria-disabled={exportDisabled ? 'true' : undefined}
+            title={exportTitle}
+            style={{
+              cursor: exportDisabled ? 'not-allowed' : 'pointer',
+              opacity: exportDisabled ? 0.55 : 1,
+            }}
             onClick={() => {
+              if (exportDisabled) return
               if (onPreviewReport) onPreviewReport()
               else if (onExportPdf) onExportPdf()
               else openDailyReportPrintPage()
             }}
           >
-            預覽報告
+            {benchmarkPending ? '大盤比較載入中…' : '預覽報告'}
           </button>
           <button
             type="button"

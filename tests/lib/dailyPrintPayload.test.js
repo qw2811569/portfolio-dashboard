@@ -1968,4 +1968,60 @@ describe('PD-80 TDD · payload honesty (P-T3, P-T4, STOCK_META, laggard, popup-b
     expect(resolvePdfExportErrorMessage('popup-blocked')).toContain('瀏覽器擋住了新分頁')
     expect(resolvePdfExportErrorMessage('payload-too-large')).not.toContain('預覽報告')
   })
+
+  it('M2: omits topHolding and all weightPct when market value is null/0 or quotes are partial (legacy AI)', () => {
+    const legacyNoMv = normalizeDailyPrintPayload({
+      dailyReport: {
+        id: 'legacy-no-mv',
+        date: '2026/12/18',
+        marketDate: '2026-12-18',
+        analysisStage: 't1-confirmed',
+        changes: [
+          { code: '2330', name: '台積電', qty: 1000, price: 1000, changePct: 1, todayPnl: 10000 },
+        ],
+      },
+      isPastArchiveExport: true,
+    })
+    expect(legacyNoMv.totalVal).toBeNull()
+    expect(legacyNoMv.topHolding).toBeNull()
+    expect(legacyNoMv.industryAllocation.every((row) => row.weightPct === null)).toBe(true)
+    expect(legacyNoMv.changes.every((row) => row.weightPct === null)).toBe(true)
+
+    const legacyZeroMv = normalizeDailyPrintPayload({
+      dailyReport: {
+        id: 'legacy-zero-mv',
+        date: '2026/12/18',
+        marketDate: '2026-12-18',
+        totalVal: 0,
+        analysisStage: 't1-confirmed',
+        changes: [
+          { code: '2330', name: '台積電', qty: 1000, price: 1000, changePct: 1, todayPnl: 10000 },
+        ],
+      },
+      isPastArchiveExport: true,
+    })
+    expect(legacyZeroMv.topHolding).toBeNull()
+    expect(legacyZeroMv.industryAllocation.every((row) => row.weightPct === null)).toBe(true)
+    expect(legacyZeroMv.changes.every((row) => row.weightPct === null)).toBe(true)
+
+    const legacyPartial = normalizeDailyPrintPayload({
+      dailyReport: {
+        id: 'legacy-partial',
+        date: '2026/12/18',
+        marketDate: '2026-12-18',
+        totalVal: 100000,
+        analysisStage: 't1-confirmed',
+        changes: [
+          { code: '2330', name: '台積電', qty: 100, price: 1000, changePct: 1, todayPnl: 1000 },
+          { code: '2317', name: '鴻海', qty: 1000, price: null, changePct: null, todayPnl: null },
+        ],
+      },
+      isPastArchiveExport: true,
+    })
+    expect(legacyPartial.partialQuotes).toBe(true)
+    expect(legacyPartial.missingPriceCount).toBe(1)
+    expect(legacyPartial.topHolding).toBeNull()
+    expect(legacyPartial.industryAllocation.every((row) => row.weightPct === null)).toBe(true)
+    expect(legacyPartial.changes.every((row) => row.weightPct === null)).toBe(true)
+  })
 })

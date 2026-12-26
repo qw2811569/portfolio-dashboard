@@ -748,7 +748,8 @@ function quotedHoldingMarketValue(holding) {
  * @returns {{ code: string, name: string, value: number, weightPct: number, industry: string } | null}
  */
 export function pickTopHolding(holdings, portfolioTotal) {
-  const safeTotal = Number.isFinite(portfolioTotal) && portfolioTotal > 0 ? portfolioTotal : 0
+  if (!Number.isFinite(portfolioTotal) || portfolioTotal <= 0) return null
+  const safeTotal = portfolioTotal
   let best = null
   let bestValue = 0
   for (const h of safeArray(holdings)) {
@@ -764,7 +765,7 @@ export function pickTopHolding(holdings, portfolioTotal) {
     code: String(best?.code || ''),
     name: String(best?.name || ''),
     value: bestValue,
-    weightPct: safeTotal > 0 ? (bestValue / safeTotal) * 100 : 0,
+    weightPct: (bestValue / safeTotal) * 100,
     industry: holdingIndustry(best),
   }
 }
@@ -869,8 +870,9 @@ export function summarizeChangeCounts(changes) {
   return { positiveCount, negativeCount, flatCount, alertCount }
 }
 
-function enrichChangeRows(changes, holdings, portfolioTotal) {
-  const safeTotal = Number.isFinite(portfolioTotal) && portfolioTotal > 0 ? portfolioTotal : 0
+function enrichChangeRows(changes, holdings, portfolioTotal, hideWeights = false) {
+  const safeTotal =
+    !hideWeights && Number.isFinite(portfolioTotal) && portfolioTotal > 0 ? portfolioTotal : 0
   /** @type {Map<string, { value: number, industry: string, hasQuote: boolean }>} */
   const byCode = new Map()
   for (const h of safeArray(holdings)) {
@@ -899,11 +901,12 @@ function enrichChangeRows(changes, holdings, portfolioTotal) {
       type: c?.type ? String(c.type) : '股票',
       industry: meta.industry,
       value: meta.value,
-      weightPct: !meta.hasQuote
-        ? null
-        : safeTotal > 0 && meta.value > 0
-          ? (meta.value / safeTotal) * 100
-          : 0,
+      weightPct:
+        hideWeights || !meta.hasQuote || safeTotal <= 0
+          ? null
+          : meta.value > 0
+            ? (meta.value / safeTotal) * 100
+            : 0,
     }
   })
 }
@@ -1181,7 +1184,11 @@ export function normalizeDailyPrintPayload(ctx) {
         (useLiveTaggedValuation
           ? toNullableNumber(holdingAggregate.today?.todayRetPct)
           : toNullableNumber(legacyReturnValuation?.today?.todayRetPct)))
-  const enrichedChanges = enrichChangeRows(safeChanges, effectiveHoldings, totalVal)
+  const hasPartialQuotes =
+    fixedHasPartialQuotes || (isPastLegacyArchive && (missingPriceCount > 0 || missingQtyCount > 0))
+  const hasValidMarketValue = totalVal != null && Number.isFinite(totalVal) && totalVal > 0
+  const hideWeights = !hasValidMarketValue || hasPartialQuotes
+  const enrichedChanges = enrichChangeRows(safeChanges, effectiveHoldings, totalVal, hideWeights)
   const rollCallRows = buildRollCallRows(effectiveHoldings, r.changes).map((row) =>
     isFixedReport ? { ...row, cumulativePnl: null } : row
   )
@@ -1211,7 +1218,7 @@ export function normalizeDailyPrintPayload(ctx) {
   const rawIndustryAllocation = isCompressed
     ? []
     : buildIndustryAllocation(effectiveHoldings, r.changes, totalVal)
-  const industryAllocation = fixedHasPartialQuotes
+  const industryAllocation = hideWeights
     ? rawIndustryAllocation.map((row) => ({ ...row, weightPct: null }))
     : rawIndustryAllocation
   return {
@@ -1222,6 +1229,7 @@ export function normalizeDailyPrintPayload(ctx) {
     portfolioName: String(safeCtx.portfolioName || '') || '我的組合',
     returnUrl: resolvedReturnUrl,
     viewMode,
+    partialQuotes: hasPartialQuotes,
     ...(isFixedReport
       ? {
           reportFormat: FIXED_DAILY_REPORT_FORMAT,
@@ -1229,7 +1237,6 @@ export function normalizeDailyPrintPayload(ctx) {
           fixedMissingItems,
           fixedMarketValueNote,
           fixedStatsFootnote,
-          partialQuotes: fixedHasPartialQuotes,
           fixedBodyBlocks,
           plainText: fixedPlainText,
         }
@@ -1255,7 +1262,7 @@ export function normalizeDailyPrintPayload(ctx) {
     themeSections: isCompressed ? [] : buildThemeSections(rollCallRows, r),
     topContributors: isCompressed ? [] : pickTopContributors(r.changes),
     topHolding:
-      isCompressed || fixedHasPartialQuotes ? null : pickTopHolding(effectiveHoldings, totalVal),
+      isCompressed || hideWeights ? null : pickTopHolding(effectiveHoldings, totalVal),
     industryAllocation,
     changeSummary: isCompressed
       ? { positiveCount: 0, negativeCount: 0, flatCount: 0, alertCount: 0 }

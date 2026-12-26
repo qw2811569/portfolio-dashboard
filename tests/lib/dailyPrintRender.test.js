@@ -1408,6 +1408,51 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
     )
   })
 
+  it('M2: prints missing-market-value or partial-quote copy on P6 and never prints 0%', () => {
+    seedDom()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      reportFormat: undefined,
+      totalVal: null,
+      topHolding: { code: '2330', name: '台積電', weightPct: 0, value: 1000 },
+    })
+    expect(
+      document.querySelector('[data-print-bind="stat-top-concentration"]').textContent
+    ).toBe('--')
+    expect(
+      document.querySelector('[data-print-bind="stat-top-concentration-sub"]').textContent
+    ).toBe('這份報告沒有存當天市值')
+
+    seedDom()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      reportFormat: undefined,
+      totalVal: 0,
+      topHolding: null,
+    })
+    expect(
+      document.querySelector('[data-print-bind="stat-top-concentration"]').textContent
+    ).toBe('--')
+    expect(
+      document.querySelector('[data-print-bind="stat-top-concentration-sub"]').textContent
+    ).toBe('這份報告沒有存當天市值')
+
+    seedDom()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      totalVal: 100000,
+      partialQuotes: true,
+      missingPriceCount: 2,
+      topHolding: null,
+    })
+    expect(
+      document.querySelector('[data-print-bind="stat-top-concentration"]').textContent
+    ).toBe('--')
+    expect(
+      document.querySelector('[data-print-bind="stat-top-concentration-sub"]').textContent
+    ).toBe('有 2 檔沒有報價，不算占比')
+  })
+
   it('omits cumulativePnl column in P7 and 累積 label in P3-P5 cards for fixed-format reports', () => {
     seedDomWithThemes()
     renderDailyPrint({

@@ -398,13 +398,33 @@
 
   function bindStatBlocks(payload) {
     var top = payload.topHolding
-    if (top) {
+    var hasValidMarketValue =
+      payload.totalVal != null && isFinite(payload.totalVal) && payload.totalVal > 0
+    var missingPriceCount =
+      typeof payload.missingPriceCount === 'number' && payload.missingPriceCount > 0
+        ? payload.missingPriceCount
+        : 0
+    if (payload.viewMode === 'insider-compressed') {
+      setAllText('stat-top-concentration', '--')
+      setAllText('stat-top-concentration-sub', '合規壓縮模式 · 不揭露個股')
+    } else if (!hasValidMarketValue && (payload.holdingsCount || 0) > 0) {
+      setAllText('stat-top-concentration', '--')
+      setAllText('stat-top-concentration-sub', '這份報告沒有存當天市值')
+    } else if (payload.partialQuotes) {
+      setAllText('stat-top-concentration', '--')
+      setAllText(
+        'stat-top-concentration-sub',
+        missingPriceCount > 0
+          ? '有 ' + missingPriceCount + ' 檔沒有報價，不算占比'
+          : '部分持股沒有報價，不算占比'
+      )
+    } else if (top && hasValidMarketValue && top.weightPct != null && isFinite(top.weightPct)) {
       var topOmissionSuffix = formatOmissionSuffix(payload, '未含 ')
       setAllText('stat-top-concentration', fmtPct(top.weightPct, 0))
       setAllText('stat-top-concentration-sub', top.name + ' 一檔' + topOmissionSuffix)
-    } else if (payload.partialQuotes || (payload.missingPriceCount || 0) > 0) {
+    } else if (missingPriceCount > 0) {
       setAllText('stat-top-concentration', '--')
-      setAllText('stat-top-concentration-sub', '部分持股無報價，不計算最大一檔占比')
+      setAllText('stat-top-concentration-sub', '有 ' + missingPriceCount + ' 檔沒有報價，不算占比')
     } else {
       setAllText('stat-top-concentration', '--')
       setAllText('stat-top-concentration-sub', '尚無持倉')

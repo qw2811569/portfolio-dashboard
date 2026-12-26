@@ -640,6 +640,27 @@ async function postUndoAuditEntry({
 }
 
 /**
+ * Lazy audit fetch helper for aggregate-only views so LogPanel avoids component-level try/catch.
+ * @param {string} url
+ * @param {typeof fetch} [fetchImpl]
+ * @returns {Promise<{ ok: boolean, entries: any[] }>}
+ */
+export async function fetchAggregateUndoAuditEntries(url, fetchImpl = globalThis.fetch) {
+  if (!url || typeof fetchImpl !== 'function') return { ok: false, entries: [] }
+  try {
+    const response = await fetchImpl(url)
+    const payload = await response.json().catch(() => ({}))
+    if (!response.ok) return { ok: false, entries: [] }
+    return {
+      ok: true,
+      entries: Array.isArray(payload?.entries) ? payload.entries : [],
+    }
+  } catch {
+    return { ok: false, entries: [] }
+  }
+}
+
+/**
  * Execute undo of the latest trade batch through the existing CAS write path
  * (`saveVersionedHoldings` -> `/api/brain` `save-holdings` with `expectedVersion`).
  *

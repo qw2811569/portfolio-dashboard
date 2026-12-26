@@ -15,6 +15,7 @@ import {
   collectUndoneBatchLoggedAts,
   evaluateLatestBatchUndo,
   executeTradeBatchUndo,
+  fetchAggregateUndoAuditEntries,
   isUndoneTradeEntry,
 } from '../../lib/tradeUndo.js'
 
@@ -153,6 +154,23 @@ function formatTime(value = '') {
   if (localizedMatch[1] === '上午' && hours === 12) hours = 0
   const hhmm = `${String(hours).padStart(2, '0')}:${minutes}`
   return seconds != null ? `${hhmm}:${seconds}` : hhmm
+}
+
+// Legacy rows without `loggedAt`, or whose stored `time` equals `loggedAt` in Taipei HH:MM
+// (written by the old fallbackTime stamp), cannot prove a genuine fill clock. Hide them on
+// display without mutating stored rows (time is part of tradeKey).
+export function resolveDisplayedTradeTime(trade = {}) {
+  const formatted = formatTime(trade?.time || '')
+  if (!formatted) return ''
+  const loggedAtRaw = String(trade?.loggedAt || '').trim()
+  if (!loggedAtRaw) return ''
+  const loggedAtDate = new Date(loggedAtRaw)
+  if (Number.isNaN(loggedAtDate.getTime())) return ''
+  const { hour, minute } = getTaipeiClock(loggedAtDate)
+  const loggedHHMM = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
+  const compareClock = formatted.slice(0, 5)
+  if (compareClock === loggedHHMM && formatted.length === 5) return ''
+  return formatted
 }
 
 // A year-less `MM/DD` has no year, and nothing on the record can supply one:
@@ -352,7 +370,8 @@ function normalizeLogItem({
     auditDateTime.dateFull
   )
   const date = formatShortDate(dateFull)
-  const time = formatTime(safeTrade.time || auditDateTime.time)
+  const time = formatTime(safeTrade.time || '')
+  const displayTime = resolveDisplayedTradeTime(safeTrade)
   const memo = resolveMemo(safeTrade)
   const loggedAt = String(safeTrade.loggedAt || '').trim()
   const undoneAt = String(safeTrade.undoneAt || '').trim()
@@ -381,6 +400,7 @@ function normalizeLogItem({
     date,
     dateFull,
     time,
+    displayTime,
     memo,
     sourceKey: sourceChip.key,
     sourceLabel: sourceChip.label,
@@ -724,26 +744,21 @@ function resolveLogCountSuffix({
   return visibleCount > 0 ? ` · ${visibleCount} 筆` : ''
 }
 
-// Audit Phase 2C R3 (Codex R2 P1) — pre-fix returned hardcoded
-// `audit 04/28 14:08` regardless of any real audit state. Now we
-// inspect the merged log items to find the most recent audit-sourced
-// entry and surface its real date/time; falls back to a generic
-// "等首次同步" line when no audit entries exist.
-function resolveSyncSubLabel(items = [], summary = null) {
-  const latestAudit = (Array.isArray(items) ? items : []).find(
-    (item) => item && item.dataSource === 'trade-audit'
-  )
-  const summaryDateTime = resolveAuditDateTime({ ts: summary?.lastUpdatedAt })
-  const dateText = String(latestAudit?.date || formatShortDate(summaryDateTime.dateFull)).trim()
-  const timeText = String(latestAudit?.time || summaryDateTime.time).trim()
+// Show the actual wall-clock moment this client read `/api/trade-audit`,
+// never the date/time of the latest trade row.
+function resolveSyncSubLabel(syncedAt = '') {
+  const raw = String(syncedAt || '').trim()
+  if (!raw) return 'audit · 無紀錄'
+  const syncDateTime = resolveAuditDateTime({ ts: raw })
+  const dateText = formatShortDate(syncDateTime.dateFull)
+  const timeText = String(syncDateTime.time || '').trim()
   const tail = [dateText, timeText].filter(Boolean).join(' ')
   return tail ? `audit ${tail}` : 'audit · 無紀錄'
 }
 
 function resolveSyncPresentation({
   status = 'idle',
-  items = [],
-  summary = null,
+  syncedAt = '',
   degraded = false,
   visibleAuditCount = 0,
   hasMore = false,
@@ -762,7 +777,7 @@ function resolveSyncPresentation({
         quality: 'degraded',
       }
     }
-    return { value: '✓ 已同步', sub: resolveSyncSubLabel(items, summary), quality: 'ok' }
+    return { value: '✓ 已同步', sub: resolveSyncSubLabel(syncedAt), quality: 'ok' }
   }
   if (status === 'error') {
     if (isNonOwnerPortfolio) {
@@ -917,7 +932,8 @@ function LogDetail({ item }) {
       </div>
       <h3 className="trade-log-detail-name">{item.name}</h3>
       <div className="trade-log-detail-time">
-        {item.date || '日期未提供'} · {item.time || '時間未提供'}
+        {item.date || '日期未提供'} ·{' '}
+        {isAuditEvent ? item.time || '時間未提供' : item.displayTime || '沒寫成交時間'}
       </div>
 
       {!isAuditEvent ? (
@@ -1010,6 +1026,7 @@ export function LogPanel({
   const [auditPayload, setAuditPayload] = useState({
     entries: [],
     summary: null,
+    syncedAt: '',
     nextCursor: null,
     hasMore: false,
     degraded: false,
@@ -1075,6 +1092,7 @@ export function LogPanel({
         setAuditPayload({
           entries,
           summary,
+          syncedAt: new Date().toISOString(),
           nextCursor: nextCursor || null,
           hasMore,
           degraded,
@@ -1089,6 +1107,7 @@ export function LogPanel({
         setAuditPayload({
           entries: [],
           summary: null,
+          syncedAt: '',
           nextCursor: null,
           hasMore: false,
           degraded: false,
@@ -1110,6 +1129,7 @@ export function LogPanel({
     ? auditPayload.entries
     : EMPTY_AUDIT_ENTRIES
   const activeAuditSummary = auditPayloadMatchesPortfolio ? auditPayload.summary : null
+  const activeAuditSyncedAt = auditPayloadMatchesPortfolio ? auditPayload.syncedAt : ''
   const activeAuditStatus = !auditRequestKey
     ? 'idle'
     : auditPayload.key === auditRequestKey
@@ -1168,18 +1188,13 @@ export function LogPanel({
     setUndoNotice('')
     if (!showHoldingsRows) {
       const url = buildTradeAuditUrl(normalizedPortfolioId, 20)
-      if (!url || typeof fetch !== 'function') {
-        setUndoError('後台稽核讀不到，沒辦法核對套用前的持股')
-        return
-      }
-      setLazyAggregateAudit({ portfolioId: normalizedPortfolioId, status: 'loading', entries: EMPTY_AUDIT_ENTRIES })
-      try {
-        const response = await fetch(url)
-        const payload = await response.json().catch(() => ({}))
-        if (!response.ok) throw new Error('audit fetch failed')
-        const entries = Array.isArray(payload?.entries) ? payload.entries : []
-        setLazyAggregateAudit({ portfolioId: normalizedPortfolioId, status: 'ready', entries })
-      } catch {
+      setLazyAggregateAudit({
+        portfolioId: normalizedPortfolioId,
+        status: 'loading',
+        entries: EMPTY_AUDIT_ENTRIES,
+      })
+      const fetched = await fetchAggregateUndoAuditEntries(url)
+      if (!fetched.ok) {
         setLazyAggregateAudit({
           portfolioId: normalizedPortfolioId,
           status: 'error',
@@ -1187,6 +1202,11 @@ export function LogPanel({
         })
         return
       }
+      setLazyAggregateAudit({
+        portfolioId: normalizedPortfolioId,
+        status: 'ready',
+        entries: fetched.entries,
+      })
     }
     setUndoConfirmOpen(true)
   }
@@ -1308,8 +1328,7 @@ export function LogPanel({
   })
   const syncPresentation = resolveSyncPresentation({
     status: activeAuditStatus,
-    items,
-    summary: activeAuditSummary,
+    syncedAt: activeAuditSyncedAt,
     degraded: auditDataDegraded,
     visibleAuditCount: activeAuditEntries.length,
     hasMore: auditHasMore,

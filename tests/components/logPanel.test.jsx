@@ -1608,4 +1608,80 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
       vi.unstubAllGlobals()
     }
   })
+
+  it('shows 沒寫成交時間 for blank, legacy-fallback (time === loggedAt Taipei), and missing-loggedAt rows while showing genuine fill time and real sync time', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.setSystemTime(new Date('2026-12-26T04:05:00.000Z')) // 12/26 12:05 Taipei
+    try {
+      const blankTime = buildTradeLogEntry({
+        id: 't-blank',
+        date: '2026/12/20',
+        time: '',
+        loggedAt: '2026-12-20T06:00:00.000Z',
+        name: '空白時間',
+      })
+      const guessedTime = buildTradeLogEntry({
+        id: 't-guessed',
+        date: '2026/12/21',
+        time: '14:00',
+        loggedAt: '2026-12-21T06:00:00.000Z', // 14:00 Taipei
+        name: '舊推測時間',
+      })
+      const legacyNoLoggedAt = buildTradeLogEntry({
+        id: 't-legacy',
+        date: '2026/12/19',
+        time: '10:30',
+        loggedAt: undefined,
+        name: '無記錄時刻',
+      })
+      const genuineTime = buildTradeLogEntry({
+        id: 't-real',
+        date: '2026/12/22',
+        time: '09:15',
+        loggedAt: '2026-12-22T06:30:00.000Z', // 14:30 Taipei != 09:15
+        name: '真實成交時間',
+      })
+
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          entries: [
+            buildAuditEntry(blankTime, { ts: '2026-12-20T06:01:00.000Z' }),
+          ],
+          summary: {
+            portfolioId: 'me',
+            count: 1,
+            lastUpdatedAt: '2026-12-20T06:01:00.000Z',
+          },
+        }),
+      })
+
+      render(
+        <LogPanel
+          tradeLog={[genuineTime, guessedTime, blankTime, legacyNoLoggedAt]}
+          portfolioId="me"
+        />
+      )
+
+      await waitFor(() => {
+        const syncStat = screen.getByText('後台同步').closest('.trade-log-stat')
+        expect(syncStat).toHaveTextContent('audit 12/26 12:05')
+      })
+
+      const list = screen.getByTestId('trade-log-list')
+      fireEvent.click(within(list).getByText('真實成交時間').closest('button'))
+      expect(screen.getByTestId('trade-log-detail')).toHaveTextContent('12/22 · 09:15')
+
+      fireEvent.click(within(list).getByText('舊推測時間').closest('button'))
+      expect(screen.getByTestId('trade-log-detail')).toHaveTextContent('12/21 · 沒寫成交時間')
+
+      fireEvent.click(within(list).getByText('空白時間').closest('button'))
+      expect(screen.getByTestId('trade-log-detail')).toHaveTextContent('12/20 · 沒寫成交時間')
+
+      fireEvent.click(within(list).getByText('無記錄時刻').closest('button'))
+      expect(screen.getByTestId('trade-log-detail')).toHaveTextContent('12/19 · 沒寫成交時間')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

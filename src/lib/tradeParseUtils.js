@@ -1,5 +1,4 @@
 import { toSlashDate } from './eventUtils.js'
-import { formatTaipeiClockHHMM } from './datetime.js'
 // Phase 6.4 R14 (Codex R13 P1): hardened scalar parser for the OCR import
 // boundary. The trade-capture pipeline (Number(String(value).replace(',', '')))
 // pre-R14 accepted `[1200] → "1200" → 1200` (Array coerces via String()
@@ -360,10 +359,10 @@ export function isTimeOnlyCell(value) {
   return TRADE_TIME_EXACT_RE.test(raw)
 }
 
-function normalizeTradeTime(value, fallbackTime) {
+function normalizeTradeTime(value) {
   const raw = String(value || '').trim()
-  if (!raw) return fallbackTime
-  return raw
+  if (!raw) return ''
+  return parseTradeClockTime(raw) || raw
 }
 
 // The kinds of an ordinary trade a broker prints in front of the verb. 融券 and 借券 are left out on
@@ -900,7 +899,6 @@ export function buildTradeLogEntries({
   memoAnswers = [],
   now = new Date(),
 }) {
-  const fallbackTime = formatTaipeiClockHHMM(now)
   const trades = sortTradeDraftsChronologically(Array.isArray(parsed?.trades) ? parsed.trades : [])
 
   // loggedAt stamps the wall-clock moment the batch was applied (UTC ISO),
@@ -915,7 +913,7 @@ export function buildTradeLogEntries({
       id: Number(`${now.getTime()}${index}`),
       loggedAt,
       date: normalizeTradeDate(trade.date || tradeDate, tradeDate),
-      time: normalizeTradeTime(trade.time, fallbackTime),
+      time: normalizeTradeTime(trade.time),
       action: normalizeTradeAction(trade.action),
       code: String(trade.code || '').trim(),
       name: String(trade.name || '').trim(),

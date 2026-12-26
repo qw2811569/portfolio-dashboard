@@ -464,26 +464,24 @@ describe('lib/tradeParseUtils', () => {
     expect(entries[1].loggedAt).toBe(entries[0].loggedAt)
   })
 
-  it('uses an Asia/Taipei fallback time for a trade with no time (display-time sweep R7)', () => {
-    // 2026-04-26T20:00:00Z = Asia/Taipei 04:00. A 補登 trade without a per-trade clock time falls back
-    // to "now"; that fallback time is shown in the Step-2 preview, so it must be Taipei not browser-local.
+  it('stores empty string instead of fabricating a fallback time when trade.time is omitted', () => {
     const entries = buildTradeLogEntries({
       parsed: { trades: [{ action: '買進', code: '2330', name: '台積電', qty: 1, price: 100 }] },
       tradeDate: '2026/04/27',
-      now: new Date('2026-04-26T20:00:00.000Z'),
+      now: new Date('2026-04-26T20:00:00.000Z'), // 04:00 Taipei — must NOT be stamped as fill time
     })
-    expect(entries[0].time).toContain('04:00')
+    expect(entries[0].time).toBe('')
   })
 
-  it('SWEEP-42: fallback time is 24-hour (13:30) for an afternoon 補登, not 12-hour 下午01:30', () => {
-    // The 04:00 test above is identical in 12h/24h so it never caught the missing hour12:false. A PM time
-    // exposes it: the Step-2 preview stamp must be 24-hour to match the app's canonical stamps.
+  it('preserves explicit 24-hour fill time when provided', () => {
     const entries = buildTradeLogEntries({
-      parsed: { trades: [{ action: '買進', code: '2330', name: '台積電', qty: 1, price: 100 }] },
+      parsed: {
+        trades: [{ action: '買進', code: '2330', name: '台積電', qty: 1, price: 100, time: '下午 1:30' }],
+      },
       tradeDate: '2026/07/04',
-      now: new Date('2026-07-04T05:30:00.000Z'), // 13:30 Taipei
+      now: new Date('2026-07-04T05:30:00.000Z'),
     })
-    expect(entries[0].time).toContain('13:30')
+    expect(entries[0].time).toBe('13:30')
     expect(entries[0].time).not.toMatch(/上午|下午/)
   })
 

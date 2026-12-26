@@ -637,8 +637,9 @@ it('confirms a preliminary report', async () => {
   )
 }, 30000)
 
-it('runs HPI shadow in a separate Node process without cloud credentials', async () => {
+it('runs HPI promote in a separate Node process without cloud credentials', async () => {
   await close()
+  const runDay = '2026-12-15'
   const { spawnSync } = await import('node:child_process')
   const preload = path.join(root, 'offline.mjs')
   fs.writeFileSync(
@@ -646,7 +647,7 @@ it('runs HPI shadow in a separate Node process without cloud credentials', async
     `
  const RealDate=Date
  globalThis.Date=class extends RealDate{
-   constructor(...args){super(...(args.length?args:['2026-12-14T22:00:00+08:00']))}
+   constructor(...args){super(...(args.length?args:['2026-12-15T23:25:00+08:00']))}
  }
  globalThis.fetch=async input=>{
    const u=new URL(input)
@@ -673,20 +674,19 @@ it('runs HPI shadow in a separate Node process without cloud credentials', async
   const invoke = () =>
     spawnSync(
       process.execPath,
-      ['scripts/cron/run-cron.mjs', 'holdings-price-index', '--date', day],
+      ['scripts/cron/run-cron.mjs', 'holdings-price-index', '--date', runDay],
       options
     )
   const result = invoke()
-  expect(JSON.parse(read('hpi-receipts/' + day + '.json'))).toMatchObject({
+  expect(JSON.parse(read('hpi-receipts/' + runDay + '.json'))).toMatchObject({
     targetDate: day,
-    mode: 'shadow',
+    mode: 'promote',
     exitCode: 0,
   })
   expect(result.status).toBe(0)
   expect(invoke().stdout).toContain('already done')
   expect(
-    JSON.parse(read('holdings-price-index-shadow/portfolios/me/heads/current.json'))
-      .latestObservationDate
+    JSON.parse(read('holdings-price-index/portfolios/me/heads/current.json')).latestObservationDate
   ).toBe(day)
 }, 35000)
 

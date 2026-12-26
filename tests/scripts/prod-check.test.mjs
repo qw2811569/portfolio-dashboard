@@ -694,21 +694,45 @@ it('accepts fixed-format closing reports for page-daily, ignores failed/diagnost
   })
 })
 
-it('reads hpi only from current heads, even with a newer retired observation', () => {
-  const base = 'data/holdings-price-index-shadow/portfolios/'
+it('reads hpi only from current canonical heads, even with a newer retired observation', () => {
+  const base = 'data/holdings-price-index/portfolios/'
   write(base + 'x/generations/retired/observations/2026-12-11.json', {})
   expect(check().hpi.status).toBe('empty')
   write(base + 'x/heads/current.json', { latestObservationDate: '2026-12-10' })
   write(base + 'y/heads/current.json', { latestObservationDate: '2026-12-15' })
   expect(check().hpi).toMatchObject({ latest: '2026-12-10', status: 'stale' })
   write(base + 'y/heads/current.json', { latestObservationDate: '2026-12-11' })
-  for (const at of [now, '2026-12-14T22:59:59+08:00']) {
+  for (const at of [now, '2026-12-16T00:04:59+08:00']) {
     expect(check(at).hpi).toMatchObject({
-      latest: '2026-12-11', expected: '2026-12-11', status: 'ok',
+      latest: '2026-12-11',
+      expected: '2026-12-11',
+      status: 'ok',
     })
   }
-  expect(check('2026-12-14T23:00:00+08:00').hpi).toMatchObject({
-    expected: '2026-12-14', status: 'stale',
+  expect(check('2026-12-16T00:05:00+08:00').hpi).toMatchObject({
+    expected: '2026-12-14',
+    status: 'stale',
+  })
+})
+
+it('Q-T5: hpi expected date is the trading day before due(holdings-price-index)', () => {
+  write('data/holdings-price-index/portfolios/a/heads/current.json', {
+    latestObservationDate: '2026-12-31',
+  })
+  expect(check('2027-01-05T10:00:00+08:00').hpi).toMatchObject({
+    latest: '2026-12-31',
+    expected: '2026-12-31',
+    status: 'ok',
+  })
+  expect(check('2027-01-06T00:04:00+08:00').hpi).toMatchObject({
+    latest: '2026-12-31',
+    expected: '2026-12-31',
+    status: 'ok',
+  })
+  expect(check('2027-01-06T00:06:00+08:00').hpi).toMatchObject({
+    latest: '2026-12-31',
+    expected: '2027-01-04',
+    status: 'stale',
   })
 })
 
@@ -968,7 +992,7 @@ it('runs read-only from / with minimal env, checks every item and prioritizes em
   for (const dir of ['portfolio-snapshots/a', 'benchmark-verify', 'benchmark-snapshots'])
     write('data/' + dir + '/2026-12-13.json', {})
   write('data/corporate-actions/market/2026-12-11/index.json', {})
-  write('data/holdings-price-index-shadow/portfolios/a/heads/current.json', {
+  write('data/holdings-price-index/portfolios/a/heads/current.json', {
     latestObservationDate: '2026-12-11',
   })
   write('data/server-health/latest.md', 'healthy', '2026-12-13')
@@ -1573,7 +1597,7 @@ it('bounds directory entries, stats and reads on a large synthetic data tree', (
         '.json'
     )
   for (const [dir, count] of Object.entries({
-    'holdings-price-index-shadow/portfolios/x/generations/': 604,
+    'holdings-price-index/portfolios/x/generations/': 604,
     'holdings-backup': 446,
     'benchmark-verify': 327,
     'silent-drop-log': 285,
@@ -1604,7 +1628,7 @@ it('bounds directory entries, stats and reads on a large synthetic data tree', (
   for (const dir of ['holdings-evidence/portfolios/x', 'chips-snapshot'])
     bulk(dir + '/' + date(2) + '.json')
   write('data/snapshot/morning-note/' + date(2) + '.json', validMorningNote(date(2)))
-  write('data/holdings-price-index-shadow/portfolios/x/heads/current.json', {
+  write('data/holdings-price-index/portfolios/x/heads/current.json', {
     latestObservationDate: date(2),
   })
   write('data/server-health/latest.md', 'ok')

@@ -37,13 +37,13 @@
 | 22:01 | `collect-close` | 交易 | `SHIOAJI_COLLECTOR_PYTHON`、`SHIOAJI_API_KEY`、`SHIOAJI_SECRET_KEY` | 1–6／10 | `close-price/D.json`、`holdings-evidence/portfolios/*/D.json` | 僅當日，唯讀採集。已封存有異動就報衝突，不覆蓋 |
 | 22:05 | `warm-finmind-dataset@margin` | 交易 | F | 5–20／35 | `finmind-cache/day/margin/*/D.json` | 可補區間，重查日快取 |
 | 22:10 | `daily-snapshot` | 每天 | F | 1–5／10 | `portfolio-snapshots/portfolios__*__snapshots__D.json`、`snapshot/{research,brain,portfolio-state,localStorage-checkpoint,daily-manifest}/`、`benchmark-snapshots/` | 只存當日狀態，重試會重建，另執行原保留期清理 |
-| 22:20 | `holdings-price-index` | 交易 | F、告警 | 1–8／25 | `holdings-price-index-shadow/portfolios/*/`、`hpi-receipts/D.json` | 有當日收盤與封存持倉才能補區間，只跑 shadow |
 | 22:30 | `chips-correctness-gate` | 交易 | F、告警 | 1–5／15 | `chips-correctness/{latest.json,latest.md,D.json}` | 只驗當日籌碼，過期需先修上游，保留原比對及變異偵測設定 |
 | 22:35 | `generate-daily-analysis` | 交易 | AI、F、`PORTFOLIO_AUTH_SECRET` | 2–12／20 | `analysis-history-index.json`、分帳戶分析紀錄 | 只讀當日快照，已有可用分析跳過，失敗可能再叫模型 |
 | 22:55 | `confirm-daily-report` | 交易 | F | 1–5／10 | 同上，更新報告階段與確認證據 | 僅當日，已定稿跳過，資料未齊稍後再試 |
 | 23:05 | `benchmark-lane-verify` | 每天 | 告警 | 1–5／15 | `benchmark-verify/` 的判定、state、receipt | 自動回看 60 天，重查現有快照，不生成遺失的觀測 |
+| 23:25 | `holdings-price-index` | 每天 | F、告警 | 1–8／25 | `holdings-price-index/portfolios/*/`、`hpi-receipts/D.json` | 每日自動算到前一個交易日並寫入正式區（`--mode promote`），須有該目標交易日的收盤與封存持倉才能執行或補區間 |
 
-交易日主線為收盤價 → 當日快照 → HPI → 收盤分析 → 定稿。收盤價在 22:00 前拒絕封存，定稿至少要過 21:30。HPI 為 shadow，歷史缺口須獨立記錄，不能以過期快照取代主線當日輸入。大盤驗證也要等快照。休市日快照照跑，用原有最近交易日回查邏輯。籌碼檢查須等 PD-35 的 `collect-chips` 當日產物。週日估值及額度檢查延後到維護結束，t8 的過期告警門檻也要按新時間調整。
+交易日主線為收盤價 → 當日快照 → 收盤分析 → 定稿 → 大盤驗證 → HPI。收盤價在 22:00 前拒絕封存，定稿至少要過 21:30。HPI 每日 23:25 以 `--mode promote` 計算前一個交易日並寫入正式區，對齊同晚大盤快照的資料日；歷史缺口須獨立記錄，不能以過期快照取代主線輸入。休市日快照與 HPI 照跑，用原有最近交易日回查邏輯。籌碼檢查須等 PD-35 的 `collect-chips` 當日產物。週日估值及額度檢查延後到維護結束，t8 的過期告警門檻也要按新時間調整。
 
 換版日 23:08 前預留停止啟動工作的時間。若某列可能跨版，先等新版本就緒，再從新版本執行該列，避免兩版並跑。跨午夜後不要將新觀測改填前一天。
 
@@ -75,7 +75,7 @@
 截至盤點的最新完整交易日是 2026-12-11(Fri)。依專案行事曆，區間有 2026-11-30(Mon) 至 2026-12-04(Fri)、2026-12-07(Mon) 至 2026-12-11(Fri) 共十個交易日。實際補跑時，把下列終日延至上游已完整的最新交易日，包含首尾。2026-12-14(Mon) 收盤及各來源就緒後才納入。
 
 1. 先核對真實持倉、追蹤清單和既有備份。籌碼歷史按 PD-35 補。五項預熱依上表逐項跑，避免同時耗用額度。每個日期沿用原查詢視窗，依當前名單填日快取，歷史補跑不推進今日成功標記。長區間依額度拆日。
-2. HPI 先核對各日收盤、各帳戶的原始持倉證據、公司行動紀錄與既有 shadow head。沒有原始證據的日子保留缺口。區間在第一個失敗日停止，修復後用相同參數重跑已成功日會跳過。不要倒退 head。
+2. HPI 先核對各目標交易日收盤、各帳戶的原始持倉證據、公司行動紀錄與既有正式區 head。沒有原始證據的日子保留缺口。區間在第一個失敗日停止，修復後用相同參數重跑已成功日會跳過。不要倒退 head。
 3. 表內其餘項目不接受歷史日期。大盤驗證重看現有視窗，其餘依列出的時段跑一次更新當下資料。新聞、報告、目標價、估值、事件、晨報、收盤分析及快照的新產物都不能證明過去十天已補齊。健康報告無法還原停機時的狀態。
 
 ```sh

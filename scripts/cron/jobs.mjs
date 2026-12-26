@@ -5,6 +5,7 @@ import {
   loadActivePortfolioIds,
   loadPortfolioHoldings,
 } from '../../api/cron/snapshot-portfolios.js'
+import { isTradingDay, resolveLastTradingDayKey } from '../../src/lib/market.js'
 import { markCronOutcome } from '../../src/lib/cronLastSuccess.js'
 import { readLastSuccess, writeLastSuccess } from '../../api/_lib/last-success-store.js'
 import { internalFetch } from './in-process.mjs'
@@ -109,20 +110,31 @@ function warmFailure(result, cacheMissing = 0) {
   }
 }
 
-async function runHpi({ day, root, now }) {
+export function resolveHpiTargetDate(day) {
+  const prevCalendarDay = new Date(Date.parse(day + 'T00:00:00Z') - 86400000)
+    .toISOString()
+    .slice(0, 10)
+  const target = resolveLastTradingDayKey(prevCalendarDay)
+  return target && target <= prevCalendarDay && isTradingDay(target) ? target : null
+}
+
+async function runHpi({ day, root, now, runSupervisor: runSupervisorImpl }) {
+  const target = resolveHpiTargetDate(day)
+  if (!target) return false
   const { readHoldingsEvidence } = await import('../../api/_lib/holdings-evidence-store.js')
   const { readClosePrices } = await import('../../api/_lib/close-price-store.js')
   const { writeTextFile } = await import('../../api/_lib/local-json-store.js')
-  const { runSupervisor } = await import('../compute-holdings-price-index.mjs')
+  const runSupervisor =
+    runSupervisorImpl ?? (await import('../compute-holdings-price-index.mjs')).runSupervisor
   // Do not let an early/manual run create a permanent holdings_missing record.
   const { resolveMetricStoragePolicyId } = await import('../../api/_lib/portfolio-policy.js')
   const ids = (await loadActivePortfolioIds({ strict: true })).filter(
     (id) => resolveMetricStoragePolicyId(id) != null
   )
-  if (!ids.length || (await readClosePrices(day))?.date !== day) return false
-  for (const id of ids) if (!(await readHoldingsEvidence(id, day))) return false
+  if (!ids.length || (await readClosePrices(target))?.date !== target) return false
+  for (const id of ids) if (!(await readHoldingsEvidence(id, target))) return false
   const code = await runSupervisor({
-    argv: ['--mode', 'shadow', '--target-date', day],
+    argv: ['--mode', 'promote', '--target-date', target],
     now: () => now.getTime(),
     // The worker speaks IPC. Its diagnostic stderr can include private roster data.
     fork: (module, args, options) =>

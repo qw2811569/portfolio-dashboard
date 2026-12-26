@@ -78,7 +78,14 @@ it('mac-mini only dates scheduled outputs and validates every job definition', (
   for (const job of ['deep-scan', 'chips-correctness-gate'])
     expect(schedule.some((row) => row.job === job), job).toBe(true)
   // Independent of the schedule, matching the runner's weekday gates.
-  const daily = ['daily-snapshot', 'compute-valuations', 'finmind-health', 'server-health', 'benchmark-lane-verify']
+  const daily = [
+    'daily-snapshot',
+    'compute-valuations',
+    'finmind-health',
+    'server-health',
+    'benchmark-lane-verify',
+    'holdings-price-index',
+  ]
   expect(schedule.filter((row) => row.days === 'daily').map((row) => row.job).sort()).toEqual(daily.sort())
   for (const row of schedule) {
     expect(row.time).toMatch(/^([01]\d|2[0-3]):[0-5]\d$/)
@@ -116,18 +123,28 @@ it.each(['price', 'institutional', 'shareholding', 'valuation', 'margin'])(
 
 it.each(Object.entries(producers))('mac-mini %s waits for its producers and grace', (id, jobs) => {
   // Monday follows a closed weekend. Compute the boundary independently of the CLI.
+  const runDay = id === 'hpi' ? '2026-12-15' : '2026-12-14'
   const runs = jobs.map((job) => {
     const row = schedule.find((entry) => entry.job === job)
     expect(row, job).toBeDefined()
-    const start = Date.parse('2026-12-14T' + row.time + ':00+08:00')
+    const start = Date.parse(runDay + 'T' + row.time + ':00+08:00')
     const grace = job === 'benchmark-lane-verify' ? 10 : 15
     return { due: start + (row.limitMinutes + grace) * 60000, days: row.days }
   })
   const deadline = Math.max(...runs.map((run) => run.due))
-  const previous = runs.some((run) => run.days === 'trading') ? '2026-12-11' : '2026-12-13'
+  const previous =
+    id === 'hpi' || runs.some((run) => run.days === 'trading') ? '2026-12-11' : '2026-12-13'
   expect(check(new Date(deadline - 1000).toISOString())[id].expected).toBe(previous)
   expect(check(new Date(deadline).toISOString())[id].expected).toBe('2026-12-14')
 }, 20000)
+
+it.each([
+  ['2027-01-05T10:00:00+08:00', '2026-12-31'],
+  ['2027-01-06T00:04:00+08:00', '2026-12-31'],
+  ['2027-01-06T00:06:00+08:00', '2027-01-04'],
+])('Q4: mac-mini hpi at %s expects %s', (at, expected) => {
+  expect(check(at).hpi.expected).toBe(expected)
+})
 
 it('mac-mini TDCC has no Saturday refresh guarantee and still checks both dates', () => {
   const at = '2026-12-20T23:00:00+08:00'

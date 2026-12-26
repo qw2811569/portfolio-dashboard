@@ -715,10 +715,10 @@ describe('api/_lib/trade-audit · one portfolio, two id labels', () => {
         }),
         { filePath: auditFilePath }
       )
-      // 2 active sells ONLY in audit -> MUST count as 2.
-      for (const [idx, price] of [
-        [1, 1010],
-        [2, 1020],
+      // 2 active sells ONLY in audit (with full date + time) -> MUST count as 2.
+      for (const [idx, price, time] of [
+        [1, 1010, '09:15'],
+        [2, 1020, '09:20'],
       ]) {
         await appendTradeAuditEntry(
           createAuditPayload({
@@ -731,6 +731,7 @@ describe('api/_lib/trade-audit · one portfolio, two id labels', () => {
                 {
                   loggedAt: `2026-12-01T02:0${idx}:00.000Z`,
                   date: '2026/12/01',
+                  time,
                   action: '賣出',
                   code: '2454',
                   qty: 500,
@@ -753,7 +754,9 @@ describe('api/_lib/trade-audit · one portfolio, two id labels', () => {
       )
       expect(meRes.statusCode).toBe(200)
       expect(meRes.payload.entries).toHaveLength(81)
+      expect(meRes.payload.summary.auditOnlySellStatus).toBe('ready')
       expect(meRes.payload.summary.auditOnlySellCount).toBe(2)
+      expect(meRes.payload.summary.auditOnlySellUnverifiableCount).toBe(0)
 
       const otherRes = createMockResponse()
       await handler(
@@ -770,6 +773,159 @@ describe('api/_lib/trade-audit · one portfolio, two id labels', () => {
       delete process.env.PD_STORAGE_LOCAL_ONLY
       delete process.env.STORAGE_LOCAL_DATA_DIR
       fs.rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  it('M05: matches audit-only sells by id or full YYYY/MM/DD + HH:MM[:SS], and marks missing/ambiguous sells unverifiable', async () => {
+    const { appendTradeAuditEntry, computeAuditOnlySellSummary } =
+      await import('../../api/_lib/trade-audit.js')
+    const auditFilePath = path.join(workspaceRoot, 'logs', 'trade-audit-2026-12.jsonl')
+
+    await appendTradeAuditEntry(
+      createAuditPayload({
+        portfolioId: 'me',
+        ts: '2026-12-01T02:00:00.000Z',
+        after: {
+          holdings: [],
+          tradeLogCount: 6,
+          appendedTradeLogEntries: [
+            // Matched by id even though time is omitted
+            {
+              id: 'sell-id-1',
+              date: '2026/12/01',
+              time: '',
+              action: '賣出',
+              code: '2330',
+              qty: 1000,
+              price: 1000,
+            },
+            // Different year same MM/DD (2025/12/01 vs tradeLog 2026/12/01) -> audit-only!
+            {
+              date: '2025/12/01',
+              time: '09:30',
+              action: '賣出',
+              code: '2317',
+              qty: 1000,
+              price: 200,
+            },
+            // Same day different time (10:30 vs tradeLog 09:30) -> audit-only!
+            {
+              date: '2026/12/01',
+              time: '10:30',
+              action: '賣出',
+              code: '2317',
+              qty: 1000,
+              price: 200,
+            },
+            // Missing year (12/01) -> unverifiable!
+            {
+              date: '12/01',
+              time: '11:00',
+              action: '賣出',
+              code: '2454',
+              qty: 500,
+              price: 1200,
+            },
+            // Missing time ('') and no id -> unverifiable!
+            {
+              date: '2026/12/02',
+              time: '',
+              action: '賣出',
+              code: '2454',
+              qty: 500,
+              price: 1200,
+            },
+            // Ambiguous duplicate in audit with no id matching one tradeLog row -> unverifiable
+            {
+              date: '2026/12/03',
+              time: '13:00',
+              action: '賣出',
+              code: '2330',
+              qty: 100,
+              price: 980,
+            },
+            {
+              date: '2026/12/03',
+              time: '13:00',
+              action: '賣出',
+              code: '2330',
+              qty: 100,
+              price: 980,
+            },
+          ],
+        },
+      }),
+      { filePath: auditFilePath }
+    )
+
+    const summary = await computeAuditOnlySellSummary({
+      portfolioId: 'me',
+      filePaths: [auditFilePath],
+      tradeLog: [
+        {
+          id: 'sell-id-1',
+          date: '2026/12/01',
+          time: '',
+          action: '賣出',
+          code: '2330',
+          qty: 1000,
+          price: 1000,
+        },
+        {
+          date: '2026/12/01',
+          time: '09:30',
+          action: '賣出',
+          code: '2317',
+          qty: 1000,
+          price: 200,
+        },
+        {
+          date: '2026/12/03',
+          time: '13:00',
+          action: '賣出',
+          code: '2330',
+          qty: 100,
+          price: 980,
+        },
+      ],
+    })
+
+    expect(summary).toEqual({
+      auditOnlySellCount: 2,
+      auditOnlySellUnverifiableCount: 4,
+    })
+  })
+
+  it('M05: reports summary.auditOnlySellStatus = unavailable and omits count when host lists read fails', async () => {
+    vi.resetModules()
+    vi.doMock('../../api/_lib/portfolio-lists-store.js', async (importOriginal) => {
+      const actual = await importOriginal()
+      return {
+        ...actual,
+        portfolioListsStore: {
+          ...actual.portfolioListsStore,
+          read: vi.fn().mockRejectedValue(new Error('disk offline')),
+        },
+      }
+    })
+    try {
+      const { default: handler } = await import('../../api/trade-audit.js')
+      const res = createMockResponse()
+      await handler(
+        createRequest({
+          method: 'GET',
+          headers: { host: 'localhost:3002' },
+          query: { portfolioId: 'me', limit: '81' },
+        }),
+        res
+      )
+      expect(res.statusCode).toBe(200)
+      expect(res.payload.summary.auditOnlySellStatus).toBe('unavailable')
+      expect(res.payload.summary).not.toHaveProperty('auditOnlySellCount')
+      expect(res.payload.summary).not.toHaveProperty('auditOnlySellUnverifiableCount')
+    } finally {
+      vi.doUnmock('../../api/_lib/portfolio-lists-store.js')
+      vi.resetModules()
     }
   })
 })

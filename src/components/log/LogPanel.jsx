@@ -873,12 +873,29 @@ const SALE_COST_NOTE = '沒扣賣出的手續費和交易稅'
 
 // Entries written before the figure existed have no value. They stay out of the
 // total and are counted, so a missing value never reads as a result of 0.
-function summarizeRealized(items = [], { auditOnlySellCount = 0 } = {}) {
+function summarizeRealized(
+  items = [],
+  {
+    auditOnlySellCount = 0,
+    auditOnlySellUnverifiableCount = 0,
+    auditOnlySellUnavailable = false,
+  } = {}
+) {
   const sales = items.filter((item) => item.action === 'SELL')
   const known = sales.filter((item) => item.realized != null)
   const missingCount = sales.length - known.length
-  const auditOnlyNote =
-    auditOnlySellCount > 0 ? `另有 ${auditOnlySellCount} 筆只在後台紀錄，沒算進去` : ''
+  const auditNotes = []
+  if (auditOnlySellUnavailable) {
+    auditNotes.push('後台紀錄這次讀不到，沒辦法核對')
+  } else {
+    if (auditOnlySellCount > 0) {
+      auditNotes.push(`另有 ${auditOnlySellCount} 筆只在後台紀錄，沒算進去`)
+    }
+    if (auditOnlySellUnverifiableCount > 0) {
+      auditNotes.push(`另有 ${auditOnlySellUnverifiableCount} 筆後台賣出核對不了`)
+    }
+  }
+  const auditOnlyNote = auditNotes.join('。')
   if (sales.length === 0) {
     return {
       value: '$0',
@@ -1172,7 +1189,18 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
       listsSync.status === 'synced' &&
       listsSync.lastSyncedAt != null)
   const ownerListsUnsynced = isOwnerPortfolio && !ownerListsSynced
+  const summaryAuditOnlySellStatus = String(activeAuditSummary?.auditOnlySellStatus || '').trim()
   const summaryAuditOnlySellCount = resolveSummaryCount(activeAuditSummary, 'auditOnlySellCount')
+  const summaryAuditOnlySellUnverifiableCount = resolveSummaryCount(
+    activeAuditSummary,
+    'auditOnlySellUnverifiableCount'
+  )
+  const auditOnlySellUnavailable =
+    isOwnerPortfolio &&
+    !isCanonicalCapture &&
+    (activeAuditStatus === 'error' ||
+      summaryAuditOnlySellStatus === 'unavailable' ||
+      (activeAuditStatus === 'ready' && summaryAuditOnlySellCount == null))
   const realizedDegraded = isOwnerPortfolio ? ownerListsUnsynced : auditDataDegraded
   const realizedQuality = realizedDegraded ? 'degraded' : 'ok'
   const ownerRealizedItems = isOwnerPortfolio
@@ -1193,6 +1221,10 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
       }
     : summarizeRealized(isOwnerPortfolio ? ownerRealizedItems : items, {
         auditOnlySellCount: isOwnerPortfolio ? (summaryAuditOnlySellCount ?? 0) : 0,
+        auditOnlySellUnverifiableCount: isOwnerPortfolio
+          ? (summaryAuditOnlySellUnverifiableCount ?? 0)
+          : 0,
+        auditOnlySellUnavailable,
       })
   const buyCountLabel = auditDataDegraded ? `買 至少 ${buyCount}` : `買 ${buyCount}`
   const sellCountLabel = auditDataDegraded ? `賣 至少 ${sellCount}` : `賣 ${sellCount}`

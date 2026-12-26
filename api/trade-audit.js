@@ -8,7 +8,7 @@ import { getPortfolioListsKey, portfolioListsStore } from './_lib/portfolio-list
 import { PortfolioAccessError, requirePortfolioOrLocalDev } from './_lib/require-portfolio.js'
 import {
   appendTradeAuditEntry,
-  computeAuditOnlySellCount,
+  computeAuditOnlySellSummary,
   readTradeAuditEntries,
   TradeAuditScopeError,
 } from './_lib/trade-audit.js'
@@ -44,12 +44,16 @@ async function handler(req, res) {
         try {
           const hostLists = await portfolioListsStore.read(getPortfolioListsKey('me'))
           const hostTradeLog = Array.isArray(hostLists?.tradeLog) ? hostLists.tradeLog : []
-          summary.auditOnlySellCount = await computeAuditOnlySellCount({
+          const sellSummary = await computeAuditOnlySellSummary({
             portfolioId,
             tradeLog: hostTradeLog,
           })
+          summary.auditOnlySellStatus = 'ready'
+          summary.auditOnlySellCount = sellSummary.auditOnlySellCount
+          summary.auditOnlySellUnverifiableCount = sellSummary.auditOnlySellUnverifiableCount
         } catch {
-          // Omit auditOnlySellCount on host lists read error instead of fabricating 0.
+          // Report unavailable explicitly instead of fabricating 0.
+          summary.auditOnlySellStatus = 'unavailable'
         }
       }
 

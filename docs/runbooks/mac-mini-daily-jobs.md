@@ -72,20 +72,20 @@
 
 ## 第一次啟用（HPI 正式區）
 
-自動排程 `runHpi` 會先檢查所有適用組合的正式區 head。**若全部組合都還沒有正式區**，排程不會啟動子程序、exit 3、不寫完成紀錄，並在 stderr 記「`holdings-price-index 正式區還沒啟用，要先手動跑一次`」；讀正式區 head 失敗時也直接 exit 3（不當成空正式區）。只要至少一個組合已啟用，之後排程就照常往下接。
+自動排程 `runHpi` 會先檢查所有適用組合的正式區 head。**若全部組合都還沒有正式區**，排程不啟動子程序、exit 3、不寫完成紀錄，並在 stderr 記「`holdings-price-index 正式區還沒啟用，要先手動跑一次`」；讀正式區 head 失敗時同樣直接 exit 3。12/31 換版當晚舊版 22:20 已留下 `cron-runs/holdings-price-index/2026-12-31.json`，23:25 排程會印 `already done`、不會自己跑，實際啟用由安裝包腳本逐步驗收，本節只留規則。
 
-12/31 換版當晚要由 HA 手動執行（舊版 22:20 已經留下 `cron-runs/holdings-price-index/2026-12-31.json`，所以新版 23:25 排程會印 `already done`、不會自己跑）：
+- `exit 0` 和 `written` 也可能是退件（`rejected`），每一步都必須確認紀錄種類是 `candidate`。
+- `shadow` 和 `promote` 不是同一份租約，第 1 步過關後可以直接做第 2 步。
 
-1. 先手動跑試算，**必須明寫目標日期 `2026-12-31`**：
-   `node scripts/compute-holdings-price-index.mjs --mode shadow --target-date 2026-12-31`
-   （不帶日期會預設算 `2026-12-30`，而舊版 22:20 已經把試算區 head 推到 `2026-12-31`，會直接回 `target_behind_head`、exit `1`。）
-   預期結果：結束碼 `0`，stdout 收據 JSON 為 `mode: "shadow"`、`targetDate: "2026-12-31"`、`exitCode: 0`、`outcome: "up_to_date"`（若當晚有修訂則為 `"written"`），且各 `portfolios[].head.latestObservationDate === "2026-12-31"`、`headReadback === "verified"`。接著檢查 `holdings-price-index-shadow/portfolios/*/generations/<planHash>/observations/`，確認 `2026-12-18` 起每個交易日都是 `kind: "candidate"`（契約要求連續 7 筆）。
-   （第 1 步 `shadow` 寫 `holdings-price-index-shadow/`，第 2 步 `promote` 寫 `holdings-price-index/`，**兩者不是同一份租約**，第 1 步結束後可直接跑第 2 步。）
-2. 手動建立正式區起點：`node scripts/compute-holdings-price-index.mjs --mode promote --target-date 2026-12-18`。
-3. **等 5 分鐘**：第 2 步程序結束後不會提前解除正式區租約（租約 240 秒＋接管餘裕 30 秒＝270 秒）；馬上跑第 3 步會回 `plan_busy`。
-4. 再跑一次接到 `12/30`：`node scripts/compute-holdings-price-index.mjs --mode promote --target-date 2026-12-30`。
-   （**看到 `plan_busy` 就等 5 分鐘，用同一條指令重跑，不要刪鎖、不要改檔。**）
-5. 逐組確認所有適用組合的正式區 head 都已到 `2026-12-30`，再讀回 `/api/holdings-price-index`：`index.alignedDayCount`（N）應該是 `6`。之後每晚 23:25 排程自動往後接。
+**任何一步沒過就停，不可以跳到下一步。起點設錯不能倒退。** 第 2 步沒過，不可以改跑第 4 步。
+
+| 指令 | 過關條件 | 沒過怎麼辦 |
+| --- | --- | --- |
+| 1. `node scripts/compute-holdings-price-index.mjs --mode shadow --target-date 2026-12-31` | exit `0`；每組 `headReadback` 是 `verified`、head 到 `2026-12-31`；且該 head 目前 `planHash` 底下，`2026-12-18` 起每個交易日都是 `candidate`（9 個交易日）。 | 停止並查收據與試算觀測檔；不得進第 2 步。 |
+| 2. `node scripts/compute-holdings-price-index.mjs --mode promote --target-date 2026-12-18` | exit `0`；每組正式 head 是 `2026-12-18`、`latestRecordKind` 是 `candidate`。 | 停止並查收據；**不可以改跑第 4 步**。 |
+| 3. `sleep 300`（從第 2 步結束起算） | 第 2 步已過關，且自程序結束起滿 300 秒（正式區租約 240 秒＋接管餘裕 30 秒＝270 秒）。 | 補足剩餘秒數再做第 4 步。 |
+| 4. `node scripts/compute-holdings-price-index.mjs --mode promote --target-date 2026-12-30` | exit `0`；每組正式 head 是 `2026-12-30`、`latestRecordKind` 是 `candidate`。 | 若為 `plan_busy`（exit `2`），等 5 分鐘用同一條指令重跑（不刪鎖、不改檔）；其餘失敗停止查收據。 |
+| 5. `GET /api/holdings-price-index?portfolioId=<組合>`（每個適用組合各查一次） | HTTP `200`、`status` 是 `ready`、`index.observationDate` 是 `2026-12-30`、`alignedDayCount` 是 `6`。 | 停止並查正式 head、大盤驗證與 API 紀錄；不視為啟用完成。 |
 
 ## 自 2026-11-28(Sat) 補資料
 

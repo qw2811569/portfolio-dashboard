@@ -21,6 +21,7 @@ const OWNER_META = MORNING_NOTE_PORTFOLIOS[OWNER_PORTFOLIO_ID]
 
 const FETCH_TIMEOUT_MS = 20000
 const DEFAULT_DETAIL_DELAY_MS = 3000
+const DEFAULT_DETAIL_BUDGET_MS = 120000
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/u
 const UNIT_DECIMAL_RE = /^\+?[0-9][0-9,]*(\.[0-9]+)?$/u
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -89,21 +90,25 @@ const detailMatchesRow = (detailUrl, code, date) => {
   }
 }
 
-/** @param {any} parsed @param {{ heldCodes?: Set<string>, fetchDetail?: Function, detailDelayMs?: number, sleep?: Function }} [options] */
+/** @param {any} parsed @param {{ heldCodes?: Set<string>, fetchDetail?: Function, detailDelayMs?: number, detailBudgetMs?: number, nowMs?: () => number, sleep?: Function }} [options] */
 export async function parseTwseExRightsRows(
   parsed,
   {
     heldCodes = new Set(),
-    fetchDetail = (url) => fetchJsonText(url, fetch, FETCH_TIMEOUT_MS),
+    fetchDetail = (url, timeoutMs = FETCH_TIMEOUT_MS) => fetchJsonText(url, fetch, timeoutMs),
     detailDelayMs = DEFAULT_DETAIL_DELAY_MS,
+    detailBudgetMs = DEFAULT_DETAIL_BUDGET_MS,
+    nowMs = () => Date.now(),
     sleep = defaultSleep,
   } = {}
 ) {
-  if (!parsed || parsed.status !== 'ok') return { rows: [], malformedCount: 0 }
+  if (!parsed || parsed.status !== 'ok') return { rows: [], malformedCount: 0, timedOut: false }
   const { fields, rows } = parsed
   const out = []
   let malformedCount = 0
+  let timedOut = false
   let fetched = 0
+  const startedAtMs = nowMs()
   for (const row of rows) {
     const code = cell(row, fields, '股票代號')
     const date = parseRwdDate(cell(row, fields, '資料日期'))
@@ -134,9 +139,21 @@ export async function parseTwseExRightsRows(
       out.push(unknownRow('twse', code, date))
       continue
     }
+    const elapsed = nowMs() - startedAtMs
+    if (elapsed >= detailBudgetMs || (fetched > 0 && elapsed + detailDelayMs >= detailBudgetMs)) {
+      timedOut = true
+      out.push(unknownRow('twse', code, date))
+      continue
+    }
     if (fetched > 0 && detailDelayMs > 0) await sleep(detailDelayMs)
+    const remainingMs = detailBudgetMs - (nowMs() - startedAtMs)
+    if (remainingMs <= 0) {
+      timedOut = true
+      out.push(unknownRow('twse', code, date))
+      continue
+    }
     fetched += 1
-    const detail = await fetchDetail(detailUrl)
+    const detail = await fetchDetail(detailUrl, Math.min(FETCH_TIMEOUT_MS, remainingMs))
     const map = detail?.ok ? parseTwseDetail(detail.payload) : null
     if (!map || (map.has('股票代號') && map.get('股票代號') !== code)) {
       out.push(unknownRow('twse', code, date))
@@ -155,7 +172,7 @@ export async function parseTwseExRightsRows(
       }),
     })
   }
-  return { rows: out, malformedCount }
+  return { rows: out, malformedCount, timedOut }
 }
 
 /** @param {any} parsed */
@@ -235,14 +252,20 @@ function mergeMarket(
     const key = rowKey(row)
     if (!shouldKeepPrevious(mergedByKey.get(key), row)) mergedByKey.set(key, row)
   }
-  if (parsedResult.malformedCount > 0) {
+  if (parsedResult.malformedCount > 0 || parsedResult.timedOut) {
+    const reasons = [
+      parsedResult.malformedCount > 0
+        ? `malformed_summary_rows:${parsedResult.malformedCount}`
+        : '',
+      parsedResult.timedOut ? 'detail_budget_exceeded' : '',
+    ].filter(Boolean)
     return {
       source: {
         from: prevFrom,
         through: prevThrough,
         fetchedAt,
         ok: false,
-        why: `malformed_summary_rows:${parsedResult.malformedCount}`,
+        why: reasons.join(';'),
       },
       count: rows.length,
     }
@@ -311,7 +334,9 @@ export async function collectExRights({
   heldCodes = null,
   dryRun = false,
   detailDelayMs = DEFAULT_DETAIL_DELAY_MS,
+  detailBudgetMs = DEFAULT_DETAIL_BUDGET_MS,
   now = new Date(),
+  nowMs = () => Date.now(),
   fetchImpl = fetch,
   sleep = defaultSleep,
   readSnapshot = () => readExRightsSnapshot(),
@@ -344,11 +369,13 @@ export async function collectExRights({
     twseParsed.status === 'ok'
       ? await parseTwseExRightsRows(twseParsed, {
           heldCodes: mergedHeldCodes,
-          fetchDetail: (url) => fetchJsonText(url, fetchImpl, FETCH_TIMEOUT_MS),
+          fetchDetail: (url, timeoutMs) => fetchJsonText(url, fetchImpl, timeoutMs),
           detailDelayMs,
+          detailBudgetMs,
+          nowMs,
           sleep,
         })
-      : { rows: [], malformedCount: 0 }
+      : { rows: [], malformedCount: 0, timedOut: false }
   const twse = mergeMarket(
     twseParsed,
     twseResult,

@@ -398,7 +398,6 @@ function normalizeLogItem({
   const time = formatTime(safeTrade.time || '')
   const displayTime = resolveDisplayedTradeTime(safeTrade)
   const memo = resolveMemo(safeTrade)
-  const loggedAt = String(safeTrade.loggedAt || '').trim()
   const financing =
     safeTrade.financing === '融資' || safeTrade.financing === '融券' ? safeTrade.financing : ''
   const id =
@@ -418,7 +417,6 @@ function normalizeLogItem({
     realized: normalizeOptionalNumeric(safeTrade.realized),
     realizedCost: normalizeOptionalNumeric(safeTrade.realizedCost),
     realizedNote: String(safeTrade.realizedNote || '').trim(),
-    loggedAt,
     financing,
     date,
     dateFull,

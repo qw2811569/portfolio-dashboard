@@ -739,8 +739,7 @@ async function handler(req, res) {
       }
 
       if (action === 'load-holdings') {
-        const portfolioId = req.body?.portfolioId || req.query?.portfolioId || 'me'
-        return respondWithReadResult(res, await mapHoldingsReadAction({ portfolioId }))
+        return respondWithReadResult(res, await mapHoldingsReadAction())
       }
 
       return res.status(400).json({ error: '未知 action' })

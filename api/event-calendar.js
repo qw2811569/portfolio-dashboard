@@ -2956,6 +2956,22 @@ export function isDateInRange(dateStr, today, endDate) {
 }
 
 // ── 月營收公布日 ──
+// 依據：
+// - 2027/01 春節展延（2/15、保險最晚 2/19）：證期局 2026-12-03 新聞稿
+//   「延長公開發行公司116年1月份營運情形之公告申報期限」
+//   https://www.sfb.gov.tw/ch/home.jsp?id=95&parentpath=0,2&mcustomize=news_view.jsp&dataserno=202612030003&dtable=News
+// - 保險業及具保險子公司之公司每月最晚 15 號：
+//   「公開發行公司財務報告及營運情形公告申報特殊適用範圍辦法」第 3 條第 5 款
+//   https://law.fsc.gov.tw/LawContent.aspx?id=GL000593
+// 原文為「因作業時間確有不及……得延長至」，故 15 號／19 號為最晚期限。
+const REVENUE_DEADLINE_OVERRIDES = Object.freeze({
+  '2027/01': Object.freeze({
+    deadline: '2027-02-15',
+    insuranceDeadline: '2027-02-19',
+    reason: '春節展延',
+  }),
+})
+
 export function generateRevenueAnnouncementEvents(today, rangeDays, stockCodes = []) {
   const events = []
   const todayKey = resolveTaipeiDateKey(today)
@@ -2968,23 +2984,45 @@ export function generateRevenueAnnouncementEvents(today, rangeDays, stockCodes =
   const holdingSummary = formatHoldingSummary(eligibleStockCodes)
 
   while (formatDateOnly(year, month, 1) <= endKey) {
+    const previousMonth = new Date(Date.UTC(year, month - 2, 1))
+    const monthLabel = `${previousMonth.getUTCFullYear()}/${String(
+      previousMonth.getUTCMonth() + 1
+    ).padStart(2, '0')}`
+    const override = REVENUE_DEADLINE_OVERRIDES[monthLabel] || null
     // 每月 10 號是月營收公布法定截止日；遇週末或國定假日順延至次一營業日。
     const nominalDeadline = formatDateOnly(year, month, 10)
-    const actualDeadline = resolveNextTaiwanBusinessDay(nominalDeadline, {
-      treatSettlementOnlyAsClosed: false,
-    })
+    const actualDeadline = override
+      ? override.deadline
+      : resolveNextTaiwanBusinessDay(nominalDeadline, {
+          treatSettlementOnlyAsClosed: false,
+        })
     if (actualDeadline && actualDeadline >= todayKey && actualDeadline <= endKey) {
-      const previousMonth = new Date(Date.UTC(year, month - 2, 1))
-      const monthLabel = `${previousMonth.getUTCFullYear()}/${String(
-        previousMonth.getUTCMonth() + 1
-      ).padStart(2, '0')}`
+      const nominalInsuranceDeadline = formatDateOnly(year, month, 15)
+      const insuranceDeadline = override
+        ? override.insuranceDeadline
+        : resolveNextTaiwanBusinessDay(nominalInsuranceDeadline, {
+            treatSettlementOnlyAsClosed: false,
+          })
       const [, actMonth, actDay] = actualDeadline
         .split('-')
         .map((part) => Number.parseInt(part, 10))
+      const [, insMonth, insDay] = insuranceDeadline
+        .split('-')
+        .map((part) => Number.parseInt(part, 10))
       const rolled = actualDeadline !== nominalDeadline
-      const baseDetail = rolled
-        ? `原定 ${month}/10，遇假日順延至 ${actMonth}/${actDay} 公布截止（如遇春節專案展延以主管機關公告為準）`
-        : `所有上市櫃公司 ${monthLabel} 月營收公布截止`
+      const insuranceNote = `保險業和有保險子公司的公司最晚 ${insMonth}/${insDay}`
+      const febCaveat = month === 2 && !override ? '（如遇春節專案展延以主管機關公告為準）' : ''
+      const title = override
+        ? `${actMonth}/${actDay} 公布截止｜${monthLabel} 月營收（${override.reason}）`
+        : rolled
+          ? `${actMonth}/${actDay} 公布截止｜${monthLabel} 月營收（遇假日順延）`
+          : `${month}/10 公布｜${monthLabel} 月營收`
+      const leadDetail = override
+        ? `原定 ${month}/10，因春節延到 ${actMonth}/${actDay}（金管會公告）`
+        : rolled
+          ? `原定 ${month}/10，遇假日順延至 ${actMonth}/${actDay} 公布截止${febCaveat}`
+          : `上市櫃公司 ${monthLabel} 月營收公布截止${febCaveat}`
+      const baseDetail = `${leadDetail}；${insuranceNote}`
 
       events.push({
         id: `rev-${actualDeadline}`,
@@ -2993,9 +3031,7 @@ export function generateRevenueAnnouncementEvents(today, rangeDays, stockCodes =
         type: 'revenue',
         eventType: 'earnings',
         source: 'auto-calendar',
-        title: rolled
-          ? `${actMonth}/${actDay} 公布截止｜${monthLabel} 月營收（遇假日順延）`
-          : `${month}/10 公布｜${monthLabel} 月營收`,
+        title,
         detail: holdingSummary ? `${baseDetail} · 關注：${holdingSummary}` : baseDetail,
         stocks: eligibleStockCodes,
         status: 'pending',

@@ -188,6 +188,7 @@ afterEach(() => {
 function setupShareholdingIncident({
   codes,
   delayAttempts = [1],
+  delayCodeFirstAttempt = new Set(),
   delayMs = 1500,
   onSecondPass = null,
   onBeforeRetryFetch = null,
@@ -255,7 +256,9 @@ function setupShareholdingIncident({
     if (!parsed) throw new Error(`unexpected request: ${url}`)
     const currentCode = activeCode
     const attempt = currentCode ? attemptsByCode.get(currentCode) || 1 : 1
-    const isDelayedFirst = currentCode === firstCode && delayAttempts.includes(attempt)
+    const isDelayedFirst =
+      (currentCode === firstCode && delayAttempts.includes(attempt)) ||
+      (delayCodeFirstAttempt.has(currentCode) && attempt === 1)
     if (isDelayedFirst) {
       await fakeDelay(delayMs)
     }
@@ -515,19 +518,43 @@ describe('FinMind warmer timeout retry', () => {
     }
   })
 
+  async function seedOtherDatasetsWithRealWriter(codes) {
+    const { writeDayCacheRange } = await import('../../api/_lib/finmind-day-cache.js')
+    for (const dataset of ['price', 'institutional', 'margin', 'valuation']) {
+      for (const code of codes) {
+        await writeDayCacheRange(cache, dataset, code, {
+          startDate: day,
+          endDate: day,
+          rows: [{ date: day, close: 100 }],
+          now: runAt,
+        })
+      }
+    }
+  }
+
+  function runProdCheck() {
+    const offline = "globalThis.fetch = async () => { throw new Error('offline') }"
+    return spawnSync(
+      process.execPath,
+      [
+        '--import',
+        'data:text/javascript,' + encodeURIComponent(offline),
+        'scripts/prod-check.mjs',
+        '--data-dir',
+        root,
+        '--log-dir',
+        path.join(root, 'logs'),
+        '--now',
+        `${day}T23:59:00+08:00`,
+      ],
+      { env: { HOME: root }, encoding: 'utf8', timeout: 16000 }
+    )
+  }
+
   it('fails with exit 3 and turns prod-check finmind-day-cache red when one stock is truly empty', async () => {
     const codes = ['2330', '2317']
     await writeTrackedRoster(codes)
-    for (const dataset of ['price', 'institutional', 'margin', 'valuation']) {
-      for (const code of codes) {
-        const file = dayFile(dataset, code)
-        fs.mkdirSync(path.dirname(file), { recursive: true })
-        fs.writeFileSync(
-          file,
-          JSON.stringify({ code, dataset, date: day, row: { date: day, close: 100 } })
-        )
-      }
-    }
+    await seedOtherDatasetsWithRealWriter(codes)
 
     const harness = setupShareholdingIncident({
       codes,
@@ -544,22 +571,40 @@ describe('FinMind warmer timeout retry', () => {
     expect(fs.existsSync(dayFile('shareholding', '2317'))).toBe(false)
     expect(fs.existsSync(dayFile('shareholding', '2330'))).toBe(true)
 
-    const offline = "globalThis.fetch = async () => { throw new Error('offline') }"
-    const { status, stdout, stderr } = spawnSync(
-      process.execPath,
-      [
-        '--import',
-        'data:text/javascript,' + encodeURIComponent(offline),
-        'scripts/prod-check.mjs',
-        '--data-dir',
-        root,
-        '--log-dir',
-        path.join(root, 'logs'),
-        '--now',
-        `${day}T23:59:00+08:00`,
-      ],
-      { env: { HOME: root }, encoding: 'utf8', timeout: 16000 }
-    )
+    const { status, stdout, stderr } = runProdCheck()
+    expect(status, stderr).toBe(0)
+    expect(stdout).not.toContain('2330')
+    expect(stdout).not.toContain('2317')
+    const item = JSON.parse(stdout).items.find((row) => row.id === 'finmind-day-cache')
+    expect(item.status).toBe('stale')
+    expect(item.detail).toContain('shareholding 1 檔無日檔')
+  })
+
+  it('fails with exit 3 and turns prod-check red when a timed-out stock still lacks valid data on retry', async () => {
+    const codes = ['2330', '2317']
+    await writeTrackedRoster(codes)
+    await seedOtherDatasetsWithRealWriter(codes)
+
+    const harness = setupShareholdingIncident({
+      codes,
+      delayAttempts: [],
+      delayCodeFirstAttempt: new Set(['2317']),
+      delayMs: 1500,
+      emptyCodes: new Set(['2317']),
+      officialFailCodes: new Set(['2317']),
+    })
+    await harness.attachInternalFetchSpy()
+
+    const exit = await driveTimers(runWarmCron('warm-finmind-dataset@shareholding', runAt))
+
+    expect(harness.attemptsByCode.get('2317')).toBe(2)
+    expect(harness.attemptsByCode.get('2330')).toBe(1)
+    expect(exit).toBe(3)
+    expect(fs.existsSync(receiptPath('shareholding'))).toBe(false)
+    expect(fs.existsSync(dayFile('shareholding', '2317'))).toBe(false)
+    expect(fs.existsSync(dayFile('shareholding', '2330'))).toBe(true)
+
+    const { status, stdout, stderr } = runProdCheck()
     expect(status, stderr).toBe(0)
     expect(stdout).not.toContain('2330')
     expect(stdout).not.toContain('2317')

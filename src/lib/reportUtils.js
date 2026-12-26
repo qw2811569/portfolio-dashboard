@@ -5,14 +5,7 @@ import { HISTORY_ENTRY_LIMIT } from '../constants.js'
 import { MAX_AUTO_RETRY_COUNT, clampRetryCount } from './analysisRetry.js'
 import { inferAnalysisStatus, normalizeAnalysisStatus } from './analysisStatus.js'
 import { normalizeBrainAuditBuckets } from './brainRuntime.js'
-import {
-  compareSameDayReportRecency,
-  inferRowKind,
-  isNewerVersionOfSameReport,
-  normalizeReportIdKey,
-  parseAnalysisVersion,
-  parseReportSavedTimeMs,
-} from './dailyReportContract.js'
+import { inferRowKind, isNewerVersionOfSameReport } from './dailyReportContract.js'
 import { FIXED_DAILY_REPORT_FORMAT, isFixedFormatDailyReport } from './fixedClosingReport.js'
 import { parseFlexibleDate } from './datetime.js'
 import { parseNonNegativeCount, toNullableNumber } from './numericUtils.js'
@@ -397,7 +390,7 @@ export function normalizeDailyReportEntry(value) {
       retryCount: clampRetryCount(value.retryCount),
       lastRetryAt: toNullableNumber(value.lastRetryAt),
       retryable: false,
-      analysisVersion: parseAnalysisVersion(value.analysisVersion),
+      analysisVersion: Math.max(1, toNullableNumber(value.analysisVersion) ?? 1),
       rerunReason: String(value.rerunReason || '').trim() || null,
       finmindConfirmation:
         value.finmindConfirmation && typeof value.finmindConfirmation === 'object'
@@ -447,7 +440,7 @@ export function normalizeDailyReportEntry(value) {
         ? value.retryable
         : resolvedAnalysisStatus === 'failed' &&
           clampRetryCount(value.retryCount) < MAX_AUTO_RETRY_COUNT,
-    analysisVersion: parseAnalysisVersion(value.analysisVersion),
+    analysisVersion: Math.max(1, Number(value.analysisVersion) || 1),
     rerunReason: String(value.rerunReason || '').trim() || null,
     finmindConfirmation:
       value.finmindConfirmation && typeof value.finmindConfirmation === 'object'
@@ -464,17 +457,6 @@ export function normalizeDailyReportEntry(value) {
   })
 }
 
-function compareHistoryEntries(left, right) {
-  const leftDate = normalizeReportDateKey(left?.date || left?.marketDate || left?.displayDate || '')
-  const rightDate = normalizeReportDateKey(
-    right?.date || right?.marketDate || right?.displayDate || ''
-  )
-  if (leftDate && rightDate && leftDate !== rightDate) {
-    return rightDate.localeCompare(leftDate)
-  }
-  return compareSameDayReportRecency(left, right)
-}
-
 export function normalizeAnalysisHistoryEntries(entries) {
   if (!Array.isArray(entries)) return []
   const byKey = new Map()
@@ -483,54 +465,45 @@ export function normalizeAnalysisHistoryEntries(entries) {
     .filter((entry) => entry && typeof entry === 'object')
     .map((entry) => normalizeDailyReportEntry(entry))
   normalizedEntries.forEach((entry) => {
-    const id = normalizeReportIdKey(entry?.id)
+    const id = String(entry?.id ?? '').trim()
     if (!id) return
     const kept = newestById.get(id)
     if (!kept || isNewerVersionOfSameReport(entry, kept)) newestById.set(id, entry)
   })
   normalizedEntries.forEach((normalizedEntry) => {
-    const entryKey = normalizeReportIdKey(normalizedEntry?.id)
+    const entryKey = String(normalizedEntry?.id ?? '').trim()
     if (entryKey && newestById.get(entryKey) !== normalizedEntry) return
     const date = String(
       normalizedEntry?.date || normalizedEntry?.marketDate || normalizedEntry?.displayDate || ''
     ).trim()
-    const dateKey = normalizeReportDateKey(date) || date
     const stage = String(normalizedEntry?.analysisStage || 'legacy').trim() || 'legacy'
-    const version = parseAnalysisVersion(normalizedEntry?.analysisVersion)
-    const id = normalizeReportIdKey(normalizedEntry?.id)
-    const savedTimeMs = parseReportSavedTimeMs(normalizedEntry)
-    let key
-    if (dateKey && version != null) {
-      key = `date:${dateKey}:stage:${stage}:v${version}`
-    } else if (dateKey) {
-      const noVerSuffix = id
+    const version = Math.max(1, Number(normalizedEntry?.analysisVersion) || 1)
+    const id = String(normalizedEntry?.id ?? '').trim()
+    const key = date
+      ? `date:${date}:stage:${stage}:v${version}`
+      : id
         ? `id:${id}`
-        : savedTimeMs != null
-          ? `ts:${savedTimeMs}`
-          : [
-              'sig',
-              String(normalizedEntry?.time || '').trim(),
-              String(normalizedEntry?.aiInsight || '').trim(),
-              normalizedEntry?.finmindDataCount ?? 'null',
-              normalizedEntry?.totalTodayPnl ?? 'null',
-            ].join('|')
-      key = `date:${dateKey}:stage:${stage}:no-ver:${noVerSuffix}`
-    } else if (id) {
-      key = `id:${id}`
-    } else {
-      key = [
-        'fp',
-        stage,
-        version ?? 'no-ver',
-        String(normalizedEntry?.generatedAt || normalizedEntry?.time || '').trim(),
-      ].join('|')
-    }
+        : [
+            'fp',
+            stage,
+            version,
+            String(normalizedEntry?.generatedAt || normalizedEntry?.time || '').trim(),
+          ].join('|')
     const prev = byKey.get(key)
-    if (!prev || compareSameDayReportRecency(normalizedEntry, prev) < 0) {
+    // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
+    const entryId = Number(normalizedEntry?.id) || 0
+    // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
+    const prevId = Number(prev?.id) || 0
+    if (!prev || entryId > prevId) {
       byKey.set(key, normalizedEntry)
     }
   })
-  return Array.from(byKey.values()).sort(compareHistoryEntries).slice(0, HISTORY_ENTRY_LIMIT)
+  return (
+    Array.from(byKey.values())
+      // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
+      .sort((a, b) => (Number(b?.id) || 0) - (Number(a?.id) || 0))
+      .slice(0, HISTORY_ENTRY_LIMIT)
+  )
 }
 
 export function findConfirmedSameDayReportForPreliminary(currentReport, analysisHistory = []) {
@@ -549,7 +522,8 @@ export function findConfirmedSameDayReportForPreliminary(currentReport, analysis
         if (!entry || entry.analysisStage !== 't1-confirmed') return false
         return normalizeReportDateKey(entry.date || entry.marketDate || '') === currentDate
       })
-      .sort(compareSameDayReportRecency)[0] || null
+      // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
+      .sort((left, right) => (Number(right?.id) || 0) - (Number(left?.id) || 0))[0] || null
   )
 }
 

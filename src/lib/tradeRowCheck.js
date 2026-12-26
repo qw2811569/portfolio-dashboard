@@ -18,7 +18,6 @@ import {
   sortTradeDraftsChronologically,
 } from './tradeParseUtils.js'
 import { AMOUNT_ISSUE } from './tradeTextLine.js'
-import { filterActiveTradeLog } from './tradeUndo.js'
 
 const MAX_PRICE_GAP = 0.25
 const PRICE_COMPARABLE_DAYS = 30
@@ -162,9 +161,7 @@ export function buildTradeKnowledge({
     heldQty,
     invalidQtyCodes,
     loggedTradeKeys: new Set(
-      [...filterActiveTradeLog(tradeLog), ...filterActiveTradeLog(auditTrades)]
-        .map(tradeDuplicateKey)
-        .filter(Boolean)
+      [...(tradeLog ?? []), ...(auditTrades ?? [])].map(tradeDuplicateKey).filter(Boolean)
     ),
     officialNames,
     aggregateOnly: Boolean(aggregateOnly),

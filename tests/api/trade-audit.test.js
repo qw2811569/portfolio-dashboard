@@ -742,40 +742,6 @@ describe('api/_lib/trade-audit · one portfolio, two id labels', () => {
           { filePath: auditFilePath }
         )
       }
-      // 1 undone sell ONLY in audit -> MUST NOT count.
-      const undoneStamp = '2026-12-01T03:00:00.000Z'
-      await appendTradeAuditEntry(
-        createAuditPayload({
-          portfolioId: 'me',
-          ts: '2026-12-01T03:00:01.000Z',
-          after: {
-            holdings: [],
-            tradeLogCount: 10,
-            appendedTradeLogEntries: [
-              {
-                loggedAt: undoneStamp,
-                date: '2026/12/01',
-                action: '賣出',
-                code: '2330',
-                qty: 1000,
-                price: 999,
-              },
-            ],
-          },
-        }),
-        { filePath: auditFilePath }
-      )
-      await appendTradeAuditEntry(
-        createAuditPayload({
-          portfolioId: 'me',
-          ts: '2026-12-01T03:05:00.000Z',
-          action: 'trade.undo',
-          before: { holdings: [], targetLoggedAt: undoneStamp },
-          after: { holdings: [], undoneLoggedAt: undoneStamp },
-        }),
-        { filePath: auditFilePath }
-      )
-
       const meRes = createMockResponse()
       await handler(
         createRequest({

@@ -14,7 +14,6 @@ import {
   renderWeeklyReportText,
   buildWeeklyPdfDataFromViewModel,
 } from '../lib/weeklyExportAdapters.js'
-import { filterActiveTradeLog } from '../lib/tradeUndo.js'
 import {
   applyCloseFetchCompletion,
   fetchWeeklyCloseRecord,
@@ -134,7 +133,7 @@ export function useWeeklyReportClipboard({
       complianceMode: viewMode === 'insider-compressed' ? 'insider' : rawComplianceMode,
       holdings,
       watchlist,
-      tradeLog: filterActiveTradeLog(tradeLog),
+      tradeLog,
       analysisHistory,
       newsEvents,
       strategyBrain,

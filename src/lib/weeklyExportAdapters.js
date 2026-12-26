@@ -17,7 +17,6 @@ import { collectPortfolioStockIdentities } from './aggregateOnlyView.js'
 import { filterAggregateOnlyEvents } from './eventUtils.js'
 import { toNullableNumber } from './numericUtils.js'
 import { isViewModeEnabled } from './viewModeContract.js'
-import { filterActiveTradeLog } from './tradeUndo.js'
 
 const AGGREGATE_ONLY_NOTICE_TEXT = '這個組合只看合計，不列個股明細。'
 const AGGREGATE_ONLY_WATCHLIST_NOTICE_TEXT = '這個組合只看合計，不列觀察股明細。'
@@ -185,7 +184,7 @@ export function renderWeeklyReportText(model) {
         collectPortfolioStockIdentities({
           holdings: rows,
           watchlist: model.watchlistRows || model.watchlist,
-          tradeLog: filterActiveTradeLog(model.tradeLog),
+          tradeLog: model.tradeLog,
         })
       )
   const base = buildWeeklyReportTemplate({
@@ -257,7 +256,7 @@ export function buildWeeklyPdfDataFromViewModel(model) {
         collectPortfolioStockIdentities({
           holdings: model.valuation.rows,
           watchlist: model.watchlistRows || model.watchlist,
-          tradeLog: filterActiveTradeLog(model.tradeLog),
+          tradeLog: model.tradeLog,
         })
       )
   const data = buildWeeklyPdfData({

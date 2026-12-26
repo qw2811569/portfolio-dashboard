@@ -44,15 +44,8 @@
 6. **只看合計組合隱藏逐筆明細**
    - `!isViewModeEnabled('showHoldingsRows', viewMode)`（`insider-compressed`）時，交易日誌保留 hero 與四格合計統計，不抓後台逐筆稽核、隱藏篩選與逐筆清單／詳情，改顯示 `trade-log-aggregate-only-notice`（「這個組合只看合計，不列逐筆個股交易明細。」）。
 
-7. **復原最後一批成交（2026-12-26）**
-   - 最新一批旁邊提供 `[data-testid="trade-log-undo-button"]`（「復原這一批」）。按下後先展開 `[data-testid="trade-log-undo-confirm"]` 列出復原前後變化（股數、成本、已實現損益），再按 `[data-testid="trade-log-undo-confirm-button"]`（「確認復原」）才執行。
-   - 只准復原最新一批，且目前持股（比對代號、股數、成本）必須與稽核檔 `after.holdings` 一致、稽核檔存有套用前的持股、且無尚未處理的同步衝突；否則停用或顯示 `[data-testid="trade-log-undo-reason"]` 說明原因。
-   - 復原不刪任何紀錄：原列保留並標 `[data-testid="trade-log-undone-badge"]`（「已復原」），不計入筆數、累積實現損益、重複檢查、年化報酬或週報；稽核檔追加 `action: 'trade.undo'`。
-   - 寫入失敗或版本不符時保留 `[data-testid="trade-log-undo-error"]`，畫面不得宣稱已復原。
-   - 只看合計組合（`!isViewModeEnabled('showHoldingsRows', viewMode)`）的復原確認畫面只顯示批數與已實現損益變化，不得印出個股代號、股名、股數或成本；進入頁時不主動抓逐筆稽核，按「復原這一批」時才向後台核對。
-
-8. **誠實成交時間、真實同步時間、融券／融資標記、超過 80 批加總（2026-12-26）**
+7. **誠實成交時間、真實同步時間、融券／融資標記、超過 80 批加總（2026-12-26）**
    - 沒寫成交時間的交易列顯示「沒寫成交時間」，不得拿記錄時刻或稽核時間冒充。舊資料若 `time` 等於 `loggedAt` 台北時分或缺少 `loggedAt`，顯示「沒寫成交時間」而不改動儲存資料。
    - 「後台同步」副標顯示實際完成讀取主機稽核的台北時間，不得拿最新成交日期冒充。
    - 交易列與詳情若帶有 `financing`（`融資`／`融券`），顯示 `[data-testid="trade-log-financing-badge"]`。
-   - 擁有者（`me`）後台稽核超過 80 批時，清單仍寫「只列最近 80 批」，但「累積實現損益」改由完整交易日誌加總（略過已復原列）；若主機回報 `summary.auditOnlySellCount > 0`，加註「另有 N 筆只在後台紀錄，沒算進去」。非擁有者組合維持「資料不完整，暫不加總」。
+   - 擁有者（`me`）後台稽核超過 80 批時，清單仍寫「只列最近 80 批」，但「累積實現損益」改由完整交易日誌加總；若主機回報 `summary.auditOnlySellCount > 0`，加註「另有 N 筆只在後台紀錄，沒算進去」。非擁有者組合維持「資料不完整，暫不加總」。

@@ -8,7 +8,6 @@ import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
 import { parseTargetReportDay } from './targetEligibility.js'
 import { describeNotFilled, isNotFilledNote, isUnsureStatus } from './tradeFillStatus.js'
 import { readHeaderUnit, readQuantityUnit } from './tradeTableHeader.js'
-import { filterActiveTradeLog } from './tradeUndo.js'
 
 const DATE_FALLBACK_WARNING = '日期無法解析，已用今天'
 const HOLDING_SKIPPED_WARNING = '庫存(非成交)已略過'
@@ -1034,7 +1033,7 @@ export function summarizeTradeBatch(parsed) {
  * }}
  */
 export function summarizeLastUpload(tradeLog) {
-  const log = filterActiveTradeLog(tradeLog)
+  const log = Array.isArray(tradeLog) ? tradeLog.filter(Boolean) : []
   if (log.length === 0) {
     return {
       hasUpload: false,

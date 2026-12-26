@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { OWNER_PORTFOLIO_ID } from '../../constants.js'
 import { useIsMobile } from '../../hooks/useIsMobile.js'
 import { readCanonicalCaptureStateFromWindow } from '../../hooks/useAppShellUiState.js'
@@ -10,14 +10,6 @@ import { recordAuditTradeEntries } from '../../lib/tradeAuditCache.js'
 import { tradeDuplicateKey } from '../../lib/tradeRowCheck.js'
 import { ListsSyncNotice, Skeleton, SoftStateMessage } from '../common'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
-import { readHoldingsSyncMeta } from '../../lib/holdingsSync.js'
-import {
-  collectUndoneBatchLoggedAts,
-  evaluateLatestBatchUndo,
-  executeTradeBatchUndo,
-  fetchAggregateUndoAuditEntries,
-  isUndoneTradeEntry,
-} from '../../lib/tradeUndo.js'
 
 const LOG_AUDIT_VISIBLE_LIMIT = 80
 const LOG_AUDIT_REQUEST_LIMIT = LOG_AUDIT_VISIBLE_LIMIT + 1
@@ -355,7 +347,6 @@ function normalizeLogItem({
   auditIndex = null,
   mergeIndex = 0,
   auditOnly = false,
-  undoneLoggedAts = null,
 }) {
   const safeTrade = trade && typeof trade === 'object' ? trade : {}
   const action = normalizeActionKey(safeTrade.action)
@@ -374,9 +365,6 @@ function normalizeLogItem({
   const displayTime = resolveDisplayedTradeTime(safeTrade)
   const memo = resolveMemo(safeTrade)
   const loggedAt = String(safeTrade.loggedAt || '').trim()
-  const undoneAt = String(safeTrade.undoneAt || '').trim()
-  const isUndone =
-    isUndoneTradeEntry(safeTrade) || Boolean(loggedAt && undoneLoggedAts?.has?.(loggedAt))
   const financing =
     safeTrade.financing === '融資' || safeTrade.financing === '融券' ? safeTrade.financing : ''
   const id =
@@ -397,8 +385,6 @@ function normalizeLogItem({
     realizedCost: normalizeOptionalNumeric(safeTrade.realizedCost),
     realizedNote: String(safeTrade.realizedNote || '').trim(),
     loggedAt,
-    undoneAt,
-    isUndone,
     financing,
     date,
     dateFull,
@@ -433,11 +419,9 @@ function normalizeAuditEvent(audit = {}, index = 0, mergeIndex = 0, unreadableTr
   const memo =
     unreadableTradeCount > 0
       ? `有 ${unreadableTradeCount} 筆成交內容讀不出來。`
-      : auditAction === 'trade.undo'
-        ? '已復原最近一批成交。'
-        : auditAction
-          ? `稽核動作：${auditAction}`
-          : '後台稽核紀錄已接入。'
+      : auditAction
+        ? `稽核動作：${auditAction}`
+        : '後台稽核紀錄已接入。'
 
   return {
     id: `audit-event-${String(audit?.ts || audit?.sourceFile || 'undated')}-${index}`,
@@ -489,7 +473,6 @@ function isReadableAuditTrade(entry) {
 // source of truth) and the page says how many there are.
 function collectLogItems({ tradeLog = [], auditEntries = [] }) {
   const normalizedTradeLog = Array.isArray(tradeLog) ? tradeLog : []
-  const undoneLoggedAts = collectUndoneBatchLoggedAts(auditEntries)
   // Entries with a `patchId` are corrections the app inserts itself on start, also
   // on a new device, so on their own they are not a log kept on this device.
   const hasLocalTradeLog = normalizedTradeLog.some((entry) => !entry?.patchId)
@@ -523,7 +506,6 @@ function collectLogItems({ tradeLog = [], auditEntries = [] }) {
             auditIndex,
             mergeIndex: items.length,
             auditOnly: true,
-            undoneLoggedAts,
           })
         )
       })
@@ -547,7 +529,6 @@ function collectLogItems({ tradeLog = [], auditEntries = [] }) {
           trade: {
             ...matchedTradeLogEntry,
             ...entry,
-            undoneAt: matchedTradeLogEntry?.undoneAt || entry?.undoneAt || '',
             qa: normalizeQuestionList(entry?.qa).length
               ? entry.qa
               : normalizeQuestionList(matchedTradeLogEntry?.qa),
@@ -558,7 +539,6 @@ function collectLogItems({ tradeLog = [], auditEntries = [] }) {
           index: matched.sourceIndex,
           auditIndex,
           mergeIndex: items.length,
-          undoneLoggedAts,
         })
       )
     })
@@ -572,7 +552,6 @@ function collectLogItems({ tradeLog = [], auditEntries = [] }) {
           source: 'trade-log',
           index: sourceIndex,
           mergeIndex: items.length,
-          undoneLoggedAts,
         })
       )
     })
@@ -659,7 +638,6 @@ export function deriveLogCountStats(
   let prevMonthTotal = 0
   let undatedCount = 0
   normalizedItems.forEach((item) => {
-    if (item?.isUndone) return
     // No explicit year → 日期不明 (the `check:log-audit-honesty` AST contract
     // pins this exact guard); then the same strict parse the sort uses, so an
     // impossible calendar date is 日期不明 too — never a rolled-over month.
@@ -852,10 +830,9 @@ function LogRow({ item, active, onSelect, possibleDuplicate = false }) {
   return (
     <button
       type="button"
-      className={`trade-log-row ${active ? 'is-active' : ''} ${item.isUndone ? 'is-undone' : ''}`}
+      className={`trade-log-row ${active ? 'is-active' : ''}`}
       data-testid="trade-log-entry-button"
       data-source={item.dataSource}
-      data-undone={item.isUndone ? 'true' : undefined}
       aria-pressed={active}
       aria-current={active ? 'true' : undefined}
       onClick={() => onSelect(item.id)}
@@ -870,11 +847,6 @@ function LogRow({ item, active, onSelect, possibleDuplicate = false }) {
           {item.financing ? (
             <span className="trade-log-financing-badge" data-testid="trade-log-financing-badge">
               {item.financing}
-            </span>
-          ) : null}
-          {item.isUndone ? (
-            <span className="trade-log-undone-badge" data-testid="trade-log-undone-badge">
-              已復原
             </span>
           ) : null}
           {possibleDuplicate ? (
@@ -898,8 +870,7 @@ const SALE_COST_NOTE = '沒扣賣出的手續費和交易稅'
 // Entries written before the figure existed have no value. They stay out of the
 // total and are counted, so a missing value never reads as a result of 0.
 function summarizeRealized(items = [], { auditOnlySellCount = 0 } = {}) {
-  const activeItems = items.filter((item) => !item?.isUndone)
-  const sales = activeItems.filter((item) => item.action === 'SELL')
+  const sales = items.filter((item) => item.action === 'SELL')
   const known = sales.filter((item) => item.realized != null)
   const missingCount = sales.length - known.length
   const auditOnlyNote =
@@ -954,11 +925,6 @@ function LogDetail({ item }) {
             data-testid="trade-log-detail-financing-badge"
           >
             {item.financing}
-          </span>
-        ) : null}
-        {item.isUndone ? (
-          <span className="trade-log-undone-badge" data-testid="trade-log-detail-undone-badge">
-            已復原
           </span>
         ) : null}
       </div>
@@ -1018,21 +984,7 @@ function LogDetail({ item }) {
   )
 }
 
-function formatUndoCost(value) {
-  const numeric = normalizeOptionalNumeric(value)
-  return numeric == null ? '—' : formatPriceWithCurrency(numeric)
-}
-
-export function LogPanel({
-  tradeLog = null,
-  portfolioId = '',
-  viewMode = 'retail',
-  holdings = [],
-  setHoldings = null,
-  setTradeLog = null,
-  disclaimerAckedAt = '',
-  flashSaved = null,
-}) {
+export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail' }) {
   const showHoldingsRows = isViewModeEnabled('showHoldingsRows', viewMode)
   const isMobile = useIsMobile()
   const captureState = readCanonicalCaptureStateFromWindow()
@@ -1042,21 +994,6 @@ export function LogPanel({
   const isNonOwnerPortfolio =
     Boolean(normalizedPortfolioId) && normalizedPortfolioId !== OWNER_PORTFOLIO_ID
   const shouldFetchAudit = showHoldingsRows && Boolean(normalizedPortfolioId && !isCanonicalCapture)
-  const canShowUndoControl =
-    typeof setHoldings === 'function' &&
-    typeof setTradeLog === 'function' &&
-    Boolean(normalizedPortfolioId)
-  const [auditReloadNonce, setAuditReloadNonce] = useState(0)
-  const [undoConfirmOpen, setUndoConfirmOpen] = useState(false)
-  const [undoBusy, setUndoBusy] = useState(false)
-  const [undoError, setUndoError] = useState('')
-  const [undoNotice, setUndoNotice] = useState('')
-  const [lazyAggregateAudit, setLazyAggregateAudit] = useState({
-    portfolioId: '',
-    status: 'idle',
-    entries: EMPTY_AUDIT_ENTRIES,
-  })
-  const undoInFlightRef = useRef(false)
   const [auditPayload, setAuditPayload] = useState({
     entries: [],
     summary: null,
@@ -1078,7 +1015,7 @@ export function LogPanel({
   // rather than firing one that comes back 400.
   const auditRequestKey =
     shouldFetchAudit && normalizedPortfolioId
-      ? `${normalizedPortfolioId}:${auditVersionKey || 'empty'}:${auditReloadNonce}`
+      ? `${normalizedPortfolioId}:${auditVersionKey || 'empty'}`
       : ''
 
   useEffect(() => {
@@ -1179,107 +1116,8 @@ export function LogPanel({
     [activeAuditEntries, tradeLog]
   )
 
-  const activeAuditEntriesForUndo = showHoldingsRows
-    ? activeAuditEntries
-    : lazyAggregateAudit.portfolioId === normalizedPortfolioId
-      ? lazyAggregateAudit.entries
-      : EMPTY_AUDIT_ENTRIES
-  const activeAuditStatusForUndo = showHoldingsRows
-    ? activeAuditStatus
-    : lazyAggregateAudit.portfolioId === normalizedPortfolioId
-      ? lazyAggregateAudit.status
-      : 'idle'
-  const syncMetaForUndo = useMemo(
-    () => (normalizedPortfolioId ? readHoldingsSyncMeta(normalizedPortfolioId) : null),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-read when holdings/tradeLog/audit change
-    [normalizedPortfolioId, holdings, tradeLog, auditReloadNonce]
-  )
-  const undoEvaluation = useMemo(
-    () =>
-      canShowUndoControl
-        ? evaluateLatestBatchUndo({
-            tradeLog: Array.isArray(tradeLog) ? tradeLog : [],
-            holdings: Array.isArray(holdings) ? holdings : [],
-            auditEntries: activeAuditEntriesForUndo,
-            auditStatus: activeAuditStatusForUndo,
-            syncMeta: syncMetaForUndo,
-            aggregateOnly: !showHoldingsRows,
-          })
-        : null,
-    [
-      activeAuditEntriesForUndo,
-      activeAuditStatusForUndo,
-      canShowUndoControl,
-      holdings,
-      showHoldingsRows,
-      syncMetaForUndo,
-      tradeLog,
-    ]
-  )
-
-  const handleOpenUndoConfirm = async () => {
-    setUndoError('')
-    setUndoNotice('')
-    if (!showHoldingsRows) {
-      const url = buildTradeAuditUrl(normalizedPortfolioId, 20)
-      setLazyAggregateAudit({
-        portfolioId: normalizedPortfolioId,
-        status: 'loading',
-        entries: EMPTY_AUDIT_ENTRIES,
-      })
-      const fetched = await fetchAggregateUndoAuditEntries(url)
-      if (!fetched.ok) {
-        setLazyAggregateAudit({
-          portfolioId: normalizedPortfolioId,
-          status: 'error',
-          entries: EMPTY_AUDIT_ENTRIES,
-        })
-        return
-      }
-      setLazyAggregateAudit({
-        portfolioId: normalizedPortfolioId,
-        status: 'ready',
-        entries: fetched.entries,
-      })
-    }
-    setUndoConfirmOpen(true)
-  }
-
-  const handleConfirmUndo = async () => {
-    if (undoInFlightRef.current || !canShowUndoControl) return
-    undoInFlightRef.current = true
-    setUndoBusy(true)
-    setUndoError('')
-    try {
-      const result = await executeTradeBatchUndo({
-        portfolioId: normalizedPortfolioId,
-        holdings: Array.isArray(holdings) ? holdings : [],
-        tradeLog: Array.isArray(tradeLog) ? tradeLog : [],
-        auditEntries: activeAuditEntriesForUndo,
-        setHoldings,
-        setTradeLog,
-        disclaimerAckedAt,
-        aggregateOnly: !showHoldingsRows,
-      })
-      if (!result.ok) {
-        setUndoError(result.message || '這一批沒有復原，請稍後再試。')
-        return
-      }
-      setUndoConfirmOpen(false)
-      const notice = result.auditSaved
-        ? '已復原最後一批成交，原本紀錄已標記為已復原。'
-        : '已復原最後一批成交（後台復原稽核尚未寫入，請留意同步狀態）。'
-      setUndoNotice(notice)
-      flashSaved?.(notice, 4000)
-      setAuditReloadNonce((n) => n + 1)
-    } finally {
-      undoInFlightRef.current = false
-      setUndoBusy(false)
-    }
-  }
-
-  const buyCount = items.filter((item) => item.action === 'BUY' && !item.isUndone).length
-  const sellCount = items.filter((item) => item.action === 'SELL' && !item.isUndone).length
+  const buyCount = items.filter((item) => item.action === 'BUY').length
+  const sellCount = items.filter((item) => item.action === 'SELL').length
   const auditDataDegraded = auditPayloadMatchesPortfolio && auditPayload.degraded
   const auditHasMore = auditPayloadMatchesPortfolio && auditPayload.hasMore
   const {
@@ -1332,7 +1170,6 @@ export function LogPanel({
           source: 'trade-log',
           index: idx,
           mergeIndex: idx,
-          undoneLoggedAts: collectUndoneBatchLoggedAts(activeAuditEntries),
         })
       )
     : items
@@ -1351,7 +1188,7 @@ export function LogPanel({
   const duplicateKeyCounts = useMemo(() => {
     const counts = new Map()
     for (const item of items) {
-      if (item.kind === 'audit-event' || item.isUndone) continue
+      if (item.kind === 'audit-event') continue
       const key = tradeDuplicateKey({
         date: item.dateFull,
         code: item.code,
@@ -1411,114 +1248,6 @@ export function LogPanel({
         </header>
 
         <ListsSyncNotice portfolioId={normalizedPortfolioId} isListEmpty={items.length === 0} />
-
-        {canShowUndoControl && undoEvaluation?.hasBatch ? (
-          <div className="trade-log-undo-bar" data-testid="trade-log-undo-bar">
-            <div className="trade-log-undo-bar-row">
-              <span className="trade-log-undo-meta">
-                {`最新一批：${undoEvaluation.batch?.entries?.length ?? 0} 筆`}
-                {undoEvaluation.batch?.entries?.[0]?.date
-                  ? `（${undoEvaluation.batch.entries[0].date}）`
-                  : ''}
-              </span>
-              <button
-                type="button"
-                className="trade-log-undo-btn"
-                data-testid="trade-log-undo-button"
-                disabled={
-                  undoBusy ||
-                  (showHoldingsRows
-                    ? !undoEvaluation.canUndo
-                    : undoEvaluation.alreadyUndone || activeAuditStatusForUndo === 'loading')
-                }
-                onClick={() => void handleOpenUndoConfirm()}
-              >
-                {undoEvaluation.alreadyUndone ? '已復原' : '復原這一批'}
-              </button>
-            </div>
-            {!undoEvaluation.canUndo &&
-            undoEvaluation.reason &&
-            (showHoldingsRows ||
-              undoEvaluation.alreadyUndone ||
-              activeAuditStatusForUndo !== 'idle') ? (
-              <div className="trade-log-undo-reason" data-testid="trade-log-undo-reason">
-                {undoEvaluation.reason}
-              </div>
-            ) : null}
-            {undoNotice ? (
-              <div
-                className="trade-log-undo-notice"
-                data-testid="trade-log-undo-notice"
-                role="status"
-              >
-                {undoNotice}
-              </div>
-            ) : null}
-            {undoError && !undoConfirmOpen ? (
-              <div className="trade-log-undo-error" data-testid="trade-log-undo-error" role="alert">
-                {/* safe-error-render: undoError only holds curated zh-TW strings from tradeUndo.js */}
-                {undoError}
-              </div>
-            ) : null}
-            {undoConfirmOpen && undoEvaluation.canUndo && undoEvaluation.preview ? (
-              <div
-                className="trade-log-undo-confirm"
-                data-testid="trade-log-undo-confirm"
-                role="region"
-                aria-label="確認復原最新一批成交"
-              >
-                <div className="trade-log-undo-confirm-title">
-                  {`確認復原這 ${undoEvaluation.preview.batchTradeCount} 筆成交？`}
-                </div>
-                <div className="trade-log-undo-confirm-summary">
-                  {`已實現損益：${formatMoney(undoEvaluation.preview.currentRealizedPnl, { signed: true })} → ${formatMoney(undoEvaluation.preview.restoredRealizedPnl, { signed: true })}`}
-                </div>
-                {showHoldingsRows && undoEvaluation.preview.changes.length > 0 ? (
-                  <ul className="trade-log-undo-changes">
-                    {undoEvaluation.preview.changes.map((change) => (
-                      <li key={change.code}>
-                        {`${change.code} ${change.name}：股數 ${formatQty(change.beforeQty)} → ${formatQty(change.afterQty)}；成本 ${formatUndoCost(change.beforeCost)} → ${formatUndoCost(change.afterCost)}`}
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
-                {undoError ? (
-                  <div
-                    className="trade-log-undo-error"
-                    data-testid="trade-log-undo-error"
-                    role="alert"
-                  >
-                    {/* safe-error-render: undoError only holds curated zh-TW strings from tradeUndo.js */}
-                    {undoError}
-                  </div>
-                ) : null}
-                <div className="trade-log-undo-confirm-actions">
-                  <button
-                    type="button"
-                    className="trade-log-undo-confirm-btn"
-                    data-testid="trade-log-undo-confirm-button"
-                    disabled={undoBusy}
-                    onClick={() => void handleConfirmUndo()}
-                  >
-                    {undoBusy ? '復原中…' : '確認復原'}
-                  </button>
-                  <button
-                    type="button"
-                    className="trade-log-undo-cancel-btn"
-                    data-testid="trade-log-undo-cancel-button"
-                    disabled={undoBusy}
-                    onClick={() => {
-                      setUndoConfirmOpen(false)
-                      setUndoError('')
-                    }}
-                  >
-                    取消
-                  </button>
-                </div>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
 
         <div className="trade-log-stat-grid" aria-label="交易日誌統計">
           <StatCell
@@ -1634,7 +1363,7 @@ export function LogPanel({
                   {filteredItems.length > 0 ? (
                     filteredItems.map((item) => {
                       const dupKey =
-                        item.kind === 'audit-event' || item.isUndone
+                        item.kind === 'audit-event'
                           ? ''
                           : tradeDuplicateKey({
                               date: item.dateFull,

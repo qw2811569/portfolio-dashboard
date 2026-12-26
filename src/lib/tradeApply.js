@@ -20,7 +20,6 @@ import {
   sortTradeDraftsChronologically,
 } from './tradeParseUtils.js'
 import { normalizeTradingDayKey, todayStorageDate } from './datetime.js'
-import { filterActiveTradeLog } from './tradeUndo.js'
 
 export const TRADE_AUDIT_TIMEOUT_MS = 10_000
 
@@ -443,7 +442,7 @@ export const LATE_BACKFILL_TRADE_NOTE = '這筆比日誌裡最近一筆早，損
  * @returns {string}
  */
 export function detectLateBackfillTradeNote({ trades = [], tradeLog = [] } = {}) {
-  const latestLoggedDay = filterActiveTradeLog(tradeLog)
+  const latestLoggedDay = (Array.isArray(tradeLog) ? tradeLog : [])
     .map((entry) => normalizeTradingDayKey(entry?.date))
     .filter(Boolean)
     .sort()

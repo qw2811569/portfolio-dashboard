@@ -276,8 +276,8 @@ function buildAuditSellMatchKey(entry = {}) {
 }
 
 /**
- * Scan ALL audit log files for `portfolioId` (no 80-batch cap) and count active (non-undone)
- * SELL entries present in `trade.confirm` audit records that are absent from `tradeLog`.
+ * Scan ALL audit log files for `portfolioId` (no 80-batch cap) and count
+ * SELL entries present in audit records that are absent from `tradeLog`.
  */
 export async function computeAuditOnlySellCount({
   portfolioId = '',
@@ -292,7 +292,6 @@ export async function computeAuditOnlySellCount({
     Array.isArray(filePaths) && filePaths.length > 0 ? filePaths : await listTradeAuditLogPaths()
 
   const records = []
-  const undoneLoggedAts = new Set()
 
   for (const filePath of targetFilePaths) {
     let content = ''
@@ -308,22 +307,14 @@ export async function computeAuditOnlySellCount({
       if (normalizeTradeAuditPortfolioFilter(parsed?.portfolioId) !== normalizedPortfolioId) {
         continue
       }
-      if (String(parsed.action || '').trim() === 'trade.undo') {
-        const target = String(
-          parsed?.after?.undoneLoggedAt || parsed?.before?.targetLoggedAt || ''
-        ).trim()
-        if (target) undoneLoggedAts.add(target)
-        continue
-      }
       records.push(parsed)
     }
   }
 
-  // Build available occurrence counts from active (non-undone) tradeLog SELL rows.
+  // Build available occurrence counts from tradeLog SELL rows.
   const remainingByKey = new Map()
   for (const row of Array.isArray(tradeLog) ? tradeLog : []) {
     if (!row || typeof row !== 'object') continue
-    if (typeof row.undoneAt === 'string' && row.undoneAt.trim()) continue
     const key = buildAuditSellMatchKey(row)
     if (!key) continue
     remainingByKey.set(key, (remainingByKey.get(key) || 0) + 1)
@@ -335,13 +326,6 @@ export async function computeAuditOnlySellCount({
       ? record.after.appendedTradeLogEntries
       : []
     if (appended.length === 0) continue
-    const isBatchUndone =
-      undoneLoggedAts.size > 0 &&
-      appended.some((entry) => {
-        const stamp = String(entry?.loggedAt || '').trim()
-        return Boolean(stamp && undoneLoggedAts.has(stamp))
-      })
-    if (isBatchUndone) continue
     for (const entry of appended) {
       const key = buildAuditSellMatchKey(entry)
       if (!key) continue

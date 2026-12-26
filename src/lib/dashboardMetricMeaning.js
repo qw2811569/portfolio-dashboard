@@ -5,7 +5,6 @@ import { isInvalidQtyLike } from './holdingDisplayMetrics.js'
 import { getInstrumentTypeLabel } from './instrumentTypes.js'
 import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
 import { PORTFOLIO_CLOUD_FAILURE_REASONS } from '../hooks/usePortfolioReadingsRuntime.js'
-import { filterActiveTradeLog } from './tradeUndo.js'
 
 /** Selected values are usable only when the current attempt endorses this exact version. */
 export function confirmedMetricField(readings, portfolioId, field) {
@@ -59,7 +58,6 @@ export function holdingTypeBreakdown(holdings) {
 }
 
 export function holdingValueMeaning(holdings, confirmed, trades, explicitInvalidQtyCount = 0) {
-  const activeTrades = trades == null ? null : filterActiveTradeLog(trades)
   if (!confirmed) return { value: null, helper: '目前無法確認持倉，先別據此判斷曝險。' }
   const parsedExplicit = toNullableNumber(explicitInvalidQtyCount)
   const invalidQtyCount = Math.max(
@@ -71,11 +69,11 @@ export function holdingValueMeaning(holdings, confirmed, trades, explicitInvalid
     if (invalidQtyCount > 0) {
       return { value: null, helper: `${invalidQtyCount} 檔股數讀不到，無法計算完整曝險` }
     }
-    return activeTrades == null
+    return trades == null
       ? { value: null, helper: '目前無法確認持倉，先別據此判斷曝險。' }
       : {
           value: 0,
-          helper: activeTrades.length
+          helper: trades.length
             ? '目前沒有持倉部位，這格沒有市場曝險。'
             : '這裡沒有部位，先上傳成交單',
         }

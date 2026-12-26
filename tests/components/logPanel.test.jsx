@@ -1716,7 +1716,7 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
     expect(screen.getByTestId('trade-log-detail-financing-badge')).toHaveTextContent('融資')
   })
 
-  it('PD-83: owner me sums full tradeLog excluding undone sells and shows auditOnlySellCount over >80 batches, while non-owner stays suppressed', async () => {
+  it('PD-83: owner me sums full tradeLog and shows auditOnlySellCount over >80 batches, while non-owner stays suppressed', async () => {
     const entries = Array.from({ length: 81 }, (_, index) =>
       buildAuditEntry(undefined, {
         ts: `2026-12-20T06:${String(index % 60).padStart(2, '0')}:00.000Z`,
@@ -1732,15 +1732,6 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
       date: '2026/12/20',
       loggedAt: '2026-12-20T06:00:00.000Z',
     })
-    const undoneSell = buildTradeLogEntry({
-      id: 'sum-undone',
-      action: 'SELL',
-      code: '2317',
-      realized: 20000,
-      date: '2026/12/21',
-      loggedAt: '2026-12-21T06:00:00.000Z',
-      undoneAt: '2026-12-21T07:00:00.000Z',
-    })
 
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
       ok: true,
@@ -1755,13 +1746,12 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
       }),
     })
 
-    const view = render(<LogPanel tradeLog={[activeSell, undoneSell]} portfolioId="me" />)
+    const view = render(<LogPanel tradeLog={[activeSell]} portfolioId="me" />)
     await waitFor(() => {
       const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
       expect(realizedStat).toHaveTextContent('+$50,000')
     })
     const ownerRealized = screen.getByText('累積實現損益').closest('.trade-log-stat')
-    expect(ownerRealized).not.toHaveTextContent('+$70,000')
     expect(ownerRealized).toHaveTextContent('另有 2 筆只在後台紀錄，沒算進去')
     expect(screen.getByTestId('trade-log-degraded')).toHaveTextContent('只列最近 80 批')
 
@@ -1776,9 +1766,7 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
         },
       }),
     })
-    view.rerender(
-      <LogPanel tradeLog={[activeSell, undoneSell]} portfolioId="demoinsider" viewMode="retail" />
-    )
+    view.rerender(<LogPanel tradeLog={[activeSell]} portfolioId="demoinsider" viewMode="retail" />)
     await waitFor(() => {
       const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
       expect(realizedStat).toHaveAttribute('data-quality', 'degraded')

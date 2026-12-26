@@ -1,6 +1,5 @@
 // @ts-check
 import { tradeDuplicateKey } from './tradeRowCheck.js'
-import { filterActiveAuditEntries } from './tradeUndo.js'
 
 /** @type {Map<string, any[]>} */
 const auditTradesByPortfolio = new Map()
@@ -29,7 +28,7 @@ export function recordAuditTradeEntries(portfolioId, auditEntries) {
   if (!pid || !Array.isArray(auditEntries)) return
   const seenKeys = new Set()
   const trades = []
-  for (const record of filterActiveAuditEntries(auditEntries)) {
+  for (const record of auditEntries) {
     const appended = Array.isArray(record?.after?.appendedTradeLogEntries)
       ? record.after.appendedTradeLogEntries
       : []

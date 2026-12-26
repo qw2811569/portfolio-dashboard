@@ -827,7 +827,6 @@ export async function saveVersionedHoldings({
   confirmOverwrite = false,
   confirmEmpty = false,
   expectedVersionOverride,
-  rejectOnVersionConflict = false,
   now = new Date().toISOString(),
   onMetaChange,
   canCommit = () => true,
@@ -894,13 +893,11 @@ export async function saveVersionedHoldings({
     dirty: true,
     pendingFingerprint: stableHashHoldingsForCloudSync(holdings),
   }
+  writeHoldingsSyncMeta(portfolioId, dirtyMeta, storage)
+  onMetaChange?.(dirtyMeta)
   const expectedVersion = hasExpectedOverride
     ? toOpaqueVersion(expectedVersionOverride)
     : dirtyMeta.baseVersion
-  if (!rejectOnVersionConflict) {
-    writeHoldingsSyncMeta(portfolioId, dirtyMeta, storage)
-    onMetaChange?.(dirtyMeta)
-  }
 
   const sentHoldings = sentHoldingsForDevice(storage)
   const sentRecord = sentHoldings.get(portfolioId)
@@ -932,9 +929,6 @@ export async function saveVersionedHoldings({
 
   if (response?.status === 409) {
     if (!canCommit()) return supersededResult(portfolioId, storage)
-    if (rejectOnVersionConflict) {
-      return { status: 'version-conflict', meta }
-    }
     return reconcileHoldingsVersionConflict({
       portfolioId,
       holdings,

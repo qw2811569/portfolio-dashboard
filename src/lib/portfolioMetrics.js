@@ -1,5 +1,4 @@
 import { getHoldingMarketValue } from './holdings.js'
-import { filterActiveTradeLog } from './tradeUndo.js'
 import { isMissingPriceLike } from './holdingDisplayMetrics.js'
 import { toNullableNumber } from './numericUtils.js'
 
@@ -209,7 +208,7 @@ export function calculateAnnualizedReturn({
 
 export function calculateAnnualizedReturnFromHoldings(holdings = [], options = {}) {
   const rows = Array.isArray(holdings) ? holdings : []
-  const tradeLog = filterActiveTradeLog(options.tradeLog)
+  const tradeLog = Array.isArray(options.tradeLog) ? options.tradeLog : []
   const totalCount = rows.length
   const incomplete = (reason, eligibleCount = 0, cashFlowCount = 0) => ({
     status: 'incomplete_cash_flows',

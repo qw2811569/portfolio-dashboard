@@ -8,12 +8,13 @@ import {
 import {
   MEETING_BACKFILL_DAYS,
   MEETING_LOOKAHEAD_DAYS,
+  MEETING_PARSER_VERSION,
   MEETING_RETENTION_PAST_DAYS,
   buildDatesToQueryForCode,
   evaluateMeetingMentions,
   getMeetingKind,
   getMeetingStockCode,
-  hasPersistedMeetingMentions,
+  hasCurrentMeetingParserVersion,
   mergeMeetingMentions,
   normalizeMeetingDateKey,
   projectMeetingsFromMentions,
@@ -243,9 +244,9 @@ export async function collectDailyMeetingEvents(
   } = {}
 ) {
   const todayKey = formatDateForFinMind(today)
-  const hasMentions = hasPersistedMeetingMentions(previousSnapshot)
-  const nextCursorByCode = hasMentions ? readMeetingNewsCursorByCode(previousSnapshot) : {}
-  const previousMentions = hasMentions ? readMeetingMentions(previousSnapshot) : []
+  const hasCurrentVersion = hasCurrentMeetingParserVersion(previousSnapshot)
+  const nextCursorByCode = hasCurrentVersion ? readMeetingNewsCursorByCode(previousSnapshot) : {}
+  const previousMentions = hasCurrentVersion ? readMeetingMentions(previousSnapshot) : []
 
   if (stats) {
     stats.attempted = stockCodes.length
@@ -627,6 +628,7 @@ export async function runDailyEventsJob(options = {}) {
         generatedAt: new Date().toISOString(),
         lookaheadDays: LOOKAHEAD_DAYS,
         stockCodes,
+        meetingParserVersion: MEETING_PARSER_VERSION,
         meetingNewsCursorByCode: meetingResult.cursorByCode,
         meetingMentions: meetingResult.mentions,
         sources,

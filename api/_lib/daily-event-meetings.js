@@ -23,6 +23,14 @@ import { OFFICIAL_SECURITY_NAMES } from '../../src/lib/securityNames.js'
 export const MEETING_BACKFILL_DAYS = 14
 export const MEETING_LOOKAHEAD_DAYS = 180
 export const MEETING_RETENTION_PAST_DAYS = 30
+/**
+ * Schema/parser version persisted alongside `meetingMentions` in the daily snapshot.
+ * WARNING: Only `collectDailyMeetingEvents` checks this version. Bumping it resets
+ * cursors and carried mentions on the next cron run and triggers the 14-day backfill,
+ * which DROPS persisted mentions older than 14 days — reconsider the migration path
+ * before bumping this constant again.
+ */
+export const MEETING_PARSER_VERSION = 2
 
 const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})/
 const CANONICAL_TS_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/
@@ -238,11 +246,27 @@ export function readMeetingNewsCursorByCode(snapshot) {
 
 /**
  * Whether a snapshot already uses the event-sourced `meetingMentions` model.
+ * Intentionally ignores `meetingParserVersion` so read paths (events page, morning note)
+ * keep serving existing meetings between deploy and the next cron backfill.
  * @param {any} snapshot
  * @returns {boolean}
  */
 export function hasPersistedMeetingMentions(snapshot) {
   return Array.isArray(snapshot?.meetingMentions)
+}
+
+/**
+ * Whether a snapshot's `meetingMentions` were produced by the current parser version.
+ * Used only by daily collection to decide whether to carry mentions/cursors forward
+ * or re-run the 14-day backfill.
+ * @param {any} snapshot
+ * @returns {boolean}
+ */
+export function hasCurrentMeetingParserVersion(snapshot) {
+  return (
+    hasPersistedMeetingMentions(snapshot) &&
+    snapshot?.meetingParserVersion === MEETING_PARSER_VERSION
+  )
 }
 
 /**

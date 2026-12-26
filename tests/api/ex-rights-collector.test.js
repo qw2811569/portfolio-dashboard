@@ -1656,4 +1656,97 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
     expect(okOut.sources.tpex.ok).toBe(true)
     expect(okOut.sources.tpex.through).toBe('2026-08-14')
   })
+
+  it('M7-R2: marks TWSE ok:false when the only detail fetch finishes past the 120s budget', async () => {
+    await writeExRightsSnapshot({
+      results: [],
+      sources: {
+        twse: {
+          from: '2026-08-01',
+          through: '2026-08-10',
+          fetchedAt: '2026-08-10T08:10:00Z',
+          ok: true,
+          why: null,
+        },
+        tpex: {
+          from: '2026-08-01',
+          through: '2026-08-10',
+          fetchedAt: '2026-08-10T08:10:00Z',
+          ok: true,
+          why: null,
+        },
+      },
+      startDateByPortfolio: { me: '2026-07-01' },
+    })
+
+    let fakeClock = 0
+    const out = await collectExRights({
+      startDate: '2026-08-11',
+      endDate: '2026-08-14',
+      heldCodes: new Set(['2330']),
+      detailDelayMs: 0,
+      detailBudgetMs: 120_000,
+      nowMs: () => fakeClock,
+      fetchImpl: async (url) => {
+        const s = String(url)
+        if (s.includes('TWT49UDetail')) {
+          fakeClock += 125_000
+          return jsonResponse({
+            stat: 'ok',
+            fields: [
+              '股票代號',
+              '(每股配發現金股利)除息',
+              'A. 按普通股股東持股比例每千股無償配股',
+              'C. (有償) 現金增資',
+              '按股東持股比例每千股認購',
+            ],
+            data: [['2330', '1.0 元／股', '50 股', '0 股', '0 股']],
+          })
+        }
+        if (s.includes('TWT49U')) {
+          return jsonResponse({
+            stat: 'OK',
+            strDate: '20260811',
+            endDate: '20260814',
+            fields: [
+              '資料日期',
+              '股票代號',
+              '除權息前收盤價',
+              '除權息參考價',
+              '權/息',
+              '權值+息值',
+              '詳細資料',
+            ],
+            data: [['115年08月12日', '2330', '900', '850', '權息', '50', '2330,20260812']],
+          })
+        }
+        return jsonResponse({
+          date: '20260811~20260814',
+          stat: 'ok',
+          tables: [
+            {
+              totalCount: 0,
+              fields: [
+                '除權息日期',
+                '代號',
+                '名稱',
+                '現金股利',
+                '每仟股無償配股',
+                '現金增資股數',
+                '按持股比例仟股認購',
+                '權/息',
+              ],
+              data: [],
+            },
+          ],
+        })
+      },
+      now: new Date('2026-08-14T16:10:00+08:00'),
+    })
+
+    expect(out.sources.twse.ok).toBe(false)
+    expect(out.sources.twse.why).toContain('detail_budget_exceeded')
+    expect(out.sources.twse.from).toBe('2026-08-01')
+    expect(out.sources.twse.through).toBe('2026-08-10')
+  })
 })

@@ -167,6 +167,7 @@ export async function parseTwseExRightsRows(
     }
     fetched += 1
     const detail = await fetchDetail(detailUrl, Math.min(FETCH_TIMEOUT_MS, remainingMs))
+    if (nowMs() - startedAtMs >= detailBudgetMs) timedOut = true
     const map = detail?.ok ? parseTwseDetail(detail.payload) : null
     if (!map || (map.has('股票代號') && map.get('股票代號') !== code)) {
       out.push(unknownRow('twse', code, date))

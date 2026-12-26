@@ -358,6 +358,88 @@ describe('computeSectorFlow', () => {
     expect(result.provenance.coverage.droppedCodeRatio).toBe(10)
   })
 
+  it('C7: treats listed stocks omitted from a fetched T86 table as zero flow (not missing)', async () => {
+    const listedCatalog = Array.from({ length: 20 }, (_, i) =>
+      catalogRow(String(1000 + i), '24', `測試${i}`)
+    )
+    const t86Present = listedCatalog.slice(0, 18).map((row) => row.code)
+    const result = await computeSectorFlow({
+      targetDates: ['2026-12-23'],
+      listedCatalog,
+      fetchCloses: vi.fn(async () => closeMap(listedCatalog.map((row) => [row.code, 100]))),
+      fetchT86: vi.fn(async () => t86Rows(t86Present.map((code) => [code, 1_000_000]))),
+      now: () => new Date('2026-12-23T14:00:00.000Z'),
+    })
+
+    expect(result.provenance.coverage.mode).toBe('full')
+    expect(result.provenance.coverage.droppedCodeCount).toBe(0)
+    expect(result.provenance.coverage.droppedCodeRatio).toBe(0)
+    expect(result.provenance.coverage.byDate).toEqual([
+      { date: '2026-12-23', joinedCodeCount: 20, missingCodeCount: 0 },
+    ])
+    // 18 stocks * 1M shares * 100 / 1e8 = 18 億; the 2 omitted stocks add 0.
+    expect(result.rows[0].amt).toBe(18)
+  })
+
+  it('C7: never treats failed or empty whole T86 tables or malformed rows as zero', async () => {
+    const listedCatalog = [catalogRow('2330', '24', '台積電'), catalogRow('2303', '24', '聯電')]
+
+    const failedTable = await computeSectorFlow({
+      targetDates: ['2026-12-22', '2026-12-23'],
+      listedCatalog,
+      fetchCloses: vi.fn(async () =>
+        closeMap([
+          ['2330', 100],
+          ['2303', 50],
+        ])
+      ),
+      fetchT86: vi.fn(async (date) => {
+        if (date === '2026-12-22') throw new Error('network down')
+        return t86Rows([['2330', 1_000_000]])
+      }),
+      now: () => new Date('2026-12-23T14:00:00.000Z'),
+    })
+    expect(failedTable.provenance.contributingDates.actual).toEqual(['2026-12-23'])
+    expect(failedTable.provenance.contributingDates.dropped).toEqual([
+      { date: '2026-12-22', reason: 't86_fetch_failed' },
+    ])
+
+    const emptyTable = await computeSectorFlow({
+      targetDates: ['2026-12-23'],
+      listedCatalog,
+      fetchCloses: vi.fn(async () =>
+        closeMap([
+          ['2330', 100],
+          ['2303', 50],
+        ])
+      ),
+      fetchT86: vi.fn(async () => []),
+      now: () => new Date('2026-12-23T14:00:00.000Z'),
+    })
+    expect(emptyTable.provenance.coverage.mode).toBe('no_contributing_dates')
+    expect(emptyTable.provenance.contributingDates.dropped).toEqual([
+      { date: '2026-12-23', reason: 'missing_t86' },
+    ])
+
+    const malformedRow = await computeSectorFlow({
+      targetDates: ['2026-12-23'],
+      listedCatalog,
+      fetchCloses: vi.fn(async () =>
+        closeMap([
+          ['2330', 100],
+          ['2303', 50],
+        ])
+      ),
+      fetchT86: vi.fn(async () => [
+        { code: '2330', totalNet: 1_000_000 },
+        { code: '2303', totalNet: 'bad-number' },
+      ]),
+      now: () => new Date('2026-12-23T14:00:00.000Z'),
+    })
+    expect(malformedRow.provenance.coverage.droppedCodeCount).toBe(1)
+    expect(malformedRow.provenance.coverage.mode).toBe('partial_missing_stocks')
+  })
+
   it('handles empty input without throwing', async () => {
     const result = await computeSectorFlow({
       targetDates: [],

@@ -262,12 +262,17 @@ function coerceRows(value) {
 }
 
 /**
+ * Parse a fetched TWSE T86 table into eligible net-share rows plus malformed
+ * codes (present in the table with an unusable net value). Omitted codes are
+ * absent from both sets so the caller can distinguish them from bad rows.
+ *
  * @param {unknown} rows
  * @param {Map<string, ListedCatalogRow>} listedByCode
- * @returns {Map<string, number>}
+ * @returns {{ netByCode: Map<string, number>, malformedCodes: Set<string> }}
  */
 function buildT86NetByCode(rows, listedByCode) {
-  const map = new Map()
+  const netByCode = new Map()
+  const malformedCodes = new Set()
   for (const row of coerceRows(rows)) {
     const code = normalizeStockCode(row?.code ?? row?.stock_id ?? row?.Code ?? row?.['證券代號'])
     if (!code) continue
@@ -281,10 +286,13 @@ function buildT86NetByCode(rows, listedByCode) {
         row?.net_shares ??
         row?.['三大法人買賣超股數']
     )
-    if (netShares == null) continue
-    map.set(code, netShares)
+    if (netShares == null) {
+      malformedCodes.add(code)
+      continue
+    }
+    netByCode.set(code, netShares)
   }
-  return map
+  return { netByCode, malformedCodes }
 }
 
 /**
@@ -408,7 +416,10 @@ export async function computeSectorFlow(options = {}) {
       droppedDates.push({ date, reason: classifyDateDropReason(error, 't86_fetch_failed') })
       continue
     }
-    const t86ByCode = buildT86NetByCode(t86Rows, catalogIndex.listedByCode)
+    const { netByCode: t86ByCode, malformedCodes: malformedT86Codes } = buildT86NetByCode(
+      t86Rows,
+      catalogIndex.listedByCode
+    )
     if (t86ByCode.size === 0) {
       droppedDates.push({ date, reason: 'missing_t86' })
       continue
@@ -418,27 +429,32 @@ export async function computeSectorFlow(options = {}) {
     let missingCodeCount = 0
     for (const code of catalogIndex.eligibleCodes) {
       const close = closes.get(code)
-      const netShares = t86ByCode.get(code)
-      if (close == null || netShares == null) {
+      // When the full T86 table was fetched (t86ByCode.size > 0), a listed stock
+      // with a valid close that is omitted from T86 had zero institutional trading
+      // that day — treat it as 0. Missing close or malformed T86 rows remain missing.
+      if (close == null || malformedT86Codes.has(code)) {
         missingStockCodes.add(code)
         missingCodeCount += 1
         continue
       }
+      const netShares = t86ByCode.has(code) ? t86ByCode.get(code) : 0
       const notional = (netShares * close) / 100_000_000
       if (!Number.isFinite(notional)) {
         missingStockCodes.add(code)
         missingCodeCount += 1
         continue
       }
-      const catalogRow = catalogIndex.listedByCode.get(code)
-      const existing = stockTotals.get(code) || {
-        code,
-        name: catalogRow?.shortName || catalogRow?.name || code,
-        industryCode: catalogRow?.industryCode || '',
-        amt: 0,
+      if (notional !== 0) {
+        const catalogRow = catalogIndex.listedByCode.get(code)
+        const existing = stockTotals.get(code) || {
+          code,
+          name: catalogRow?.shortName || catalogRow?.name || code,
+          industryCode: catalogRow?.industryCode || '',
+          amt: 0,
+        }
+        existing.amt += notional
+        stockTotals.set(code, existing)
       }
-      existing.amt += notional
-      stockTotals.set(code, existing)
       joinedCodeCount += 1
     }
 

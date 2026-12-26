@@ -1169,6 +1169,112 @@ describe('api/research', () => {
     expect(blockFor('2308', '台達電')).toContain('目標價缺')
   })
 
+  it("M8: crossing day 90->91 with yesterday's dossier recomputes target freshness as 舊 in single and portfolio prompts", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2027-01-03T06:00:00Z'))
+    const builtReport = buildOwnerTargetReport(
+      {
+        code: '2330',
+        firm: '測試券商',
+        target: 1200,
+        date: '2026-10-05',
+        sourceUrl: 'https://reports.example/2330',
+      },
+      { today: '2027-01-03' }
+    )
+    if (!builtReport.row) throw new Error(builtReport.error || 'failed to build owner report')
+
+    const holding = {
+      code: '2330',
+      name: '台積電',
+      type: '股票',
+      price: 1000,
+      cost: 900,
+      qty: 10,
+      pnl: 1000,
+      pct: 11.11,
+      asOf: '2027-01-03',
+    }
+    const [yesterdayDossier] = buildHoldingDossiers({
+      holdings: [holding],
+      targets: { 2330: { reports: [builtReport.row], aggregate: null } },
+    })
+    expect(yesterdayDossier.freshness?.targets).toBe('aging')
+
+    // Advance to the next day: 2026-10-05 is now 91 days old (stale).
+    vi.setSystemTime(new Date('2027-01-04T06:00:00Z'))
+
+    // Single-stock mode
+    callAiText.mockResolvedValueOnce('single-m8')
+    const singleRes = createMockResponse()
+    await handler(
+      {
+        method: 'POST',
+        body: {
+          mode: 'single',
+          target: holding,
+          holdings: [holding],
+          holdingDossiers: [yesterdayDossier],
+          persist: false,
+        },
+      },
+      singleRes
+    )
+    expect(singleRes.statusCode).toBe(200)
+    const singlePrompt = String(callAiText.mock.calls[0]?.[0]?.user || '')
+    expect(singlePrompt).toContain('freshness=stale')
+    expect(singlePrompt).toContain('已過 90 天，只供參考')
+    expect(singlePrompt).toContain('目標價舊')
+    expect(singlePrompt).not.toContain('目標價稍舊')
+
+    // Portfolio (evolve) mode
+    callAiText
+      .mockResolvedValueOnce(
+        JSON.stringify([
+          {
+            code: '2330',
+            name: '台積電',
+            thesisStatus: '觀察',
+            actionBias: '續抱',
+            validationPoint: '營收',
+            confidence: 7,
+          },
+        ])
+      )
+      .mockResolvedValueOnce('diag')
+      .mockResolvedValueOnce('advice')
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          rules: [],
+          candidateRules: [],
+          lessons: [],
+          stats: { hitRate: '0/0' },
+          lastUpdate: '2027/01/04',
+          evolution: 'test',
+        })
+      )
+    const evolveRes = createMockResponse()
+    await handler(
+      {
+        method: 'POST',
+        body: {
+          mode: 'evolve',
+          stocks: [holding],
+          holdings: [holding],
+          holdingDossiers: [yesterdayDossier],
+          persist: false,
+        },
+      },
+      evolveRes
+    )
+    expect(evolveRes.statusCode).toBe(200)
+    const scanPrompt = String(callAiText.mock.calls[1]?.[0]?.user || '')
+    expect(scanPrompt).toContain('freshness=stale')
+    expect(scanPrompt).toContain('已過 90 天，只供參考')
+    expect(scanPrompt).toContain('目標價舊')
+    expect(scanPrompt).not.toContain('目標價稍舊')
+  })
+
   it('C-fix-7 #4b: 3-round research round-2 prompt prints 股數 讀不到 for unreadable holding qty', async () => {
     process.env.VERCEL_ENV = 'production'
     process.env.BRIDGE_INTERNAL_TOKEN = 'research-test-token'

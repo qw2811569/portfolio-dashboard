@@ -2218,6 +2218,8 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
       name: '台積電',
       qty: 1000,
       price: 960,
+      date: '2026/04/28',
+      time: '14:08',
       realized: 10000,
     })
     const dupMerged = mergeLogItems({
@@ -2265,5 +2267,124 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
     expect(buyBtn).not.toHaveAttribute('data-source', 'trade-audit')
     const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
     expect(realizedStat).not.toHaveTextContent('+$30,000')
+  })
+
+  it('R5: refuses id match when same code and action have different date and realized PnL', async () => {
+    const localSell = buildTradeLogEntry({
+      id: 6001,
+      action: 'SELL',
+      code: '2330',
+      name: '台積電',
+      qty: 1000,
+      price: 950,
+      date: '2026/12/20',
+      time: '09:30',
+      timeSource: 'explicit',
+      memo: '本機賣出',
+      realized: 10000,
+    })
+    const auditSell = buildAuditEntry({
+      id: '6001',
+      action: 'SELL',
+      code: '2330',
+      name: '台積電',
+      qty: 1000,
+      price: 985,
+      date: '2026/12/25',
+      time: '10:00',
+      realized: 45000,
+    })
+
+    setPortfolioListsSyncState({
+      status: 'synced',
+      portfolioId: 'me',
+      hasLoadedOnce: true,
+      lastSyncedAt: Date.now(),
+      pendingCount: 0,
+    })
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        entries: [auditSell],
+        summary: {
+          portfolioId: 'me',
+          count: 1,
+          lastUpdatedAt: '2026-12-25T02:00:00.000Z',
+        },
+      }),
+    })
+
+    render(<LogPanel tradeLog={[localSell]} portfolioId="me" />)
+    await waitFor(() => {
+      expect(screen.getByTestId('trade-log-unlisted-audit')).toHaveTextContent(
+        '後台另有 1 筆成交不在交易日誌裡，沒有列出，也沒算進累積損益。'
+      )
+    })
+    const list = screen.getByTestId('trade-log-list')
+    const sellBtn = within(list).getByText('本機賣出').closest('button')
+    expect(sellBtn).not.toHaveAttribute('data-source', 'trade-audit')
+    expect(sellBtn).toHaveTextContent('12/20')
+    expect(sellBtn).not.toHaveTextContent('12/25')
+    const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
+    expect(realizedStat).toHaveTextContent('+$10,000')
+    expect(realizedStat).not.toHaveTextContent('+$45,000')
+  })
+
+  it('R5: refuses id match when same action has different stock code', async () => {
+    const localSell2330 = buildTradeLogEntry({
+      id: 6002,
+      action: 'SELL',
+      code: '2330',
+      name: '台積電',
+      qty: 1000,
+      price: 950,
+      date: '2026/12/26',
+      time: '09:30',
+      timeSource: 'explicit',
+      memo: '台積賣出',
+      realized: 12000,
+    })
+    const auditSell2317 = buildAuditEntry({
+      id: '6002',
+      action: 'SELL',
+      code: '2317',
+      name: '鴻海',
+      qty: 1000,
+      price: 200,
+      date: '2026/12/26',
+      time: '09:30',
+      realized: 5000,
+    })
+
+    setPortfolioListsSyncState({
+      status: 'synced',
+      portfolioId: 'me',
+      hasLoadedOnce: true,
+      lastSyncedAt: Date.now(),
+      pendingCount: 0,
+    })
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        entries: [auditSell2317],
+        summary: {
+          portfolioId: 'me',
+          count: 1,
+          lastUpdatedAt: '2026-12-26T02:00:00.000Z',
+        },
+      }),
+    })
+
+    render(<LogPanel tradeLog={[localSell2330]} portfolioId="me" />)
+    await waitFor(() => {
+      expect(screen.getByTestId('trade-log-unlisted-audit')).toHaveTextContent(
+        '後台另有 1 筆成交不在交易日誌裡，沒有列出，也沒算進累積損益。'
+      )
+    })
+    const list = screen.getByTestId('trade-log-list')
+    const sellBtn = within(list).getByText('台積賣出').closest('button')
+    expect(sellBtn).toHaveTextContent('2330')
+    expect(sellBtn).not.toHaveAttribute('data-source', 'trade-audit')
+    expect(within(list).queryByText('鴻海')).not.toBeInTheDocument()
   })
 })

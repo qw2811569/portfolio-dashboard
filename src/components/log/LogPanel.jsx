@@ -311,59 +311,31 @@ function normalizeTradeMatchId(trade = {}) {
   return String(trade.id).trim()
 }
 
-// Each record keeps the entry's index in the ORIGINAL tradeLog. The sort
+// Each bucket entry keeps the entry's index in the ORIGINAL tradeLog. The sort
 // tie-break uses it, so rows that share a comparableTime (every year-less row
 // is 0) keep their source order instead of being regrouped by signature bucket.
-// Match by normalized id first (number and string equivalent) so same-day
-// blank-time rows never collide and swap id/memo/realized.
 function buildTradeLogBuckets(tradeLog = []) {
-  const records = []
-  const byId = new Map()
-  const bySignature = new Map()
-  ;(Array.isArray(tradeLog) ? tradeLog : []).forEach((item, sourceIndex) => {
-    const record = { entry: item, sourceIndex, taken: false }
-    records.push(record)
-    const id = normalizeTradeMatchId(item)
-    if (id) {
-      const idMatches = byId.get(id) || []
-      idMatches.push(record)
-      byId.set(id, idMatches)
-    }
+  return (Array.isArray(tradeLog) ? tradeLog : []).reduce((buckets, item, sourceIndex) => {
     const signature = buildTradeSignature(item)
-    const sigMatches = bySignature.get(signature) || []
-    sigMatches.push(record)
-    bySignature.set(signature, sigMatches)
-  })
-  return { records, byId, bySignature }
+    const current = buckets.get(signature) || []
+    current.push({ entry: item, sourceIndex })
+    buckets.set(signature, current)
+    return buckets
+  }, new Map())
 }
 
-function hasCompatibleTradeIdentity(localEntry = {}, auditEntry = {}) {
-  return (
-    normalizeActionKey(localEntry?.action) === normalizeActionKey(auditEntry?.action) &&
-    String(localEntry?.code || '').trim() === String(auditEntry?.code || '').trim()
-  )
-}
-
-function takeFirstUntaken(list = [], predicate = null) {
-  for (const record of list) {
-    if (record.taken) continue
-    if (predicate && !predicate(record)) continue
-    record.taken = true
-    return record
-  }
-  return null
-}
-
+// Within the same signature bucket, prefer the row with matching normalized id
+// (number and string equivalent) via splice so same-day blank-time rows never
+// swap id/memo/realized; never match across different signatures.
 function takeMatchedTradeLogEntry(buckets, trade = {}) {
-  const id = normalizeTradeMatchId(trade)
-  if (id) {
-    const byIdMatch = takeFirstUntaken(buckets.byId.get(id), (record) =>
-      hasCompatibleTradeIdentity(record.entry, trade)
-    )
-    if (byIdMatch) return byIdMatch
-  }
   const signature = buildTradeSignature(trade)
-  return takeFirstUntaken(buckets.bySignature.get(signature))
+  const matches = buckets.get(signature)
+  if (!matches?.length) return null
+  const id = normalizeTradeMatchId(trade)
+  const idIndex = id ? matches.findIndex((item) => normalizeTradeMatchId(item.entry) === id) : -1
+  const match = idIndex >= 0 ? matches.splice(idIndex, 1)[0] : matches.shift()
+  if (matches.length === 0) buckets.delete(signature)
+  return match
 }
 
 function resolveAuditDateTime(audit = null) {
@@ -585,16 +557,17 @@ function collectLogItems({ tradeLog = [], auditEntries = [] }) {
     })
   })
 
-  for (const record of tradeLogBuckets.records) {
-    if (record.taken) continue
-    items.push(
-      normalizeLogItem({
-        trade: record.entry,
-        source: 'trade-log',
-        index: record.sourceIndex,
-        mergeIndex: items.length,
-      })
-    )
+  for (const bucket of tradeLogBuckets.values()) {
+    bucket.forEach(({ entry, sourceIndex }) => {
+      items.push(
+        normalizeLogItem({
+          trade: entry,
+          source: 'trade-log',
+          index: sourceIndex,
+          mergeIndex: items.length,
+        })
+      )
+    })
   }
 
   return { items: items.sort(compareLogItems), unlistedAuditTradeCount, hasLocalTradeLog }

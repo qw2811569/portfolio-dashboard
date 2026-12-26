@@ -2506,3 +2506,117 @@ it('does not let audit stopped (exit 3) stdout summary clear a prior cron worker
     fs.unlinkSync(path.join(root, `logs/cron-${job}.out.log`))
   }
 })
+
+it('finmind-health requires complete timestamps and strictly newer success to clear failure across matrix and key orders', () => {
+  const successTime = '2026-12-13T07:05:00+08:00'
+  const healthy = {
+    key: 'finmind-tier-status',
+    status: 'healthy',
+    severity: 'info',
+    levelTitle: 'SponsorYear',
+    tier: 'SponsorYear',
+    checkedAt: successTime,
+    expiresAt: null,
+  }
+  const failCases = [
+    [
+      'complete earlier',
+      { key: 'finmind-health-check-failed', severity: 'critical', checkedAt: '2026-12-13T06:00:00+08:00' },
+      { status: 'ok', latest: '2026-12-13', detail: '等級 SponsorYear，到期日讀不到' },
+      { status: 'stale', latest: '2026-12-13', detail: '最近一次額度檢查失敗' },
+    ],
+    [
+      'complete equal',
+      { key: 'finmind-health-check-failed', severity: 'critical', checkedAt: successTime },
+      { status: 'stale', latest: '2026-12-13', detail: '最近一次額度檢查失敗' },
+      { status: 'stale', latest: '2026-12-13', detail: '最近一次額度檢查失敗' },
+    ],
+    [
+      'complete later',
+      { key: 'finmind-health-check-failed', severity: 'critical', checkedAt: '2026-12-13T08:00:00+08:00' },
+      { status: 'stale', latest: '2026-12-13', detail: '最近一次額度檢查失敗' },
+      { status: 'stale', latest: '2026-12-13', detail: '最近一次額度檢查失敗' },
+    ],
+    [
+      'date-only',
+      { key: 'finmind-health-check-failed', severity: 'critical', checkedAt: '2026-12-13' },
+      { status: 'read_error', latest: '2026-12-13' },
+      { status: 'read_error', latest: '2026-12-13' },
+    ],
+    [
+      'future',
+      { key: 'finmind-health-check-failed', severity: 'critical', checkedAt: '2026-12-14T09:00:00+08:00' },
+      { status: 'read_error', latest: '2026-12-13' },
+      { status: 'read_error', latest: '2026-12-13' },
+    ],
+    [
+      'empty string',
+      { key: 'finmind-health-check-failed', severity: 'critical', checkedAt: '' },
+      { status: 'read_error', latest: '2026-12-13' },
+      { status: 'read_error', latest: '2026-12-13' },
+    ],
+    [
+      'invalid',
+      { key: 'finmind-health-check-failed', severity: 'critical', checkedAt: 'invalid' },
+      { status: 'read_error', latest: '2026-12-13' },
+      { status: 'read_error', latest: '2026-12-13' },
+    ],
+    [
+      'null entry',
+      null,
+      { status: 'read_error', latest: '2026-12-13' },
+      { status: 'read_error', latest: '2026-12-13' },
+    ],
+  ]
+
+  for (const [label, failedMarker, expectedWithSuccess, expectedWithoutSuccess] of failCases) {
+    // Without success (both orders are identical for 1 key, keep shape uniform)
+    writeTierHealthMarkers({ 'finmind-health-check-failed': failedMarker }, successTime)
+    expect(check()['finmind-health'], `${label} without success`).toMatchObject(
+      expectedWithoutSuccess
+    )
+
+    // With success in both key orders
+    const pair = [
+      ['finmind-tier-status', healthy],
+      ['finmind-health-check-failed', failedMarker],
+    ]
+    for (const [orderName, ordered] of [
+      ['success-first', pair],
+      ['failure-first', [...pair].reverse()],
+    ]) {
+      writeTierHealthMarkers(Object.fromEntries(ordered), successTime)
+      expect(check()['finmind-health'], `${label} with success (${orderName})`).toMatchObject(
+        expectedWithSuccess
+      )
+    }
+  }
+
+  // Non-failure markers with incomplete timestamps must not count as evidence
+  for (const badSuccessTime of ['2026-12-13', '2026-12-13T07:05:00']) {
+    writeTierHealthMarkers(
+      { 'finmind-tier-status': { ...healthy, checkedAt: badSuccessTime } },
+      successTime
+    )
+    expect(check()['finmind-health'], `standalone bad success ${badSuccessTime}`).toMatchObject({
+      status: 'stale',
+      detail: '等級異常：空白，到期日讀不到',
+    })
+
+    writeTierHealthMarkers(
+      {
+        'finmind-health-check-failed': {
+          key: 'finmind-health-check-failed',
+          severity: 'critical',
+          checkedAt: '2026-12-13T06:00:00+08:00',
+        },
+        'finmind-tier-status': { ...healthy, checkedAt: badSuccessTime },
+      },
+      successTime
+    )
+    expect(check()['finmind-health'], `bad success ${badSuccessTime} with earlier failure`).toMatchObject({
+      status: 'stale',
+      detail: '最近一次額度檢查失敗',
+    })
+  }
+})

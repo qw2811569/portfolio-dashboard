@@ -38,6 +38,15 @@ function timestamp(value) {
   return Date.parse(/(?:Z|[+-]\d\d:?\d\d)$/.test(value) ? value : value + '+08:00')
 }
 
+function completeTimestamp(value) {
+  if (
+    typeof value !== 'string' ||
+    !/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)$/.test(value)
+  )
+    return NaN
+  return timestamp(value)
+}
+
 function dateOf(value, today) {
   const ms = timestamp(value)
   const date = Number.isFinite(ms) ? day(ms) : null
@@ -362,36 +371,47 @@ async function readFinMindHealth(data, today, now) {
   const fileDate = dateOf(saved.updatedAt, today)
   const isCheckFailed = (key, marker) =>
     key === 'finmind-health-check-failed' || marker?.key === 'finmind-health-check-failed'
-  const valid = []
-  let unreadableFailed = false
+  const successes = []
+  const failedEntries = []
   if (saved.markers && typeof saved.markers === 'object' && !Array.isArray(saved.markers)) {
     for (const [key, marker] of Object.entries(saved.markers)) {
-      if (!marker || typeof marker !== 'object' || Array.isArray(marker)) {
-        if (key === 'finmind-health-check-failed') unreadableFailed = true
+      if (isCheckFailed(key, marker)) {
+        const ms =
+          marker && typeof marker === 'object' && !Array.isArray(marker)
+            ? completeTimestamp(marker.checkedAt)
+            : NaN
+        failedEntries.push(ms)
         continue
       }
-      const ms = timestamp(marker.checkedAt)
-      if (!Number.isFinite(ms)) {
-        if (isCheckFailed(key, marker)) unreadableFailed = true
-        continue
-      }
-      if (ms <= now) valid.push({ key, marker, ms, isFailed: isCheckFailed(key, marker) })
+      if (!marker || typeof marker !== 'object' || Array.isArray(marker)) continue
+      const ms = completeTimestamp(marker.checkedAt)
+      if (Number.isFinite(ms) && ms <= now) successes.push({ key, marker, ms })
     }
   }
-  if (unreadableFailed) {
-    const latest = valid.length ? day(Math.max(...valid.map((entry) => entry.ms))) : fileDate
-    return { latest: latest ?? null, status: 'read_error', detail: '額度紀錄讀不到內容' }
+  const maxSuccessMs = successes.length ? Math.max(...successes.map((entry) => entry.ms)) : null
+  if (failedEntries.length > 0) {
+    if (failedEntries.some((ms) => !Number.isFinite(ms) || ms > now)) {
+      return {
+        latest: maxSuccessMs !== null ? day(maxSuccessMs) : fileDate,
+        status: 'read_error',
+        detail: '額度紀錄讀不到內容',
+      }
+    }
+    const maxFailedMs = Math.max(...failedEntries)
+    if (maxSuccessMs === null || maxSuccessMs <= maxFailedMs) {
+      return {
+        latest: day(maxFailedMs),
+        status: 'stale',
+        detail: '最近一次額度檢查失敗',
+      }
+    }
   }
-  if (valid.length === 0) {
+  if (successes.length === 0) {
     if (!fileDate) return null
     return { latest: fileDate, status: 'stale', detail: '等級異常：空白，到期日讀不到' }
   }
-  const maxCheckedMs = Math.max(...valid.map((entry) => entry.ms))
-  const latestMarkers = valid.filter((entry) => entry.ms === maxCheckedMs)
-  const latest = day(maxCheckedMs)
-  if (latestMarkers.some((entry) => entry.isFailed)) {
-    return { latest, status: 'stale', detail: '最近一次額度檢查失敗' }
-  }
+  const latestMarkers = successes.filter((entry) => entry.ms === maxSuccessMs)
+  const latest = day(maxSuccessMs)
   const tiers = new Set()
   const expiryDays = new Set()
   for (const { marker } of latestMarkers) {

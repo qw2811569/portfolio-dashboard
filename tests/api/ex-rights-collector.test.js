@@ -628,14 +628,25 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
     expect(readyRes.payload.startDate).toBe('2026-08-01')
     expect(readyRes.payload.results.map((r) => `${r.code}:${r.date}`)).toEqual(['2330:2026-08-02'])
 
+    const errorLogs = []
     const errorHandler = createExRightsHandler({
       readSnapshot: async () => {
         throw new Error('disk fail')
       },
+      logger: {
+        error: (...args) => errorLogs.push(args.map(String).join(' ')),
+      },
     })
     const errRes = createMockRes()
     await errorHandler({ method: 'GET', query: { portfolioId: 'me', codes: '2330' } }, errRes)
-    expect(errRes.statusCode).toBe(500)
+    expect(errRes.statusCode).toBe(503)
+    expect(errRes.payload).toEqual({
+      error: 'Ex-rights storage unavailable',
+      code: 'ex_rights_unavailable',
+    })
+    expect(errorLogs).toHaveLength(1)
+    expect(errorLogs[0]).toContain('[ex-rights] read failed:')
+    expect(errorLogs[0]).not.toContain('2330')
   })
 
   it('CLI: supports --dry-run, defaults --from to startDate+1, and never prints stock codes', async () => {

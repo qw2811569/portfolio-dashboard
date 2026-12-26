@@ -24,6 +24,7 @@ const LONG_SUMMARY_TIMEOUT_MS = 90000
 const DEFAULT_DETAIL_DELAY_MS = 3000
 const DEFAULT_DETAIL_BUDGET_MS = 120000
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/u
+const STOCK_CODE_RE = /^[0-9][0-9A-Z]{3,6}$/u
 const UNIT_DECIMAL_RE = /^\+?[0-9][0-9,]*(\.[0-9]+)?$/u
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -91,11 +92,22 @@ const detailMatchesRow = (detailUrl, code, date) => {
   }
 }
 
-/** @param {any} parsed @param {{ heldCodes?: Set<string>, fetchDetail?: Function, detailDelayMs?: number, detailBudgetMs?: number, nowMs?: () => number, sleep?: Function }} [options] */
+function isValidSummaryRow(code, date, startDate, endDate) {
+  if (!STOCK_CODE_RE.test(code) || !ISO_DATE_RE.test(String(date || ''))) return false
+  const [y, m, d] = date.split('-').map((p) => parseInt(p, 10))
+  const dt = new Date(Date.UTC(y, m - 1, d))
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d)
+    return false
+  return (!startDate || date >= startDate) && (!endDate || date <= endDate)
+}
+
+/** @param {any} parsed @param {{ heldCodes?: Set<string>, startDate?: string | null, endDate?: string | null, fetchDetail?: Function, detailDelayMs?: number, detailBudgetMs?: number, nowMs?: () => number, sleep?: Function }} [options] */
 export async function parseTwseExRightsRows(
   parsed,
   {
     heldCodes = new Set(),
+    startDate = null,
+    endDate = null,
     fetchDetail = (url, timeoutMs = FETCH_TIMEOUT_MS) => fetchJsonText(url, fetch, timeoutMs),
     detailDelayMs = DEFAULT_DETAIL_DELAY_MS,
     detailBudgetMs = DEFAULT_DETAIL_BUDGET_MS,
@@ -113,7 +125,7 @@ export async function parseTwseExRightsRows(
   for (const row of rows) {
     const code = cell(row, fields, '股票代號')
     const date = parseRwdDate(cell(row, fields, '資料日期'))
-    if (!code || !date) {
+    if (!isValidSummaryRow(code, date, startDate, endDate)) {
       malformedCount += 1
       continue
     }
@@ -176,8 +188,8 @@ export async function parseTwseExRightsRows(
   return { rows: out, malformedCount, timedOut }
 }
 
-/** @param {any} parsed */
-export function parseTpexExRightsRows(parsed) {
+/** @param {any} parsed @param {{ startDate?: string | null, endDate?: string | null }} [options] */
+export function parseTpexExRightsRows(parsed, { startDate = null, endDate = null } = {}) {
   if (!parsed || parsed.status !== 'ok') return { rows: [], malformedCount: 0 }
   const { fields, rows } = parsed
   const out = []
@@ -185,7 +197,7 @@ export function parseTpexExRightsRows(parsed) {
   for (const row of rows) {
     const code = cell(row, fields, '代號')
     const date = parseTpexDate(cell(row, fields, '除權息日期'))
-    if (!code || !date) {
+    if (!isValidSummaryRow(code, date, startDate, endDate)) {
       malformedCount += 1
       continue
     }
@@ -379,6 +391,8 @@ export async function collectExRights({
     twseParsed.status === 'ok'
       ? await parseTwseExRightsRows(twseParsed, {
           heldCodes: mergedHeldCodes,
+          startDate,
+          endDate,
           fetchDetail: (url, timeoutMs) => fetchJsonText(url, fetchImpl, timeoutMs),
           detailDelayMs,
           detailBudgetMs,
@@ -397,7 +411,9 @@ export async function collectExRights({
     'twse_failed'
   )
   const tpexResult =
-    tpexParsed.status === 'ok' ? parseTpexExRightsRows(tpexParsed) : { rows: [], malformedCount: 0 }
+    tpexParsed.status === 'ok'
+      ? parseTpexExRightsRows(tpexParsed, { startDate, endDate })
+      : { rows: [], malformedCount: 0 }
   const tpex = mergeMarket(
     tpexParsed,
     tpexResult,

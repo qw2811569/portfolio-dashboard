@@ -1524,4 +1524,136 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
       timeoutSpy.mockRestore()
     }
   })
+
+  it('M6-R2: rejects invalid codes, nonexistent dates, and out-of-range dates for both TWSE and TPEx', async () => {
+    const baseSources = {
+      twse: {
+        from: '2026-08-01',
+        through: '2026-08-10',
+        fetchedAt: '2026-08-10T08:10:00Z',
+        ok: true,
+        why: null,
+      },
+      tpex: {
+        from: '2026-08-01',
+        through: '2026-08-10',
+        fetchedAt: '2026-08-10T08:10:00Z',
+        ok: true,
+        why: null,
+      },
+    }
+    const twseFields = [
+      '資料日期',
+      '股票代號',
+      '除權息前收盤價',
+      '除權息參考價',
+      '權/息',
+      '權值+息值',
+      '詳細資料',
+    ]
+    const tpexFields = [
+      '除權息日期',
+      '代號',
+      '名稱',
+      '現金股利',
+      '每仟股無償配股',
+      '現金增資股數',
+      '按持股比例仟股認購',
+      '權/息',
+    ]
+    const badCases = [
+      ['115年13月01日', '2317', '115/13/01', '2454'],
+      ['115年02月30日', '2317', '115/02/30', '2454'],
+      ['115年08月12日', '---', '115/08/12', '---'],
+      ['115年08月20日', '2317', '115/08/20', '2454'],
+    ]
+    for (const [twseDate, twseCode, tpexDate, tpexCode] of badCases) {
+      await writeExRightsSnapshot({
+        results: [],
+        sources: baseSources,
+        startDateByPortfolio: { me: '2026-07-01' },
+      })
+      await collectExRights({
+        startDate: '2026-08-11',
+        endDate: '2026-08-14',
+        loadPortfolioHoldings: async () => [],
+        fetchImpl: async (url) => {
+          if (String(url).includes('TWT49U')) {
+            return jsonResponse({
+              stat: 'OK',
+              strDate: '20260811',
+              endDate: '20260814',
+              fields: twseFields,
+              data: [
+                ['115年08月12日', '2330', '900', '896.5', '息', '3.5', '2330,20260812'],
+                [twseDate, twseCode, '150', '149', '息', '1.0', `${twseCode},20260812`],
+              ],
+            })
+          }
+          return jsonResponse({
+            date: '20260811~20260814',
+            stat: 'ok',
+            tables: [
+              {
+                totalCount: 2,
+                fields: tpexFields,
+                data: [
+                  ['115/08/14', '0050', 'ETF', '1.0', '0', '0', '0', '除息'],
+                  [tpexDate, tpexCode, '壞列', '1.0', '0', '0', '0', '除息'],
+                ],
+              },
+            ],
+          })
+        },
+        now: new Date('2026-08-14T16:10:00+08:00'),
+      })
+      const saved = await readExRightsSnapshot()
+      expect(saved.results.find((r) => r.market === 'twse' && r.code === '2330')).toBeTruthy()
+      expect(saved.results.find((r) => r.market === 'tpex' && r.code === '0050')).toBeTruthy()
+      for (const market of ['twse', 'tpex']) {
+        expect(saved.sources[market].ok).toBe(false)
+        expect(saved.sources[market].through).toBe('2026-08-10')
+        expect(saved.sources[market].why).toContain('malformed_summary_rows:1')
+      }
+    }
+
+    // All valid rows in range -> both ok: true and through advances to 2026-08-14
+    await writeExRightsSnapshot({
+      results: [],
+      sources: baseSources,
+      startDateByPortfolio: { me: '2026-07-01' },
+    })
+    const okOut = await collectExRights({
+      startDate: '2026-08-11',
+      endDate: '2026-08-14',
+      loadPortfolioHoldings: async () => [],
+      fetchImpl: async (url) => {
+        if (String(url).includes('TWT49U')) {
+          return jsonResponse({
+            stat: 'OK',
+            strDate: '20260811',
+            endDate: '20260814',
+            fields: twseFields,
+            data: [['115年08月12日', '2330', '900', '896.5', '息', '3.5', '2330,20260812']],
+          })
+        }
+        return jsonResponse({
+          date: '20260811~20260814',
+          stat: 'ok',
+          tables: [
+            {
+              totalCount: 1,
+              fields: tpexFields,
+              data: [['115/08/14', '0050', 'ETF', '1.0', '0', '0', '0', '除息']],
+            },
+          ],
+        })
+      },
+      now: new Date('2026-08-14T16:10:00+08:00'),
+    })
+    expect(okOut.sources.twse.ok).toBe(true)
+    expect(okOut.sources.twse.through).toBe('2026-08-14')
+    expect(okOut.sources.tpex.ok).toBe(true)
+    expect(okOut.sources.tpex.through).toBe('2026-08-14')
+  })
 })

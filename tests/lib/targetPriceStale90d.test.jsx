@@ -667,9 +667,9 @@ describe('PD-82 target price 90-day staleness unification and date display', () 
         today: beforeTaipeiMidnight,
       })
     ).toMatchObject({ freshnessDays: 90, isStale: false })
-    expect(resolveOperationalTarget(d90.position, d90, { today: beforeTaipeiMidnight })?.value).toBe(
-      120
-    )
+    expect(
+      resolveOperationalTarget(d90.position, d90, { today: beforeTaipeiMidnight })?.value
+    ).toBe(120)
     expect(summarizeQualifiedTargetsForPrompt(d90, { today: beforeTaipeiMidnight })).not.toContain(
       STALE_LABEL
     )
@@ -692,9 +692,7 @@ describe('PD-82 target price 90-day staleness unification and date display', () 
         today: afterTaipeiMidnight,
       })
     ).toBeNull()
-    expect(
-      resolveOperationalTarget(d91.position, d91, { today: afterTaipeiMidnight })
-    ).toBeNull()
+    expect(resolveOperationalTarget(d91.position, d91, { today: afterTaipeiMidnight })).toBeNull()
     expect(summarizeQualifiedTargetsForPrompt(d91, { today: afterTaipeiMidnight })).toContain(
       STALE_LABEL
     )

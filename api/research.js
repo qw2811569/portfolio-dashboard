@@ -611,12 +611,7 @@ export function buildPortfolioFallbackSummary(stock, dossier, metaEntry) {
     selected?.consensus?.source === 'aggregate' && selected.value != null
       ? `${targetConsensusLabel(selected.consensus)} ${formatStatisticNumber(selected.value)} 元 · ${targetCompositionLabel(selected.consensus)}`
       : selected?.value != null
-        ? [
-            `合格目標${Math.round(selected.value)}`,
-            selectedComposition,
-          ]
-            .filter(Boolean)
-            .join(' · ')
+        ? [`合格目標${Math.round(selected.value)}`, selectedComposition].filter(Boolean).join(' · ')
         : expiredStatistic
           ? [
               `${targetConsensusLabel(expiredStatistic)} ${formatStatisticNumber(expiredStatistic.value)} 元`,

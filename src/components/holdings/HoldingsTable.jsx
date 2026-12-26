@@ -632,7 +632,9 @@ function HoldingEditorialExpandedDetails({
   const statLabel = statToDisplay ? targetConsensusLabel(statToDisplay) : ''
   const statValue = isStatisticTarget ? targetPrice : (statToDisplay?.value ?? null)
   const statComposition = statToDisplay ? targetCompositionLabel(statToDisplay) : ''
-  const statStaleLabel = !isStatisticTarget ? formatTargetPriceStaleLabel(statToDisplay?.ageDays) : ''
+  const statStaleLabel = !isStatisticTarget
+    ? formatTargetPriceStaleLabel(statToDisplay?.ageDays)
+    : ''
   const latestExpiredContribution =
     !selectedTarget && !statToDisplay && targetEligibility.contributions.length > 0
       ? [...targetEligibility.contributions].sort((a, b) => a.date.localeCompare(b.date)).at(-1)

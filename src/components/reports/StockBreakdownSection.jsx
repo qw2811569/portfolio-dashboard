@@ -302,7 +302,9 @@ function resolveExpiredReportStatistic(evidence) {
     return null
   }
   const read = readTargetEligibility(evidence?.targetReadEvidence || {})
-  return read.contributions.length === 0 && read.aggregate && isTargetPriceStale(read.aggregate.ageDays)
+  return read.contributions.length === 0 &&
+    read.aggregate &&
+    isTargetPriceStale(read.aggregate.ageDays)
     ? read.aggregate
     : null
 }

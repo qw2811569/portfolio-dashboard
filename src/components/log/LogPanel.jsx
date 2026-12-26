@@ -337,12 +337,19 @@ function buildTradeLogBuckets(tradeLog = []) {
   return { records, byId, bySignature }
 }
 
-function takeFirstUntaken(list = []) {
+function hasCompatibleTradeIdentity(localEntry = {}, auditEntry = {}) {
+  return (
+    normalizeActionKey(localEntry?.action) === normalizeActionKey(auditEntry?.action) &&
+    String(localEntry?.code || '').trim() === String(auditEntry?.code || '').trim()
+  )
+}
+
+function takeFirstUntaken(list = [], predicate = null) {
   for (const record of list) {
-    if (!record.taken) {
-      record.taken = true
-      return record
-    }
+    if (record.taken) continue
+    if (predicate && !predicate(record)) continue
+    record.taken = true
+    return record
   }
   return null
 }
@@ -350,7 +357,9 @@ function takeFirstUntaken(list = []) {
 function takeMatchedTradeLogEntry(buckets, trade = {}) {
   const id = normalizeTradeMatchId(trade)
   if (id) {
-    const byIdMatch = takeFirstUntaken(buckets.byId.get(id))
+    const byIdMatch = takeFirstUntaken(buckets.byId.get(id), (record) =>
+      hasCompatibleTradeIdentity(record.entry, trade)
+    )
     if (byIdMatch) return byIdMatch
   }
   const signature = buildTradeSignature(trade)

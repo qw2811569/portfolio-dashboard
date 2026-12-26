@@ -2163,4 +2163,107 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
     expect(screen.getByTestId('trade-log-detail')).toHaveTextContent('較早那批備註')
     expect(screen.getByTestId('trade-log-detail')).toHaveTextContent('+$10,000')
   })
+
+  it('M02 (R4): refuses id match when action or code differs, picks first compatible duplicate-id row, and reports unlisted audit trade', async () => {
+    const localBuy = buildTradeLogEntry({
+      id: 5001,
+      action: 'BUY',
+      code: '2330',
+      name: '台積電',
+      qty: 1000,
+      price: 950,
+      date: '2026/12/26',
+      time: '09:30',
+      timeSource: 'explicit',
+      memo: '本機買進',
+      realized: null,
+    })
+    const conflictingAuditSell = buildAuditEntry({
+      id: '5001',
+      action: 'SELL',
+      code: '2330',
+      name: '台積電',
+      qty: 1000,
+      price: 980,
+      date: '2026/12/26',
+      time: '10:00',
+      realized: 30000,
+    })
+
+    // Duplicate id case: 1st row is incompatible (BUY), 2nd row is compatible (SELL).
+    const dupBuy = buildTradeLogEntry({
+      id: 5002,
+      action: 'BUY',
+      code: '2330',
+      name: '台積電',
+      qty: 1000,
+      price: 950,
+      memo: '同編號買進',
+      realized: null,
+    })
+    const dupSell = buildTradeLogEntry({
+      id: 5002,
+      action: 'SELL',
+      code: '2330',
+      name: '台積電',
+      qty: 1000,
+      price: 960,
+      memo: '對應賣出',
+      realized: 10000,
+    })
+    const dupAuditSell = buildAuditEntry({
+      id: '5002',
+      action: 'SELL',
+      code: '2330',
+      name: '台積電',
+      qty: 1000,
+      price: 960,
+      realized: 10000,
+    })
+    const dupMerged = mergeLogItems({
+      tradeLog: [dupBuy, dupSell],
+      auditEntries: [dupAuditSell],
+    })
+    expect(dupMerged).toHaveLength(2)
+    expect(dupMerged.find((item) => item.memo === '同編號買進')).toMatchObject({
+      action: 'BUY',
+      dataSource: 'parse',
+    })
+    expect(dupMerged.find((item) => item.memo === '對應賣出')).toMatchObject({
+      action: 'SELL',
+      dataSource: 'trade-audit',
+    })
+
+    setPortfolioListsSyncState({
+      status: 'synced',
+      portfolioId: 'me',
+      hasLoadedOnce: true,
+      lastSyncedAt: Date.now(),
+      pendingCount: 0,
+    })
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        entries: [conflictingAuditSell],
+        summary: {
+          portfolioId: 'me',
+          count: 1,
+          lastUpdatedAt: '2026-12-26T02:00:00.000Z',
+        },
+      }),
+    })
+
+    render(<LogPanel tradeLog={[localBuy]} portfolioId="me" />)
+    await waitFor(() => {
+      expect(screen.getByTestId('trade-log-unlisted-audit')).toHaveTextContent(
+        '後台另有 1 筆成交不在交易日誌裡，沒有列出，也沒算進累積損益。'
+      )
+    })
+    const list = screen.getByTestId('trade-log-list')
+    const buyBtn = within(list).getByText('本機買進').closest('button')
+    expect(buyBtn).toHaveTextContent('BUY')
+    expect(buyBtn).not.toHaveAttribute('data-source', 'trade-audit')
+    const realizedStat = screen.getByText('累積實現損益').closest('.trade-log-stat')
+    expect(realizedStat).not.toHaveTextContent('+$30,000')
+  })
 })

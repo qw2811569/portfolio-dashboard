@@ -544,7 +544,8 @@ function isInstitutionalPayload(payload, queryDate) {
     Array.isArray(payload.fields) &&
     payload.fields.length === T86_FIELDS.length &&
     T86_FIELDS.every((field, index) => payload.fields[index] === field) &&
-    (!declaredTotal.present || (declaredTotal.valid && declaredTotal.total === payload.data.length)) &&
+    (!declaredTotal.present ||
+      (declaredTotal.valid && declaredTotal.total === payload.data.length)) &&
     Array.from(payload.data).every(
       (row) =>
         Array.isArray(row) &&

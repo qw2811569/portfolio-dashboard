@@ -478,12 +478,10 @@ it('t86-total: matching total marks complete, mismatched/malformed rejects, abse
   expect(complete.t86TableComplete).toBe(true)
 
   // Truncated table (total larger than data.length) and malformed total must reject
-  await expect(
-    read({ ...t86Payload('20260612', [row1]), total: '2' })
-  ).rejects.toMatchObject(shape)
-  await expect(
-    read({ ...t86Payload('20260612', [row1]), total: 'abc' })
-  ).rejects.toMatchObject(shape)
+  await expect(read({ ...t86Payload('20260612', [row1]), total: '2' })).rejects.toMatchObject(shape)
+  await expect(read({ ...t86Payload('20260612', [row1]), total: 'abc' })).rejects.toMatchObject(
+    shape
+  )
 
   // Missing total stays accepted without the completeness mark
   const unmarked = await read(t86Payload('20260612', [row1]))
@@ -491,7 +489,9 @@ it('t86-total: matching total marks complete, mismatched/malformed rejects, abse
 
   // Deduped cache hit preserves completeness when present
   _resetT86CacheForTest()
-  const fetchComplete = vi.fn(async () => reply({ ...t86Payload('20260612', [row1, row2]), total: '2' }))
+  const fetchComplete = vi.fn(async () =>
+    reply({ ...t86Payload('20260612', [row1, row2]), total: '2' })
+  )
   const firstComplete = await fetchInstitutionalInvestorsDeduped('2026-06-12', {
     fetchImpl: fetchComplete,
     retryOptions: noWait,

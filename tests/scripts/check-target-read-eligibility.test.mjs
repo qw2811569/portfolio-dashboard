@@ -10,7 +10,11 @@ import {
 function withTree(fn) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'target-read-gate-'))
   try {
-    for (const file of Object.keys(TARGET_READ_CONSUMERS)) {
+    const required = new Set([
+      ...Object.keys(TARGET_READ_CONSUMERS),
+      'src/lib/targetEligibility.js',
+    ])
+    for (const file of required) {
       fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
       fs.copyFileSync(file, path.join(root, file))
     }
@@ -160,3 +164,53 @@ it('a nested same-name decoy cannot exempt a different portfolioUtils function',
       )
     ).toBe(true)
   }))
+
+describe('target staleness constant and copy ratchet', () => {
+  it.each([
+    [
+      'src/components/holdings/HoldingDrillPane.jsx',
+      '\nconst bad1 = { freshnessDaysThreshold: 30 }\n',
+      'hardcoded freshnessDaysThreshold: 30',
+    ],
+    [
+      'src/lib/targetConsensus.js',
+      '\nfunction bad2({ freshnessDaysThreshold = 90 } = {}) { return freshnessDaysThreshold }\n',
+      'hardcoded freshnessDaysThreshold = 90',
+    ],
+    [
+      'src/lib/holdingCompletion.js',
+      '\nconst bad3 = (item) => item.ageDays > 30\n',
+      'hardcoded target age threshold 30',
+    ],
+    [
+      'src/lib/dailyAnalysisRuntime.js',
+      '\nconst bad4 = (signal) => signal.targetFreshnessDays > 90\n',
+      'hardcoded target age threshold 90',
+    ],
+    [
+      'src/components/holdings/HoldingsTable.jsx',
+      "\nconst bad5 = '已過 30 天，只供參考'\n",
+      'hardcoded stale target copy literal',
+    ],
+    [
+      'src/components/reports/StockBreakdownSection.jsx',
+      "\nconst bad6 = '已過 90 天，只供參考'\n",
+      'hardcoded stale target copy literal',
+    ],
+    ['api/research.js', "\nconst bad7 = '過期，僅參考'\n", 'hardcoded stale target copy literal'],
+  ])('rejects hardcoded target staleness %#', (file, snippet, reason) =>
+    withTree((root) => {
+      const target = path.join(root, file)
+      fs.appendFileSync(target, snippet)
+      expect(checkTargetReadEligibility(root).some((error) => error.includes(reason))).toBe(true)
+    })
+  )
+
+  it('allows cronTargetsAdapter.js fetch-age maxAgeDays = 30', () =>
+    withTree((root) => {
+      const file = 'src/lib/dataAdapters/cronTargetsAdapter.js'
+      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
+      fs.copyFileSync(file, path.join(root, file))
+      expect(checkTargetReadEligibility(root)).toEqual([])
+    }))
+})

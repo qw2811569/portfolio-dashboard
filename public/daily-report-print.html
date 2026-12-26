@@ -39,21 +39,28 @@
 <style>
   @font-face {
     font-family: 'Noto Sans TC';
-    src: url('/fonts/SourceHanSansTC-Regular.woff2') format('woff2');
+    src: url('/fonts/SourceHanSansTC-Full-Regular.woff2') format('woff2');
     font-weight: 400;
     font-style: normal;
     font-display: block;
   }
   @font-face {
     font-family: 'Noto Sans TC';
-    src: url('/fonts/SourceHanSansTC-Medium.woff2') format('woff2');
+    src: url('/fonts/SourceHanSansTC-Full-Regular.woff2') format('woff2');
     font-weight: 500;
     font-style: normal;
     font-display: block;
   }
   @font-face {
     font-family: 'Noto Sans TC';
-    src: url('/fonts/SourceHanSansTC-Bold.woff2') format('woff2');
+    src: url('/fonts/SourceHanSansTC-Full-Bold.woff2') format('woff2');
+    font-weight: 600;
+    font-style: normal;
+    font-display: block;
+  }
+  @font-face {
+    font-family: 'Noto Sans TC';
+    src: url('/fonts/SourceHanSansTC-Full-Bold.woff2') format('woff2');
     font-weight: 700;
     font-style: normal;
     font-display: block;
@@ -68,22 +75,50 @@
     font-display: block;
   }
   @font-face {
+    font-family: 'Noto Sans TC Full';
+    src: url('/fonts/SourceHanSansTC-Full-Regular.woff2') format('woff2');
+    font-weight: 400;
+    font-style: normal;
+    font-display: block;
+  }
+  @font-face {
+    font-family: 'Noto Sans TC Full';
+    src: url('/fonts/SourceHanSansTC-Full-Bold.woff2') format('woff2');
+    font-weight: 700;
+    font-style: normal;
+    font-display: block;
+  }
+  @font-face {
+    font-family: 'Noto Sans TC Full';
+    src: url('/fonts/SourceHanSansTC-Full-Bold.woff2') format('woff2');
+    font-weight: 900;
+    font-style: normal;
+    font-display: block;
+  }
+  @font-face {
     font-family: 'Noto Serif TC';
-    src: url('/fonts/SourceHanSerifTC-Regular.woff2') format('woff2');
+    src: url('/fonts/SourceHanSansTC-Full-Regular.woff2') format('woff2');
     font-weight: 400;
     font-style: normal;
     font-display: block;
   }
   @font-face {
     font-family: 'Noto Serif TC';
-    src: url('/fonts/SourceHanSerifTC-SemiBold.woff2') format('woff2');
+    src: url('/fonts/SourceHanSansTC-Full-Regular.woff2') format('woff2');
+    font-weight: 500;
+    font-style: normal;
+    font-display: block;
+  }
+  @font-face {
+    font-family: 'Noto Serif TC';
+    src: url('/fonts/SourceHanSansTC-Full-Bold.woff2') format('woff2');
     font-weight: 600;
     font-style: normal;
     font-display: block;
   }
   @font-face {
     font-family: 'Noto Serif TC';
-    src: url('/fonts/SourceHanSerifTC-Bold.woff2') format('woff2');
+    src: url('/fonts/SourceHanSansTC-Full-Bold.woff2') format('woff2');
     font-weight: 700;
     font-style: normal;
     font-display: block;
@@ -265,7 +300,7 @@
     letter-spacing: 0.3em; text-transform: uppercase; color: white;
   }
   .cover-c .spine .glyph {
-    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-family: 'Noto Sans TC', 'Noto Sans TC Full', sans-serif;
     font-weight: 900; font-size: 22px; color: var(--cta);
     letter-spacing: -0.02em; line-height: 1;
   }
@@ -287,13 +322,13 @@
   }
   .cover-c .kicker .iron { color: var(--iron); }
   .cover-c .date {
-    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-family: 'Noto Sans TC', 'Noto Sans TC Full', sans-serif;
     font-weight: 900; font-size: 96px; line-height: 0.92;
     letter-spacing: -0.04em; color: var(--ink);
   }
   .cover-c .label {
     margin-top: 18px; padding-top: 14px; border-top: 2px solid var(--ink);
-    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-family: 'Noto Sans TC', 'Noto Sans TC Full', sans-serif;
     font-weight: 900; font-size: 56px; line-height: 1;
     letter-spacing: -0.03em; color: var(--cta);
   }
@@ -363,14 +398,14 @@
   }
   .cover-d .day {
     position: absolute; top: 110px; left: 30px;
-    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-family: 'Noto Sans TC', 'Noto Sans TC Full', sans-serif;
     font-weight: 900; font-size: 540px; line-height: 0.78;
     letter-spacing: -0.06em; color: var(--ink);
   }
   .cover-d .label-vert {
     position: absolute; top: 200px; right: 56px;
     writing-mode: vertical-rl;
-    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-family: 'Noto Sans TC', 'Noto Sans TC Full', sans-serif;
     font-weight: 900; font-size: 64px;
     letter-spacing: -0.02em; color: var(--cta); line-height: 1;
   }
@@ -400,7 +435,7 @@
   .cover-d .toc-item {
     display: grid; grid-template-columns: 26px 1fr auto;
     padding: 4px 0;
-    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-family: 'Noto Sans TC', 'Noto Sans TC Full', sans-serif;
     font-size: 11px; font-weight: 600; color: var(--ink); align-items: baseline;
   }
   .cover-d .toc-item .sec {
@@ -415,7 +450,7 @@
     position: absolute; bottom: 90px; right: 56px; text-align: right;
   }
   .cover-d .for-you .big {
-    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-family: 'Noto Sans TC', 'Noto Sans TC Full', sans-serif;
     font-weight: 900; font-size: 64px; line-height: 1;
     letter-spacing: -0.04em; color: var(--ink);
   }
@@ -439,7 +474,7 @@
   }
   h2.section-title {
     margin-top: 4px;
-    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-family: 'Noto Sans TC', 'Noto Sans TC Full', sans-serif;
     font-weight: 900; font-size: 44px; line-height: 1.05;
     letter-spacing: -0.03em; color: var(--ink);
     max-width: 145mm;
@@ -479,7 +514,7 @@
     overflow-wrap: anywhere;
   }
   .p2-hero .kpi .val {
-    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-family: 'Noto Sans TC', 'Noto Sans TC Full', sans-serif;
     font-weight: 900; font-size: 44px; line-height: 1;
     letter-spacing: -0.03em; color: var(--ink);
   }
@@ -532,7 +567,7 @@
     min-height: 36mm;
   }
   .stock-card .contri {
-    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-family: 'Noto Sans TC', 'Noto Sans TC Full', sans-serif;
     font-weight: 900; font-size: 32px; line-height: 1;
     letter-spacing: -0.03em; color: var(--cta);
   }
@@ -540,7 +575,7 @@
   .stock-card .contri.muted { color: rgba(255,255,255,0.5); }
   .stock-card .name {
     margin-top: auto;
-    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-family: 'Noto Sans TC', 'Noto Sans TC Full', sans-serif;
     font-weight: 700; font-size: 14px; color: white;
     letter-spacing: -0.01em;
   }
@@ -614,7 +649,7 @@
   .theme-total-cell .val {
     display: block;
     margin-top: 2mm;
-    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-family: 'Noto Sans TC', 'Noto Sans TC Full', sans-serif;
     font-size: 17px;
     line-height: 1.2;
     color: var(--ink);
@@ -635,7 +670,7 @@
     margin-bottom: 4mm;
   }
   .stat-block .val {
-    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-family: 'Noto Sans TC', 'Noto Sans TC Full', sans-serif;
     font-weight: 900; font-size: 48px; line-height: 1;
     letter-spacing: -0.03em; color: var(--ink);
   }
@@ -789,7 +824,7 @@
     margin-bottom: 1mm; line-height: 1.1;
   }
   .industry-header .name {
-    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-family: 'Noto Sans TC', 'Noto Sans TC Full', sans-serif;
     font-weight: 900; font-size: 14px; letter-spacing: 0;
   }
   .industry-header .sum {
@@ -850,7 +885,7 @@
   }
   .p8-tomorrow-heading > span:first-child,
   .p8-accountability-heading > span:first-child {
-    font-family: 'Noto Sans TC', 'PingFang TC', sans-serif;
+    font-family: 'Noto Sans TC', 'Noto Sans TC Full', sans-serif;
     font-weight: 900; font-size: 22px; letter-spacing: -0.01em; color: var(--ink);
   }
   .p8-tomorrow-heading .zh-en,
@@ -1499,17 +1534,28 @@ if (typeof window.renderDailyPrint === 'function') {
 (function gatePrintOnFontsReady() {
   const btn = document.getElementById('btn-print');
   if (!btn) return;
+  let enabled = false;
   const enable = () => {
+    if (enabled) return;
+    enabled = true;
     btn.disabled = false;
     btn.removeAttribute('aria-busy');
     btn.textContent = '列印 / 存為 PDF';
   };
   if (document.fonts && typeof document.fonts.ready?.then === 'function') {
-    document.fonts.ready.then(enable);
-    // Hard fallback in case fonts.ready stalls (offline / network throttle).
-    setTimeout(enable, 8000);
+    const loads =
+      typeof document.fonts.load === 'function'
+        ? [
+            document.fonts.load('400 14px "Noto Sans TC"'),
+            document.fonts.load('700 14px "Noto Sans TC"'),
+            document.fonts.load('900 14px "Noto Sans TC Full"'),
+            document.fonts.ready,
+          ]
+        : [document.fonts.ready];
+    Promise.allSettled(loads).then(enable);
+    // Allow slow networks time to download the 2.4MB full CJK fonts before falling back.
+    setTimeout(enable, 30000);
   } else {
-    // Older browsers · enable immediately, accept fallback fonts in print.
     enable();
   }
 })();

@@ -5,9 +5,11 @@ import { dirname, join } from 'node:path'
 import { openSync as openFont } from 'fontkit'
 import { JSDOM } from 'jsdom'
 import { describe, expect, it } from 'vitest'
+import { STOCK_META } from '../../src/seedData.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const PRINT_HTML_PATH = join(__dirname, '..', '..', 'public', 'daily-report-print.html')
+const PRINT_RENDER_PATH = join(__dirname, '..', '..', 'public', 'daily-print-render.js')
 const COVER_PREF_KEY = 'pf-shun-cover-v1'
 
 function createPrintDom(html, storedCover) {
@@ -173,8 +175,8 @@ describe('public/daily-report-print.html · v2 handoff §3.6.A skeleton', () => 
   })
 
   it('aliases CJK to self-hosted Source Han under /fonts/ (no Google CJK)', () => {
-    expect(html).toContain('/fonts/SourceHanSansTC-Regular.woff2')
-    expect(html).toContain('/fonts/SourceHanSerifTC-Regular.woff2')
+    expect(html).toContain('/fonts/SourceHanSansTC-Full-Regular.woff2')
+    expect(html).toContain('/fonts/SourceHanSansTC-Full-Bold.woff2')
     // The Google Fonts URL must not import Noto Sans/Serif TC any more —
     // those are self-hosted via @font-face aliasing in §3.6.A.
     const googleHref = html.match(/fonts\.googleapis\.com\/css2\?[^"]+/g) || []
@@ -194,6 +196,71 @@ describe('public/daily-report-print.html · v2 handoff §3.6.A skeleton', () => 
     expect(html).toContain(
       '在 LINE 裡打開的，請先用 Safari 或 Chrome 打開持倉看板，再按一次輸出 PDF。'
     )
+  })
+
+  it('V1: declared CJK font faces cover every static print character and all STOCK_META stock/industry names with 900 fallback', () => {
+    const renderJs = readFileSync(PRINT_RENDER_PATH, 'utf8')
+    const stripComments = (src) =>
+      src
+        .replace(/<!--[\s\S]*?-->/g, '')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/(^|\s)\/\/.*$/gm, '$1')
+    const corpus = new Set()
+    const collectCjk = (text) => {
+      for (const ch of String(text || '')) {
+        if (/[\u4E00-\u9FFF\u3400-\u4DBF]/u.test(ch)) corpus.add(ch)
+      }
+    }
+    collectCjk(stripComments(html))
+    collectCjk(stripComments(renderJs))
+    for (const meta of Object.values(STOCK_META)) {
+      collectCjk(meta?.name)
+      collectCjk(meta?.industry)
+    }
+    // Common runtime fixed-format closing report chars
+    collectCjk('貢獻順風逆風籌碼投信外資自營買賣偏多偏空權證維持高檔法人說明會')
+
+    const fontFaceBlocks = html.match(/@font-face\s*\{[\s\S]*?\}/g) || []
+    const findFontFile = (family, weight) => {
+      const block = fontFaceBlocks.find(
+        (b) =>
+          b.includes(`font-family: '${family}'`) &&
+          new RegExp(`font-weight:\\s*${weight};`).test(b)
+      )
+      const urlMatch = block?.match(/url\('(\/fonts\/[^']+\.woff2)'\)/)
+      return urlMatch ? join(__dirname, '..', '..', 'public', urlMatch[1]) : null
+    }
+    const hasPrintableGlyph = (font, ch) => {
+      const glyph = font.glyphForCodePoint(ch.codePointAt(0))
+      return Boolean(glyph && glyph.id !== 0 && glyph.path.commands.length > 0)
+    }
+
+    for (const [family, weight] of [
+      ['Noto Sans TC', 400],
+      ['Noto Sans TC', 700],
+      ['Noto Serif TC', 400],
+      ['Noto Serif TC', 700],
+    ]) {
+      const fontPath = findFontFile(family, weight)
+      expect(fontPath, `missing @font-face for ${family} ${weight}`).not.toBeNull()
+      const font = openFont(fontPath)
+      const missing = [...corpus].filter((ch) => !hasPrintableGlyph(font, ch))
+      expect(
+        missing,
+        `${family} ${weight} (${fontPath}) missing ${missing.length} glyphs: ${missing.slice(0, 20).join('')}`
+      ).toEqual([])
+    }
+
+    const heavyPath = findFontFile('Noto Sans TC', 900)
+    const fallback900Path = findFontFile('Noto Sans TC Full', 900)
+    expect(heavyPath).not.toBeNull()
+    expect(fallback900Path).not.toBeNull()
+    const heavyFont = openFont(heavyPath)
+    const fallback900Font = openFont(fallback900Path)
+    const heavyMissing = [...corpus].filter((ch) => !hasPrintableGlyph(heavyFont, ch))
+    const fallbackMissing = heavyMissing.filter((ch) => !hasPrintableGlyph(fallback900Font, ch))
+    expect(fallbackMissing).toEqual([])
+    expect(html).toContain("'Noto Sans TC', 'Noto Sans TC Full'")
   })
 
   it('declares one real static weight per CJK @font-face (Codex R1 #1 — no broad ranges)', () => {
@@ -269,7 +336,8 @@ describe('public/daily-report-print.html · v2 handoff §3.6.A skeleton', () => 
   it('gates the 列印 / 存為 PDF button on `document.fonts.ready` (Codex R1 #2)', () => {
     expect(html).toContain('id="btn-print"')
     expect(html).toMatch(/id="btn-print"[^>]*\bdisabled\b/)
-    expect(html).toMatch(/document\.fonts\.ready\.then\(/)
+    expect(html).toContain('document.fonts.ready')
+    expect(html).toContain('document.fonts.load(')
     expect(html).toContain('btn.disabled = false')
   })
 

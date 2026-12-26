@@ -536,3 +536,99 @@ it.each([
     for (const code of codes) expect(serialized).not.toContain(code)
   }
 )
+
+function seedLocalAuditFixtures(dir, marketDate, yesterday, { omit = [] } = {}) {
+  const skip = new Set(omit)
+  const put = (rel, value) => {
+    const file = path.join(dir, rel)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, JSON.stringify(value))
+  }
+  if (!skip.has('close-price')) put(`close-price/${marketDate}.json`, { date: marketDate })
+  if (!skip.has('daily-snapshot')) {
+    put(`snapshot/daily-manifest/${yesterday}.json`, { snapshotDate: yesterday })
+  }
+  if (!skip.has('daily-analysis')) {
+    put('analysis-history-index.json', {
+      reports: [
+        { finmindConfirmation: { expectedMarketDate: marketDate }, analysisStatus: 'succeeded' },
+      ],
+    })
+  }
+  if (!skip.has('morning-note')) {
+    put(`snapshot/morning-note/${marketDate}.json`, {
+      marketDate,
+      status: 'fresh',
+      portfolios: {
+        me: {
+          format: 'fixed-blocks',
+          staleStatus: 'fresh',
+          blocks: [{ id: 'summary', type: 'summary', text: '1/1 檔有報價。' }],
+        },
+      },
+    })
+  }
+  if (!skip.has('news')) put('news-feed/latest.json', { collectedAt: marketDate })
+  if (!skip.has('events')) {
+    put('daily-events/latest.json', { generatedAt: marketDate, stockCodes: ['2330'] })
+  }
+  if (!skip.has('finmind')) {
+    put('finmind-health/finmind-tier-health.json', { updatedAt: yesterday })
+  }
+  if (!skip.has('chips')) {
+    put('chips-correctness/latest.json', { targetDate: marketDate, ran: true, status: 'live' })
+  }
+  for (const dataset of ['price', 'institutional', 'margin', 'valuation', 'shareholding']) {
+    if (skip.has(`warm-${dataset}`)) continue
+    put(`last-success-warm-finmind-${dataset}.json`, { lastSuccessAt: `${marketDate}T12:00:00Z` })
+  }
+}
+
+it.each(['server-health', 'deep-scan'])(
+  '%s appends 報告已寫好 summary on stdout while keeping exit 3 and stderr unchanged',
+  (job) => {
+    const day = '2026-12-14'
+    const marketDate = '2026-12-11'
+    const yesterday = '2026-12-13'
+    const clock = `const RealDate = Date
+      const at = RealDate.parse('${day}T02:00:00+08:00')
+      globalThis.Date = class extends RealDate {
+        constructor(...args) { super(...(args.length ? args : [at])) }
+        static now() { return at }
+      }
+      globalThis.fetch = async () => { throw new Error('offline') }`
+    const runAuditCli = () =>
+      spawnSync(
+        process.execPath,
+        [
+          '--import',
+          'data:text/javascript,' + encodeURIComponent(clock),
+          'scripts/cron/run-cron.mjs',
+          job,
+        ],
+        {
+          env: { PD_STORAGE_LOCAL_ONLY: '1', STORAGE_LOCAL_DATA_DIR: root },
+          encoding: 'utf8',
+          timeout: 10000,
+        }
+      )
+
+    seedLocalAuditFixtures(root, marketDate, yesterday, {
+      omit: ['daily-analysis', 'morning-note', 'warm-shareholding'],
+    })
+    const failing = runAuditCli()
+    expect(failing.status, failing.stderr).toBe(3)
+    expect(failing.stderr).toContain(`[cron:${job}] daily job: incomplete or deferred`)
+    expect(failing.stdout).toContain(
+      `${job} ${day} stopped (exit 3)（報告已寫好，13 項有 3 項沒過）`
+    )
+    expect(fs.existsSync(path.join(root, job, `${day}.json`))).toBe(true)
+
+    seedLocalAuditFixtures(root, marketDate, yesterday)
+    const passing = runAuditCli()
+    expect(passing.status, passing.stderr).toBe(0)
+    expect(passing.stderr).not.toContain('daily job:')
+    expect(passing.stdout.trim()).toBe(`${job} ${day} completed`)
+  },
+  30000
+)

@@ -133,7 +133,8 @@ async function runHpi({ day, root, now }) {
   return code === 0
 }
 
-async function localReport(job, { now, root }) {
+async function localReport(job, ctx) {
+  const { now, root } = ctx
   const { runServerHealthReport } = await import('../server-health-report.mjs')
   const serverHealthRunner = ({ writeFiles }) =>
     runServerHealthReport({
@@ -142,14 +143,30 @@ async function localReport(job, { now, root }) {
       localRoot: root,
       outputDir: path.join(root, 'server-health'),
     })
-  if (job === 'server-health') return (await serverHealthRunner({ writeFiles: true })).report.ok
+  if (job === 'server-health') {
+    const { report, output } = await serverHealthRunner({ writeFiles: true })
+    if (!report.ok && output && report.summary) {
+      ctx.recordReportSummary?.({
+        total: report.summary.total,
+        failed: report.summary.failed,
+      })
+    }
+    return report.ok
+  }
   const { runDeepScan } = await import('../deep-scan.mjs')
-  const { report } = await runDeepScan({
+  const { report, output } = await runDeepScan({
     now,
     targets: [{ name: 'local', apiOrigin: 'local', publicOrigin: 'local' }],
     serverHealthRunner,
     outputDir: path.join(root, 'deep-scan'),
   })
+  if (report.problems.length > 0 && output) {
+    const healthSummary = report.evidence?.serverHealth?.[0]?.summary
+    ctx.recordReportSummary?.({
+      total: healthSummary?.total,
+      failed: report.problems.length,
+    })
+  }
   return report.problems.length === 0
 }
 

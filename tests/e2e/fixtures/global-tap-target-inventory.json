@@ -2,10 +2,10 @@
   "schemaVersion": 2,
   "entry": "src/main.jsx",
   "baseline": {
-    "reachableFiles": 466,
-    "candidates": 275,
-    "jsxCandidates": 78,
-    "createElementCandidates": 197
+    "reachableFiles": 470,
+    "candidates": 279,
+    "jsxCandidates": 79,
+    "createElementCandidates": 200
   },
   "entries": [
     {
@@ -196,6 +196,16 @@
       "syntax": "createElement",
       "testId": null,
       "identity": "content={meta.actionLabel}",
+      "scenarios": ["shell.base"]
+    },
+    {
+      "fingerprint": "src/components/common/LocalStorageWriteNotice.jsx::LocalStorageWriteNotice::button::data-testid=local-storage-write-notice-dismiss",
+      "file": "src/components/common/LocalStorageWriteNotice.jsx",
+      "component": "LocalStorageWriteNotice",
+      "tag": "button",
+      "syntax": "createElement",
+      "testId": "local-storage-write-notice-dismiss",
+      "identity": "data-testid=local-storage-write-notice-dismiss",
       "scenarios": ["shell.base"]
     },
     {
@@ -1648,6 +1658,21 @@
       ]
     },
     {
+      "fingerprint": "src/components/reports/DailyReadyState.jsx::DailyReadyState::a::data-testid=daily-pdf-blocked-link",
+      "file": "src/components/reports/DailyReadyState.jsx",
+      "component": "DailyReadyState",
+      "tag": "a",
+      "syntax": "jsx",
+      "testId": "daily-pdf-blocked-link",
+      "identity": "data-testid=daily-pdf-blocked-link",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
       "fingerprint": "src/components/reports/DailyReadyState.jsx::DailyReadyState::button::data-testid=daily-pdf-cover-${option.toLowerCase()}",
       "file": "src/components/reports/DailyReadyState.jsx",
       "component": "DailyReadyState",
@@ -1700,6 +1725,21 @@
       "syntax": "createElement",
       "testId": null,
       "identity": "content=跨組合事件",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
+    },
+    {
+      "fingerprint": "src/components/reports/DailyReportEvidenceSections.jsx::DailyReportEvidenceSections::a::data-testid=daily-pdf-blocked-link",
+      "file": "src/components/reports/DailyReportEvidenceSections.jsx",
+      "component": "DailyReportEvidenceSections",
+      "tag": "a",
+      "syntax": "createElement",
+      "testId": "daily-pdf-blocked-link",
+      "identity": "data-testid=daily-pdf-blocked-link",
       "scenarios": [
         "route.daily",
         "daily.ready",
@@ -1921,6 +1961,21 @@
       "testId": null,
       "identity": "type=button",
       "scenarios": ["daily.waiting"]
+    },
+    {
+      "fingerprint": "src/components/reports/FixedClosingReportView.jsx::FixedClosingReportView::a::data-testid=daily-pdf-blocked-link",
+      "file": "src/components/reports/FixedClosingReportView.jsx",
+      "component": "FixedClosingReportView",
+      "tag": "a",
+      "syntax": "createElement",
+      "testId": "daily-pdf-blocked-link",
+      "identity": "data-testid=daily-pdf-blocked-link",
+      "scenarios": [
+        "route.daily",
+        "daily.ready",
+        "daily.breakdown.collapsed",
+        "daily.breakdown.expanded"
+      ]
     },
     {
       "fingerprint": "src/components/reports/FixedClosingReportView.jsx::FixedClosingReportView::button::data-testid=daily-manual-ai-button",

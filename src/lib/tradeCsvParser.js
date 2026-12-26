@@ -2,6 +2,7 @@
 
 import { todayStorageDate } from './datetime.js'
 import {
+  MARGIN_TRADE_RE,
   SHORT_SALE_REASON,
   extractTradeTime,
   isTimeOnlyCell,
@@ -472,7 +473,7 @@ export function parseTradeTableRow({ record, sourceIndex, columns, headerRow, ro
       normalizeText(cell) === '資'
   )
   const isShort = /融券|借券|券賣|券買/.test(rowWords) || hasStandaloneShortKind
-  const isMargin = !isShort && (/融資|資買|資賣/.test(rowWords) || hasStandaloneMarginKind)
+  const isMargin = !isShort && (MARGIN_TRADE_RE.test(rowWords) || hasStandaloneMarginKind)
   const financing = isShort ? '融券' : isMargin ? '融資' : ''
   const shortNote = isShort ? SHORT_SALE_REASON : ''
   const notes = [quantity.lotNote, quantity.conflict, kindConflict, statusNote, shortNote].filter(

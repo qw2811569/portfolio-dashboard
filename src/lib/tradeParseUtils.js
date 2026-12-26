@@ -300,6 +300,7 @@ const TRADE_TIME_MATCH_RE = new RegExp(TRADE_TIME_REGEX_SOURCE, 'i')
 const TRADE_TIME_EXACT_RE = new RegExp(`^${TRADE_TIME_REGEX_SOURCE}$`, 'i')
 export const SHORT_SALE_REASON =
   '這筆是融券／借券，不會直接當一般買賣套用，請手動確認方向（選賣出會從現股扣，本系統不做融券部位計算）'
+export const MARGIN_TRADE_RE = /融資|(?<![外投])資(?=[買賣])/
 
 export function normalizeTradeFinancing(value) {
   const raw = String(value || '').trim()
@@ -521,7 +522,9 @@ function normalizeTradeRow(
     explicitFinancing === '融券'
   const isMargin =
     !isShort &&
-    (/融資|資買|資賣/.test(shortContext) || isStandaloneMarginKind || explicitFinancing === '融資')
+    (MARGIN_TRADE_RE.test(shortContext) ||
+      isStandaloneMarginKind ||
+      explicitFinancing === '融資')
   const financing = isShort ? '融券' : isMargin ? '融資' : ''
   if (isShort) {
     const alreadyExplained = rowWarnings.some(

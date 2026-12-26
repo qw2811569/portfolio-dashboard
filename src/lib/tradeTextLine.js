@@ -12,6 +12,7 @@
 import { toNullableNumber } from './numericUtils.js'
 import { isFillStated as statesFill, saysNotFilled, saysOrderOnly } from './tradeFillStatus.js'
 import {
+  MARGIN_TRADE_RE,
   SHORT_SALE_REASON,
   TRADE_TIME_REGEX_SOURCE,
   formatMatchedTradeClock,
@@ -56,11 +57,10 @@ const OTHER_PRICE =
   '委託(?:價格?|均價|單價)|限價|掛單?價|現價|市價|(?:平均)?成本(?:均價|單價|價)?|昨收價?|收盤價?|開盤價?|[漲跌]停價?|參考價|目標價?|停[損利]價?|損益|市值'
 
 const SHORT_SALE = /融券|借券|券賣|券買/
-const MARGIN_TRADE = /融資|資(?=[買賣])/
 const SELL_FIRST = /先賣/
 const TRADE_KIND = '盤中零股|盤後零股|現股|零股|整股|普通股|盤後|盤中|定盤|融資|當沖|現沖'
 // The one-character forms (現買, 沖賣) only count when they touch the verb: a name may end in one.
-const KIND_PREFIX = `(?:(?:${TRADE_KIND})\\s*|[現資沖])?`
+const KIND_PREFIX = `(?:(?:${TRADE_KIND})\\s*|(?:[現沖]|(?<![外投])資))?`
 const BUY_WORD = new RegExp(
   `${KIND_PREFIX}(?:買進|買入|買)|(?<![a-z])(?:buy|bought)(?![a-z])`,
   'gi'
@@ -391,7 +391,7 @@ function findName(text, code) {
  */
 function takeAction(text) {
   const shortSale = SHORT_SALE.test(text)
-  const isMargin = !shortSale && MARGIN_TRADE.test(text)
+  const isMargin = !shortSale && MARGIN_TRADE_RE.test(text)
   const sellFirst = SELL_FIRST.test(text)
   let next = take(text, /融券|借券|券(?=[買賣])/g)
   let buys = 0

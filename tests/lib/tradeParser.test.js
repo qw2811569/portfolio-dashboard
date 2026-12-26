@@ -929,6 +929,47 @@ describe('lib/tradeParser', () => {
     )
   })
 
+  it('m03: does not tag 外資買進, 外資賣超, or 投資買進 as 融資 while still tagging 融資買進, 資買, 資賣', () => {
+    for (const [line, expectedAction, expectedFinancing] of [
+      ['2330 台積電 外資買進 1張 950', '買進', undefined],
+      ['2454 聯發科 投資買進 1張 1200', '買進', undefined],
+      ['融資買進 2330 台積電 1張 950', '買進', '融資'],
+      ['資買 2317 鴻海 1張 180', '買進', '融資'],
+      ['資賣 2454 聯發科 1張 1200', '賣出', '融資'],
+    ]) {
+      const parsed = parseTradesFromText(line, { fallbackDate: '2026/12/26' })
+      expect(parsed.trades[0]?.action, line).toBe(expectedAction)
+      expect(parsed.trades[0]?.financing, line).toBe(expectedFinancing)
+    }
+
+    // `外資賣超` in free text is rejected as non-trade (not mis-tagged as 融資).
+    const foreignSellText = parseTradesFromText('2317 鴻海 外資賣超 1張 180', {
+      fallbackDate: '2026/12/26',
+    })
+    expect(foreignSellText.trades[0]?.financing).toBeUndefined()
+
+    const csvParsed = parseTradeCsv(
+      [
+        '成交日期,種類,代號,名稱,買賣,股數,成交價,備註',
+        '2026/12/26,,2330,台積電,買進,1000,950,外資買進',
+        '2026/12/26,,2317,鴻海,賣出,1000,180,外資賣超',
+        '2026/12/26,,2454,聯發科,買進,1000,1200,投資買進',
+        '2026/12/26,融資買進,2330,台積電,買進,1000,950,',
+        '2026/12/26,資買,2317,鴻海,買進,1000,180,',
+        '2026/12/26,資賣,2454,聯發科,賣出,1000,1200,',
+      ].join('\n'),
+      { fallbackDate: '2026/12/26' }
+    )
+    expect(csvParsed.trades.map((t) => t.financing)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      '融資',
+      '融資',
+      '融資',
+    ])
+  })
+
   it('M-2 (補充二): CSV parses 上午/下午/AM/PM timestamps and keeps trade date', () => {
     const parsed = parseTradeCsv(
       [

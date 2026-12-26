@@ -591,6 +591,142 @@ describe('quantity-action · end to end through the real manifests store', () =>
     expect(missingBang.result.problems.join('\n')).toMatch(/capitalReduction\/TWTAUU: failed/u)
   })
 
+  it('M2: classifies HTTP 503, timeout, non-JSON, network, FinMind error, and FinMind 429 as structured unavailableSources without changing default status', async () => {
+    const startDate = '2026-12-22'
+    const endDate = '2026-12-23'
+    const twt49uFields = readJson('twse/twt49u-2025-06.json').fields
+    const twtb8uFields = readJson('twse/twtb8u-2019-2026.json').fields
+    const emptyTwt49u = JSON.stringify({
+      stat: 'OK',
+      strDate: '20261222',
+      endDate: '20261223',
+      fields: twt49uFields,
+      data: [],
+    })
+    const emptyTwtauu = '{"stat":"很抱歉，沒有符合條件的資料!"}'
+    const emptyTwtb8u = JSON.stringify({
+      stat: 'OK',
+      params: { startDate: '20261222', endDate: '20261223' },
+      fields: twtb8uFields,
+      data: [],
+    })
+    const runCase = async ({ twtauuImpl, finmindImpl, failFastOnUnavailable = false }) => {
+      const gcs = createFakeGcs()
+      const putRawObject = vi.fn(async () => {})
+      const publishManifest = vi.fn(async () => ({
+        sourceKey: 'corporate-action-manifests/twse/2330/2026-12-22_2026-12-23/official/v1.json',
+        sourceRecordHash: '0'.repeat(64),
+        version: 1,
+      }))
+      const readManifestHead = vi.fn(async () => null)
+      const fetchImpl = vi.fn(async (url) => {
+        const text = String(url)
+        if (text.includes('TWT49U')) return new Response(emptyTwt49u, { status: 200 })
+        if (text.includes('TWTAUU')) return twtauuImpl()
+        if (text.includes('TWTB8U')) return new Response(emptyTwtb8u, { status: 200 })
+        return new Response('not found', { status: 404 })
+      })
+      const result = await buildQuantityActionCertificate({
+        code: '2330',
+        market: 'twse',
+        instrumentType: 'equity',
+        periodStart: startDate,
+        periodEnd: endDate,
+        fetchImpl,
+        queryFinMindDatasetImpl: finmindImpl ?? (async () => ({ data: [] })),
+        failFastOnUnavailable,
+        store: { putRawObject, publishManifest, readManifestHead },
+        storeOptions: storeOptions(gcs),
+      })
+      return { result, putRawObject, publishManifest }
+    }
+
+    const cases = [
+      [
+        'HTTP 503',
+        { twtauuImpl: async () => new Response('down', { status: 503 }) },
+        { source: 'official', endpointOrDataset: 'TWTAUU', kind: 'http', statusCode: 503 },
+      ],
+      [
+        'timeout',
+        { twtauuImpl: async () => Promise.reject(new DOMException('timed out', 'TimeoutError')) },
+        { source: 'official', endpointOrDataset: 'TWTAUU', kind: 'timeout', statusCode: null },
+      ],
+      [
+        'non-JSON',
+        { twtauuImpl: async () => new Response('<html>maintenance</html>', { status: 200 }) },
+        { source: 'official', endpointOrDataset: 'TWTAUU', kind: 'non_json', statusCode: 200 },
+      ],
+      [
+        'network',
+        { twtauuImpl: async () => Promise.reject(new Error('ECONNRESET')) },
+        { source: 'official', endpointOrDataset: 'TWTAUU', kind: 'network', statusCode: null },
+      ],
+      [
+        'FinMind error',
+        {
+          twtauuImpl: async () => new Response(emptyTwtauu, { status: 200 }),
+          finmindImpl: async () => Promise.reject(new Error('upstream boom')),
+        },
+        { source: 'finmind', kind: 'finmind_error', statusCode: null },
+      ],
+      [
+        'FinMind 429',
+        {
+          twtauuImpl: async () => new Response(emptyTwtauu, { status: 200 }),
+          finmindImpl: async () =>
+            Promise.reject(Object.assign(new Error('rate limited'), { status: 429 })),
+        },
+        { source: 'finmind', kind: 'finmind_rate_limit', statusCode: 429 },
+      ],
+    ]
+
+    for (const [label, opts, expected] of cases) {
+      const defaultRes = await runCase({ ...opts, failFastOnUnavailable: false })
+      expect(defaultRes.result.status, `${label} default status`).toBe('incomplete')
+      expect(defaultRes.result.unavailableSources, `${label} default unavailableSources`).toEqual(
+        expect.arrayContaining([expect.objectContaining(expected)])
+      )
+
+      const failFastRes = await runCase({ ...opts, failFastOnUnavailable: true })
+      expect(failFastRes.result.status, `${label} failFast status`).toBe('unavailable')
+      expect(failFastRes.result.reason, `${label} failFast reason`).toBe('source_unavailable')
+      expect(failFastRes.result.certificate, `${label} failFast certificate`).toBeNull()
+      expect(failFastRes.putRawObject, `${label} zero putRawObject`).not.toHaveBeenCalled()
+      expect(failFastRes.publishManifest, `${label} zero publishManifest`).not.toHaveBeenCalled()
+    }
+
+    // Negative control: valid 200 JSON with content error is NOT unavailable even with failFastOnUnavailable: true.
+    for (const [label, body] of [
+      [
+        'range-mismatch',
+        JSON.stringify({ stat: 'OK', strDate: '20261220', endDate: '20261221', fields: twt49uFields, data: [] }),
+      ],
+      ['unknown stat', JSON.stringify({ stat: 'BUSY', data: [] })],
+      ['missing required fields', JSON.stringify({ stat: 'OK', strDate: '20261222', endDate: '20261223', fields: ['股票代號'], data: [] })],
+    ]) {
+      const gcs = createFakeGcs()
+      const res = await buildQuantityActionCertificate({
+        code: '2330',
+        market: 'twse',
+        instrumentType: 'equity',
+        periodStart: startDate,
+        periodEnd: endDate,
+        fetchImpl: async (url) => {
+          const text = String(url)
+          if (text.includes('TWT49U')) return new Response(body, { status: 200 })
+          if (text.includes('TWTAUU')) return new Response(emptyTwtauu, { status: 200 })
+          return new Response(emptyTwtb8u, { status: 200 })
+        },
+        queryFinMindDatasetImpl: async () => ({ data: [] }),
+        failFastOnUnavailable: true,
+        storeOptions: storeOptions(gcs),
+      })
+      expect(res.status, label).toBe('incomplete')
+      expect(res.unavailableSources, label).toEqual([])
+    }
+  })
+
   it('Codex R15 finding 2: the BUILDER runs the replay over the bytes it holds — a store override that never calls the callback cannot yield an unreplayed `complete`, and a failing builder replay is incomplete', async () => {
     const gcs = createFakeGcs()
     const revivt = readJson('tpex/revivt-2024.json')

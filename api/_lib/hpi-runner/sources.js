@@ -149,6 +149,7 @@ export function createRealSources(options = {}) {
     certificateFor: (input, { signal }) =>
       buildQuantityActionCertificate({
         ...input,
+        failFastOnUnavailable: true,
         fetchImpl: (url, options = {}) =>
           fetchForRun(url, { ...options, signal: anySignal([options.signal, signal]) }),
         queryFinMindDatasetImpl: (dataset, options = {}) =>

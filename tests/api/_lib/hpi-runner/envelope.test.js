@@ -275,6 +275,92 @@ describe('hpi-runner/envelope · composition reproduces the golden bytes', () =>
     expect(record.payload.reason).toBe('instrument_identity_uncertified')
   })
 
+  it('M2: quantity-action source unavailable throws EnvelopeSourceUnavailable; content-only incomplete stays in envelope', async () => {
+    const unavailableStatus = depsFor(link.envelope)
+    unavailableStatus.certificateFor = async () => ({
+      status: 'unavailable',
+      reason: 'source_unavailable',
+      certificate: null,
+      corporateActions: [],
+      unavailableSources: [
+        {
+          source: 'official',
+          family: 'capitalReduction',
+          endpointOrDataset: 'TWTAUU',
+          kind: 'http',
+          statusCode: 503,
+          why: 'HTTP 503',
+        },
+      ],
+    })
+    await expect(
+      composeEnvelope({
+        pid: 'golden',
+        observationDate: '2026-06-02',
+        predecessorRecord: seed.expectedRecord,
+        deps: unavailableStatus,
+        signal: new AbortController().signal,
+      })
+    ).rejects.toMatchObject({
+      code: 'ENVELOPE_SOURCE_UNAVAILABLE',
+      constructor: EnvelopeSourceUnavailable,
+      message: expect.stringContaining('TWTAUU'),
+    })
+
+    const unavailableList = depsFor(link.envelope)
+    unavailableList.certificateFor = async () => ({
+      certificate: {
+        ...link.envelope.coverageCertificates[0],
+        status: 'incomplete',
+        sources: [],
+      },
+      corporateActions: [],
+      unavailableSources: [
+        {
+          source: 'official',
+          family: 'capitalReduction',
+          endpointOrDataset: 'TWTAUU',
+          kind: 'http',
+          statusCode: 503,
+          why: 'HTTP 503',
+        },
+      ],
+    })
+    await expect(
+      composeEnvelope({
+        pid: 'golden',
+        observationDate: '2026-06-02',
+        predecessorRecord: seed.expectedRecord,
+        deps: unavailableList,
+        signal: new AbortController().signal,
+      })
+    ).rejects.toMatchObject({
+      code: 'ENVELOPE_SOURCE_UNAVAILABLE',
+      constructor: EnvelopeSourceUnavailable,
+    })
+
+    const contentIncomplete = depsFor(link.envelope)
+    contentIncomplete.certificateFor = async (input) => ({
+      status: 'incomplete',
+      certificate: {
+        ...link.envelope.coverageCertificates.find((row) => row.code === input.code),
+        status: 'incomplete',
+      },
+      corporateActions: [],
+      unavailableSources: [],
+    })
+    const envelope = await composeEnvelope({
+      pid: 'golden',
+      observationDate: '2026-06-02',
+      predecessorRecord: seed.expectedRecord,
+      deps: contentIncomplete,
+      signal: new AbortController().signal,
+    })
+    const record = build(envelope)
+    expect(record.kind).toBe('rejected')
+    expect(record.payload.reason).toBe('corporate_action_uncertified')
+  })
+
   it('certificate matrix: only equity / etf identities are asked; a null certificate result contributes nothing', async () => {
     const calls = []
     const deps = depsFor(link.envelope, calls)

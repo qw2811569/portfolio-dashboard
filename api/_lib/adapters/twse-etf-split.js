@@ -159,6 +159,15 @@ export function extractTwseEtfSplitAssertions(parsed, { code } = {}) {
   return out
 }
 
+function isTimeoutError(error) {
+  return (
+    error?.name === 'TimeoutError' ||
+    error?.name === 'AbortError' ||
+    error?.code === 'ETIMEDOUT' ||
+    error?.code === 'ABORT_ERR'
+  )
+}
+
 /**
  * The only I/O; keeps the raw response text for content-addressed storage.
  * @param {string} table
@@ -176,15 +185,15 @@ export async function fetchTwseEtfSplitTable(table, { startDate, endDate, fetchI
   try {
     const response = await fetchImpl(url, { headers: { Accept: 'application/json', 'User-Agent': 'portfolio-dashboard/1.0' }, signal: AbortSignal.timeout(timeoutMs) })
     const rawText = await response.text()
-    if (!response.ok) return { status: 'failed', table, kind: spec.kind, currentOnly: spec.currentOnly, url, rawText, why: `HTTP ${response.status}` }
+    if (!response.ok) return { status: 'failed', sourceUnavailable: true, failureKind: 'http', statusCode: response.status, table, kind: spec.kind, currentOnly: spec.currentOnly, url, rawText, why: `HTTP ${response.status}` }
     let payload
     try {
       payload = JSON.parse(rawText)
     } catch {
-      return { status: 'failed', table, kind: spec.kind, currentOnly: spec.currentOnly, url, rawText, why: 'response is not JSON' }
+      return { status: 'failed', sourceUnavailable: true, failureKind: 'non_json', statusCode: response.status, table, kind: spec.kind, currentOnly: spec.currentOnly, url, rawText, why: 'response is not JSON' }
     }
     return { ...parseTwseEtfSplitTable(table, payload, { startDate, endDate }), url, rawText }
   } catch (error) {
-    return { status: 'failed', table, kind: spec.kind, currentOnly: spec.currentOnly, url, rawText: null, why: String(error?.message || error) }
+    return { status: 'failed', sourceUnavailable: true, failureKind: isTimeoutError(error) ? 'timeout' : 'network', statusCode: null, table, kind: spec.kind, currentOnly: spec.currentOnly, url, rawText: null, why: String(error?.message || error) }
   }
 }

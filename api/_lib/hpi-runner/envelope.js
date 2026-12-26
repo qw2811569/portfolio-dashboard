@@ -168,6 +168,17 @@ export async function composeEnvelope({ pid, observationDate, predecessorRecord,
       { signal }
     )
     if (!result) continue
+    if (
+      result.status === 'unavailable' ||
+      (Array.isArray(result.unavailableSources) && result.unavailableSources.length > 0)
+    ) {
+      const first = result.unavailableSources?.[0]
+      throw new EnvelopeSourceUnavailable(
+        first
+          ? `quantity-action source (${first.source}/${first.endpointOrDataset}): ${first.kind}`
+          : 'quantity-action source unavailable'
+      )
+    }
     certificates.push(result.certificate)
     // economic window (§2.4 v17): only events with prevDate < effectiveDate ≤ observationDate enter the envelope
     if (link)

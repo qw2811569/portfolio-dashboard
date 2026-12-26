@@ -210,6 +210,23 @@ function mergeMarket(
   }
 }
 
+async function readOwnerHoldings(loadPortfolioHoldings) {
+  try {
+    const raw = loadPortfolioHoldings
+      ? await loadPortfolioHoldings(OWNER_PORTFOLIO_ID)
+      : await loadHoldingsForPortfolio(OWNER_META)
+    if (Array.isArray(raw)) {
+      return { ok: true, holdings: raw, lastChangedDate: null }
+    }
+    if (raw && typeof raw === 'object' && raw.status === 'ok' && Array.isArray(raw.holdings)) {
+      return { ok: true, holdings: raw.holdings, lastChangedDate: isoOrNull(raw.lastChangedDate) }
+    }
+    return { ok: false, holdings: [], lastChangedDate: null }
+  } catch {
+    return { ok: false, holdings: [], lastChangedDate: null }
+  }
+}
+
 /**
  * Initialize `startDateByPortfolio.me` once (retrying while null) and collect `me`'s held stock codes.
  * Shared by `collectExRights` and `scripts/collect-ex-rights.mjs` so fresh-machine runs resolve `--from`.
@@ -228,24 +245,16 @@ export async function resolvePortfolioStartDates({
   if (prevStartDate !== null && heldCodes) {
     return { startDateByPortfolio, heldCodes: mergedHeldCodes }
   }
-  const loaded = loadPortfolioHoldings
-    ? {
-        holdings: (await loadPortfolioHoldings(OWNER_PORTFOLIO_ID)) || [],
-        lastChangedDate: null,
-        defaulted: false,
-      }
-    : { ...(await loadHoldingsForPortfolio(OWNER_META).catch(() => null)), defaulted: true }
-  const holdings = Array.isArray(loaded?.holdings) ? loaded.holdings : []
-  for (const row of holdings) {
+  const loaded = await readOwnerHoldings(loadPortfolioHoldings)
+  for (const row of loaded.holdings) {
     const code = String(row?.code || '').trim()
     if (code) mergedHeldCodes.add(code)
   }
-  if (prevStartDate === null) {
-    const pre = loaded?.defaulted ? isoOrNull(loaded.lastChangedDate) : null
+  if (prevStartDate === null && loaded.ok) {
     startDateByPortfolio[OWNER_PORTFOLIO_ID] =
-      pre ??
+      loaded.lastChangedDate ??
       isoOrNull(
-        (await resolveStartDate(OWNER_META.snapshotKey, holdings).catch(() => null))?.date
+        (await resolveStartDate(OWNER_META.snapshotKey, loaded.holdings).catch(() => null))?.date
       )
   }
   return { startDateByPortfolio, heldCodes: mergedHeldCodes }

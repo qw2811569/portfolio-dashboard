@@ -941,4 +941,68 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
     expect(saved.sources.tpex.from).toBe('2026-09-01')
     expect(saved.sources.tpex.through).toBe('2026-09-10')
   })
+
+  it('M2: keeps startDate null without calling resolveStartDate when owner holdings cannot be read', async () => {
+    const emptyFetch = async (url) => {
+      if (String(url).includes('TWT49U')) {
+        return jsonResponse({ stat: '很抱歉，沒有符合條件的資料!' })
+      }
+      return jsonResponse({
+        date: '20260801~20260810',
+        stat: 'ok',
+        tables: [
+          {
+            totalCount: 0,
+            fields: [
+              '除權息日期',
+              '代號',
+              '名稱',
+              '現金股利',
+              '每仟股無償配股',
+              '現金增資股數',
+              '按持股比例仟股認購',
+              '權/息',
+            ],
+            data: [],
+          },
+        ],
+      })
+    }
+    const resolveStartDate = vi.fn(async () => ({ date: '2026-07-15', exact: true }))
+    const badLoaders = [
+      async () => {
+        throw new Error('disk unavailable')
+      },
+      async () => null,
+      async () => ({ status: 'unreadable', holdings: [] }),
+      async () => ({ status: 'missing', holdings: [] }),
+    ]
+
+    for (const loader of badLoaders) {
+      await collectExRights({
+        startDate: '2026-08-01',
+        endDate: '2026-08-10',
+        loadPortfolioHoldings: loader,
+        resolveStartDate,
+        fetchImpl: emptyFetch,
+        now: new Date('2026-08-10T16:10:00+08:00'),
+      })
+      const saved = await readExRightsSnapshot()
+      expect(saved.startDateByPortfolio.me).toBeNull()
+    }
+    expect(resolveStartDate).toHaveBeenCalledTimes(0)
+
+    // Genuine empty list (readable, 0 holdings) IS allowed to resolve
+    await collectExRights({
+      startDate: '2026-08-01',
+      endDate: '2026-08-10',
+      loadPortfolioHoldings: async () => [],
+      resolveStartDate,
+      fetchImpl: emptyFetch,
+      now: new Date('2026-08-11T16:10:00+08:00'),
+    })
+    const savedAfterEmpty = await readExRightsSnapshot()
+    expect(savedAfterEmpty.startDateByPortfolio.me).toBe('2026-07-15')
+    expect(resolveStartDate).toHaveBeenCalledTimes(1)
+  })
 })

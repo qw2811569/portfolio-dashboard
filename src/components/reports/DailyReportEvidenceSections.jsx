@@ -3,6 +3,7 @@ import { createElement as h } from 'react'
 import { C, alpha } from '../../theme.js'
 import { Card, Button, Badge } from '../common'
 import { resolvePdfExportErrorMessage } from '../../lib/dailyPrintPayload.js'
+import { parseNonNegativeCount } from '../../lib/numericUtils.js'
 import DailyArchiveTimeline from './DailyArchiveTimeline.jsx'
 import { DailyReportSummary } from './DailyReportSummary.jsx'
 import StockBreakdownSection from './StockBreakdownSection.jsx'
@@ -31,7 +32,8 @@ function hasFundamentalEvidence(report) {
   if (!report || typeof report !== 'object') return false
   if (hasNonEmptyText(report.fundamentalSummary || report.fundamentalInsight)) return true
   if (hasNonEmptyObject(report.fundamentals) || hasNonEmptyArray(report.fundamentals)) return true
-  if (Number(report.finmindDataCount) > 0) return true
+  const finmindCount = parseNonNegativeCount(report.finmindDataCount)
+  if (finmindCount != null && finmindCount > 0) return true
   const finmind = report.finmind && typeof report.finmind === 'object' ? report.finmind : null
   return Boolean(
     finmind &&
@@ -42,11 +44,15 @@ function hasFundamentalEvidence(report) {
 }
 
 function resolveFundamentalEvidenceRows(report) {
-  // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-  const finmindCount = Number(report?.finmindDataCount) || 0
+  const finmindCount = parseNonNegativeCount(report?.finmindDataCount)
+  const hasFundamentals = hasFundamentalEvidence(report)
   const fundamentalText =
     String(report?.fundamentalSummary || report?.fundamentalInsight || '').trim() ||
-    (hasFundamentalEvidence(report) ? '基本面資料已收錄。' : '基本面缺')
+    (hasFundamentals
+      ? '基本面資料已收錄。'
+      : finmindCount == null
+        ? '不知道有沒有收錄'
+        : '基本面缺')
   const eventCount =
     (Array.isArray(report?.eventCorrelations) ? report.eventCorrelations.length : 0) +
     (Array.isArray(report?.eventAssessments) ? report.eventAssessments.length : 0) +
@@ -55,7 +61,12 @@ function resolveFundamentalEvidenceRows(report) {
     {
       key: 'finmind',
       label: 'FinMind',
-      value: finmindCount > 0 ? `${finmindCount} 筆資料` : '報告內沒有資料',
+      value:
+        finmindCount == null
+          ? '筆數不明'
+          : finmindCount === 0
+            ? '報告內沒有資料'
+            : `${finmindCount.toLocaleString()} 筆資料`,
     },
     { key: 'fundamentals', label: '基本面', value: fundamentalText },
     {
@@ -287,6 +298,7 @@ function renderArchiveSection({
  *   showPdfExport?: boolean,
  *   pdfExportStatus?: string,
  *   pdfExportReason?: any,
+ *   pdfBlockedUrl?: string | null,
  *   benchmarkPending?: boolean,
  *   printGateBenchmarkStatus?: string,
  *   isQuickPdf?: boolean,
@@ -322,6 +334,7 @@ export function DailyReportEvidenceSections({
   showPdfExport = false,
   pdfExportStatus = 'idle',
   pdfExportReason = null,
+  pdfBlockedUrl = null,
   benchmarkPending = false,
   printGateBenchmarkStatus = 'idle',
   isQuickPdf = false,
@@ -423,7 +436,18 @@ export function DailyReportEvidenceSections({
             color: C.down,
           },
         },
-        resolvePdfExportErrorMessage(pdfExportReason)
+        resolvePdfExportErrorMessage(pdfExportReason),
+        pdfExportReason === 'popup-blocked' && pdfBlockedUrl
+          ? h(
+              'a',
+              {
+                href: pdfBlockedUrl,
+                className: 'daily-pdf-blocked-link',
+                'data-testid': 'daily-pdf-blocked-link',
+              },
+              '直接開啟列印頁'
+            )
+          : null
       ),
     dailyExpanded &&
       h(

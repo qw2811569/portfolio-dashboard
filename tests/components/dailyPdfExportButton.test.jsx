@@ -4,6 +4,8 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DailyReportPanel } from '../../src/components/reports/DailyReportPanel.jsx'
 import { DailyReadyState } from '../../src/components/reports/DailyReadyState.jsx'
+import { DailyReportEvidenceSections } from '../../src/components/reports/DailyReportEvidenceSections.jsx'
+import { FixedClosingReportView } from '../../src/components/reports/FixedClosingReportView.jsx'
 import { PRINT_PAYLOAD_KEY_PREFIX } from '../../src/lib/dailyPrintPayload.js'
 import { HPI_DISCLOSURE_ORDER } from '../../src/lib/holdingsPriceIndexDisclosures.js'
 
@@ -140,18 +142,17 @@ describe('components/DailyReportPanel · §3.7 daily PDF export button', () => {
   let originalLocalStorage
   let fetchSpy
   beforeEach(() => {
+    window.history.replaceState(null, '', '/')
     originalLocalStorage = globalThis.localStorage
     globalThis.localStorage = makeMemoryStorage()
-    openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
-    // 2026-06-10 — handleExportPdf is now async (tries VM render at
-    // /api/daily-report-pdf first, falls back to localStorage). For tests
-    // we deterministically force the VM path to fail so every test
-    // exercises the (still-locked) localStorage contract. Reject sync so
-    // the await falls through on the next microtask and the awaiting
-    // `act()` flushes cleanly.
+    openSpy = vi
+      .spyOn(window, 'open')
+      .mockImplementation(() => /** @type {any} */ ({ closed: false }))
+    // PD-80: export opens the print page synchronously without hitting any
+    // server PDF endpoint. Keep a rejecting fetch spy to verify zero calls.
     fetchSpy = vi
       .spyOn(globalThis, 'fetch')
-      .mockImplementation(() => Promise.reject(new Error('test: VM PDF render disabled')))
+      .mockImplementation(() => Promise.reject(new Error('test: unexpected fetch')))
   })
   afterEach(() => {
     cleanup()
@@ -236,75 +237,41 @@ describe('components/DailyReportPanel · §3.7 daily PDF export button', () => {
     expect(payload.holdingsCount).toBe(2)
     expect(payload.changes).toHaveLength(2)
 
-    // window.open called with the namespaced payloadKey URL +
-    // noopener,noreferrer
+    // window.open called synchronously with payloadKey URL (no noopener so popup-block is detectable)
     expect(openSpy).toHaveBeenCalledTimes(1)
+    expect(fetchSpy.mock.calls.some(([u]) => String(u).includes('/api/daily-report-pdf'))).toBe(
+      false
+    )
     const [url, target, features] = openSpy.mock.calls[0]
     const id = keys[0].slice(PRINT_PAYLOAD_KEY_PREFIX.length)
     expect(url).toBe(`/daily-report-print.html?payloadKey=${id}&cover=c`)
     expect(target).toBe('_blank')
-    expect(features).toBe('noopener,noreferrer')
+    expect(features).toBeUndefined()
   })
 
-  it('posts the selected D cover variant to the VM PDF renderer', async () => {
-    const originalCreateObjectURL = URL.createObjectURL
-    const originalRevokeObjectURL = URL.revokeObjectURL
-    Object.defineProperty(URL, 'createObjectURL', {
-      configurable: true,
-      value: vi.fn(() => 'blob:daily-report-pdf'),
-    })
-    Object.defineProperty(URL, 'revokeObjectURL', {
-      configurable: true,
-      value: vi.fn(),
-    })
-    fetchSpy.mockImplementation((url) => {
-      if (String(url).includes('/api/daily-report-pdf')) {
-        return Promise.resolve({
-          ok: true,
-          blob: async () => new Blob(['%PDF']),
-        })
-      }
-      return Promise.reject(new Error('test: unrelated fetch disabled'))
-    })
+  it('opens the print page with the selected D cover variant and zero server fetch', async () => {
+    render(<DailyReportPanel {...baseProps} dailyReport={buildReport()} />)
+    expect(screen.getByTestId('daily-pdf-cover-c')).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(screen.getByTestId('daily-pdf-cover-d'))
+    expect(screen.getByTestId('daily-pdf-cover-d')).toHaveAttribute('aria-checked', 'true')
 
-    try {
-      render(<DailyReportPanel {...baseProps} dailyReport={buildReport()} />)
-      expect(screen.getByTestId('daily-pdf-cover-c')).toHaveAttribute('aria-checked', 'true')
-      fireEvent.click(screen.getByTestId('daily-pdf-cover-d'))
-      expect(screen.getByTestId('daily-pdf-cover-d')).toHaveAttribute('aria-checked', 'true')
+    await clickAsync(screen.getByTestId('daily-pdf-export-button'))
 
-      await clickAsync(screen.getByTestId('daily-pdf-export-button'))
-
-      const pdfFetchCall = fetchSpy.mock.calls.find(([url]) =>
-        String(url).includes('/api/daily-report-pdf')
-      )
-      expect(pdfFetchCall).toBeTruthy()
-      const [, init] = pdfFetchCall
-      const body = JSON.parse(init.body)
-      expect(body.coverVariant).toBe('D')
-      expect(body.payload.sourceReportId).toBe('daily-2026-05-07')
-      expect(openSpy).toHaveBeenCalledWith('blob:daily-report-pdf', '_blank', 'noopener,noreferrer')
-    } finally {
-      if (originalCreateObjectURL) {
-        Object.defineProperty(URL, 'createObjectURL', {
-          configurable: true,
-          value: originalCreateObjectURL,
-        })
-      } else {
-        delete URL.createObjectURL
-      }
-      if (originalRevokeObjectURL) {
-        Object.defineProperty(URL, 'revokeObjectURL', {
-          configurable: true,
-          value: originalRevokeObjectURL,
-        })
-      } else {
-        delete URL.revokeObjectURL
-      }
-    }
+    expect(fetchSpy.mock.calls.some(([u]) => String(u).includes('/api/daily-report-pdf'))).toBe(
+      false
+    )
+    const keys = getPrintPayloadKeys()
+    expect(keys).toHaveLength(1)
+    const id = keys[0].slice(PRINT_PAYLOAD_KEY_PREFIX.length)
+    const payload = JSON.parse(localStorage.getItem(keys[0]) || 'null')
+    expect(payload.sourceReportId).toBe('daily-2026-05-07')
+    expect(openSpy).toHaveBeenCalledWith(
+      `/daily-report-print.html?payloadKey=${id}&cover=d`,
+      '_blank'
+    )
   })
 
-  it('keeps the selected D cover when VM render falls back to the print page', async () => {
+  it('keeps the selected D cover when exporting directly to the print page', async () => {
     render(<DailyReportPanel {...baseProps} dailyReport={buildReport()} />)
     fireEvent.click(screen.getByTestId('daily-pdf-cover-d'))
 
@@ -315,8 +282,7 @@ describe('components/DailyReportPanel · §3.7 daily PDF export button', () => {
     const id = keys[0].slice(PRINT_PAYLOAD_KEY_PREFIX.length)
     expect(openSpy).toHaveBeenCalledWith(
       `/daily-report-print.html?payloadKey=${id}&cover=d`,
-      '_blank',
-      'noopener,noreferrer'
+      '_blank'
     )
   })
 
@@ -679,9 +645,9 @@ describe('components/DailyReportPanel · §3.7 daily PDF export button', () => {
       const btn = screen.getByTestId('daily-pdf-export-button')
       expect(btn).toBeDisabled()
       fireEvent.click(btn)
-      expect(
-        fetchSpy.mock.calls.some(([url]) => String(url).includes('/api/daily-report-pdf'))
-      ).toBe(false)
+      expect(fetchSpy.mock.calls.some(([u]) => String(u).includes('/api/daily-report-pdf'))).toBe(
+        false
+      )
       act(() => {
         vi.advanceTimersByTime(1199)
       })
@@ -699,7 +665,7 @@ describe('components/DailyReportPanel · §3.7 daily PDF export button', () => {
   })
 
   it.each(['me', '9990'])(
-    'POST and fallback share the full HPI payload for %s',
+    'writes the scoped HPI payload directly to localStorage for %s with zero server fetch',
     async (portfolioId) => {
       render(
         <DailyReportPanel
@@ -710,19 +676,16 @@ describe('components/DailyReportPanel · §3.7 daily PDF export button', () => {
         />
       )
       await clickAsync(screen.getByTestId('daily-pdf-export-button'))
-      const post = fetchSpy.mock.calls.find(([url]) =>
-        String(url).includes('/api/daily-report-pdf')
+      expect(fetchSpy.mock.calls.some(([u]) => String(u).includes('/api/daily-report-pdf'))).toBe(
+        false
       )
-      const body = JSON.parse(post[1].body)
-      const fallback = JSON.parse(localStorage.getItem(getPrintPayloadKeys()[0]))
-      expect(body.portfolioId).toBe(portfolioId)
-      expect(body.payload).toEqual(fallback)
-      expect(fallback.portfolioId).toBe(portfolioId)
-      expect(fallback.holdingsPriceIndex).toMatchObject({ status: 'admitted', diffPct: 0.21 })
+      const payload = JSON.parse(localStorage.getItem(getPrintPayloadKeys()[0]))
+      expect(payload.portfolioId).toBe(portfolioId)
+      expect(payload.holdingsPriceIndex).toMatchObject({ status: 'admitted', diffPct: 0.21 })
     }
   )
 
-  it('rejects another portfolio in both POST and fallback', async () => {
+  it('rejects another portfolio in the exported print payload', async () => {
     render(
       <DailyReportPanel
         {...baseProps}
@@ -732,13 +695,12 @@ describe('components/DailyReportPanel · §3.7 daily PDF export button', () => {
       />
     )
     await clickAsync(screen.getByTestId('daily-pdf-export-button'))
-    const body = JSON.parse(
-      fetchSpy.mock.calls.find(([url]) => String(url).includes('/api/daily-report-pdf'))[1].body
+    expect(fetchSpy.mock.calls.some(([u]) => String(u).includes('/api/daily-report-pdf'))).toBe(
+      false
     )
-    const fallback = JSON.parse(localStorage.getItem(getPrintPayloadKeys()[0]))
-    expect(body.portfolioId).toBe('9990')
-    expect(body.payload).toEqual(fallback)
-    expect(fallback.holdingsPriceIndex).toMatchObject({
+    const payload = JSON.parse(localStorage.getItem(getPrintPayloadKeys()[0]))
+    expect(payload.portfolioId).toBe('9990')
+    expect(payload.holdingsPriceIndex).toMatchObject({
       status: 'unavailable',
       reason: 'portfolio_mismatch',
       diffPct: null,
@@ -996,5 +958,890 @@ describe('components/DailyReportPanel · §3.7 daily PDF export button', () => {
     expect(btn).toBeDisabled()
     await clickAsync(btn)
     expect(openSpy).not.toHaveBeenCalled()
+  })
+})
+
+describe('PD-80 TDD · P-T1, P-T2, P-T5, P-T6, sync open & preview parity', () => {
+  let openSpy
+  let originalLocalStorage
+  let fetchSpy
+
+  function buildFixedClosingFixture(overrides = {}) {
+    return {
+      id: 1734791700000,
+      date: '2026/12/21',
+      marketDate: '2026-12-21',
+      displayDate: '2026/12/21',
+      time: '22:35',
+      reportFormat: 'fixed',
+      analysisStage: 't1-confirmed',
+      analysisStageLabel: '固定格式確認版',
+      analysisStatus: 'succeeded',
+      summary: '3/3 檔有報價，2 檔漲、1 檔跌。沒有用 AI。',
+      plainText: '收盤分析 — 截至 12/21\n沒有用 AI。',
+      totalTodayPnl: 5000,
+      pricedTodayPnlCount: 3,
+      missingTodayPnlCount: 0,
+      changes: [
+        { code: '9901', name: '測試甲', qty: 1000, price: 102, changePct: 2.0, todayPnl: 2000 },
+        { code: '9902', name: '測試乙', qty: 1000, price: 105, changePct: 5.0, todayPnl: 5000 },
+        { code: '9903', name: '測試丙', qty: 1000, price: 98, changePct: -2.0, todayPnl: -2000 },
+      ],
+      fixedMarketNote: {
+        schemaVersion: 1,
+        kind: 'closing',
+        dataDate: '2026-12-21',
+        complianceMode: 'retail',
+        blocks: [
+          { id: 'summary', type: 'summary', text: '3/3 檔有報價，2 檔漲、1 檔跌。沒有用 AI。' },
+          {
+            id: 'stats',
+            type: 'stats',
+            coverage: '3/3 檔有報價',
+            items: [
+              {
+                key: 'dayPnl',
+                label: '當日損益',
+                value: '+5,000',
+                rawValue: 5000,
+                note: '+1.69%',
+                rawPct: 1.69,
+                tone: 'positive',
+              },
+              {
+                key: 'unrealizedPnl',
+                label: '未實現損益',
+                value: '+10,000',
+                rawValue: 10000,
+                note: '+3.4%',
+                rawPct: 3.4,
+                tone: 'positive',
+              },
+              {
+                key: 'marketValue',
+                label: '市值',
+                value: '300,000',
+                rawValue: 300000,
+                note: '3/3 檔有報價',
+                rawPct: null,
+                tone: 'neutral',
+              },
+            ],
+          },
+          {
+            id: 'top-movers',
+            type: 'table',
+            title: '影響最大的六檔',
+            columns: ['股票', '收盤', '漲跌', '當日損益', '籌碼'],
+            rows: [['測試乙', '105', '+5.0%', '+5,000', '偏多']],
+            emptyText: '沒有可用報價。',
+          },
+        ],
+      },
+      ...overrides,
+    }
+  }
+
+  beforeEach(() => {
+    window.history.replaceState(null, '', '/')
+    originalLocalStorage = globalThis.localStorage
+    globalThis.localStorage = makeMemoryStorage()
+    openSpy = vi
+      .spyOn(window, 'open')
+      .mockImplementation(() => /** @type {any} */ ({ closed: false }))
+    fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise(() => {}))
+  })
+
+  afterEach(() => {
+    cleanup()
+    openSpy?.mockRestore()
+    fetchSpy?.mockRestore()
+    vi.restoreAllMocks()
+    globalThis.localStorage = originalLocalStorage
+  })
+
+  it('P-T1: exporting a 12/21 fixed report after selling 9901 and buying 9904 keeps all 3 report stocks and excludes 9904', () => {
+    const fixed1221 = buildFixedClosingFixture()
+    const currentHoldingsAfterTrades = [
+      { code: '9902', name: '測試乙', qty: 1000, price: 105, industry: '金融' },
+      { code: '9903', name: '測試丙', qty: 1000, price: 98, industry: '電子' },
+      { code: '9904', name: '測試丁', qty: 1000, price: 228, industry: '半導體' },
+    ]
+    render(
+      <DailyReportPanel
+        {...baseProps}
+        holdings={currentHoldingsAfterTrades}
+        totalVal={431000}
+        dailyReport={fixed1221}
+        analysisHistory={[fixed1221]}
+        holdingsPriceIndexState={{ status: 'unavailable', data: null }}
+      />
+    )
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+
+    const keys = getPrintPayloadKeys()
+    expect(keys).toHaveLength(1)
+    const payload = JSON.parse(localStorage.getItem(keys[0]) || 'null')
+    expect(payload.totalVal).toBe(300000)
+    expect(payload.portfolioReturnPct).toBe(1.69)
+    expect(payload.holdingsCount).toBe(3)
+    expect(payload.rollCallRows.map((row) => row.code)).toEqual(['9901', '9902', '9903'])
+    expect(payload.rollCallRows.map((row) => row.code)).not.toContain('9904')
+    const sumTodayPnl = payload.rollCallRows.reduce((sum, row) => sum + (row.todayPnl || 0), 0)
+    expect(sumTodayPnl).toBe(5000)
+  })
+
+  it('P-T2: exporting the same fixed report under two different live holdings sets produces identical payloads (except timestamps)', () => {
+    const fixed1221 = buildFixedClosingFixture()
+    const first = render(
+      <DailyReportPanel
+        {...baseProps}
+        holdings={[
+          { code: '9901', name: '測試甲', qty: 1000, price: 102, industry: '半導體' },
+          { code: '9902', name: '測試乙', qty: 1000, price: 105, industry: '金融' },
+          { code: '9903', name: '測試丙', qty: 1000, price: 98, industry: '航運' },
+        ]}
+        totalVal={300000}
+        dailyReport={fixed1221}
+        analysisHistory={[fixed1221]}
+        holdingsPriceIndexState={{ status: 'unavailable', data: null }}
+      />
+    )
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    const keysA = getPrintPayloadKeys()
+    expect(keysA).toHaveLength(1)
+    const payloadA = JSON.parse(localStorage.getItem(keysA[0]) || 'null')
+    expect(payloadA).not.toBeNull()
+    expect(payloadA.holdingsCount).toBe(3)
+    first.unmount()
+
+    globalThis.localStorage = makeMemoryStorage()
+    render(
+      <DailyReportPanel
+        {...baseProps}
+        holdings={[{ code: '9904', name: '測試丁', qty: 9999, price: 500, industry: '重電' }]}
+        totalVal={4999500}
+        dailyReport={fixed1221}
+        analysisHistory={[fixed1221]}
+        holdingsPriceIndexState={{ status: 'unavailable', data: null }}
+      />
+    )
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    const keysB = getPrintPayloadKeys()
+    expect(keysB).toHaveLength(1)
+    const payloadB = JSON.parse(localStorage.getItem(keysB[0]) || 'null')
+    expect(payloadB).not.toBeNull()
+    expect({ ...payloadB, createdAtMs: 0, expiresAtMs: 0 }).toEqual({
+      ...payloadA,
+      createdAtMs: 0,
+      expiresAtMs: 0,
+    })
+  })
+
+  it('P-T5: fixed report button stays disabled during 1200ms HPI loading window for both today and past preliminary archive', () => {
+    vi.useFakeTimers()
+    try {
+      const todayFixed = buildFixedClosingFixture()
+      const { unmount } = render(
+        <DailyReportPanel
+          {...baseProps}
+          dailyReport={todayFixed}
+          analysisHistory={[todayFixed]}
+          holdingsPriceIndexState={{ status: 'loading', data: null }}
+        />
+      )
+      const btn = screen.getByTestId('daily-pdf-export-button')
+      expect(btn).toBeDisabled()
+      expect(btn.textContent).toContain('大盤比較載入中')
+      fireEvent.click(btn)
+      expect(openSpy).not.toHaveBeenCalled()
+      act(() => {
+        vi.advanceTimersByTime(1199)
+      })
+      expect(btn).toBeDisabled()
+      act(() => {
+        vi.advanceTimersByTime(1)
+      })
+      expect(btn).not.toBeDisabled()
+      fireEvent.click(btn)
+      expect(openSpy).toHaveBeenCalledTimes(1)
+      unmount()
+
+      openSpy.mockClear()
+      globalThis.localStorage = makeMemoryStorage()
+      const pastPrelim = buildFixedClosingFixture({
+        id: 1734618900000,
+        date: '2026/12/19',
+        marketDate: '2026-12-19',
+        displayDate: '2026/12/19',
+        analysisStage: 't0-preliminary',
+        analysisStageLabel: '固定格式收盤版',
+      })
+      render(
+        <DailyReportPanel
+          {...baseProps}
+          dailyReport={todayFixed}
+          analysisHistory={[pastPrelim, todayFixed]}
+          holdingsPriceIndexState={{ status: 'loading', data: null }}
+        />
+      )
+      fireEvent.click(screen.getByRole('button', { name: '12/19' }))
+      const pastBtn = screen.getByTestId('daily-pdf-export-button')
+      expect(pastBtn).toBeDisabled()
+      act(() => {
+        vi.advanceTimersByTime(1200)
+      })
+      expect(pastBtn).not.toBeDisabled()
+      fireEvent.click(pastBtn)
+      expect(openSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('zero-wait sync open: opens print page synchronously without awaiting fetch or noopener', () => {
+    render(
+      <DailyReportPanel
+        {...baseProps}
+        dailyReport={buildReport()}
+        holdingsPriceIndexState={{ status: 'unavailable', data: null }}
+      />
+    )
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+
+    expect(fetchSpy.mock.calls.some(([u]) => String(u).includes('/api/daily-report-pdf'))).toBe(
+      false
+    )
+    expect(openSpy).toHaveBeenCalledTimes(1)
+    const [url, target, features] = openSpy.mock.calls[0]
+    expect(url).toMatch(/^\/daily-report-print\.html\?payloadKey=.+&cover=c$/)
+    expect(target).toBe('_blank')
+    expect(features).toBeUndefined()
+  })
+
+  it('preview button runs the same payload-writing export action instead of opening a blank page', () => {
+    render(
+      <DailyReportPanel
+        {...baseProps}
+        dailyReport={buildReport()}
+        holdingsPriceIndexState={{ status: 'unavailable', data: null }}
+      />
+    )
+    fireEvent.click(screen.getByTestId('daily-preview-report-button'))
+
+    const keys = getPrintPayloadKeys()
+    expect(keys).toHaveLength(1)
+    expect(openSpy).toHaveBeenCalledTimes(1)
+    const [url] = openSpy.mock.calls[0]
+    const id = keys[0].slice(PRINT_PAYLOAD_KEY_PREFIX.length)
+    expect(url).toBe(`/daily-report-print.html?payloadKey=${id}&cover=c`)
+  })
+
+  it('P-T6: when window.open returns null, all three views show blocked message and same-tab link', () => {
+    openSpy.mockImplementation(() => null)
+    const fixed1221 = buildFixedClosingFixture()
+    const blockedUrl = '/daily-report-print.html?payloadKey=abc-123&cover=c'
+
+    const p1 = render(
+      <DailyReportPanel
+        {...baseProps}
+        dailyReport={fixed1221}
+        analysisHistory={[fixed1221]}
+        holdingsPriceIndexState={{ status: 'unavailable', data: null }}
+      />
+    )
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    const err1 = screen.getByTestId('daily-pdf-export-error')
+    expect(err1).toHaveTextContent('瀏覽器擋住了新分頁')
+    const link1 = screen.getByTestId('daily-pdf-blocked-link')
+    expect(link1.getAttribute('href')).toMatch(
+      /^\/daily-report-print\.html\?payloadKey=.+&cover=c$/
+    )
+    expect(link1.getAttribute('target')).toBeNull()
+    p1.unmount()
+
+    const p2 = render(
+      <DailyReadyState
+        dailyReport={buildReport()}
+        canExportPdf={true}
+        pdfExportStatus="error"
+        pdfExportReason="popup-blocked"
+        pdfBlockedUrl={blockedUrl}
+      />
+    )
+    expect(screen.getByTestId('daily-pdf-export-error')).toHaveTextContent('瀏覽器擋住了新分頁')
+    const link2 = screen.getByTestId('daily-pdf-blocked-link')
+    expect(link2.getAttribute('href')).toBe(blockedUrl)
+    expect(link2.getAttribute('target')).toBeNull()
+    p2.unmount()
+
+    const p3 = render(
+      <DailyReportEvidenceSections
+        variant="partial"
+        report={buildReport()}
+        acceptedRowKinds={['ai']}
+        canShowDataSections={true}
+        showPdfExport={true}
+        pdfExportStatus="error"
+        pdfExportReason="popup-blocked"
+        pdfBlockedUrl={blockedUrl}
+      />
+    )
+    expect(screen.getByTestId('daily-pdf-export-error')).toHaveTextContent('瀏覽器擋住了新分頁')
+    const link3 = screen.getByTestId('daily-pdf-blocked-link')
+    expect(link3.getAttribute('href')).toBe(blockedUrl)
+    expect(link3.getAttribute('target')).toBeNull()
+    p3.unmount()
+
+    const p4 = render(
+      <FixedClosingReportView
+        report={fixed1221}
+        canExportPdf={true}
+        pdfExportStatus="error"
+        pdfExportReason="popup-blocked"
+        pdfBlockedUrl={blockedUrl}
+      />
+    )
+    expect(screen.getByTestId('daily-pdf-export-error')).toHaveTextContent('瀏覽器擋住了新分頁')
+    const link4 = screen.getByTestId('daily-pdf-blocked-link')
+    expect(link4.getAttribute('href')).toBe(blockedUrl)
+    expect(link4.getAttribute('target')).toBeNull()
+    p4.unmount()
+  })
+
+  it('M1/O5: exports the exact raw source behind the displayed report even when metadata matches (both orders, with/without id, today/archive, normal/compressed, sold holdings, version 0)', () => {
+    const makeAiReport = (overrides = {}) =>
+      buildReport({
+        id: 'shared-m1-id',
+        date: '2026/12/21',
+        marketDate: '2026-12-21',
+        displayDate: '2026/12/21',
+        time: '22:55',
+        analysisStage: 't1-confirmed',
+        analysisStageLabel: '資料確認版',
+        analysisVersion: 1,
+        generatedAt: '2026-12-21T22:55:00+08:00',
+        summary: '相同摘要',
+        plainText: '相同純文字',
+        aiInsight: 'FIRST AI INSIGHT',
+        stockBreakdownRows: [
+          { code: '9901', name: '甲股', signal: '順風 · 加碼有理', rowKind: 'ai', aiStatus: 'ok' },
+          { code: '9902', name: '乙股', signal: '逆風 · 留意停損', rowKind: 'ai', aiStatus: 'ok' },
+        ],
+        changes: [
+          {
+            code: '9901',
+            name: '甲股',
+            qty: 1000,
+            price: 100,
+            close: 100,
+            changePct: 2,
+            todayPnl: 2000,
+            type: '股票',
+          },
+          {
+            code: '9902',
+            name: '乙股',
+            qty: 1000,
+            price: 100,
+            close: 100,
+            changePct: 1,
+            todayPnl: 1000,
+            type: '股票',
+          },
+        ],
+        ...overrides,
+      })
+
+    // (a) Same metadata (date, id, stage, version, generatedAt, summary, plainText),
+    // differing ONLY in aiInsight: exports the exact raw source behind the displayed report
+    // in both candidate orders, with or without id, while keeping sold holding 9901 (P1).
+    for (const id of ['shared-m1-id', '']) {
+      for (const order of ['ab', 'ba']) {
+        openSpy.mockClear()
+        globalThis.localStorage = makeMemoryStorage()
+        const first = makeAiReport({ id, aiInsight: 'FIRST_BODY_ONLY' })
+        const second = makeAiReport({ id, aiInsight: 'SECOND_BODY_ONLY' })
+        const history = order === 'ab' ? [first, second] : [second, first]
+        const { unmount } = render(
+          <DailyReportPanel
+            {...baseProps}
+            holdings={[{ code: '9902', name: '乙股', qty: 1000, price: 100 }]}
+            dailyReport={second}
+            analysisHistory={history}
+            holdingsPriceIndexState={{ status: 'unavailable', data: null }}
+          />
+        )
+        fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+        const keys = getPrintPayloadKeys()
+        expect(keys, `id=${id} order=${order}`).toHaveLength(1)
+        const payload = JSON.parse(localStorage.getItem(keys[0]) || 'null')
+        expect(payload.aiInsight, `id=${id} order=${order}`).toBe('SECOND_BODY_ONLY')
+        expect(payload.changes.map((c) => c.code)).toContain('9901')
+        unmount()
+      }
+    }
+
+    // (b) Same metadata, differing ONLY in changes content (fixed/AI)
+    openSpy.mockClear()
+    globalThis.localStorage = makeMemoryStorage()
+    const chFirst = makeAiReport({
+      id: 'shared-changes-id',
+      aiInsight: 'SAME_INSIGHT',
+      changes: [
+        {
+          code: '2330',
+          name: '台積電',
+          qty: 1000,
+          price: 1000,
+          close: 1000,
+          changePct: 1,
+          todayPnl: 10000,
+          type: '股票',
+        },
+      ],
+    })
+    const chSecond = makeAiReport({
+      id: 'shared-changes-id',
+      aiInsight: 'SAME_INSIGHT',
+      changes: [
+        {
+          code: '2454',
+          name: '聯發科',
+          qty: 1000,
+          price: 1200,
+          close: 1200,
+          changePct: 2,
+          todayPnl: 24000,
+          type: '股票',
+        },
+      ],
+    })
+    const pChanges = render(
+      <DailyReportPanel
+        {...baseProps}
+        holdings={[]}
+        dailyReport={chSecond}
+        analysisHistory={[chFirst, chSecond]}
+        holdingsPriceIndexState={{ status: 'unavailable', data: null }}
+      />
+    )
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    const chKeys = getPrintPayloadKeys()
+    expect(chKeys).toHaveLength(1)
+    const chPayload = JSON.parse(localStorage.getItem(chKeys[0]) || 'null')
+    expect(chPayload.changes.map((c) => c.code)).toEqual(['2454'])
+    pChanges.unmount()
+
+    // (c) Archive selection (past report) + insider-compressed mode + missing analysisVersion stays 0 (not 1)
+    openSpy.mockClear()
+    globalThis.localStorage = makeMemoryStorage()
+    const todayFixed = buildFixedClosingFixture({
+      id: 'today-fixed-id',
+      date: '2026/12/23',
+      marketDate: '2026-12-23',
+      displayDate: '2026/12/23',
+    })
+    const archiveNoVersion = makeAiReport({
+      id: 'archive-no-ver-id',
+      date: '2026/12/19',
+      marketDate: '2026-12-19',
+      displayDate: '2026/12/19',
+      aiInsight: 'ARCHIVE_NO_VER_BODY',
+      analysisVersion: undefined,
+    })
+    const pArchive = render(
+      <DailyReportPanel
+        {...baseProps}
+        holdings={[{ code: '9902', name: '乙股', qty: 1000, price: 100 }]}
+        dailyReport={todayFixed}
+        analysisHistory={[archiveNoVersion, todayFixed]}
+        holdingsPriceIndexState={{ status: 'unavailable', data: null }}
+      />
+    )
+    fireEvent.click(screen.getByRole('button', { name: '12/19' }))
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    const archKeys = getPrintPayloadKeys()
+    expect(archKeys).toHaveLength(1)
+    const archPayload = JSON.parse(localStorage.getItem(archKeys[0]) || 'null')
+    expect(archPayload.aiInsight).toBe('ARCHIVE_NO_VER_BODY')
+    expect(archPayload.analysisVersion).toBe(0)
+    expect(archPayload.changes.map((c) => c.code)).toContain('9901')
+    pArchive.unmount()
+
+    openSpy.mockClear()
+    globalThis.localStorage = makeMemoryStorage()
+    const pComp = render(
+      <DailyReportPanel
+        {...baseProps}
+        viewMode="insider-compressed"
+        holdings={[{ code: '9902', name: '乙股', qty: 1000, price: 100 }]}
+        dailyReport={archiveNoVersion}
+        analysisHistory={[archiveNoVersion]}
+        holdingsPriceIndexState={{ status: 'unavailable', data: null }}
+      />
+    )
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    const compKeys = getPrintPayloadKeys()
+    expect(compKeys).toHaveLength(1)
+    const compPayload = JSON.parse(localStorage.getItem(compKeys[0]) || 'null')
+    expect(compPayload.viewMode).toBe('insider-compressed')
+    expect(compPayload.aiInsight).toBe('')
+    expect(compPayload.changes).toEqual([])
+    expect(compPayload.analysisVersion).toBe(0)
+    pComp.unmount()
+  })
+
+  it('M1: same id on different dates exports the displayed date only and never substitutes another date', () => {
+    const older1219 = buildFixedClosingFixture({
+      id: 'shared-date-id',
+      date: '2026/12/19',
+      marketDate: '2026-12-19',
+      displayDate: '2026/12/19',
+      analysisStage: 't1-confirmed',
+      summary: '12/19 報告',
+    })
+    const newer1221 = buildFixedClosingFixture({
+      id: 'shared-date-id',
+      date: '2026/12/21',
+      marketDate: '2026-12-21',
+      displayDate: '2026/12/21',
+      analysisStage: 't1-confirmed',
+      summary: '12/21 報告',
+    })
+    render(
+      <DailyReportPanel
+        {...baseProps}
+        todayTradingDay="2027-01-04"
+        dailyReport={newer1221}
+        analysisHistory={[older1219, newer1221]}
+        holdingsPriceIndexState={{ status: 'unavailable', data: null }}
+      />
+    )
+    fireEvent.click(screen.getByRole('button', { name: '12/19' }))
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    const keys = getPrintPayloadKeys()
+    expect(keys).toHaveLength(1)
+    const payload = JSON.parse(localStorage.getItem(keys[0]) || 'null')
+    expect(payload.reportDate).toBe('2026/12/19')
+    expect(payload.fixedSummary).toBe('12/19 報告')
+  })
+
+  it('M1: refuses export with explicit message when displayed report has no valid date', () => {
+    const noDateReport = buildFixedClosingFixture({
+      id: 'no-date-id',
+      date: '',
+      marketDate: '',
+      displayDate: '',
+      analysisStage: 't1-confirmed',
+    })
+    render(
+      <DailyReportPanel
+        {...baseProps}
+        dailyReport={noDateReport}
+        analysisHistory={[]}
+        holdingsPriceIndexState={{ status: 'unavailable', data: null }}
+      />
+    )
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    expect(openSpy).not.toHaveBeenCalled()
+    expect(getPrintPayloadKeys()).toHaveLength(0)
+    expect(screen.getByTestId('daily-pdf-export-error')).toHaveTextContent(
+      '找不到這一天的原始報告，沒辦法輸出'
+    )
+  })
+
+  it('m2: keeps single 1200ms deadline across idle->loading, resets on A->B->A switch, and resets on ready->loading refetch', () => {
+    vi.useFakeTimers()
+    try {
+      const reportA = buildFixedClosingFixture({
+        id: 'm2-a',
+        date: '2026/12/21',
+        marketDate: '2026-12-21',
+        displayDate: '2026/12/21',
+      })
+      const reportB = buildFixedClosingFixture({
+        id: 'm2-b',
+        date: '2026/12/19',
+        marketDate: '2026-12-19',
+        displayDate: '2026/12/19',
+      })
+
+      // (a) idle 1000ms -> loading 200ms => unlocks at 1200ms total (NOT 2200ms)
+      const { rerender, unmount } = render(
+        <DailyReportPanel
+          {...baseProps}
+          dailyReport={reportA}
+          analysisHistory={[reportB, reportA]}
+          holdingsPriceIndexState={{ status: 'idle', data: null }}
+        />
+      )
+      expect(screen.getByTestId('daily-pdf-export-button')).toBeDisabled()
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      expect(screen.getByTestId('daily-pdf-export-button')).toBeDisabled()
+      rerender(
+        <DailyReportPanel
+          {...baseProps}
+          dailyReport={reportA}
+          analysisHistory={[reportB, reportA]}
+          holdingsPriceIndexState={{ status: 'loading', data: null }}
+        />
+      )
+      act(() => {
+        vi.advanceTimersByTime(200)
+      })
+      expect(screen.getByTestId('daily-pdf-export-button')).not.toBeDisabled()
+
+      // (b) A expires -> switch B -> immediately switch back to A => A starts fresh 1200ms wait
+      fireEvent.click(screen.getByRole('button', { name: '12/19' }))
+      expect(screen.getByTestId('daily-pdf-export-button')).toBeDisabled()
+      fireEvent.click(screen.getByRole('button', { name: '12/21' }))
+      expect(screen.getByTestId('daily-pdf-export-button')).toBeDisabled()
+      act(() => {
+        vi.advanceTimersByTime(1199)
+      })
+      expect(screen.getByTestId('daily-pdf-export-button')).toBeDisabled()
+      act(() => {
+        vi.advanceTimersByTime(1)
+      })
+      expect(screen.getByTestId('daily-pdf-export-button')).not.toBeDisabled()
+
+      // (c) ready -> loading refetch starts a fresh 1200ms wait
+      rerender(
+        <DailyReportPanel
+          {...baseProps}
+          dailyReport={reportA}
+          analysisHistory={[reportB, reportA]}
+          holdingsPriceIndexState={{ status: 'ready', data: null }}
+        />
+      )
+      expect(screen.getByTestId('daily-pdf-export-button')).not.toBeDisabled()
+      rerender(
+        <DailyReportPanel
+          {...baseProps}
+          dailyReport={reportA}
+          analysisHistory={[reportB, reportA]}
+          holdingsPriceIndexState={{ status: 'loading', data: null }}
+        />
+      )
+      expect(screen.getByTestId('daily-pdf-export-button')).toBeDisabled()
+      act(() => {
+        vi.advanceTimersByTime(1200)
+      })
+      expect(screen.getByTestId('daily-pdf-export-button')).not.toBeDisabled()
+      unmount()
+
+      // (d) R3 m2: two historical reports sharing the SAME id and stage on different dates
+      // (todayTradingDay is later than both) must still unlock B after 1200ms.
+      window.history.replaceState(null, '', '/')
+      const sharedA = buildFixedClosingFixture({
+        id: 'shared-m2',
+        date: '2026/12/21',
+        marketDate: '2026-12-21',
+        displayDate: '2026/12/21',
+        analysisStage: 't1-confirmed',
+      })
+      const sharedB = buildFixedClosingFixture({
+        id: 'shared-m2',
+        date: '2026/12/19',
+        marketDate: '2026-12-19',
+        displayDate: '2026/12/19',
+        analysisStage: 't1-confirmed',
+      })
+      render(
+        <DailyReportPanel
+          {...baseProps}
+          todayTradingDay="2027-01-04"
+          dailyReport={sharedA}
+          analysisHistory={[sharedB, sharedA]}
+          holdingsPriceIndexState={{ status: 'loading', data: null }}
+        />
+      )
+      expect(screen.getByTestId('daily-pdf-export-button')).toBeDisabled()
+      act(() => {
+        vi.advanceTimersByTime(1200)
+      })
+      expect(screen.getByTestId('daily-pdf-export-button')).not.toBeDisabled()
+      fireEvent.click(screen.getByRole('button', { name: '12/19' }))
+      expect(screen.getByTestId('daily-pdf-export-button')).toBeDisabled()
+      act(() => {
+        vi.advanceTimersByTime(1199)
+      })
+      expect(screen.getByTestId('daily-pdf-export-button')).toBeDisabled()
+      act(() => {
+        vi.advanceTimersByTime(1)
+      })
+      expect(screen.getByTestId('daily-pdf-export-button')).not.toBeDisabled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('fix-5: clears popup-blocked link and error immediately on rerender across portfolio, viewMode, report, and date switches (FixedClosingReportView)', () => {
+    openSpy.mockImplementation(() => null)
+    const reportA = buildFixedClosingFixture({
+      id: 'fixed-a',
+      date: '2026/12/21',
+      marketDate: '2026-12-21',
+      displayDate: '2026/12/21',
+    })
+    const reportB = buildFixedClosingFixture({
+      id: 'fixed-b',
+      date: '2026/12/21',
+      marketDate: '2026-12-21',
+      displayDate: '2026/12/21',
+    })
+    const reportDateB = buildFixedClosingFixture({
+      id: 'fixed-a',
+      date: '2026/12/19',
+      marketDate: '2026-12-19',
+      displayDate: '2026/12/19',
+    })
+    const propsFor = (overrides = {}) => ({
+      ...baseProps,
+      operatingContext: { portfolio: { id: 'me' }, portfolioLabel: '小奎主要投資' },
+      viewMode: 'retail',
+      dailyReport: reportA,
+      analysisHistory: [reportA],
+      holdingsPriceIndexState: { status: 'unavailable', data: null },
+      ...overrides,
+    })
+
+    // (a) switch portfolio
+    const v1 = render(<DailyReportPanel {...propsFor()} />)
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    expect(screen.getByTestId('daily-pdf-blocked-link')).toBeTruthy()
+    expect(screen.getByTestId('daily-pdf-export-error')).toHaveTextContent('瀏覽器擋住了新分頁')
+    // unchanged rerender keeps both
+    v1.rerender(<DailyReportPanel {...propsFor()} />)
+    expect(screen.getByTestId('daily-pdf-blocked-link')).toBeTruthy()
+    expect(screen.getByTestId('daily-pdf-export-error')).toHaveTextContent('瀏覽器擋住了新分頁')
+    // portfolio switch clears both immediately
+    v1.rerender(
+      <DailyReportPanel
+        {...propsFor({
+          operatingContext: { portfolio: { id: '9990' }, portfolioLabel: '第二投組' },
+        })}
+      />
+    )
+    expect(screen.queryByTestId('daily-pdf-blocked-link')).toBeNull()
+    expect(screen.queryByTestId('daily-pdf-export-error')).toBeNull()
+    v1.unmount()
+
+    // (b) switch viewMode to insider-compressed
+    const v2 = render(<DailyReportPanel {...propsFor()} />)
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    expect(screen.getByTestId('daily-pdf-blocked-link')).toBeTruthy()
+    v2.rerender(<DailyReportPanel {...propsFor({ viewMode: 'insider-compressed' })} />)
+    expect(screen.queryByTestId('daily-pdf-blocked-link')).toBeNull()
+    expect(screen.queryByTestId('daily-pdf-export-error')).toBeNull()
+    v2.unmount()
+
+    // (c) switch report (same date, portfolio, viewMode)
+    const v3 = render(<DailyReportPanel {...propsFor()} />)
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    expect(screen.getByTestId('daily-pdf-blocked-link')).toBeTruthy()
+    v3.rerender(
+      <DailyReportPanel {...propsFor({ dailyReport: reportB, analysisHistory: [reportB] })} />
+    )
+    expect(screen.queryByTestId('daily-pdf-blocked-link')).toBeNull()
+    expect(screen.queryByTestId('daily-pdf-export-error')).toBeNull()
+    v3.unmount()
+
+    // (d) switch date (same id, portfolio, viewMode)
+    const v4 = render(<DailyReportPanel {...propsFor()} />)
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    expect(screen.getByTestId('daily-pdf-blocked-link')).toBeTruthy()
+    v4.rerender(
+      <DailyReportPanel
+        {...propsFor({ dailyReport: reportDateB, analysisHistory: [reportDateB] })}
+      />
+    )
+    expect(screen.queryByTestId('daily-pdf-blocked-link')).toBeNull()
+    expect(screen.queryByTestId('daily-pdf-export-error')).toBeNull()
+    v4.unmount()
+  })
+
+  it('fix-5: clears popup-blocked link and error immediately on rerender (DailyReadyState)', () => {
+    openSpy.mockImplementation(() => null)
+    const aiReport = buildReport({ id: 'ready-a' })
+    const propsFor = (overrides = {}) => ({
+      ...baseProps,
+      operatingContext: { portfolio: { id: 'me' }, portfolioLabel: '小奎主要投資' },
+      viewMode: 'retail',
+      dailyReport: aiReport,
+      analysisHistory: [aiReport],
+      holdingsPriceIndexState: { status: 'unavailable', data: null },
+      ...overrides,
+    })
+
+    const v1 = render(<DailyReportPanel {...propsFor()} />)
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    expect(screen.getByTestId('daily-pdf-blocked-link')).toBeTruthy()
+    // unchanged rerender keeps both
+    v1.rerender(<DailyReportPanel {...propsFor()} />)
+    expect(screen.getByTestId('daily-pdf-blocked-link')).toBeTruthy()
+    // portfolio switch clears both
+    v1.rerender(
+      <DailyReportPanel
+        {...propsFor({
+          operatingContext: { portfolio: { id: '9990' }, portfolioLabel: '第二投組' },
+        })}
+      />
+    )
+    expect(screen.queryByTestId('daily-pdf-blocked-link')).toBeNull()
+    expect(screen.queryByTestId('daily-pdf-export-error')).toBeNull()
+    v1.unmount()
+
+    const v2 = render(<DailyReportPanel {...propsFor()} />)
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    expect(screen.getByTestId('daily-pdf-blocked-link')).toBeTruthy()
+    v2.rerender(<DailyReportPanel {...propsFor({ viewMode: 'insider-compressed' })} />)
+    expect(screen.queryByTestId('daily-pdf-blocked-link')).toBeNull()
+    expect(screen.queryByTestId('daily-pdf-export-error')).toBeNull()
+    v2.unmount()
+  })
+
+  it('fix-5: clears popup-blocked link and error immediately on rerender (DailyReportEvidenceSections)', () => {
+    openSpy.mockImplementation(() => null)
+    const evA = buildReport({ id: 'ev-a' })
+    const evB = buildReport({ id: 'ev-b' })
+    const propsFor = (overrides = {}) => ({
+      ...baseProps,
+      operatingContext: { portfolio: { id: '9990' }, portfolioLabel: '第二投組' },
+      viewMode: 'insider-compressed',
+      dailyReport: evA,
+      analysisHistory: [evA],
+      holdingsPriceIndexState: { status: 'unavailable', data: null },
+      ...overrides,
+    })
+
+    const v1 = render(<DailyReportPanel {...propsFor()} />)
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    expect(screen.getByTestId('daily-pdf-blocked-link')).toBeTruthy()
+    // unchanged rerender keeps both
+    v1.rerender(<DailyReportPanel {...propsFor()} />)
+    expect(screen.getByTestId('daily-pdf-blocked-link')).toBeTruthy()
+    // portfolio switch clears both
+    v1.rerender(
+      <DailyReportPanel
+        {...propsFor({
+          operatingContext: { portfolio: { id: '9991' }, portfolioLabel: '第三投組' },
+        })}
+      />
+    )
+    expect(screen.queryByTestId('daily-pdf-blocked-link')).toBeNull()
+    expect(screen.queryByTestId('daily-pdf-export-error')).toBeNull()
+    v1.unmount()
+
+    const v2 = render(<DailyReportPanel {...propsFor()} />)
+    fireEvent.click(screen.getByTestId('daily-pdf-export-button'))
+    expect(screen.getByTestId('daily-pdf-blocked-link')).toBeTruthy()
+    v2.rerender(<DailyReportPanel {...propsFor({ dailyReport: evB, analysisHistory: [evB] })} />)
+    expect(screen.queryByTestId('daily-pdf-blocked-link')).toBeNull()
+    expect(screen.queryByTestId('daily-pdf-export-error')).toBeNull()
+    v2.unmount()
   })
 })

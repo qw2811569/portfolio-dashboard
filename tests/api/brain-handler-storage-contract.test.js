@@ -7,6 +7,7 @@ const store = vi.hoisted(() => ({
   backupHoldingsBeforeWrite: vi.fn(),
   backupPersistentStateBeforeWrite: vi.fn(),
   deleteStoredAnalysisHistoryReport: vi.fn(),
+  hasHoldingsBackupForPortfolio: vi.fn(async () => false),
   isHoldingsRemoteAuthorityMisconfigured: vi.fn(() => false),
   readBrainObjectWithMeta: vi.fn(),
   readBrainWithMeta: vi.fn(),
@@ -31,6 +32,7 @@ vi.mock('../../api/_lib/brain-store.js', () => ({
   PORTFOLIO_HOLDINGS_AUTHORITY_SOURCE: 'remote',
   backupHoldingsBeforeWrite: store.backupHoldingsBeforeWrite,
   backupPersistentStateBeforeWrite: store.backupPersistentStateBeforeWrite,
+  hasHoldingsBackupForPortfolio: store.hasHoldingsBackupForPortfolio,
   isHoldingsRemoteAuthorityMisconfigured: store.isHoldingsRemoteAuthorityMisconfigured,
   readBrainObjectWithMeta: store.readBrainObjectWithMeta,
   readBrainWithMeta: store.readBrainWithMeta,
@@ -980,5 +982,111 @@ describe('api/brain persistent-state write guards', () => {
     expect(res.statusCode).toBe(400)
     expect(res.payload).toEqual({ error: '缺少要儲存的分析記錄資訊' })
     expect(store.saveAnalysisHistoryReport).not.toHaveBeenCalled()
+  })
+
+  it('returns 503 for load-holdings when local holdings.json is missing but backup exists', async () => {
+    store.readBrainObjectWithMeta.mockResolvedValue({
+      payload: null,
+      meta: {
+        source: 'local',
+        degraded: false,
+        degradedReason: null,
+        cacheUpdatedAt: null,
+        remoteGeneration: null,
+        writable: true,
+      },
+    })
+    store.hasHoldingsBackupForPortfolio.mockResolvedValueOnce(true)
+
+    const res = await callPost({ action: 'load-holdings' })
+
+    expect(res.statusCode).toBe(503)
+    expect(res.payload).toMatchObject({
+      ok: false,
+      error: 'storage-unavailable',
+      degraded: true,
+      version: null,
+      storage: {
+        source: 'local',
+        degradedReason: 'holdings-file-missing-with-backup',
+      },
+    })
+  })
+
+  it('returns 200 empty array for load-holdings when local portfolio is genuinely new (no backups)', async () => {
+    store.readBrainObjectWithMeta.mockResolvedValue({
+      payload: null,
+      meta: {
+        source: 'local',
+        degraded: false,
+        degradedReason: null,
+        cacheUpdatedAt: null,
+        remoteGeneration: null,
+        writable: true,
+      },
+    })
+    store.hasHoldingsBackupForPortfolio.mockResolvedValueOnce(false)
+
+    const res = await callPost({ action: 'load-holdings' })
+
+    expect(res.statusCode).toBe(200)
+    expect(res.payload).toEqual({ holdings: [], version: null })
+  })
+
+  it('M07: checks owner me backups on load-holdings even when request names another portfolioId or omits it', async () => {
+    store.readBrainObjectWithMeta.mockResolvedValue({
+      payload: null,
+      meta: {
+        source: 'local',
+        degraded: false,
+        degradedReason: null,
+        cacheUpdatedAt: null,
+        remoteGeneration: null,
+        writable: true,
+      },
+    })
+    store.hasHoldingsBackupForPortfolio.mockImplementation(async (pid) => pid === 'me')
+
+    const otherRes = await callPost({ action: 'load-holdings', portfolioId: 'demoinsider' })
+    expect(otherRes.statusCode).toBe(503)
+    expect(store.hasHoldingsBackupForPortfolio).toHaveBeenLastCalledWith('me')
+
+    const omitRes = await callPost({ action: 'load-holdings' })
+    expect(omitRes.statusCode).toBe(503)
+    expect(store.hasHoldingsBackupForPortfolio).toHaveBeenLastCalledWith('me')
+  })
+
+  it('M07: checks owner me backups on save-holdings even when request names another portfolioId or omits it', async () => {
+    store.readBrainObjectWithMeta.mockResolvedValue({
+      payload: null,
+      meta: {
+        source: 'local',
+        degraded: false,
+        degradedReason: null,
+        cacheUpdatedAt: null,
+        remoteGeneration: null,
+        writable: true,
+      },
+    })
+    store.hasHoldingsBackupForPortfolio.mockImplementation(async (pid) => pid === 'me')
+
+    const otherRes = await callPost({
+      action: 'save-holdings',
+      portfolioId: 'demoinsider',
+      expectedVersion: null,
+      data: { holdings: [{ code: '2330', qty: 1000, cost: 900 }] },
+    })
+    expect(otherRes.statusCode).toBe(503)
+    expect(store.hasHoldingsBackupForPortfolio).toHaveBeenLastCalledWith('me')
+    expect(store.writePortfolioHoldingsIfVersion).not.toHaveBeenCalled()
+
+    const omitRes = await callPost({
+      action: 'save-holdings',
+      expectedVersion: null,
+      data: { holdings: [{ code: '2330', qty: 1000, cost: 900 }] },
+    })
+    expect(omitRes.statusCode).toBe(503)
+    expect(store.hasHoldingsBackupForPortfolio).toHaveBeenLastCalledWith('me')
+    expect(store.writePortfolioHoldingsIfVersion).not.toHaveBeenCalled()
   })
 })

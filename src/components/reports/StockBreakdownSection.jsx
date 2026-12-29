@@ -3,6 +3,9 @@ import { sanitizeTargetFinancialEvidence } from '../../lib/targetConsensus.js'
 import { resolveStoredDailyCopy } from '../../lib/dailyStoredCopy.js'
 import {
   formatStatisticNumber,
+  formatTargetPriceStaleLabel,
+  formatTargetReportDay,
+  isTargetPriceStale,
   readTargetEligibility,
   targetCompositionLabel,
   targetConsensusLabel,
@@ -29,7 +32,11 @@ import {
 import { formatSignedPct } from '../../lib/dailyReportHelpers.js'
 import { getInstrumentTypeKey } from '../../lib/instrumentTypes.js'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
-import { parseNullablePercent, roundForSignedDisplay } from '../../lib/numericUtils.js'
+import {
+  parseNullablePercent,
+  roundForSignedDisplay,
+  toNullableNumber,
+} from '../../lib/numericUtils.js'
 import { useIsMobile } from '../../hooks/useIsMobile.js'
 
 // B-NEW-004 (Wave 4c-2, full-sweep 2026-05-25): on mobile, default
@@ -299,7 +306,11 @@ function resolveExpiredReportStatistic(evidence) {
     return null
   }
   const read = readTargetEligibility(evidence?.targetReadEvidence || {})
-  return read.contributions.length === 0 && read.aggregate ? read.aggregate : null
+  return read.contributions.length === 0 &&
+    read.aggregate &&
+    isTargetPriceStale(read.aggregate.ageDays)
+    ? read.aggregate
+    : null
 }
 
 /**
@@ -316,7 +327,7 @@ function formatTargetConsensusStrip(evidence) {
       return [
         `目標價：${targetConsensusLabel(expiredStat)} ${formatStatisticNumber(expiredStat.value)} 元`,
         targetCompositionLabel(expiredStat),
-        '已過 90 天，只供參考',
+        formatTargetPriceStaleLabel(expiredStat.ageDays),
       ]
         .filter(Boolean)
         .join(' · ')
@@ -325,10 +336,21 @@ function formatTargetConsensusStrip(evidence) {
       evidence.targetPresence === 'eligible-source' &&
       evidence.targetReadState?.freshness === 'stale'
     ) {
-      const days = parseNullablePercent(evidence.targetReadState.freshnessDays)
-      return days == null
-        ? '目標價：過時 · 僅參考'
-        : `目標價：過時 ${Math.max(0, Math.round(days))} 天 · 僅參考`
+      const days = parseNullablePercent(
+        evidence.targetReadState.brokerFreshnessDays ?? evidence.targetReadState.freshnessDays
+      )
+      const reportDay = formatTargetReportDay(
+        evidence.targetReadState.latestBrokerReportDate ?? evidence.targetReadState.latestReportDate
+      )
+      const staleLabel = formatTargetPriceStaleLabel(days) || '僅參考'
+      const body = [
+        reportDay ? `報告日 ${reportDay}` : '',
+        days != null ? `距今 ${Math.max(0, Math.round(days))} 天` : '',
+        staleLabel,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+      return `目標價：${body}`
     }
     if (evidence.targetPresence === 'reference-only') return '目標價：報告日期不明，已留作參考'
     return isSourceExplicitlyUncovered(evidence, 'target')
@@ -743,13 +765,20 @@ function buildKpiCells({ todayPnl, changePct, weight, dateLabel, financialEviden
         sub: [
           targetConsensusLabel(expiredStat),
           targetCompositionLabel(expiredStat),
-          '已過 90 天，只供參考',
+          formatTargetPriceStaleLabel(expiredStat.ageDays),
         ]
           .filter(Boolean)
           .join(' · '),
         tone: 'neutral',
       })
     } else {
+      const reportDay = formatTargetReportDay(
+        evidence.targetReadState?.latestBrokerReportDate ??
+          evidence.targetReadState?.latestReportDate
+      )
+      const staleLabel = formatTargetPriceStaleLabel(
+        evidence.targetReadState?.brokerFreshnessDays ?? evidence.targetReadState?.freshnessDays
+      )
       cells.push({
         key: 'analystTarget',
         label: '法人目標',
@@ -757,7 +786,9 @@ function buildKpiCells({ todayPnl, changePct, weight, dateLabel, financialEviden
         sub:
           evidence.targetPresence === 'eligible-source' &&
           evidence.targetReadState?.freshness === 'stale'
-            ? '過時 · 僅參考'
+            ? [reportDay ? `報告日 ${reportDay}` : '', staleLabel || '過時 · 僅參考']
+                .filter(Boolean)
+                .join(' · ')
             : evidence.targetPresence === 'reference-only'
               ? '目前無可核對的券商共識'
               : missingKpiSub(evidence, 'target'),
@@ -1410,6 +1441,52 @@ export function normalizeStockBreakdownRows(holdings, dailyReport) {
 }
 
 /**
+ * Describe collapsed rows using actual anomaly/move/missing counts instead of
+ * claiming every hidden row matched expectations with no movement.
+ *
+ * @param {Array<{ anomaly?: boolean, todayPct?: number | null }>} collapsedRows
+ * @param {'all' | 'anomaly' | 'tailwind' | 'headwind'} filterKey
+ * @returns {string}
+ */
+export function describeCollapsedRows(collapsedRows, filterKey) {
+  const rows = Array.isArray(collapsedRows) ? collapsedRows : []
+  let anomalyCount = 0
+  let upCount = 0
+  let downCount = 0
+  let flatCount = 0
+  let missingPctCount = 0
+
+  for (const row of rows) {
+    if (row?.anomaly === true) anomalyCount += 1
+    const pct = toNullableNumber(row?.todayPct)
+    if (pct == null) missingPctCount += 1
+    else if (pct > 0) upCount += 1
+    else if (pct < 0) downCount += 1
+    else flatCount += 1
+  }
+
+  const prefix =
+    filterKey === 'tailwind'
+      ? '不在「順風」分類'
+      : filterKey === 'headwind'
+        ? '不在「逆風」分類'
+        : '未列入「今日異常」'
+  const anomalyPart =
+    filterKey !== 'anomaly' && anomalyCount > 0 ? `含 ${anomalyCount} 檔今日異常` : ''
+  const movementPart = [
+    upCount > 0 ? `${upCount} 檔上漲` : '',
+    downCount > 0 ? `${downCount} 檔下跌` : '',
+    flatCount > 0 ? `${flatCount} 檔平盤` : '',
+  ]
+    .filter(Boolean)
+    .join('、')
+  const missingPart = missingPctCount > 0 ? `${missingPctCount} 檔缺少漲跌資料` : ''
+  const parts = [anomalyPart, movementPart, missingPart].filter(Boolean)
+
+  return parts.length > 0 ? `${prefix}：${parts.join('，')}。` : `${prefix}。`
+}
+
+/**
  * @param {Array<ReturnType<typeof normalizeStockBreakdownRows>[number]>} rows
  * @param {'all' | 'anomaly' | 'tailwind' | 'headwind'} filterKey
  * @returns {Array<ReturnType<typeof normalizeStockBreakdownRows>[number]>}
@@ -1934,7 +2011,7 @@ export function StockBreakdownSection({
                     另外 {collapsedRows.length} 檔
                   </div>
                   <div className="serif stock-breakdown-collapsed-copy">
-                    今天 跟你預期一樣，沒有異動。
+                    {describeCollapsedRows(collapsedRows, effectiveFilterKey)}
                   </div>
                   <div className="stock-breakdown-collapsed-foot">
                     <div className="stock-breakdown-inline-chips">

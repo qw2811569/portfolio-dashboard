@@ -4,6 +4,7 @@ import { createElement as h, useMemo, useState } from 'react'
 import { C, alpha } from '../../theme.js'
 import { buildDashboardHeadline } from '../../lib/dashboardHeadline.js'
 import { buildDashboardHeroHeadline } from '../../lib/dashboardHeadlineEngine.js'
+import { buildExRightsViewModel } from '../../lib/exRightsNote.js'
 import {
   calendarDaysBetween,
   formatTaipeiMonthDayClock,
@@ -461,6 +462,7 @@ function TodayPnlHero({
   analysisHistory = [],
   newsEvents = [],
   holdingsPriceIndexState = null,
+  exRightsState = null,
   resolvedTradingDay = null,
   lastTradingDay = null,
   asOfIsFallback = false,
@@ -656,8 +658,16 @@ function TodayPnlHero({
         analysisHistory: holdingsReadConfirmed ? analysisHistory : [],
         holdingsPriceIndex: holdingsReadConfirmed ? holdingsPriceIndexState : null,
         today: todayStorageDate(),
+        aggregateOnly: !showHoldingsRowsInHero,
       }),
-    [holdingsReadConfirmed, holdings, dailyReport, analysisHistory, holdingsPriceIndexState]
+    [
+      holdingsReadConfirmed,
+      holdings,
+      dailyReport,
+      analysisHistory,
+      holdingsPriceIndexState,
+      showHoldingsRowsInHero,
+    ]
   )
   // Audit Phase 3A (Codex Phase 3 finding 2) — pre-fix the conservative
   // path (no daily report, no market snapshot) rendered hardcoded
@@ -712,18 +722,15 @@ function TodayPnlHero({
     headlineGate && !collapseUpstreamBanners && dismissedGateKey !== headlineGateKey
   )
   const hpiComparison = engineIsConservative ? null : engineHeadline?.hpiComparison || null
-  const candidateHeadlineVisible =
-    !engineIsConservative &&
-    engineHeadline?.hasUsableDailyEvidence === true &&
-    Boolean(hpiComparison)
-  // An older report may not speak here. Its text is folded, with its date, at the end of the page.
-  const claimIsOld = isOlderThanTradingDay(engineHeadline?.claimDay, lastTradingDay)
+  const candidateHeadlineVisible = !engineIsConservative && Boolean(hpiComparison)
+  // An older report (or no dated legacy claim) may not speak here. Its text is folded, with its date, at the end of the page.
+  const claimIsOld =
+    !engineHeadline?.claimDay || isOlderThanTradingDay(engineHeadline?.claimDay, lastTradingDay)
   const claimSubcopyMounted =
     !engineIsConservative &&
     showHoldingsRowsInHero &&
     !claimIsOld &&
     Boolean(engineHeadline?.subcopy) &&
-    engineHeadline?.hasUsableDailyEvidence === true &&
     Boolean(hpiComparison)
   // DASHBOARD 契約 5: basis line + four §1.1 disclosures only while an HPI comparison is on screen.
   // D-13: price-vs-0050 comparison does not depend on FinMind fundamentals gates.
@@ -940,6 +947,21 @@ function TodayPnlHero({
               v3HeadlineParts[2]
             )
           ),
+          engineIsConservative &&
+            engineHeadline?.subheadline &&
+            h(
+              'p',
+              {
+                'data-testid': 'dashboard-hero-comparison-note',
+                className: 'serif',
+                style: {
+                  margin: 0,
+                  maxWidth: isMobileFold ? 342 : 760,
+                  color: C.textSec,
+                },
+              },
+              engineHeadline.subheadline
+            ),
           // Charter P5 fix (Codex R1 §B.5 item #2 · 2026-05-24): spec
           // `docs/specs/2026-05-12-dashboard-headline-engine.md` §8 step 2
           // requires DashboardPanel to render `headline`, `highlight`, AND
@@ -954,10 +976,7 @@ function TodayPnlHero({
           // — it interpolates raw in-portfolio names/codes that
           // `sanitizeDailyReportForHoldings` intentionally
           // preserves. Suppress the subcopy mount in insider mode.
-          !engineIsConservative &&
-            showHoldingsRowsInHero &&
-            !claimIsOld &&
-            engineHeadline?.subcopy &&
+          claimSubcopyMounted &&
             h(
               'p',
               {
@@ -988,7 +1007,9 @@ function TodayPnlHero({
                   color: C.textMute,
                 },
               },
-              '持股 vs 大盤（價格）｜大盤＝0050 價格報酬 ',
+              showHoldingsRowsInHero
+                ? '持股 vs 大盤（價格）｜大盤＝0050 價格報酬 '
+                : '持股 vs 大盤（價格） ',
               h(AsOfLabel, { resolvedTradingDay: hpiComparison.latestDate })
             ),
           showComparisonBasis &&
@@ -1082,6 +1103,28 @@ function TodayPnlHero({
             isFallback: asOfIsFallback,
             isIntraday: cumulativeAggregate.isIntraday,
           }),
+        ...(() => {
+          const exView = buildExRightsViewModel({
+            holdings,
+            tradeLog,
+            exRightsState,
+            displayDate: todayPnlDay || resolvedTradingDay,
+            isAggregateOnly: !showHoldingsRowsInHero,
+          })
+          const lines = todayPnlHasUsableNumber ? exView.todayLines : exView.cumulativeLines
+          return lines.map((line, idx) =>
+            h(
+              'div',
+              {
+                key: `ex-rights-${idx}`,
+                'data-testid': 'dashboard-ex-rights-note',
+                className: 'text-xs',
+                style: { color: C.textMute },
+              },
+              line
+            )
+          )
+        })(),
         cumulativeAggregate.invalidQtyCount > 0 &&
           h(
             'div',
@@ -1975,6 +2018,7 @@ export function DashboardPanel({
   holdingsDailyReportFreshness = null,
   analysisHistory = [],
   holdingsPriceIndexState = null,
+  exRightsState = null,
   resolvedTradingDay = null,
   asOfIsFallback = false,
   asOfUpdateAvailability = 'available',
@@ -2282,6 +2326,7 @@ export function DashboardPanel({
       analysisHistory,
       newsEvents,
       holdingsPriceIndexState,
+      exRightsState,
       resolvedTradingDay: heroResolvedTradingDay,
       lastTradingDay,
       asOfIsFallback: heroAsOfIsFallback,

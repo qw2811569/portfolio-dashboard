@@ -197,14 +197,17 @@ export function composeDailyReportRitual(
       if (isDiagnosticDailyReport(report)) return !excludeDiagnostic
       return getReportUsableTier(report) !== DAILY_REPORT_USABLE_TIER.UNUSABLE
     })
-    .map((report) => sanitizeReportForRitual(report, holdings))
-    .map((report) => ({
-      id: report.id || `${normalizeReportDate(report)}-${report.time || ''}`,
-      date: normalizeReportDate(report),
-      time: normalizeText(report.time),
-      stage: normalizeText(report.analysisStageLabel || report.analysisStage),
-      report,
-    }))
+    .map((sourceReport) => {
+      const report = sanitizeReportForRitual(sourceReport, holdings)
+      return {
+        id: report.id || `${normalizeReportDate(report)}-${report.time || ''}`,
+        date: normalizeReportDate(report),
+        time: normalizeText(report.time),
+        stage: normalizeText(report.analysisStageLabel || report.analysisStage),
+        report,
+        sourceReport,
+      }
+    })
     .filter((item) => item.date)
 
   const bestByDate = new Map()
@@ -225,11 +228,10 @@ export function composeDailyReportRitual(
     .slice(0, 90)
 
   const selectedDateKey = normalizeDateKey(selectedDate)
-  const selectedReport =
-    archive.find((item) => item.date === selectedDateKey)?.report ||
-    dailyReport ||
-    archive[0]?.report ||
-    null
+  const selectedArchiveItem = archive.find((item) => item.date === selectedDateKey) || null
+  const selectedReport = selectedArchiveItem?.report || dailyReport || archive[0]?.report || null
+  const selectedSourceReport =
+    selectedArchiveItem?.sourceReport || dailyReport || archive[0]?.sourceReport || null
   const isFixedReport = isFixedFormatDailyReport(selectedReport)
   const fixedSummary = isFixedReport
     ? normalizeText(selectedReport?.summary) ||
@@ -371,6 +373,7 @@ export function composeDailyReportRitual(
 
   return {
     report: selectedReport,
+    sourceReport: selectedSourceReport,
     state,
     isStreaming: Boolean(isStreaming || selectedReport?.isStreaming || selectedReport?.streaming),
     analysisStage,

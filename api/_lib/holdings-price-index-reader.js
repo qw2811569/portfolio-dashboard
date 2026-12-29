@@ -235,10 +235,12 @@ function vsBenchmarkUnavailable(reason) {
 }
 
 /**
- * §1.3 vs benchmark with the v32 reason order. `responseNow` is the single response instant used to
- * re-check every verdict's 48 h age just before the response is assembled.
+ * §1.3 vs benchmark with the v32 reason order and v36 `alignedDayCount` (PD-79). Walks backward
+ * from the newest link so `alignedDayCount` and `vsBenchmark` share one scan; stops immediately on
+ * the first `benchmark_missing`. `responseNow` is the single response instant used to re-check
+ * every verdict's 48 h age just before the response is assembled.
  */
-export async function computeVsBenchmark({
+export async function evaluateVsBenchmark({
   records,
   readBenchmark,
   readVerdict,
@@ -247,33 +249,67 @@ export async function computeVsBenchmark({
   logger,
 }) {
   const run = latestConsecutiveLinks(records)
-  if (run.length < VS_BENCHMARK_LINKS) return vsBenchmarkUnavailable('insufficient_history')
-  const links = run.slice(-VS_BENCHMARK_LINKS)
+  const hasEnoughLinks = run.length >= VS_BENCHMARK_LINKS
+  const links = hasEnoughLinks ? run.slice(-VS_BENCHMARK_LINKS) : run
 
-  // oldest first; benchmark_missing dominates every other outcome, so the first one ends the scan
+  // newest first: count the unbroken streak of joined links for alignedDayCount (capped at 21 days);
+  // benchmark_missing dominates every other outcome, so the first one stops the scan
   // (20 × 16 confirmed misses would otherwise push a healthy request past the handler deadline)
-  const segments = []
-  for (const link of links) {
-    const segment = await evaluateSegment({ link, readBenchmark, readVerdict, now })
-    if (segment.outcome === 'benchmark_missing') return vsBenchmarkUnavailable('benchmark_missing')
-    segments.push(segment)
-  }
-  if (segments.some((segment) => segment.outcome === 'period_mismatch')) {
-    return vsBenchmarkUnavailable('period_mismatch')
+  const joinedNewestFirst = []
+  let streakBroken = false
+  let hasMissing = false
+  let hasPeriodMismatch = false
+  for (let i = links.length - 1; i >= 0; i -= 1) {
+    const segment = await evaluateSegment({ link: links[i], readBenchmark, readVerdict, now })
+    if (segment.outcome === 'joined') {
+      if (!streakBroken) joinedNewestFirst.push(segment)
+      continue
+    }
+    streakBroken = true
+    if (segment.outcome === 'benchmark_missing') {
+      hasMissing = true
+      break
+    }
+    if (segment.outcome === 'period_mismatch') {
+      hasPeriodMismatch = true
+      if (!hasEnoughLinks) break
+    }
   }
 
-  // one response instant for all 20 verdict ages (v32: re-check before the head re-read)
-  const at = responseNow()
-  for (const segment of segments) {
-    const again = evaluateBenchmarkAdmission({
-      storageDate: segment.storageDate,
-      benchmark: segment.benchmark,
-      verdict: segment.verdict,
-      now: at,
-    })
-    if (!again.admitted) return vsBenchmarkUnavailable('benchmark_missing')
+  // one response instant for all joined verdict ages (v32: re-check before the head re-read)
+  let alignedLinks = 0
+  if (joinedNewestFirst.length > 0) {
+    const at = responseNow()
+    for (const segment of joinedNewestFirst) {
+      const again = evaluateBenchmarkAdmission({
+        storageDate: segment.storageDate,
+        benchmark: segment.benchmark,
+        verdict: segment.verdict,
+        now: at,
+      })
+      if (!again.admitted) {
+        hasMissing = true
+        break
+      }
+      alignedLinks += 1
+    }
+  }
+  const alignedDayCount = alignedLinks === 0 ? 0 : alignedLinks + 1
+
+  if (!hasEnoughLinks) {
+    return { alignedDayCount, vsBenchmark: vsBenchmarkUnavailable('insufficient_history') }
+  }
+  if (hasMissing) {
+    return { alignedDayCount, vsBenchmark: vsBenchmarkUnavailable('benchmark_missing') }
+  }
+  if (hasPeriodMismatch) {
+    return { alignedDayCount, vsBenchmark: vsBenchmarkUnavailable('period_mismatch') }
+  }
+  if (alignedDayCount < VS_BENCHMARK_LINKS + 1) {
+    return { alignedDayCount, vsBenchmark: vsBenchmarkUnavailable('benchmark_missing') }
   }
 
+  const segments = joinedNewestFirst.slice().reverse()
   const portfolioDailyReturns = segments.map(({ link }) => ({ ...link }))
   const benchmarkDailyReturns = segments.map(({ lane }) => ({
     date: lane.date,
@@ -285,7 +321,7 @@ export async function computeVsBenchmark({
     const b = benchmarkDailyReturns[i]
     if (p.date !== b.date || p.previousDate !== b.previousDate) {
       logger?.error?.('[holdings-price-index] joined segment endpoints differ', { p, b })
-      return vsBenchmarkUnavailable('benchmark_missing')
+      return { alignedDayCount, vsBenchmark: vsBenchmarkUnavailable('benchmark_missing') }
     }
   }
   const z = calculateX1ZScore({
@@ -298,23 +334,30 @@ export async function computeVsBenchmark({
       sampleSize: z.sampleSize,
       reason: z.reason,
     })
-    return vsBenchmarkUnavailable('benchmark_missing')
+    return { alignedDayCount, vsBenchmark: vsBenchmarkUnavailable('benchmark_missing') }
   }
   const latest = segments[segments.length - 1]
   return {
-    status: 'ready',
-    reason: null,
-    benchmark: { ...BENCHMARK_DESCRIPTOR },
-    zScore: z.zScore,
-    interpretation: z.interpretation,
-    latestDate: latest.link.date,
-    previousDate: latest.link.previousDate,
-    portfolioReturnPct: z.latestPortfolioReturnPct,
-    benchmarkReturnPct: z.latestBenchmarkReturnPct,
-    diffPct: z.latestDiffPct,
-    volatilityPct: z.volatilityPct,
-    sampleSize: z.sampleSize,
+    alignedDayCount,
+    vsBenchmark: {
+      status: 'ready',
+      reason: null,
+      benchmark: { ...BENCHMARK_DESCRIPTOR },
+      zScore: z.zScore,
+      interpretation: z.interpretation,
+      latestDate: latest.link.date,
+      previousDate: latest.link.previousDate,
+      portfolioReturnPct: z.latestPortfolioReturnPct,
+      benchmarkReturnPct: z.latestBenchmarkReturnPct,
+      diffPct: z.latestDiffPct,
+      volatilityPct: z.volatilityPct,
+      sampleSize: z.sampleSize,
+    },
   }
+}
+
+export async function computeVsBenchmark(args) {
+  return (await evaluateVsBenchmark(args)).vsBenchmark
 }
 
 const EMPTY_COVERAGE = Object.freeze({
@@ -439,7 +482,7 @@ export async function buildPayloadFromHead({
   })
 
   const drawdown = computeDrawdown(records)
-  const vsBenchmark = await computeVsBenchmark({
+  const { alignedDayCount, vsBenchmark } = await evaluateVsBenchmark({
     records,
     readBenchmark,
     readVerdict,
@@ -464,6 +507,7 @@ export async function buildPayloadFromHead({
       observationCount: records.length,
       linkedReturnCount: records.filter((record) => record.linked).length,
       previousSeriesCount: head.previousSeriesCount,
+      alignedDayCount,
     },
     drawdown,
     vsBenchmark,

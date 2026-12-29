@@ -3,7 +3,11 @@ import {
   normalizeDailyReportEntry,
   normalizeReportDateKey,
 } from './reportUtils.js'
-import { roundForSignedDisplay } from './numericUtils.js'
+import {
+  parseFormattedNumber,
+  parseNonNegativeCount,
+  roundForSignedDisplay,
+} from './numericUtils.js'
 
 /**
  * @typedef {{
@@ -215,16 +219,14 @@ export function buildSameDayDailyReportDiff({ currentReport, analysisHistory = [
     })
   }
 
-  // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-  const currentFinmindCount = Number(resolvedCurrentReport?.finmindDataCount) || 0
-  // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-  const previousFinmindCount = Number(previousReport?.finmindDataCount) || 0
+  const currentFinmindCount = parseNonNegativeCount(resolvedCurrentReport?.finmindDataCount)
+  const previousFinmindCount = parseNonNegativeCount(previousReport?.finmindDataCount)
   if (currentFinmindCount !== previousFinmindCount) {
     pushChange({
       key: 'finmindDataCount',
       label: 'FinMind 數據筆數',
-      previous: String(previousFinmindCount),
-      current: String(currentFinmindCount),
+      previous: previousFinmindCount == null ? '筆數不明' : previousFinmindCount.toLocaleString(),
+      current: currentFinmindCount == null ? '筆數不明' : currentFinmindCount.toLocaleString(),
       format: 'text',
     })
   }
@@ -267,17 +269,9 @@ export function buildSameDayDailyReportDiff({ currentReport, analysisHistory = [
   // suppress the missing-data signal. Use explicit null guard so a
   // missing PnL on either side becomes "no comparable data" rather than
   // a false "no change".
-  const previousPnlRaw = previousReport?.totalTodayPnl
-  const currentPnlRaw = resolvedCurrentReport?.totalTodayPnl
-  const previousPnl = previousPnlRaw == null ? null : Number(previousPnlRaw)
-  const currentPnl = currentPnlRaw == null ? null : Number(currentPnlRaw)
-  if (
-    previousPnl != null &&
-    currentPnl != null &&
-    Number.isFinite(previousPnl) &&
-    Number.isFinite(currentPnl) &&
-    previousPnl !== currentPnl
-  ) {
+  const previousPnl = parseFormattedNumber(previousReport?.totalTodayPnl)
+  const currentPnl = parseFormattedNumber(resolvedCurrentReport?.totalTodayPnl)
+  if (previousPnl != null && currentPnl != null && previousPnl !== currentPnl) {
     const previousPnlRounded = roundForSignedDisplay(previousPnl, 0) ?? 0
     const currentPnlRounded = roundForSignedDisplay(currentPnl, 0) ?? 0
     pushChange({

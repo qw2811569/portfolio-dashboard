@@ -43,3 +43,9 @@
 
 6. **只看合計組合隱藏逐筆明細**
    - `!isViewModeEnabled('showHoldingsRows', viewMode)`（`insider-compressed`）時，交易日誌保留 hero 與四格合計統計，不抓後台逐筆稽核、隱藏篩選與逐筆清單／詳情，改顯示 `trade-log-aggregate-only-notice`（「這個組合只看合計，不列逐筆個股交易明細。」）。
+
+7. **誠實成交時間、真實同步時間、融券／融資標記、超過 80 批加總（2026-12-26）**
+   - 沒寫成交時間的交易列顯示「沒寫成交時間」，不得拿記錄時刻或稽核時間冒充。舊資料若 `time` 等於 `loggedAt` 台北時分或缺少 `loggedAt`，顯示「沒寫成交時間」而不改動儲存資料。
+   - 「後台同步」副標顯示實際完成讀取主機稽核的台北時間，不得拿最新成交日期冒充。
+   - 交易列與詳情若帶有 `financing`（`融資`／`融券`），顯示 `[data-testid="trade-log-financing-badge"]`。
+   - 只有擁有者（`me`）且本機有交易日誌（`hasLocalTradeLog` 為真，即至少有一列沒有 `patchId`）時，「累積實現損益」才從完整交易日誌計算，而且必須先確認這次開頁已完成主機同步（`portfolioListsSync` 的 `status === 'synced'`、`lastSyncedAt != null` 且 `pendingCount === 0`）；未對完或同步失敗時顯示 `—` 與「日誌還沒跟主機對完，先不加總」，不得退回拿後台 80 批湊。對完後即使後台稽核超過 80 批，清單仍寫「只列最近 80 批」，並由交易日誌加總，旁邊保留沒扣賣出手續費和交易稅及缺損益紀錄筆數說明。未列進日誌的後台成交沿用既有 `trade-log-unlisted-audit`（「後台另有 N 筆成交不在交易日誌裡，沒有列出，也沒算進累積損益。」），不再另做第二套 `auditOnlySell*` 核對。其他情況（非擁有者組合，或擁有者本機沒有交易日誌 `!hasLocalTradeLog`）清單、加總、等級與說明文字皆照主線（依後台投影的 `items` 計算；`auditDataDegraded` 時印 `—` 與「資料不完整，暫不加總」）。

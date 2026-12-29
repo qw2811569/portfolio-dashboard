@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { OWNER_PORTFOLIO_ID } from '../../constants.js'
 import { useIsMobile } from '../../hooks/useIsMobile.js'
 import { readCanonicalCaptureStateFromWindow } from '../../hooks/useAppShellUiState.js'
@@ -9,6 +9,10 @@ import { publicErrorMessage } from '../../lib/safeErrorMessage.js'
 import { recordAuditTradeEntries } from '../../lib/tradeAuditCache.js'
 import { tradeDuplicateKey } from '../../lib/tradeRowCheck.js'
 import { ListsSyncNotice, Skeleton, SoftStateMessage } from '../common'
+import {
+  getPortfolioListsSyncSnapshot,
+  subscribePortfolioListsSync,
+} from '../../lib/portfolioListsSync.js'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
 
 const LOG_AUDIT_VISIBLE_LIMIT = 80
@@ -148,6 +152,24 @@ function formatTime(value = '') {
   return seconds != null ? `${hhmm}:${seconds}` : hhmm
 }
 
+// Legacy rows without `loggedAt`, or whose stored `time` equals `loggedAt` in Taipei HH:MM
+// (written by the old fallbackTime stamp), cannot prove a genuine fill clock. Hide them on
+// display without mutating stored rows (time is part of tradeKey).
+export function resolveDisplayedTradeTime(trade = {}) {
+  const formatted = formatTime(trade?.time || '')
+  if (!formatted) return ''
+  if (trade?.timeSource === 'explicit') return formatted
+  const loggedAtRaw = String(trade?.loggedAt || '').trim()
+  if (!loggedAtRaw) return ''
+  const loggedAtDate = new Date(loggedAtRaw)
+  if (Number.isNaN(loggedAtDate.getTime())) return ''
+  const { hour, minute } = getTaipeiClock(loggedAtDate)
+  const loggedHHMM = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
+  const compareClock = formatted.slice(0, 5)
+  if (compareClock === loggedHHMM && formatted.length === 5) return ''
+  return formatted
+}
+
 // A year-less `MM/DD` has no year, and nothing on the record can supply one:
 // the audit `ts` is when the batch was CONFIRMED, not when the trade happened
 // (`src/lib/tradeParseUtils.js` stamps `loggedAt` separately from `date` for
@@ -284,6 +306,11 @@ function buildTradeAuditVersionKey(tradeLog = []) {
     .join('~')
 }
 
+function normalizeTradeMatchId(trade = {}) {
+  if (trade?.id == null) return ''
+  return String(trade.id).trim()
+}
+
 // Each bucket entry keeps the entry's index in the ORIGINAL tradeLog. The sort
 // tie-break uses it, so rows that share a comparableTime (every year-less row
 // is 0) keep their source order instead of being regrouped by signature bucket.
@@ -297,11 +324,16 @@ function buildTradeLogBuckets(tradeLog = []) {
   }, new Map())
 }
 
+// Within the same signature bucket, prefer the row with matching normalized id
+// (number and string equivalent) via splice so same-day blank-time rows never
+// swap id/memo/realized; never match across different signatures.
 function takeMatchedTradeLogEntry(buckets, trade = {}) {
   const signature = buildTradeSignature(trade)
   const matches = buckets.get(signature)
   if (!matches?.length) return null
-  const match = matches.shift()
+  const id = normalizeTradeMatchId(trade)
+  const idIndex = id ? matches.findIndex((item) => normalizeTradeMatchId(item.entry) === id) : -1
+  const match = idIndex >= 0 ? matches.splice(idIndex, 1)[0] : matches.shift()
   if (matches.length === 0) buckets.delete(signature)
   return match
 }
@@ -344,8 +376,11 @@ function normalizeLogItem({
     auditDateTime.dateFull
   )
   const date = formatShortDate(dateFull)
-  const time = formatTime(safeTrade.time || auditDateTime.time)
+  const time = formatTime(safeTrade.time || '')
+  const displayTime = resolveDisplayedTradeTime(safeTrade)
   const memo = resolveMemo(safeTrade)
+  const financing =
+    safeTrade.financing === '融資' || safeTrade.financing === '融券' ? safeTrade.financing : ''
   const id =
     String(safeTrade.id || '').trim() ||
     `${audit ? 'audit' : 'local'}-${date || 'date'}-${safeTrade.code || 'item'}-${index}`
@@ -363,9 +398,11 @@ function normalizeLogItem({
     realized: normalizeOptionalNumeric(safeTrade.realized),
     realizedCost: normalizeOptionalNumeric(safeTrade.realizedCost),
     realizedNote: String(safeTrade.realizedNote || '').trim(),
+    financing,
     date,
     dateFull,
     time,
+    displayTime,
     memo,
     sourceKey: sourceChip.key,
     sourceLabel: sourceChip.label,
@@ -383,7 +420,7 @@ function normalizeLogItem({
     tradeSourceIndex: index,
     auditIndex,
     mergeIndex,
-    searchText: [safeTrade.code, safeTrade.name, memo].join(' ').toLowerCase(),
+    searchText: [safeTrade.code, safeTrade.name, financing, memo].join(' ').toLowerCase(),
   }
 }
 
@@ -533,7 +570,7 @@ function collectLogItems({ tradeLog = [], auditEntries = [] }) {
     })
   }
 
-  return { items: items.sort(compareLogItems), unlistedAuditTradeCount }
+  return { items: items.sort(compareLogItems), unlistedAuditTradeCount, hasLocalTradeLog }
 }
 
 export function mergeLogItems(input) {
@@ -701,26 +738,21 @@ function resolveLogCountSuffix({
   return visibleCount > 0 ? ` · ${visibleCount} 筆` : ''
 }
 
-// Audit Phase 2C R3 (Codex R2 P1) — pre-fix returned hardcoded
-// `audit 04/28 14:08` regardless of any real audit state. Now we
-// inspect the merged log items to find the most recent audit-sourced
-// entry and surface its real date/time; falls back to a generic
-// "等首次同步" line when no audit entries exist.
-function resolveSyncSubLabel(items = [], summary = null) {
-  const latestAudit = (Array.isArray(items) ? items : []).find(
-    (item) => item && item.dataSource === 'trade-audit'
-  )
-  const summaryDateTime = resolveAuditDateTime({ ts: summary?.lastUpdatedAt })
-  const dateText = String(latestAudit?.date || formatShortDate(summaryDateTime.dateFull)).trim()
-  const timeText = String(latestAudit?.time || summaryDateTime.time).trim()
+// Show the actual wall-clock moment this client read `/api/trade-audit`,
+// never the date/time of the latest trade row.
+function resolveSyncSubLabel(syncedAt = '') {
+  const raw = String(syncedAt || '').trim()
+  if (!raw) return 'audit · 無紀錄'
+  const syncDateTime = resolveAuditDateTime({ ts: raw })
+  const dateText = formatShortDate(syncDateTime.dateFull)
+  const timeText = String(syncDateTime.time || '').trim()
   const tail = [dateText, timeText].filter(Boolean).join(' ')
   return tail ? `audit ${tail}` : 'audit · 無紀錄'
 }
 
 function resolveSyncPresentation({
   status = 'idle',
-  items = [],
-  summary = null,
+  syncedAt = '',
   degraded = false,
   visibleAuditCount = 0,
   hasMore = false,
@@ -739,7 +771,7 @@ function resolveSyncPresentation({
         quality: 'degraded',
       }
     }
-    return { value: '✓ 已同步', sub: resolveSyncSubLabel(items, summary), quality: 'ok' }
+    return { value: '✓ 已同步', sub: resolveSyncSubLabel(syncedAt), quality: 'ok' }
   }
   if (status === 'error') {
     if (isNonOwnerPortfolio) {
@@ -825,6 +857,11 @@ function LogRow({ item, active, onSelect, possibleDuplicate = false }) {
         <span className="trade-log-row-heading">
           {item.code ? <span className="trade-log-row-code">{item.code}</span> : null}
           <span className="trade-log-row-name">{item.name}</span>
+          {item.financing ? (
+            <span className="trade-log-financing-badge" data-testid="trade-log-financing-badge">
+              {item.financing}
+            </span>
+          ) : null}
           {possibleDuplicate ? (
             <span className="trade-log-dup-badge" data-testid="trade-log-possible-duplicate">
               可能重複
@@ -849,16 +886,27 @@ function summarizeRealized(items = []) {
   const sales = items.filter((item) => item.action === 'SELL')
   const known = sales.filter((item) => item.realized != null)
   const missingCount = sales.length - known.length
-  if (sales.length === 0) return { value: '$0', sub: '還沒有賣出紀錄', tone: '' }
+  if (sales.length === 0) {
+    return {
+      value: '$0',
+      sub: '還沒有賣出紀錄',
+      tone: '',
+    }
+  }
   if (known.length === 0) {
-    return { value: '沒有紀錄', sub: `${missingCount} 筆賣出都沒有損益紀錄`, tone: '' }
+    return {
+      value: '沒有紀錄',
+      sub: `${missingCount} 筆賣出都沒有損益紀錄`,
+      tone: '',
+    }
   }
   const total = Math.round(known.reduce((sum, item) => sum + item.realized, 0) * 100) / 100
   return {
     value: formatMoney(total, { signed: true }),
-    sub: [SALE_COST_NOTE, missingCount > 0 ? `另有 ${missingCount} 筆賣出沒有紀錄，沒算進去` : '']
-      .filter(Boolean)
-      .join('。'),
+    sub:
+      missingCount > 0
+        ? `${SALE_COST_NOTE}。另有 ${missingCount} 筆賣出沒有紀錄，沒算進去`
+        : SALE_COST_NOTE,
     tone: total < 0 ? 'neg' : '',
   }
 }
@@ -879,10 +927,19 @@ function LogDetail({ item }) {
       <div className="trade-log-detail-identity">
         <span className={`trade-log-detail-action is-${item.actionFilter}`}>{item.action}</span>
         {item.code ? <span className="trade-log-detail-code">{item.code}</span> : null}
+        {item.financing ? (
+          <span
+            className="trade-log-financing-badge"
+            data-testid="trade-log-detail-financing-badge"
+          >
+            {item.financing}
+          </span>
+        ) : null}
       </div>
       <h3 className="trade-log-detail-name">{item.name}</h3>
       <div className="trade-log-detail-time">
-        {item.date || '日期未提供'} · {item.time || '時間未提供'}
+        {item.date || '日期未提供'} ·{' '}
+        {isAuditEvent ? item.time || '時間未提供' : item.displayTime || '沒寫成交時間'}
       </div>
 
       {!isAuditEvent ? (
@@ -942,12 +999,18 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
   const selectedLogId = String(captureState?.selectedLogId || '').trim()
   const isCanonicalCapture = Boolean(captureState?.captureMode)
   const normalizedPortfolioId = String(portfolioId || '').trim()
+  const listsSync = useSyncExternalStore(
+    subscribePortfolioListsSync,
+    getPortfolioListsSyncSnapshot,
+    getPortfolioListsSyncSnapshot
+  )
   const isNonOwnerPortfolio =
     Boolean(normalizedPortfolioId) && normalizedPortfolioId !== OWNER_PORTFOLIO_ID
   const shouldFetchAudit = showHoldingsRows && Boolean(normalizedPortfolioId && !isCanonicalCapture)
   const [auditPayload, setAuditPayload] = useState({
     entries: [],
     summary: null,
+    syncedAt: '',
     nextCursor: null,
     hasMore: false,
     degraded: false,
@@ -963,6 +1026,7 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
   // B1 #123: the audit read is now scoped server-side, so an unresolved portfolio can no longer be
   // answered with "everyone's entries". Hold the request until we know which portfolio to ask for
   // rather than firing one that comes back 400.
+  const isOwnerPortfolio = normalizedPortfolioId === OWNER_PORTFOLIO_ID
   const auditRequestKey =
     shouldFetchAudit && normalizedPortfolioId
       ? `${normalizedPortfolioId}:${auditVersionKey || 'empty'}`
@@ -1013,6 +1077,7 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
         setAuditPayload({
           entries,
           summary,
+          syncedAt: new Date().toISOString(),
           nextCursor: nextCursor || null,
           hasMore,
           degraded,
@@ -1027,6 +1092,7 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
         setAuditPayload({
           entries: [],
           summary: null,
+          syncedAt: '',
           nextCursor: null,
           hasMore: false,
           degraded: false,
@@ -1048,13 +1114,14 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
     ? auditPayload.entries
     : EMPTY_AUDIT_ENTRIES
   const activeAuditSummary = auditPayloadMatchesPortfolio ? auditPayload.summary : null
+  const activeAuditSyncedAt = auditPayloadMatchesPortfolio ? auditPayload.syncedAt : ''
   const activeAuditStatus = !auditRequestKey
     ? 'idle'
     : auditPayload.key === auditRequestKey
       ? auditPayload.status
       : 'loading'
 
-  const { items, unlistedAuditTradeCount } = useMemo(
+  const { items, unlistedAuditTradeCount, hasLocalTradeLog } = useMemo(
     () =>
       collectLogItems({
         tradeLog: Array.isArray(tradeLog) ? tradeLog : [],
@@ -1103,13 +1170,33 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
       ? '成交都在，部分日期待確認。'
       : '所有成交，一覽到底。'
   const aggregateQuality = auditDataDegraded ? 'degraded' : 'ok'
-  const realizedPresentation = auditDataDegraded
+  const useOwnerLocalTradeLog = isOwnerPortfolio && hasLocalTradeLog
+  const ownerListsSynced =
+    isCanonicalCapture ||
+    (listsSync.portfolioId === OWNER_PORTFOLIO_ID &&
+      listsSync.status === 'synced' &&
+      listsSync.lastSyncedAt != null &&
+      !(listsSync.pendingCount > 0))
+  const ownerListsUnsynced = useOwnerLocalTradeLog && !ownerListsSynced
+  const realizedDegraded = useOwnerLocalTradeLog ? ownerListsUnsynced : auditDataDegraded
+  const realizedQuality = realizedDegraded ? 'degraded' : 'ok'
+  const ownerRealizedItems = useOwnerLocalTradeLog
+    ? (Array.isArray(tradeLog) ? tradeLog : []).map((entry, idx) =>
+        normalizeLogItem({
+          trade: entry,
+          source: 'trade-log',
+          index: idx,
+          mergeIndex: idx,
+        })
+      )
+    : items
+  const realizedPresentation = realizedDegraded
     ? {
         value: '—',
-        sub: '資料不完整，暫不加總',
+        sub: useOwnerLocalTradeLog ? '日誌還沒跟主機對完，先不加總' : '資料不完整，暫不加總',
         tone: '',
       }
-    : summarizeRealized(items)
+    : summarizeRealized(useOwnerLocalTradeLog ? ownerRealizedItems : items)
   const buyCountLabel = auditDataDegraded ? `買 至少 ${buyCount}` : `買 ${buyCount}`
   const sellCountLabel = auditDataDegraded ? `賣 至少 ${sellCount}` : `賣 ${sellCount}`
   const normalizedQuery = query.trim().toLowerCase()
@@ -1147,8 +1234,7 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
   })
   const syncPresentation = resolveSyncPresentation({
     status: activeAuditStatus,
-    items,
-    summary: activeAuditSummary,
+    syncedAt: activeAuditSyncedAt,
     degraded: auditDataDegraded,
     visibleAuditCount: activeAuditEntries.length,
     hasMore: auditHasMore,
@@ -1196,7 +1282,7 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
             value={realizedPresentation.value}
             sub={realizedPresentation.sub}
             tone={realizedPresentation.tone}
-            quality={aggregateQuality}
+            quality={realizedQuality}
           />
           {showHoldingsRows ? (
             <StatCell
@@ -1211,8 +1297,16 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
         {auditDataDegraded ? (
           <SoftStateMessage state="degraded" testId="trade-log-degraded">
             {auditHasMore
-              ? `目前只載入最近 ${activeAuditEntries.length} 筆後台紀錄。更早紀錄尚未計入，標示「至少」的筆數不是完整統計，累積損益暫不加總。`
-              : '後台紀錄目前只讀到一部分。標示「至少」的筆數不是完整統計，累積損益暫不加總。'}
+              ? useOwnerLocalTradeLog && !ownerListsUnsynced
+                ? `目前只列最近 ${activeAuditEntries.length} 批後台紀錄。更早紀錄尚未列入，標示「至少」的筆數不是完整統計；累積實現損益依完整交易日誌計算。`
+                : useOwnerLocalTradeLog
+                  ? `目前只列最近 ${activeAuditEntries.length} 批後台紀錄。更早紀錄尚未列入，標示「至少」的筆數不是完整統計；日誌還沒跟主機對完，累積損益先不加總。`
+                  : `目前只載入最近 ${activeAuditEntries.length} 筆後台紀錄。更早紀錄尚未計入，標示「至少」的筆數不是完整統計，累積損益暫不加總。`
+              : useOwnerLocalTradeLog
+                ? ownerListsUnsynced
+                  ? '後台紀錄目前只讀到一部分。標示「至少」的筆數不是完整統計；日誌還沒跟主機對完，累積損益先不加總。'
+                  : '後台紀錄目前只讀到一部分。標示「至少」的筆數不是完整統計；累積實現損益依完整交易日誌計算。'
+                : '後台紀錄目前只讀到一部分。標示「至少」的筆數不是完整統計，累積損益暫不加總。'}
           </SoftStateMessage>
         ) : null}
         {hasUndatedRecords ? (

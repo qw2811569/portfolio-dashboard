@@ -51,3 +51,7 @@ watch 遇到 main 重步驟 skipped 時，先確認本次便宜 guard 與獨立�
 ## 2026-12-24(Thu) PD-72：拆成三段後的沿用契約
 
 `verify-local` 拆成 `verify-static`、`verify-tests`、`verify-browser` 三段並行與 `verify-local` 總開關後，三段各自執行一次唯讀 `probe`／`report`（三段都保留 `tscheck-new` 作為證明步驟，少了任何一段的證明在開啟沿用時收尾守門都會紅）；三段沿用結果彼此獨立，任一段缺證據或看到舊單一工作格式就整段照跑。PR 來源證據要求 `verify-local` 與三段都剛好一筆、都成功、同 head 與 attempt，每段各自的重步驟與 `checkout`／`final-guard` 都成功，且三段的紀錄都讀得到唯一且相符的 `checkout HEAD`。原本要等的舊監看程式已不再安裝，但相關程式與測試仍同步更新以維持契約一致。
+
+## 啟用紀錄（2026-12-25）
+
+`CI_MAIN_TREE_REUSE` 於 2026-12-25 08:06（台北）設為 `true`。main-safety watch 沒有安裝，所以上面第 2 到 4 步的重新 pin 不適用；改以 PR #49 合併後的 main 在未啟用時自然完整跑綠（run 51688137113）為起點。HA 於 12/23 同意換版後開啟。清掉變數就回到每次完整跑。

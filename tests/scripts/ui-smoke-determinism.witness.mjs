@@ -65,6 +65,11 @@ async function runSmoke(scenario, host = '127.0.0.1') {
       res.writeHead(503, { 'Content-Type': 'application/json' })
       return
     }
+    if (scenario === 'exRights500' && url.pathname === '/api/ex-rights') {
+      res.writeHead(500, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ error: 'Internal error' }))
+      return
+    }
     if (url.pathname !== '/') {
       res.writeHead(503, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ reports: null, error: 'research-unavailable' }))
@@ -78,6 +83,9 @@ async function runSmoke(scenario, host = '127.0.0.1') {
       late: `void fetch('/api/research?timing=late'); ${marker}`,
       postMarker: `${marker}; await fetch('/after-markers'); await ${research}`,
       other503: `${marker}; await fetch('/api/unexpected'); await ${research}`,
+      exRights503: `${marker}; await fetch('/api/ex-rights?portfolioId=me&codes=2330'); await ${research}`,
+      exRights500: `${marker}; await fetch('/api/ex-rights?portfolioId=me&codes=2330'); await ${research}`,
+      exRightsWrongPath503: `${marker}; await fetch('/api/ex-rights-other?portfolioId=me'); await fetch('/x/api/ex-rights?portfolioId=me'); await ${research}`,
       wrongPath: `${marker}; await fetch('/api/research-extract')`,
       wrongMethod: `${marker}; await fetch('/api/research', {method:'POST'})`,
       absent: marker,
@@ -169,6 +177,26 @@ test('an unrelated 503 after markers still fails', async () => {
   const result = await runSmoke('other503')
   assert.equal(result.code, 1, JSON.stringify(result))
   assert.match(result.output, /response:503:.*\/api\/unexpected/)
+})
+
+test('expected 503 on /api/ex-rights with query string passes smoke', async () => {
+  const result = await runSmoke('exRights503')
+  assert.equal(result.code, 0, JSON.stringify(result))
+  assert.match(result.output, /UI smoke passed/)
+  assert.ok(result.requests.includes('GET /api/ex-rights'))
+})
+
+test('500 on /api/ex-rights still fails smoke', async () => {
+  const result = await runSmoke('exRights500')
+  assert.equal(result.code, 1, JSON.stringify(result))
+  assert.match(result.output, /response:500:.*\/api\/ex-rights/)
+})
+
+test('503 on lookalike /api/ex-rights paths still fails smoke', async () => {
+  const result = await runSmoke('exRightsWrongPath503')
+  assert.equal(result.code, 1, JSON.stringify(result))
+  assert.match(result.output, /response:503:.*\/api\/ex-rights-other/)
+  assert.match(result.output, /response:503:.*\/x\/api\/ex-rights/)
 })
 
 for (const scenario of ['wrongPath', 'wrongMethod', 'absent']) {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { generateRevenueAnnouncementEvents } from '../../api/event-calendar.js'
 import {
   dedupeNormalizedEvents,
   keepCalendarEvents,
@@ -190,5 +191,38 @@ describe('lib/calendarEventMerge.js', () => {
     })
     expect(codesOf(marketWide[0].stocks)).toEqual(['2330', '2454'])
     expect(marketWide[0].detail).toContain('關注：')
+  })
+
+  it('replaces a cached 2027-02-11 monthly revenue event with 2027-02-15 when merging by month key', () => {
+    const stored = [
+      normalizeEventRecord({
+        id: 'rev-2027-02-11',
+        date: '2027-02-11',
+        eventDate: '2027-02-11',
+        type: 'revenue',
+        eventType: 'earnings',
+        source: 'auto-calendar',
+        title: '2/11 公布截止｜2027/01 月營收（遇假日順延）',
+        detail: '原定 2/10，遇假日順延至 2/11 公布截止 · 關注：台積電(2330)',
+        stocks: ['2330'],
+        status: 'pending',
+        pred: 'neutral',
+      }),
+    ]
+    const fresh = generateRevenueAnnouncementEvents('2027-01-12', 45, ['2330', '2882']).map(
+      (event) => normalizeEventRecord(event)
+    )
+    const merged = mergeCalendarEvents(stored, fresh, { replaceBatchStocks: true })
+    expect(merged).toHaveLength(1)
+    expect(merged[0].date).toBe('2027-02-15')
+    expect(merged[0].eventDate).toBe('2027-02-15')
+    expect(merged[0].title).toBe('2/15 公布截止｜2027/01 月營收（春節展延）')
+    expect(merged[0].detail).toContain('保險業和有保險子公司的公司最晚 2/19')
+    expect(merged[0].detail.indexOf('保險業和有保險子公司的公司最晚 2/19')).toBeLessThan(
+      merged[0].detail.indexOf(' · 關注：')
+    )
+    expect(merged[0].detail).toContain('台積電(2330)')
+    expect(merged[0].detail).toContain('國泰金(2882)')
+    expect(merged[0].detail).not.toContain('2/11')
   })
 })

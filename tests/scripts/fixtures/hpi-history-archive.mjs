@@ -61,6 +61,7 @@ export async function makeArchive({
   rowsFor = null,
   noEvidence = [],
   listing = null,
+  extraStockInfoRows = [],
 } = {}) {
   const spec = listing ? LISTINGS[listing] : null
   const dates =
@@ -110,6 +111,7 @@ export async function makeArchive({
                 industry_category: '建材營造',
                 date: '2024-01-01',
               },
+              ...extraStockInfoRows,
             ]
           : [],
       warrantRows: [],

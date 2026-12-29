@@ -94,6 +94,7 @@ const LOCAL_API_ROUTE_MODULES = {
   '/api/close-price': './api/close-price.js',
   '/api/daily-snapshot-status': './api/daily-snapshot-status.js',
   '/api/event-calendar': './api/event-calendar.js',
+  '/api/ex-rights': './api/ex-rights.js',
   '/api/finmind': './api/finmind.js',
   '/api/gemini-research': './api/gemini-research.js',
   '/api/holdings-price-index': './api/holdings-price-index.js',

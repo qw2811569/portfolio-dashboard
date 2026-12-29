@@ -295,7 +295,7 @@ describe('lib/reportRefreshRuntime', () => {
               {
                 firm: '測試來源',
                 target: 120,
-                date: '2026-08-01',
+                date: '2026-07-01',
                 sourceUrl: 'https://reports.example/original',
                 provenance: {
                   evidenceKind: 'owner-attested',
@@ -306,7 +306,7 @@ describe('lib/reportRefreshRuntime', () => {
                     code: '2454',
                     firm: '測試來源',
                     target: 120,
-                    reportDate: '2026-08-01',
+                    reportDate: '2026-07-01',
                     source: 'https://reports.example/original',
                   },
                 },
@@ -370,6 +370,66 @@ describe('lib/reportRefreshRuntime', () => {
       holding: expect.objectContaining({ code: '2454' }),
       score: 3,
       checkedToday: true,
+    })
+  })
+
+  it('treats owner-attested target at 90d as aging (excluded) and 91d as stale (score 3)', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-10-09T04:00:00Z'))
+    const makeReport = (code, date) => ({
+      firm: '測試來源',
+      target: 120,
+      date,
+      sourceUrl: `https://reports.example/${code}`,
+      provenance: {
+        evidenceKind: 'owner-attested',
+        ingestionChannel: 'owner-form',
+        attestedBy: 'owner',
+        attestationId: `fixture-${code}`,
+        binding: {
+          code,
+          firm: '測試來源',
+          target: 120,
+          reportDate: date,
+          source: `https://reports.example/${code}`,
+        },
+      },
+    })
+    const candidates = buildReportRefreshCandidates({
+      holdings: [
+        { code: '2454', name: '聯發科', qty: 100, price: 1200 },
+        { code: '2303', name: '聯電', qty: 1000, price: 50 },
+      ],
+      dossierByCode: new Map([
+        [
+          '2454',
+          {
+            code: '2454',
+            targets: [makeReport('2454', '2026-07-11')], // exact 90 calendar days before 2026-10-09
+            freshness: { analyst: 'fresh' },
+          },
+        ],
+        [
+          '2303',
+          {
+            code: '2303',
+            targets: [makeReport('2303', '2026-07-10')], // exact 91 calendar days before 2026-10-09
+            freshness: { analyst: 'fresh' },
+          },
+        ],
+      ]),
+      newsEvents: [],
+      todayRefreshKey: '2026-10-09',
+      getEventStockCodes: () => [],
+      isClosedEvent: () => false,
+      getHoldingMarketValue: (holding) => Number(holding.qty || 0) * Number(holding.price || 0),
+    })
+
+    expect(candidates).toHaveLength(1)
+    expect(candidates[0]).toMatchObject({
+      holding: expect.objectContaining({ code: '2303' }),
+      targetStatus: 'stale',
+      score: 3,
     })
   })
 })

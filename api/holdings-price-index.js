@@ -19,6 +19,7 @@ import {
   buildPayloadFromHead,
   buildUnavailablePayload,
 } from './_lib/holdings-price-index-reader.js'
+import { isLocalVersion, localOnly } from './_lib/local-authority.js'
 import { resolveMetricStoragePolicyId } from './_lib/portfolio-policy.js'
 import { PortfolioAccessError, requirePortfolioOrLocalDev } from './_lib/require-portfolio.js'
 
@@ -30,11 +31,15 @@ const OBSERVATION_CACHE_LIMIT = 4000
 // heap at ~1.7× its JSON size, so 8 MiB keeps the cache near 14 MiB whatever the portfolios hold
 export const OBSERVATION_CACHE_BYTES = 8 * 1024 * 1024
 
-/** Benchmark / verdict authoritative read: a GCS generation or a miss; a cache view throws. */
+function isAuthoritativeToken(token) {
+  return localOnly() ? isLocalVersion(token) : GCS_GENERATION.test(String(token ?? ''))
+}
+
+/** Benchmark / verdict authoritative read: a GCS generation (or local version in local-only mode) or a miss; a cache view throws. */
 export async function readAuthoritative(store, key) {
   const read = await store.readWithVersion(key)
   if (!read?.payload) return null
-  if (!GCS_GENERATION.test(String(read.versionToken ?? ''))) {
+  if (!isAuthoritativeToken(read.versionToken)) {
     throw Object.assign(new Error(`non-authoritative read of ${key}`), { code: 'NON_GCS_TOKEN' })
   }
   return { payload: read.payload, versionToken: String(read.versionToken) }
@@ -108,7 +113,7 @@ export function createHoldingsPriceIndexHandler(deps = {}) {
       return hit.read
     }
     const read = await readObservationRaw(storageKey, planHash, date)
-    if (read?.payload && GCS_GENERATION.test(String(read.versionToken ?? ''))) {
+    if (read?.payload && isAuthoritativeToken(read.versionToken)) {
       const bytes = Buffer.byteLength(JSON.stringify(read.payload), 'utf8')
       if (bytes <= cacheBytesLimit && !cache.has(key)) {
         cache.set(key, { read, bytes })

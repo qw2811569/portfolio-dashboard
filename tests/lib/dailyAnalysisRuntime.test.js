@@ -3239,8 +3239,8 @@ OK
     const text = formatTaiwanMarketSignals(signals)
 
     expect(signals[0].targetConsensus).toBeNull()
-    expect(text).toContain('過時 500 天')
-    expect(text).toContain('僅供參考')
+    expect(text).toContain('距今 500 天')
+    expect(text).toContain('已過 90 天，只供參考')
     expect(text).not.toContain('上行空間')
     expect(text).not.toContain('+100.0%')
   })
@@ -3354,7 +3354,7 @@ OK
     const text = formatTaiwanMarketSignals(signals)
     expect(signals[0].targetConsensus).toBeNull()
     expect(text).toContain('單一來源 200')
-    expect(text).toContain('已過時')
+    expect(text).toContain('已過 90 天，只供參考')
     expect(text).not.toContain('共識 200') // the stale path no longer calls one source a 共識
   })
 
@@ -3421,7 +3421,8 @@ OK
         },
       ])
     )
-    expect(text).toContain('券商 109 天前發報告')
+    expect(text).toContain('距今 109 天')
+    expect(text).toContain('已過 90 天，只供參考')
     expect(text).toContain('屬正常區間')
   })
 

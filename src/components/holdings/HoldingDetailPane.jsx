@@ -2,11 +2,13 @@
 import { resolveOperationalTarget } from '../../lib/targetConsensus.js'
 import {
   formatStatisticNumber,
+  formatTargetReportDay,
   readTargetEligibility,
   resolveTargetPriceAsOf,
   targetConsensusLabel,
 } from '../../lib/targetEligibility.js'
 import { TargetReferenceRows } from './HoldingDrillPane.jsx'
+import { renderTextWithNoWrapDates } from '../common/targetDateFormat.jsx'
 import { useOverlayIsolation } from '../../hooks/useOverlayIsolation.js'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -147,6 +149,7 @@ import {
 /**
  * @typedef {object} HoldingDetailPaneProps
  * @property {string | null} [emptyCopy]
+ * @property {string[] | null} [exRightsLines]
  * @property {boolean} [open]
  * @property {HoldingDetail | null} [detail]
  * @property {number | string | null | undefined} [portfolioTotalValue]
@@ -747,11 +750,19 @@ function resolveValuationCells(detail, freshValuation = null, overridePerBand = 
           : brokerLabel
     const isStatisticTarget =
       targetSource === 'consensus' && qualifiedConsensus?.source === 'aggregate'
+    const targetDateText = formatTargetReportDay(qualifiedConsensus?.latestTargetDate)
+    const targetDateSub =
+      targetSource === 'consensus' && targetDateText
+        ? isStatisticTarget
+          ? `統計截至 ${targetDateText}`
+          : `報告日 ${targetDateText}`
+        : null
     cells.push({
       label: targetLabel,
       value: isStatisticTarget
         ? `$${formatStatisticNumber(targetPrice)}`
         : formatDrawerPrice(targetPrice),
+      sub: targetDateSub,
     })
     cells.push({
       label: isStatisticTarget
@@ -1537,11 +1548,14 @@ function DSection({ caps, children }) {
   )
 }
 
-function DCell({ label, value, small = false }) {
+function DCell({ label, value, sub = null, small = false }) {
   return (
     <div className={`holding-drawer-dcell${small ? ' is-small' : ''}`}>
       <div className="holding-drawer-dcell-label">{label}</div>
       <div className="holding-drawer-dcell-value">{value}</div>
+      {sub ? (
+        <div className="holding-drawer-dcell-sub">{renderTextWithNoWrapDates(sub)}</div>
+      ) : null}
     </div>
   )
 }
@@ -1800,6 +1814,7 @@ export default function HoldingDetailPane(props) {
     readOnly = false,
     newsEvents = null,
     emptyCopy = null,
+    exRightsLines = null,
     dailyReport = null,
     // P5 #3 (SA §10.3): viewMode drives AccuracyGate verdict on the
     // 近 7 日收盤提及 dossier surface (insider-compressed gate-and-hides).
@@ -2210,6 +2225,19 @@ export default function HoldingDetailPane(props) {
                 <DCell key={key} label={label} value={value} />
               ))}
             </div>
+            {Array.isArray(exRightsLines) && exRightsLines.length > 0 ? (
+              <div
+                className="text-xs"
+                data-testid="holding-drawer-ex-rights-notes"
+                style={{ color: 'var(--text-mute)', marginTop: 8, display: 'grid', gap: 4 }}
+              >
+                {exRightsLines.map((line, index) => (
+                  <div key={`${index}-${line}`} data-testid="holding-drawer-ex-rights-note">
+                    {line}
+                  </div>
+                ))}
+              </div>
+            ) : null}
             <div
               className="holding-drawer-canonical-weight"
               data-testid="holding-drawer-canonical-weight"
@@ -2316,7 +2344,13 @@ export default function HoldingDetailPane(props) {
                 data-testid="holding-drawer-valuation-grid"
               >
                 {valuationCells.map((cell) => (
-                  <DCell key={cell.label} label={cell.label} value={cell.value} small />
+                  <DCell
+                    key={cell.label}
+                    label={cell.label}
+                    value={cell.value}
+                    sub={cell.sub}
+                    small
+                  />
                 ))}
               </div>
             ) : valuationNumberLineProps.usableBandCount < 2 &&

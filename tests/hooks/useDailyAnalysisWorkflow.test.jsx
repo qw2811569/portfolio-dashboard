@@ -2981,7 +2981,7 @@ describe('hooks/useDailyAnalysisWorkflow.js', () => {
       analysisStatus: 'failed',
       retryCount: 0,
       retryable: true,
-      stockSignalMeta: { targetCount: 1, validCount: 0 },
+      stockSignalMeta: { targetCount: 1, validCount: null },
     })
 
     let analyzePhase = 0

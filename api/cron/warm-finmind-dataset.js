@@ -130,6 +130,32 @@ function pause(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+const WARM_TIMEOUT_ERROR_CODES = new Set([
+  'ETIMEDOUT',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_BODY_TIMEOUT',
+])
+
+/**
+ * @param {unknown} err
+ * @param {AbortSignal} [signal]
+ * @returns {boolean}
+ */
+function isWarmTimeoutError(err, signal) {
+  const record = err && typeof err === 'object' ? /** @type {Record<string, any>} */ (err) : null
+  if (
+    signal?.aborted &&
+    (err === signal.reason || record?.name === 'TimeoutError' || record?.name === 'AbortError')
+  ) {
+    return true
+  }
+  if (record?.name === 'TimeoutError') return true
+  return (
+    WARM_TIMEOUT_ERROR_CODES.has(record?.code) || WARM_TIMEOUT_ERROR_CODES.has(record?.cause?.code)
+  )
+}
+
 /**
  * @param {string} dataset
  * @param {string} code
@@ -144,13 +170,11 @@ async function warmStock(dataset, code, ctx) {
   url.searchParams.set('end_date', ctx.endDate)
   // No cache_ok=1 — we want fresh upstream so /api/finmind populates day-cache.
   const fetchImpl = ctx.fetchImpl || fetch
+  const fetchInit = withUpstreamTimeout({
+    headers: buildInternalAuthHeaders(),
+  })
   try {
-    const response = await fetchImpl(
-      url,
-      withUpstreamTimeout({
-        headers: buildInternalAuthHeaders(),
-      })
-    )
+    const response = await fetchImpl(url, fetchInit)
     if (!response.ok) {
       return {
         ok: false,
@@ -164,6 +188,14 @@ async function warmStock(dataset, code, ctx) {
       return { ok: false, status: 'failed', error: 'response code mismatch' }
     }
     const result = { ...outcome, ok: outcome.complete, error: outcome.reason }
+    if (
+      outcome.status === 'available' &&
+      outcome.complete &&
+      !outcome.missingDays?.includes(ctx.endDate)
+    ) {
+      const targetRow = payload.data.find((row) => row?.date === ctx.endDate)
+      if (targetRow) return { ...result, targetRow }
+    }
     if (
       ((outcome.status === 'available' && outcome.complete) ||
         (dataset !== 'price' && outcome.status === 'unknown-empty')) &&
@@ -180,7 +212,13 @@ async function warmStock(dataset, code, ctx) {
     }
     return result
   } catch (err) {
-    return { ok: false, status: 'failed', error: String(err?.message || err || 'fetch threw') }
+    const timedOut = isWarmTimeoutError(err, fetchInit.signal)
+    return {
+      ok: false,
+      status: 'failed',
+      error: String(err?.message || err || 'fetch threw'),
+      ...(timedOut ? { timedOut: true } : {}),
+    }
   }
 }
 
@@ -283,8 +321,9 @@ async function pruneFinMindCaches(summary, opts, { dataset, now, logger }) {
  *   cacheDir?: string,
  *   pruneDayCacheImpl?: typeof pruneOldDayCache,
  *   pruneServerCacheImpl?: typeof pruneStaleServerCache,
+ *   onRetriedTargetRow?: (info: { code: string, row: unknown, startedAt: number }) => void,
  * }} opts
- * @returns {Promise<{ dataset: string, warmed: number, coverageGaps?: Array<{code: string, missingDays: string[]}>, available?: number, confirmedEmpty?: number, confirmedEmptyEvidence?: ConfirmedEmptyEvidence[], unknownEmpty?: number, unknowns?: Array<{code: string, reason: string}>, incomplete?: Array<{code: string, missingDays?: string[], reason: string}>, degraded?: boolean, skipped: number, deferred?: number, failures: Array<{ code: string, error: string }>, durationMs: number, applicable: boolean, reason?: string, codeSource?: string, prunedDayFiles: number, prunedServerFiles: number, pruneBytesFreed: number, pruneError?: string }>}
+ * @returns {Promise<{ dataset: string, warmed: number, retriedCount?: number, coverageGaps?: Array<{code: string, missingDays: string[]}>, available?: number, confirmedEmpty?: number, confirmedEmptyEvidence?: ConfirmedEmptyEvidence[], unknownEmpty?: number, unknowns?: Array<{code: string, reason: string}>, incomplete?: Array<{code: string, missingDays?: string[], reason: string}>, degraded?: boolean, skipped: number, deferred?: number, failures: Array<{ code: string, error: string }>, durationMs: number, applicable: boolean, reason?: string, codeSource?: string, prunedDayFiles: number, prunedServerFiles: number, pruneBytesFreed: number, pruneError?: string }>}
  */
 export async function runWarmer(opts) {
   const nowMsFn = typeof opts.nowMsFn === 'function' ? opts.nowMsFn : () => Date.now()
@@ -406,7 +445,51 @@ export async function runWarmer(opts) {
   const incomplete = []
   const coverageGaps = []
   let deferred = 0
+  let retriedCount = 0
+  /** @type {Array<{ code: string, error: string }>} */
+  const timedOutRetries = []
   const failures = []
+
+  async function recordOutcome(code, result, { retried = false, retryStartedAt = 0 } = {}) {
+    // This proves absence only on the requested day. Preserve historical
+    // gap diagnostics and never excuse a failed write of a returned row.
+    if (result.status === 'available' && result.missingDays?.length) {
+      coverageGaps.push({ code, missingDays: result.missingDays })
+    }
+    const evidence = await checkMissingDay(code, result)
+    if (evidence) {
+      confirmedEmpty += 1
+      confirmedEmptyEvidence.push(evidence)
+      if (retried) retriedCount += 1
+    } else if (result.status === 'available') {
+      available += 1
+      if (result.ok && !result.missingDays?.includes(range.endDate)) {
+        warmed += 1
+        if (retried) {
+          retriedCount += 1
+          if (result.targetRow !== undefined) {
+            opts.onRetriedTargetRow?.({ code, row: result.targetRow, startedAt: retryStartedAt })
+          }
+        }
+      } else {
+        incomplete.push({
+          code,
+          missingDays: result.missingDays,
+          reason: result.ok ? 'missing target day' : result.error,
+        })
+      }
+    } else if (result.status === 'confirmed-empty') {
+      confirmedEmpty += 1
+      confirmedEmptyEvidence.push({ code, reason: result.reason })
+      if (retried) retriedCount += 1
+    } else if (result.status === 'unknown-empty') {
+      unknowns.push({ code, reason: result.error })
+    } else {
+      failures.push({ code, error: result.error || 'unknown' })
+      logger.warn?.(`[warm-finmind-dataset] ${dataset} ${code} failed: ${result.error}`)
+    }
+  }
+
   for (let i = 0; i < codes.length; i += 1) {
     if (nowMsFn() - start > runBudgetMs - runReserveMs) {
       // Not enough of the systemd budget remains to safely warm the rest before the curl deadline. Defer the
@@ -426,36 +509,55 @@ export async function runWarmer(opts) {
       fetchImpl: opts.fetchImpl,
       now,
     })
-    // This proves absence only on the requested day. Preserve historical
-    // gap diagnostics and never excuse a failed write of a returned row.
-    if (result.status === 'available' && result.missingDays?.length) {
-      coverageGaps.push({ code, missingDays: result.missingDays })
-    }
-    const evidence = await checkMissingDay(code, result)
-    if (evidence) {
-      confirmedEmpty += 1
-      confirmedEmptyEvidence.push(evidence)
-    } else if (result.status === 'available') {
-      available += 1
-      if (result.ok) warmed += 1
-      else incomplete.push({ code, missingDays: result.missingDays, reason: result.error })
-    } else if (result.status === 'confirmed-empty') {
-      confirmedEmpty += 1
-      confirmedEmptyEvidence.push({ code, reason: result.reason })
-    } else if (result.status === 'unknown-empty') {
-      unknowns.push({ code, reason: result.error })
+    if (result.status === 'failed' && result.timedOut) {
+      timedOutRetries.push({ code, error: result.error || 'unknown' })
+      logger.info?.(
+        `[warm-finmind-dataset] ${dataset} ${code} timed out; queued for end-of-pass retry`
+      )
     } else {
-      failures.push({ code, error: result.error || 'unknown' })
-      logger.warn?.(`[warm-finmind-dataset] ${dataset} ${code} failed: ${result.error}`)
+      await recordOutcome(code, result)
     }
     if (i < codes.length - 1 && perStockPauseMs > 0) {
       await pause(perStockPauseMs)
     }
   }
 
+  // Retry only timed-out codes, at most once each, within the original run budget.
+  const retryThresholdMs = runBudgetMs - runReserveMs
+  for (let i = 0; i < timedOutRetries.length; i += 1) {
+    const { code, error: initialError } = timedOutRetries[i]
+    if (nowMsFn() - start >= retryThresholdMs) {
+      failures.push({ code, error: initialError })
+      logger.warn?.(
+        `[warm-finmind-dataset] ${dataset} ${code} retry skipped at run deadline: ${initialError}`
+      )
+      continue
+    }
+    if (perStockPauseMs > 0) {
+      await pause(perStockPauseMs)
+    }
+    if (nowMsFn() - start >= retryThresholdMs) {
+      failures.push({ code, error: initialError })
+      logger.warn?.(
+        `[warm-finmind-dataset] ${dataset} ${code} retry skipped at run deadline: ${initialError}`
+      )
+      continue
+    }
+    const retryStartedAt = Date.now()
+    const retryResult = await warmStock(dataset, code, {
+      startDate: range.startDate,
+      endDate: range.endDate,
+      origin: opts.origin,
+      fetchImpl: opts.fetchImpl,
+      now,
+    })
+    await recordOutcome(code, retryResult, { retried: true, retryStartedAt })
+  }
+
   const summary = {
     dataset,
     warmed,
+    ...(retriedCount > 0 ? { retriedCount } : {}),
     available,
     confirmedEmpty,
     confirmedEmptyEvidence,

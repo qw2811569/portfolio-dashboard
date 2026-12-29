@@ -33,5 +33,6 @@
 
 ### 🔗 跨主題（也與本主題相關，主條目在他處）
 
+- [2026-12-26-daily-pdf-browser-print](../2026-12-26-daily-pdf-browser-print.md) — 退役伺服器端 Playwright PDF 算圖與 `dependencies.playwright`（主條目在 ui-fidelity）
 - [2026-04-15-bridge-auth-token-split](../2026-04-15-bridge-auth-token-split.md) — VM auth token 分離也是部署安全
 - [2026-04-24-r120-scope-batch](../2026-04-24-r120-scope-batch.md) — 含 signed URL TTL / secret rotation / backup cadence 等 ops 條款

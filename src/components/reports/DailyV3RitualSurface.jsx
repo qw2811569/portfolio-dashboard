@@ -2,6 +2,7 @@
 import { createElement as h } from 'react'
 import { C, alpha } from '../../theme.js'
 import { RITUAL_STATE_LABELS } from '../../lib/dailyRitualCopy.js'
+import { parseNonNegativeCount } from '../../lib/numericUtils.js'
 
 /**
  * Two-step ritual surface (waiting / partial / ready) with status pills + step cards.
@@ -35,13 +36,13 @@ export function DailyV3RitualSurface({
   // count of stocks AI had data for.
   const partialDataSubLabel = (() => {
     const meta = stockSignalMeta && typeof stockSignalMeta === 'object' ? stockSignalMeta : null
-    const target = Number(meta?.targetCount)
-    const valid = Number(meta?.validCount)
+    const target = parseNonNegativeCount(meta?.targetCount)
+    const valid = parseNonNegativeCount(meta?.validCount)
     // Qwen F1 R1 #2 — add `valid >= 0` guard. Without it, an upstream
     // bug producing a negative count would render `-3 / 20 檔` instead
     // of falling back to the safe placeholder.
-    if (Number.isFinite(target) && target > 0 && Number.isFinite(valid) && valid >= 0) {
-      return `${valid} / ${target} 檔`
+    if (target != null && target > 0 && valid != null && valid >= 0) {
+      return `${valid.toLocaleString()} / ${target.toLocaleString()} 檔`
     }
     return '檔數不明'
   })()

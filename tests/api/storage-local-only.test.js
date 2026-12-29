@@ -40,7 +40,7 @@ it('resolves every registered store locally even with stale cloud primaries and 
     { env, encoding: 'utf8' }
   )
   const { observations } = JSON.parse(stdout.split(PROBE_MARKER)[1])
-  expect(Object.keys(observations)).toHaveLength(37)
+  expect(Object.keys(observations)).toHaveLength(38)
   for (const [prefix, states] of Object.entries(observations)) {
     for (const state of Object.values(states))
       expect(state, prefix).toMatchObject({

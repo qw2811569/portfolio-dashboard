@@ -16,6 +16,8 @@ import {
   summarizeTradeBatch,
 } from '../../src/lib/tradeParseUtils.js'
 import { parseTradesFromText } from '../../src/lib/tradeParser.js'
+import { tradeKey } from '../../src/lib/portfolioListsMerge.js'
+import { tradeDuplicateKey } from '../../src/lib/tradeRowCheck.js'
 
 describe('lib/tradeParseUtils', () => {
   it('resolves one canonical source row id from explicit ids or source-index fallback', () => {
@@ -464,27 +466,105 @@ describe('lib/tradeParseUtils', () => {
     expect(entries[1].loggedAt).toBe(entries[0].loggedAt)
   })
 
-  it('uses an Asia/Taipei fallback time for a trade with no time (display-time sweep R7)', () => {
-    // 2026-04-26T20:00:00Z = Asia/Taipei 04:00. A 補登 trade without a per-trade clock time falls back
-    // to "now"; that fallback time is shown in the Step-2 preview, so it must be Taipei not browser-local.
+  it('stores empty string instead of fabricating a fallback time when trade.time is omitted', () => {
     const entries = buildTradeLogEntries({
       parsed: { trades: [{ action: '買進', code: '2330', name: '台積電', qty: 1, price: 100 }] },
       tradeDate: '2026/04/27',
-      now: new Date('2026-04-26T20:00:00.000Z'),
+      now: new Date('2026-04-26T20:00:00.000Z'), // 04:00 Taipei — must NOT be stamped as fill time
     })
-    expect(entries[0].time).toContain('04:00')
+    expect(entries[0].time).toBe('')
   })
 
-  it('SWEEP-42: fallback time is 24-hour (13:30) for an afternoon 補登, not 12-hour 下午01:30', () => {
-    // The 04:00 test above is identical in 12h/24h so it never caught the missing hour12:false. A PM time
-    // exposes it: the Step-2 preview stamp must be 24-hour to match the app's canonical stamps.
+  it('preserves explicit 24-hour fill time when provided', () => {
     const entries = buildTradeLogEntries({
-      parsed: { trades: [{ action: '買進', code: '2330', name: '台積電', qty: 1, price: 100 }] },
+      parsed: {
+        trades: [
+          { action: '買進', code: '2330', name: '台積電', qty: 1, price: 100, time: '下午 1:30' },
+        ],
+      },
       tradeDate: '2026/07/04',
-      now: new Date('2026-07-04T05:30:00.000Z'), // 13:30 Taipei
+      now: new Date('2026-07-04T05:30:00.000Z'),
     })
-    expect(entries[0].time).toContain('13:30')
+    expect(entries[0].time).toBe('13:30')
     expect(entries[0].time).not.toMatch(/上午|下午/)
+  })
+
+  it('m02: marks timeSource=explicit only for valid explicit clock times without changing identity keys', () => {
+    const entries = buildTradeLogEntries({
+      parsed: {
+        trades: [
+          { action: '買進', code: '2330', name: '台積電', qty: 1000, price: 950, time: '14:08' },
+          { action: '買進', code: '2317', name: '鴻海', qty: 1000, price: 180, time: '' },
+          {
+            action: '買進',
+            code: '2454',
+            name: '聯發科',
+            qty: 1000,
+            price: 1200,
+            time: 'not-a-time',
+          },
+        ],
+      },
+      tradeDate: '2026/12/26',
+      now: new Date('2026-12-26T06:08:00.000Z'), // 14:08 Taipei (same minute!)
+    })
+
+    expect(entries[0].time).toBe('14:08')
+    expect(entries[0].timeSource).toBe('explicit')
+    const withoutSource = { ...entries[0] }
+    delete withoutSource.timeSource
+    expect(tradeKey(entries[0])).toBe(tradeKey(withoutSource))
+    expect(tradeDuplicateKey(entries[0])).toBe(tradeDuplicateKey(withoutSource))
+
+    expect(entries[1].time).toBe('')
+    expect(entries[1]).not.toHaveProperty('timeSource')
+    expect(entries[2].time).toBe('')
+    expect(entries[2]).not.toHaveProperty('timeSource')
+  })
+
+  it('m03: normalizeTradeParseResult does not tag 外資買進/外資賣超/投資買進 as 融資 while keeping 融資買進/資買/資賣', () => {
+    const normalized = normalizeTradeParseResult({
+      trades: [
+        { action: '買進', code: '2330', name: '台積電', qty: 1000, price: 950, note: '外資買進' },
+        { action: '賣出', code: '2317', name: '鴻海', qty: 1000, price: 180, note: '外資賣超' },
+        { action: '買進', code: '2454', name: '聯發科', qty: 1000, price: 1200, note: '投資買進' },
+        { action: '買進', code: '2330', name: '台積電', qty: 1000, price: 950, type: '融資買進' },
+        { action: '買進', code: '2317', name: '鴻海', qty: 1000, price: 180, type: '資買' },
+        { action: '賣出', code: '2454', name: '聯發科', qty: 1000, price: 1200, type: '資賣' },
+      ],
+    })
+    expect(normalized.trades.map((t) => t.financing)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      '融資',
+      '融資',
+      '融資',
+    ])
+  })
+
+  it('PD-83: preserves financing tag (融資/融券) in buildTradeLogEntries', () => {
+    const entries = buildTradeLogEntries({
+      parsed: {
+        trades: [
+          {
+            action: '買進',
+            code: '2330',
+            name: '台積電',
+            qty: 1000,
+            price: 950,
+            financing: '融資',
+          },
+          { action: '賣出', code: '2317', name: '鴻海', qty: 1000, price: 180, financing: '融券' },
+          { action: '買進', code: '2454', name: '聯發科', qty: 1000, price: 1200 },
+        ],
+      },
+      tradeDate: '2026/12/24',
+      now: new Date('2026-12-24T06:00:00.000Z'),
+    })
+    expect(entries[0].financing).toBe('融資')
+    expect(entries[1].financing).toBe('融券')
+    expect(entries[2].financing).toBeUndefined()
   })
 
   it('applies every parsed trade to holdings sequentially and detects mixed batches', () => {

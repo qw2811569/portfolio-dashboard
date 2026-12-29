@@ -1,6 +1,10 @@
 // @ts-check
 import { OWNER_PORTFOLIO_ID, PORTFOLIO_ALIAS_TO_SUFFIX, STORAGE_KEYS } from '../constants.js'
 import {
+  clearLocalStorageWriteFailure,
+  reportLocalStorageWriteFailure,
+} from './localStorageQuotaNotice.js'
+import {
   EMPTY_PORTFOLIO_LISTS,
   buildListsHostFingerprints,
   countPendingListChanges,
@@ -347,6 +351,7 @@ export function mergeAndSaveMeLists(patch, { notify = true, immediateSync = fals
       } catch (err) {
         written = false
         writeError = err
+        reportLocalStorageWriteFailure({ key, error: err })
         // Pass 1: remove newly created keys first to free quota before restoring prior strings.
         for (const entry of writtenEntries) {
           if (entry.prevRaw == null) {
@@ -375,6 +380,12 @@ export function mergeAndSaveMeLists(patch, { notify = true, immediateSync = fals
           error: writeError,
         }
       }
+    }
+  }
+
+  if (written) {
+    for (const entry of writtenEntries) {
+      clearLocalStorageWriteFailure(entry.key)
     }
   }
 

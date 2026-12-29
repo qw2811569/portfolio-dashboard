@@ -41,7 +41,20 @@ function resolveCooldownMs() {
   return Math.max(1000, Math.min(raw, 60 * 60 * 1000))
 }
 const FINMIND_RATE_LIMIT_COOLDOWN_MS = resolveCooldownMs()
-const FINMIND_BUCKET_CAPACITY = 1600
+const FINMIND_DEFAULT_HOURLY_CAP = 1600
+const FINMIND_MAX_HOURLY_CAP = 5000
+
+function resolveHourlyCap() {
+  const raw = String(process.env.FINMIND_HOURLY_CAP ?? '').trim()
+  if (!/^[0-9]+$/u.test(raw)) return FINMIND_DEFAULT_HOURLY_CAP
+  const parsed = parseInt(raw, 10)
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > FINMIND_MAX_HOURLY_CAP) {
+    return FINMIND_DEFAULT_HOURLY_CAP
+  }
+  return parsed
+}
+
+const FINMIND_BUCKET_CAPACITY = resolveHourlyCap()
 const FINMIND_WARNING_THRESHOLD = 600
 const FINMIND_REFILL_RATE_PER_MS = FINMIND_BUCKET_CAPACITY / (60 * 60 * 1000)
 
@@ -54,8 +67,10 @@ const FINMIND_REFILL_RATE_PER_MS = FINMIND_BUCKET_CAPACITY / (60 * 60 * 1000)
 // PER/PBR/Yield continue normally.
 const finmindRateLimitedUntilByDataset = new Map()
 // R4 fix (Codex R1 #1 + #2): account-level signals get a SEPARATE global lock.
-// FinMind's bucket is account-wide (1600/hr regardless of dataset). HTTP 429
-// and burst-cap exhaustion mean the WHOLE account is throttled — scoping
+// FinMind's account quota is 6000/hr regardless of dataset; each process defaults
+// to a 1600/hr cap (overrideable via FINMIND_HOURLY_CAP within 1..5000) to leave
+// headroom for other callers. HTTP 429 and burst-cap exhaustion mean the WHOLE
+// account is throttled — scoping
 // these per-dataset would leak blast radius (other datasets would each try
 // upstream once and probably also get 429, wasting tokens and amplifying
 // silent-drop log). 402 + upper-limit body stays per-dataset because that
@@ -63,8 +78,9 @@ const finmindRateLimitedUntilByDataset = new Map()
 // can recover faster for unrelated datasets if the upstream classification
 // was actually dataset-specific.
 let finmindGlobalBlockedUntil = 0
-// Bucket capacity is still shared across all datasets — FinMind's account-level
-// quota is 1600/hr regardless of dataset. The bucket protects against burst;
+// Bucket capacity is still shared across all datasets — FinMind's account quota
+// is 6000/hr regardless of dataset, and this process caps itself at
+// FINMIND_BUCKET_CAPACITY (default 1600/hr). The bucket protects against burst;
 // per-dataset cooldown protects against 402 blast-radius after upper-limit.
 let governorTokens = FINMIND_BUCKET_CAPACITY
 let governorUpdatedAt = Date.now()

@@ -84,4 +84,25 @@ describe('admitHoldingsPriceIndex', () => {
       reason: 'period_misaligned',
     })
   })
+
+  it('m4: blocks vsBenchmark when alignedDayCount is an integer below 21 even if status is ready; keeps drawdown admitted', () => {
+    for (const alignedDayCount of [0, 20]) {
+      const state = readyState()
+      state.data.index.alignedDayCount = alignedDayCount
+      expect(admitHoldingsPriceIndex(state)).toEqual({
+        drawdown: admitted,
+        vsBenchmark: { admitted: false, reason: 'insufficient_history' },
+      })
+    }
+
+    const readyAt21 = readyState()
+    readyAt21.data.index.alignedDayCount = 21
+    expect(admitHoldingsPriceIndex(readyAt21).vsBenchmark).toEqual(admitted)
+
+    for (const missing of [undefined, null]) {
+      const state = readyState()
+      if (missing === null) state.data.index.alignedDayCount = null
+      expect(admitHoldingsPriceIndex(state).vsBenchmark).toEqual(admitted)
+    }
+  })
 })

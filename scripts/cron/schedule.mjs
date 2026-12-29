@@ -20,9 +20,9 @@ export const schedule = [
   // The API does not save today's margin row before 22:00 (published at 21:00 plus 60 minutes).
   { job: 'warm-finmind-dataset@margin', time: '22:05', days: 'trading', limitMinutes: 35 },
   { job: 'daily-snapshot', time: '22:10', days: 'daily', limitMinutes: 10 },
-  { job: 'holdings-price-index', time: '22:20', days: 'trading', limitMinutes: 25 },
   { job: 'chips-correctness-gate', time: '22:30', days: 'trading', limitMinutes: 15 },
   { job: 'generate-daily-analysis', time: '22:35', days: 'trading', limitMinutes: 20 },
   { job: 'confirm-daily-report', time: '22:55', days: 'trading', limitMinutes: 10 },
   { job: 'benchmark-lane-verify', time: '23:05', days: 'daily', limitMinutes: 15 },
+  { job: 'holdings-price-index', time: '23:25', days: 'daily', limitMinutes: 25 },
 ]

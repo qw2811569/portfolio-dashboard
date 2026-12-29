@@ -1275,12 +1275,12 @@ describe('components/NewsAnalysisPanel', () => {
     expect(screen.getAllByRole('button', { name: '查看收盤分析中的影響' })).toHaveLength(1)
   })
 
-  it('shows the one-time CTA info banner and stores dismissal', () => {
+  it('shows the one-time CTA info banner without false auto-focus copy and stores dismissal', () => {
     render(<NewsAnalysisPanel {...buildProps({ holdingCodes: ['2330'], newsEvents: [] })} />)
 
-    expect(screen.getByTestId('info-cta-banner')).toHaveTextContent(
-      '「查看收盤分析」會帶你到收盤分析頁面，並自動聚焦個股。'
-    )
+    const banner = screen.getByTestId('info-cta-banner')
+    expect(banner).toHaveTextContent('「查看收盤分析」會帶你到收盤分析頁面。')
+    expect(banner.textContent).not.toContain('自動聚焦')
 
     fireEvent.click(screen.getByRole('button', { name: '× 知道了' }))
 
@@ -1288,7 +1288,7 @@ describe('components/NewsAnalysisPanel', () => {
     expect(screen.queryByTestId('info-cta-banner')).not.toBeInTheDocument()
   })
 
-  it('shows the compact mobile CTA tooltip after the banner is dismissed', () => {
+  it('shows the compact mobile CTA tooltip without false auto-focus copy after the banner is dismissed', () => {
     mockMatchMedia(true)
     window.sessionStorage.setItem('info-cta-banner-dismissed', '1')
     render(
@@ -1311,7 +1311,9 @@ describe('components/NewsAnalysisPanel', () => {
 
     expect(screen.queryByTestId('info-cta-banner')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '查看說明' }))
-    expect(screen.getByText(/會帶你到收盤分析頁面，並自動聚焦個股。/)).toBeInTheDocument()
+    const tooltip = screen.getByText(/會帶你到收盤分析頁面。/)
+    expect(tooltip).toBeInTheDocument()
+    expect(tooltip.textContent).not.toContain('自動聚焦')
   })
 
   it('renders the canonical empty-state sentence handed in per code (the boundary adapter, not the panel, maps the stamped reason)', () => {

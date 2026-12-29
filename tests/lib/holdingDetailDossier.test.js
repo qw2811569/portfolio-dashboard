@@ -706,10 +706,39 @@ describe('lib/holdingDetailDossier', () => {
       targets: '2026-04-22',
       fundamentals: '2026-04-20T08:00:00.000Z',
       statuses: {
-        targets: 'stale',
+        // 2026-04-22 is 88 calendar days before pinned now (2026-07-19); under the unified 90-day rule (<=90d aging, >90d stale), 88d is 'aging'.
+        targets: 'aging',
         fundamentals: 'aging',
       },
     })
+  })
+
+  it('classifies owner-attested target at 90d as aging (usable) and 91d as stale (withheld)', () => {
+    const pinnedNow = new Date('2026-07-19T12:00:00+08:00')
+    const buildAt = (date) =>
+      buildHoldingDetailDossier({
+        now: pinnedNow,
+        code: '2330',
+        holdings: [{ code: '2330', name: '台積電', qty: 10, cost: 900, price: 950, type: '股票' }],
+        holdingDossiers: [
+          {
+            code: '2330',
+            name: '台積電',
+            position: { price: 950 },
+            targets: [attestedTargetRow({ code: '2330', firm: '元大', target: 1180, date })],
+          },
+        ],
+        dailyReports: [],
+        researchHistory: [],
+      })
+
+    const day90 = buildAt('2026-04-20') // exact 90 calendar days before 2026-07-19
+    expect(day90.freshness.statuses.targets).toBe('aging')
+    expect(day90.valuation.targetPrice).toBe(1180)
+
+    const day91 = buildAt('2026-04-19') // exact 91 calendar days before 2026-07-19
+    expect(day91.freshness.statuses.targets).toBe('stale')
+    expect(day91.valuation.targetPrice).toBeNull()
   })
 
   it('SWEEP-38c: recent daily mention signs tiny rounded values from display precision', () => {

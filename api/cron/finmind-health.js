@@ -10,6 +10,7 @@ import {
   isFinMindMaintenanceError,
 } from '../_lib/finmind-maintenance.js'
 import { sendFinMindRequest } from '../_lib/finmind-transport.js'
+import { isHealthyFinMindTier } from '../_lib/finmind-tier.js'
 
 export const FINMIND_USER_INFO_URL = 'https://api.web.finmindtrade.com/v2/user_info'
 const DEFAULT_EXPIRY_WARNING_DAYS = 7
@@ -93,7 +94,7 @@ export function evaluateFinMindTierHealth(
     }
   }
 
-  if (levelTitle !== 'Backer') {
+  if (!isHealthyFinMindTier(levelTitle)) {
     markers.push({
       key: 'finmind-tier-degraded',
       severity: 'critical',
@@ -103,7 +104,7 @@ export function evaluateFinMindTierHealth(
       levelTitle,
       expiresAt: expiryRaw || null,
     })
-  } else if (daysRemaining != null && daysRemaining > warningDays) {
+  } else if (daysRemaining == null || daysRemaining >= warningDays) {
     markers.push({
       key: 'finmind-tier-status',
       status: 'healthy',
@@ -112,8 +113,8 @@ export function evaluateFinMindTierHealth(
       fetchedAt,
       tier: levelTitle,
       levelTitle,
-      expiresAt: expiryRaw,
-      daysRemaining: roundDays(daysRemaining),
+      expiresAt: expiryRaw || null,
+      ...(daysRemaining != null ? { daysRemaining: roundDays(daysRemaining) } : {}),
     })
   }
 

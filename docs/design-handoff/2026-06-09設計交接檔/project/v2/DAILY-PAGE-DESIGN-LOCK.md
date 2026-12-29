@@ -1,7 +1,7 @@
 # DAILY · 收盤分析 視覺契約 · LOCK
 
 **Authority**: `panes.jsx:833-1488` (DailyReady canonical render) + `DAILY-PAGE-SPEC.md`
-**Last reconciled**: 2026-11-24(Tue)（#1124 step 2：契約 10.4 已落地，未改任何新句）； 2026-11-24(Tue)（#1124 step 1：契約 10 no-promise 條款、狀態詞與逐句替換表；附表 `DAILY-PAGE-NO-PROMISE-INVENTORY.md`）； 2026-11-02(Mon)（#1631 本人選 A：契約 9 鎖定跨狀態同頁歷史命中率，UI 另案實作）； 2026-10-14(Wed)（估值三把尺 STANDARD-v1：契約 1 新增「估值站牌」KPI；LOCK 先行，後續 PR 落地）； 2026-10-10(Sat)（#1170 目標日期／來源目標契約，後續 PR 落地）； 2026-06-11 by Claude against `panes.jsx` @ 2026-06-09 handoff
+**Last reconciled**: 2026-12-26(Sat)（PD-86：倒數終點改成下一個交易日 22:35，見 D342 與 10.8）； 2026-12-26(Sat)（PD-80：契約 7 改為純瀏覽器列印頁，移除伺服器 VM PDF POST 與 localStorage fallback 分流）； 2026-11-24(Tue)（#1124 step 2：契約 10.4 已落地，未改任何新句）； 2026-11-24(Tue)（#1124 step 1：契約 10 no-promise 條款、狀態詞與逐句替換表；附表 `DAILY-PAGE-NO-PROMISE-INVENTORY.md`）； 2026-11-02(Mon)（#1631 本人選 A：契約 9 鎖定跨狀態同頁歷史命中率，UI 另案實作）； 2026-10-14(Wed)（估值三把尺 STANDARD-v1：契約 1 新增「估值站牌」KPI；LOCK 先行，後續 PR 落地）； 2026-10-10(Sat)（#1170 目標日期／來源目標契約，後續 PR 落地）； 2026-06-11 by Claude against `panes.jsx` @ 2026-06-09 handoff
 **Test**: `tests/design-fidelity/daily.test.jsx`
 
 ---
@@ -162,14 +162,14 @@ editorial line. BG audit wf_9535e63d HIGH-visibility user-facing typo.
 
 **等待上限（保留現行 1200 ms）**：`BENCHMARK_GATE_TIMEOUT_MS = 1200` 的有界 gate 保留，改看 HPI hook：hook `idle`／`loading` 且未逾時 → 列印按鈕與 handler 不列印；逾時 → 照常列印日報，比較狀態記為 `timeout`。缺 HPI wiring 時也走同一個 1200 ms gate（不得沿用現行 `x1Benchmark == null` 就跳過 gate 的寫法），到期才列印。不得無限等待，也不得因 HPI 不可用而擋下整份日報。
 
-**一次正規化、三處共用**：列印當下把 HPI 狀態正規化成 `renderContext.holdingsPriceIndex`：
+**一次正規化、兩處共用（2026-12-26 改為純瀏覽器列印）**：列印當下把 HPI 狀態正規化成 `renderContext.holdingsPriceIndex`：
 `{ status:'admitted'|'unavailable'|'timeout'|'error', reason, latestDate, previousDate, portfolioReturnPct, benchmarkReturnPct, diffPct, excludedWarrantCount, disclosures:[四個 token] }`。
-VM PDF POST、localStorage fallback、`public/daily-print-render.js` 都只 render 這一份；VM POST 與 localStorage 寫入**同一個已正規化的 payload object**，fallback 不從當時 hook／exportCtx 重新取快照或重算 HPI；print 頁不 fetch。
+伺服器端 VM PDF POST（`/api/daily-report-pdf`）已退役，改以瀏覽器列印頁（`public/daily-report-print.html`）為唯一路徑；點擊當下同步寫入 `writeDailyPrintPayload`（localStorage）並立刻開列印頁，`public/daily-print-render.js` 只 render 這同一份已正規化 payload object，不從當時 hook／exportCtx 重新取快照或重算 HPI；print 頁不 fetch。
 
 - `admitted` 的條件：`admitHoldingsPriceIndex(state).vsBenchmark.admitted` ∧ 日期鍵相同 ∧ 揭露有效 ∧ 組合相同：
   - **日期鍵**：先將 `renderContext.reportDateKey` 與 `state.data.vsBenchmark.latestDate` 各自驗證並正規化成同一個 `YYYY-MM-DD` calendar date key，再比較；任一鍵缺失／無效或兩鍵不同 → `unavailable`／`report_date_mismatch`，不得以字串原值直接比較，也不得以今日日期補缺。`latestDate` 的原始 ISO 值保留供顯示。原因在正規化比較當下決定，不從已正規化後的 `latestDate:null` 反推。
   - **揭露**：四 token 恰各一次且順序正確、`excludedWarrantCount` 為非負整數；否則 `unavailable`、數字全 null（admission 函式不驗 disclosures）。
-  - **組合**：`holdingsPriceIndex` 所屬 `portfolioId`、`renderContext.portfolioId`、VM PDF POST 的 `portfolioId` 皆等於同一 `activePortfolioId`；不相等時比較 `unavailable`，不把別組合數字印入本日報（現行 POST 硬寫 `'me'`，PR-HPI-6 必改）。
+  - **組合**：`holdingsPriceIndex` 所屬 `portfolioId`、`renderContext.portfolioId` 皆等於同一 `activePortfolioId`；不相等時比較 `unavailable`，不把別組合數字印入本日報。
 - 數字欄只在 `admitted` 時有值；其他狀態全 null。
 
 **文案**：
@@ -177,11 +177,12 @@ VM PDF POST、localStorage fallback、`public/daily-print-render.js` 都只 rend
 - admitted：標題「持股價格 vs 0050（未含股息／現金）」；內容「持股 {portfolioReturnPct}｜0050 {benchmarkReturnPct}｜差 {diffPct}pp」（兩位小數、帶正負號）＋「截至 M/D」（`latestDate`）；下方 §1.1 四句逐字、固定順序（權證數只填 `excludedWarrantCount`）。
 - `report_date_mismatch`：「持股 vs 0050：這份日報的日期與可核對的價格比較日期不同，不列入。」
 - 其他非 admitted（`timeout`／`unavailable`／`error`）：「持股 vs 0050：列印當下尚無可核對的價格比較。」
+- 只看合計（`viewMode === 'insider-compressed'`）時，上述四句的 `0050` 改寫為「大盤」。
 - 非 admitted 一律不印任何比較數字、不印「跑贏／落後／同步於」。
 
 **KPI「今日損益」副標只剩單日非比較**：`buildKpiTodayPnlSub` 不再折入 benchmark（刪「跑贏／落後／同步於 0050 ±x.xxpp」與「基準暫無」）；副標只印 payload 自己的今日損益 `±x.xx%`（或 `--`）。比較只出現在上面那一段，全份 print 不得有第二套相對數字。
 
-**Test（PR-HPI-6）**：`tests/components/dailyPdfExportButton.test.jsx`＋print renderer 測試：admitted／unavailable／timeout／error／report_date_mismatch 各一；1200 ms 內按鈕不列印、逾時後列印且為 `timeout`；VM POST body 與 localStorage fallback 的 `holdingsPriceIndex` 逐鍵相同；KPI 副標在 admitted 時也不含 0050；owner 與 9990 各驗 VM POST 與 fallback（`portfolioId` 一致，不一致 → `unavailable`）；日期鍵：同日斜線／連字號 → admitted、不同日 → mismatch、任一鍵缺失／無效 → fail closed；揭露：缺、重複、未知、錯序、權證數無效 → unavailable；缺 HPI wiring → 1200 ms 後 `timeout`；VM POST 失敗走 fallback 時寫入的 payload 與 POST body 為同一物件（不二次正規化）。
+**Test（PR-HPI-6 · 2026-12-26 更新為純瀏覽器列印）**：`tests/components/dailyPdfExportButton.test.jsx`＋print renderer 測試：admitted／unavailable／timeout／error／report_date_mismatch 各一；1200 ms 內按鈕不列印、逾時後列印且為 `timeout`；點擊當下零等待同步寫入 localStorage payload 並開啟列印頁（零 `/api/daily-report-pdf` 請求）；KPI 副標在 admitted 時也不含 0050；owner 與 9990 各驗 localStorage payload 與 print renderer 一致性（`portfolioId` 一致，不一致 → `unavailable`）；日期鍵：同日斜線／連字號 → admitted、不同日 → mismatch、任一鍵缺失／無效 → fail closed；揭露：缺、重複、未知、錯序、權證數無效 → unavailable；缺 HPI wiring → 1200 ms 後 `timeout`。
 
 ---
 
@@ -342,7 +343,7 @@ walk-back 的 window-exhausted／invalid-request／read-error／invalid-snapshot
 
 | 編號       | 檔案                    | 舊句                                                                                                    | 新句                           | 標記       | 理由                                                                                                                                                                                                |
 | ---------- | ----------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------ | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D342       | `DailyWaitingState.jsx` | 下次儀式 · 倒數                                                                                         | 距離下列時間 · 倒數            | 承諾       | 倒數終點是下一個 08:30，沒有受管排程身分，週五會數到週六；只陳述時鐘，不說到時會有報告。                                                                                                            |
+| D342       | `DailyWaitingState.jsx` | 下次儀式 · 倒數                                                                                         | 距離下列時間 · 倒數            | 承諾       | 倒數終點是下一個交易日的 22:35（2026-12-26 前是下一個 08:30，週五會數到週六）；只陳述時鐘，不說到時會有報告。                                                                                       |
 | D349       | `DailyWaitingState.jsx` | 等明早 08:30。                                                                                          | 目前沒有可顯示的最新收盤分析。 | 承諾       | 叫人等到某時；產製排程是交易日 14:30（`jcv-generate-daily-analysis.timer`），08:30 是晨報，時間也不對。讀取中、讀取失敗、報告執行中或不可用都走這支；主詞限「最新」，因為下面可能列得出之前的報告。 |
 | D350       | `DailyWaitingState.jsx` | 今天還沒收盤，現在做沒意義。明早 08:30 後再回來。                                                       | 現有資料不足以顯示判斷。       | 承諾       | 承諾明早有結果；waiting 由報告可用性決定，不看時鐘，收盤後與假日也會出現，「今天還沒收盤」不可證。                                                                                                  |
 | D351       | `DailyWaitingState.jsx` | 等收盤資料                                                                                              | 收盤資料                       | 承諾       | 「等」改成步驟名。                                                                                                                                                                                  |
@@ -620,7 +621,7 @@ walk-back 的 window-exhausted／invalid-request／read-error／invalid-snapshot
 
 - waiting 的指標區「持倉浮動」「5 日命中率」、hero 的「今日盤後」「今日摘要」等標籤沿用，不在缺資料分支。僅當即時持股估值確認為盤中價（`isIntraday` 為真、且未使用已收盤日報數字）時，比照首頁與總覽標成「持倉浮動 盤中」（`partial` 的「你的今日浮動」同步標「你的今日浮動 盤中」），以符合 N1（2026-12-24 補，原文「waiting 的指標區『持倉浮動』『5 日命中率』、hero 的『今日盤後』『今日摘要』等標籤沿用，不在缺資料分支。」）。
 - waiting 的「看之前的分析」鈕：它只在沒有可用封存、但有別日報告時出現，那份多半不可用，按下去畫面不變。本契約只改字，鈕要不要拿掉另案。
-- 倒數卡數到下一個 08:30，不看交易日；本契約只改它的標籤。
+- 倒數卡數到下一個交易日的 22:35（收盤分析排程的時間），休市日跳過；標籤仍照 D342，不說到時一定有報告（2026-12-26 補，原文「倒數卡數到下一個 08:30，不看交易日；本契約只改它的標籤。」那一刻沒有任何東西會出來，週五還會數到週六）。
 - `AnalyzingState` 沒有進度時固定畫 60%。
 
 ---

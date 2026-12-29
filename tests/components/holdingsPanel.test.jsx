@@ -173,9 +173,9 @@ describe('components/HoldingsPanel', () => {
     expect(screen.getByTestId('holdings-glance-headline')).toHaveTextContent(
       '累積順風，沒有一檔從買進跌 12% 以上。'
     )
-    expect(screen.getByTestId('holdings-glance-header-summary')).toHaveTextContent(
-      '0 紅 0 綠 · 還沒有從買進跌 12% 以上'
-    )
+    const headerSummary = screen.getByTestId('holdings-glance-header-summary')
+    expect(headerSummary).toHaveTextContent('0 賺 0 賠 · 還沒有從買進跌 12% 以上')
+    expect(headerSummary.textContent).not.toMatch(/[紅綠]/)
     expect(screen.queryByText(/預設只展開最該看的一檔/)).not.toBeInTheDocument()
   })
 
@@ -223,7 +223,7 @@ describe('components/HoldingsPanel', () => {
       '本日順風，1 檔從買進跌 12% 以上。'
     )
     expect(screen.getByTestId('holdings-glance-header-summary')).toHaveTextContent(
-      '2 紅 1 綠 · 只有 晟銘電 從買進跌 12% 以上'
+      '2 賺 1 賠 · 只有 晟銘電 從買進跌 12% 以上'
     )
     expect(screen.getByText('本日損益')).toBeInTheDocument()
 
@@ -360,7 +360,7 @@ describe('components/HoldingsPanel', () => {
     )
     // One triggered by drawdown (pct<=-12), one by signal — both counted, names listed.
     expect(screen.getByTestId('holdings-glance-header-summary')).toHaveTextContent(
-      '1 紅 2 綠 · 2 檔從買進跌 12% 以上（深跌股、晟銘電）'
+      '1 賺 2 賠 · 2 檔從買進跌 12% 以上（深跌股、晟銘電）'
     )
 
     // 3+ triggered → first two names then 等, never a false 只有 X.

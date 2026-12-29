@@ -39,6 +39,7 @@ const dailyFiles = [
   'scripts/verify-benchmark-price-return.mjs',
   'scripts/chips-correctness-cron.mjs',
   'scripts/collect-corporate-action-preannouncements.mjs',
+  'scripts/collect-ex-rights.mjs',
   'scripts/deep-scan.mjs',
   'scripts/server-health-report.mjs',
   'agent-bridge-standalone/workers/morning-note-worker.mjs',

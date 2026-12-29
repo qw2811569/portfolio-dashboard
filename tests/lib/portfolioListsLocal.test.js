@@ -22,6 +22,10 @@ import {
   __resetPortfolioListsSyncForTests,
   syncMePortfolioListsOnce,
 } from '../../src/lib/portfolioListsSync.js'
+import {
+  _resetLocalStorageWriteFailureForTest,
+  getLocalStorageWriteFailureSnapshot,
+} from '../../src/lib/localStorageQuotaNotice.js'
 
 const FAKE_SAMPLES = [
   {
@@ -239,6 +243,52 @@ describe('portfolioListsLocal (real Map-backed Storage)', () => {
     window.removeEventListener('pf:watchlist-sync', onWatch)
     expect(storage.getItem(ME_WATCHLIST_KEY)).toBeNull()
     expect(events).toEqual([])
+  })
+
+  it('N14: mergeAndSaveMeLists reports quota alert without touching news and clears after write succeeds', () => {
+    _resetLocalStorageWriteFailureForTest()
+    const newsKey = 'pf-me-news-events-v1'
+    const originalNews = JSON.stringify([
+      {
+        id: 'news-old-1',
+        date: '2026-01-01',
+        recordType: 'news',
+        title: '舊新聞保留不可刪',
+        source: 'rss',
+      },
+    ])
+    storage.setItem(newsKey, originalNews)
+
+    const origSetItem = storage.setItem.bind(storage)
+    storage.setItem = (k, v) => {
+      if (k === ME_WATCHLIST_KEY) {
+        const err = new Error('Storage full')
+        err.name = 'QuotaExceededError'
+        throw err
+      }
+      origSetItem(k, v)
+    }
+
+    const failed = mergeAndSaveMeLists({
+      watchlist: [{ code: '2330', name: '台積電', updatedAt: '2026-12-26T01:00:00.000Z' }],
+    })
+    expect(failed.written).toBe(false)
+    expect(failed.error?.name).toBe('QuotaExceededError')
+    expect(getLocalStorageWriteFailureSnapshot()).toMatchObject({
+      failed: true,
+      quotaExceeded: true,
+      failedKey: ME_WATCHLIST_KEY,
+    })
+    expect(storage.getItem(newsKey)).toBe(originalNews)
+
+    storage.setItem = origSetItem
+    const recovered = mergeAndSaveMeLists({
+      watchlist: [{ code: '2330', name: '台積電', updatedAt: '2026-12-26T02:00:00.000Z' }],
+    })
+    expect(recovered.written).toBe(true)
+    expect(getLocalStorageWriteFailureSnapshot().failed).toBe(false)
+    expect(storage.getItem(newsKey)).toBe(originalNews)
+    _resetLocalStorageWriteFailureForTest()
   })
 
   it('Fix 2: pf-me-lists-host-v1 stores only 14-char cyrb53 hashes, not full row payloads', () => {

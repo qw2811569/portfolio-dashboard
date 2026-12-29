@@ -5,8 +5,8 @@
     "directories": ["src", "api"],
     "rule": "codebase-rules/no-isfinite-number-coercion"
   },
-  "total": 222,
-  "fileCount": 93,
+  "total": 218,
+  "fileCount": 91,
   "flows": [
     {
       "file": "api/_lib/ai-provider.js",
@@ -771,18 +771,6 @@
       "count": 1
     },
     {
-      "file": "src/components/reports/DailyV3RitualSurface.jsx",
-      "sourceAnchor": "const target = Number(meta?.targetCount)",
-      "guardAnchor": "Number.isFinite(target) && target > 0 && Number.isFinite(valid) && valid >= 0",
-      "count": 1
-    },
-    {
-      "file": "src/components/reports/DailyV3RitualSurface.jsx",
-      "sourceAnchor": "const valid = Number(meta?.validCount)",
-      "guardAnchor": "Number.isFinite(target) && target > 0 && Number.isFinite(valid) && valid >= 0",
-      "count": 1
-    },
-    {
       "file": "src/components/trade/TradeWizardStep2Parse.jsx",
       "sourceAnchor": "const value = Number(raw)",
       "guardAnchor": "Number.isFinite(value) && value >= 0",
@@ -804,12 +792,6 @@
       "file": "src/hooks/useDailyAnalysisWorkflow.js",
       "sourceAnchor": "const timeoutBudget = Number(timeoutMs)",
       "guardAnchor": "Number.isFinite(timeoutBudget) && timeoutBudget > 0",
-      "count": 1
-    },
-    {
-      "file": "src/hooks/useLocalBackupWorkflow.js",
-      "sourceAnchor": "const schemaVersion = Number(parsedStorage.data[SCHEMA_VERSION_KEY])",
-      "guardAnchor": "!Number.isFinite(schemaVersion)",
       "count": 1
     },
     {
@@ -900,12 +882,6 @@
       "file": "src/lib/dailyPrintPayload.js",
       "sourceAnchor": "const number = Number(value)",
       "guardAnchor": "!Number.isFinite(number)",
-      "count": 1
-    },
-    {
-      "file": "src/lib/dailyPrintPayload.js",
-      "sourceAnchor": "const pct = Number(c.changePct)",
-      "guardAnchor": "!Number.isFinite(pct)",
       "count": 1
     },
     {

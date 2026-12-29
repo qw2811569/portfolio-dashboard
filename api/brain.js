@@ -13,6 +13,7 @@ import {
   STRATEGY_BRAIN_KEY,
   backupHoldingsBeforeWrite,
   backupPersistentStateBeforeWrite,
+  hasHoldingsBackupForPortfolio,
   isHoldingsRemoteAuthorityMisconfigured,
   readBrainObjectWithMeta,
   readBrainWithMeta,
@@ -20,6 +21,8 @@ import {
   writeBrainObject,
   writePortfolioHoldingsIfVersion,
 } from './_lib/brain-store.js'
+
+const OWNER_PORTFOLIO_ID = 'me'
 
 const EMPTY_BRAIN = {
   version: 4,
@@ -253,6 +256,42 @@ export async function mapHoldingsReadAction() {
     })
   } catch (error) {
     result = createReadThrowResult(error)
+  }
+
+  // Local-only mode reports `source: 'local'` when `holdings.json` is absent.
+  // Distinguish a genuinely new portfolio (no backups ever) from a vanished file (backups exist).
+  // `LEGACY_HOLDINGS_KEY` is always the single owner holdings file, so check owner backups only.
+  const storage = normalizeStorageMarker(result?.meta)
+  if (result?.payload == null && storage.degraded !== true && storage.source === 'local') {
+    let hasBackup = false
+    try {
+      hasBackup = await hasHoldingsBackupForPortfolio(OWNER_PORTFOLIO_ID)
+    } catch (error) {
+      const body = createStorageUnavailableBody({
+        ...storage,
+        degradedReason: error?.message || 'holdings-backup-check-failed',
+      })
+      return {
+        status: 503,
+        available: false,
+        value: null,
+        storage: body.storage,
+        body: { ...body, version: null },
+      }
+    }
+    if (hasBackup) {
+      const body = createStorageUnavailableBody({
+        ...storage,
+        degradedReason: 'holdings-file-missing-with-backup',
+      })
+      return {
+        status: 503,
+        available: false,
+        value: null,
+        storage: body.storage,
+        body: { ...body, version: null },
+      }
+    }
   }
 
   return mapHoldingsMetaReadResult({
@@ -663,6 +702,20 @@ async function handler(req, res) {
         const previousResult = await readBrainObjectWithMeta(LEGACY_HOLDINGS_KEY, {
           includeSidecarOnMiss: true,
         })
+        const previousStorage = normalizeStorageMarker(previousResult?.meta)
+        if (
+          previousResult?.payload == null &&
+          previousStorage.degraded !== true &&
+          previousStorage.source === 'local'
+        ) {
+          const hasBackup = await hasHoldingsBackupForPortfolio(OWNER_PORTFOLIO_ID)
+          if (hasBackup) {
+            throw createStorageUnavailableError('save-holdings blocked: holdings object vanished', {
+              ...previousStorage,
+              degradedReason: 'holdings-file-missing-with-backup',
+            })
+          }
+        }
         assertExpectedHoldingsVersion(previousResult, expectedVersion)
         const { previousHoldings } = assertHoldingsPreviousStateSafe(previousResult, {
           confirmEmpty: req.body?.confirmEmpty === true || data?.confirmEmpty === true,

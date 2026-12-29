@@ -99,14 +99,15 @@ describe('components/HoldingsChanges · v2 handoff §3.3 filter chips', () => {
     })
   })
 
-  it('expand toggle reveals others content + uses contextual copy per filter', () => {
+  it('expand toggle reveals others content + uses contextual factual copy per filter', () => {
     render(<HoldingsChanges changes={SAMPLE_CHANGES} viewMode="retail" />)
 
-    // default 'alert' → others copy = 跟你預期一樣
+    // default 'alert' → others copy describes actual movement counts instead of hardcoded no-change copy
     const toggle = screen.getByTestId('holdings-changes-others-toggle')
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     expect(toggle.textContent).toContain('另外 3 檔')
-    expect(toggle.textContent).toContain('跟你預期一樣')
+    expect(toggle.textContent).not.toContain('跟你預期一樣')
+    expect(toggle.textContent).toContain('未列入「今日異常」：2 檔上漲、1 檔下跌。')
 
     fireEvent.click(toggle)
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
@@ -114,10 +115,23 @@ describe('components/HoldingsChanges · v2 handoff §3.3 filter chips', () => {
     expect(content).toBeInTheDocument()
     expect(content.querySelector('[data-testid="holdings-changes-match-card-2603"]')).not.toBeNull()
 
-    // switch to 順風 → others copy uses neutral phrasing per Codex consult #7
+    // switch to 順風 → others copy reports actual alert + movement counts
     fireEvent.click(screen.getByTestId('holdings-changes-filter-chip-pos'))
     const toggleAfter = screen.getByTestId('holdings-changes-others-toggle')
     expect(toggleAfter.textContent).toContain('不在「順風」分類')
+    expect(toggleAfter.textContent).toContain('含 2 檔今日異常')
+    expect(toggleAfter.textContent).toContain('2 檔上漲、2 檔下跌')
+  })
+
+  it('D7: reports missing changePct honestly in others summary', () => {
+    const withMissing = [
+      { code: '2330', name: '台積電', price: 950, changePct: 4.2, todayPnl: 5000, type: '股票' },
+      { code: '1103', name: '嘉泥', price: 20, changePct: null, todayPnl: null, type: '股票' },
+    ]
+    render(<HoldingsChanges changes={withMissing} viewMode="retail" />)
+    const toggle = screen.getByTestId('holdings-changes-others-toggle')
+    expect(toggle.textContent).not.toContain('跟你預期一樣')
+    expect(toggle.textContent).toContain('1 檔缺少漲跌資料')
   })
 
   it('keeps insider-compressed view-mode aggregate-only (no chips, no per-stock cards)', () => {

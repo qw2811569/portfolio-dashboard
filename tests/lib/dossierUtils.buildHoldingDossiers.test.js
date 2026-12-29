@@ -163,19 +163,29 @@ describe('dossierUtils - buildHoldingDossiers', () => {
       expect(dossiers[0].freshness.targets).toBe('fresh')
     })
 
-    it('sets freshness.targets = aging when the latest report is 8-30 days old', () => {
+    it('sets freshness.targets = aging when the latest report is 8-90 days old', () => {
       const dossiers = buildHoldingDossiers({
         holdings: [mockHoldings[0]],
         targets: { 2330: { reports: [attestedReport('元大', 700, daysAgoSlashDate(15))] } },
       })
       expect(dossiers[0].freshness.targets).toBe('aging')
+      const day35 = buildHoldingDossiers({
+        holdings: [mockHoldings[0]],
+        targets: { 2330: { reports: [attestedReport('元大', 700, daysAgoSlashDate(35))] } },
+      })
+      expect(day35[0].freshness.targets).toBe('aging')
+      const day90 = buildHoldingDossiers({
+        holdings: [mockHoldings[0]],
+        targets: { 2330: { reports: [attestedReport('元大', 700, daysAgoSlashDate(90))] } },
+      })
+      expect(day90[0].freshness.targets).toBe('aging')
     })
 
-    it('sets freshness.targets = stale when the latest report is >30 days old', () => {
+    it('sets freshness.targets = stale when the latest report is >90 days old', () => {
       const dossiers = buildHoldingDossiers({
         holdings: [mockHoldings[0]],
         targets: {
-          2330: { reports: [attestedReport('元大', 700, daysAgoSlashDate(35))] },
+          2330: { reports: [attestedReport('元大', 700, daysAgoSlashDate(91))] },
         },
       })
       expect(dossiers[0].freshness.targets).toBe('stale')

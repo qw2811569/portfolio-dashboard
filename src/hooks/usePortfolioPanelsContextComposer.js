@@ -73,10 +73,6 @@ export function backfillHoldingNamesFromQuotes(holdings, quotePrices) {
   return changed ? next : list
 }
 
-function openDailyReportPreview() {
-  window.open('/daily-report-print.html', '_blank', 'noopener,noreferrer')
-}
-
 /**
  * @param {unknown} activePortfolioId
  * @param {string | null} stockCode
@@ -167,6 +163,7 @@ export function usePortfolioPanelsContextComposer({
   todayMarketClock = null,
   todayTradingDay = null,
   holdingsPriceIndexState = null,
+  exRightsState = null,
   analysisHistory,
   analysisHistoryStatus = null,
   analyzing,
@@ -724,6 +721,7 @@ export function usePortfolioPanelsContextComposer({
         marketSnapshot,
         portfolioFloatPct,
         holdingsPriceIndexState,
+        exRightsState,
       },
       holdings: {
         portfolioReadings,
@@ -764,6 +762,8 @@ export function usePortfolioPanelsContextComposer({
         reportRefreshMeta,
         marketPriceSync,
         refreshing,
+        tradeLog,
+        exRightsState,
       },
       holdingsTable: {
         holdings: dayQuoteHoldings,
@@ -884,7 +884,6 @@ export function usePortfolioPanelsContextComposer({
         marketSnapshot,
         previewEvents,
         portfolioName: activePortfolio?.displayName || activePortfolio?.name || '',
-        onPreviewReport: openDailyReportPreview,
         holdingsPriceIndexState,
       },
       research: {
@@ -1063,6 +1062,7 @@ export function usePortfolioPanelsContextComposer({
       portfolioFloatPct,
       portfolioFloatIsIntraday,
       holdingsPriceIndexState,
+      exRightsState,
     ]
   )
 

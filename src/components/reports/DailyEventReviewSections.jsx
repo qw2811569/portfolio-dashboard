@@ -4,6 +4,53 @@ import { C, alpha } from '../../theme.js'
 import { Card, Button } from '../common'
 import { describeRuleFreshness } from '../../lib/dailyReportHelpers.js'
 import { resolveStoredDailyCopy } from '../../lib/dailyStoredCopy.js'
+import { parseFormattedNumber } from '../../lib/numericUtils.js'
+
+/**
+ * Parse confidence into an integer 0..100 percentage, or null if unreadable.
+ * Supports 0-1 ratios (0.72 -> 72), 0-100 numbers (80 -> 80), percent strings ('80%' -> 80, '1%' -> 1),
+ * and fractions ('8/10' -> 80). Preserves genuine 0 -> 0. Rejects null/empty/dash/garbage/out-of-range.
+ * @param {unknown} value
+ * @param {{ unitOneIsFull?: boolean }} [options]
+ * @returns {number | null}
+ */
+function parseConfidencePercent(value, { unitOneIsFull = true } = {}) {
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed) return null
+    if (trimmed.endsWith('%')) {
+      const stripped = trimmed.slice(0, -1).trim()
+      if (!stripped || stripped.endsWith('%')) return null
+      const pct = parseFormattedNumber(stripped)
+      if (pct == null || pct < 0 || pct > 100) return null
+      return Math.round(pct)
+    }
+    const fraction = trimmed.match(/^([^/]+)\/([^/]+)$/)
+    if (fraction) {
+      const num = parseFormattedNumber(fraction[1])
+      const den = parseFormattedNumber(fraction[2])
+      if (num == null || den == null || den <= 0 || num < 0 || num > den) return null
+      return Math.round((num / den) * 100)
+    }
+  }
+  const num = parseFormattedNumber(value)
+  if (num == null || num < 0 || num > 100) return null
+  if (num > 0 && (unitOneIsFull ? num <= 1 : num < 1)) {
+    return Math.round(num * 100)
+  }
+  return Math.round(num)
+}
+
+/** @param {number | null} confidencePct */
+function renderConfidenceSpan(confidencePct) {
+  if (confidencePct == null) return null
+  return h(
+    'span',
+    // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+    { style: { fontSize: 11, color: C.textMute } },
+    `信心度 ${confidencePct}%`
+  )
+}
 
 const lbl = {
   fontSize: 12,
@@ -107,12 +154,7 @@ export function EventAssessments({
         h(
           'div',
           { style: { display: 'flex', gap: 8, alignItems: 'center' } },
-          h(
-            'span',
-            // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
-            { style: { fontSize: 11, color: C.textMute } },
-            `信心度 ${Math.round((ea.confidence || 0) * 100)}%`
-          ),
+          renderConfidenceSpan(parseConfidencePercent(ea.confidence)),
           ea.suggestClose &&
             ea.suggestCloseReason &&
             h(
@@ -223,13 +265,9 @@ export function BrainAuditSection({ brainAudit }) {
             h(
               'div',
               { style: { display: 'flex', flexWrap: 'wrap', gap: 8 } },
-              item.confidence != null &&
-                h(
-                  'span',
-                  // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
-                  { style: { fontSize: 11, color: C.textMute } },
-                  `信心度 ${item.confidence}%`
-                ),
+              renderConfidenceSpan(
+                parseConfidencePercent(item.confidence, { unitOneIsFull: false })
+              ),
               item.lastValidatedAt &&
                 h(
                   'span',

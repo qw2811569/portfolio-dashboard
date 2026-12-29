@@ -76,6 +76,62 @@ const dropGeneration = (archive, planHash) => {
     if (key.includes(`/generations/${planHash}/`)) delete archive.objects[key]
 }
 
+describe('PD-79 m3 offline audit keeps listing every certificate finding without input_unchecked', () => {
+  it('repro from review-2: makeArchive with empty finmindResponses has zero input_unchecked', async () => {
+    const { archive } = await makeArchive({ certificate: true })
+    archive.finmindResponses = {}
+    const receipt = await auditHistory(archive)
+    expect(receipt.status).toBe('incomplete')
+    const findings = receipt.portfolios.flatMap((p) => p.findings)
+    expect(findings.length).toBeGreaterThan(0)
+    expect(findings.every((f) => f.kind === 'certificate_unchecked')).toBe(true)
+    expect(findings.some((f) => f.kind === 'input_unchecked')).toBe(false)
+  })
+
+  it('same-day archive missing one source on each of two symbols lists both certificate_unchecked findings with zero input_unchecked', async () => {
+    const { archive } = await makeArchive({
+      certificate: true,
+      extraStockInfoRows: [
+        {
+          stock_id: '9901',
+          stock_name: 'fixture-2',
+          type: 'tpex',
+          industry_category: '建材營造',
+          date: '2024-01-01',
+        },
+      ],
+      rowsFor: () => [
+        { code: '5543', qty: '1000' },
+        { code: '9901', qty: '1000' },
+      ],
+    })
+    // Baseline complete archive is clean.
+    const baseline = await auditHistory(archive)
+    expect(baseline.status).toBe('clean')
+
+    // Drop one 2024-12-26 FinMind response for each symbol.
+    const key5543 = Object.keys(archive.finmindResponses)
+      .filter((k) => k.includes('"5543"') && k.includes('"dividend"'))
+      .at(-1)
+    const key9901 = Object.keys(archive.finmindResponses)
+      .filter((k) => k.includes('"9901"') && k.includes('"dividend"'))
+      .at(-1)
+    expect(key5543).toBeTruthy()
+    expect(key9901).toBeTruthy()
+    delete archive.finmindResponses[key5543]
+    delete archive.finmindResponses[key9901]
+
+    const receipt = await auditHistory(archive)
+    expect(receipt.status).toBe('incomplete')
+    const findings = receipt.portfolios.flatMap((p) => p.findings)
+    const dayFindings = findings.filter((f) => f.date === '2024-12-26')
+    expect(dayFindings.filter((f) => f.kind === 'certificate_unchecked').map((f) => f.detail.code)).toEqual(
+      expect.arrayContaining(['5543', '9901'])
+    )
+    expect(findings.some((f) => f.kind === 'input_unchecked')).toBe(false)
+  })
+})
+
 describe('Claude R4 retired-tail and lineage witnesses', () => {
   const d0 = '2024-12-25'
   const d1 = '2024-12-26'

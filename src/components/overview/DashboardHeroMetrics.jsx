@@ -7,6 +7,53 @@ import { AsOfLabel } from '../common'
 import { formatInvalidQtyNote, formatLeftOutNote, quoteDayWord } from '../../lib/dayValuation.js'
 import { holdingValueMeaning, recentHitMeaning } from '../../lib/dashboardMetricMeaning.js'
 
+/**
+ * Scale down long hero metric values (e.g. 8-digit P&L `+$12,646,600`) so adjacent
+ * grid columns never overlap at 1280px desktop or overflow at 375px mobile.
+ *
+ * @param {string | number | null | undefined} value
+ * @param {boolean} isMobileFold
+ * @returns {{ fontSize: number | string, whiteSpace: 'nowrap' | 'normal', overflowWrap: 'normal' | 'anywhere' }}
+ */
+export function resolveHeroMetricValueStyle(value, isMobileFold) {
+  const len = String(value ?? '').length
+  if (isMobileFold) {
+    return len >= 12
+      ? {
+          fontSize: 22,
+          whiteSpace: len >= 15 ? 'normal' : 'nowrap',
+          overflowWrap: 'anywhere',
+        }
+      : { fontSize: 28, whiteSpace: 'nowrap', overflowWrap: 'normal' }
+  }
+  if (len <= 8) {
+    return {
+      fontSize: 'clamp(34px, 3.8vw, 48px)',
+      whiteSpace: 'nowrap',
+      overflowWrap: 'normal',
+    }
+  }
+  if (len <= 10) {
+    return {
+      fontSize: 'clamp(24px, 2.4vw, 32px)',
+      whiteSpace: 'nowrap',
+      overflowWrap: 'normal',
+    }
+  }
+  if (len <= 13) {
+    return {
+      fontSize: 'clamp(20px, 2.0vw, 26px)',
+      whiteSpace: 'nowrap',
+      overflowWrap: 'normal',
+    }
+  }
+  return {
+    fontSize: 'clamp(18px, 1.6vw, 22px)',
+    whiteSpace: 'normal',
+    overflowWrap: 'anywhere',
+  }
+}
+
 /** Contract 6: render a value and its limitation from one resolved state, without transitional zeroes. */
 export function DashboardHeroMetrics({
   holdings,
@@ -208,8 +255,9 @@ export function DashboardHeroMetrics({
         paddingTop: isMobileFold ? 24 : 36,
       },
     },
-    heroMetrics.map((metric) =>
-      h(
+    heroMetrics.map((metric) => {
+      const valueStyle = resolveHeroMetricValueStyle(metric.value, isMobileFold)
+      return h(
         'div',
         {
           key: metric.label,
@@ -218,6 +266,7 @@ export function DashboardHeroMetrics({
             display: 'grid',
             alignContent: 'start',
             minHeight: isMobileFold ? 86 : 112,
+            minWidth: 0,
           },
         },
         h('div', { className: 'caps' }, metric.label),
@@ -227,15 +276,16 @@ export function DashboardHeroMetrics({
             'data-testid': metric.testId,
             className: 'num display-lg',
             style: {
-              // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
-              fontSize: isMobileFold ? 28 : 'clamp(34px, 3.8vw, 48px)',
+              // eslint-disable-next-line codebase-rules/no-style-typography -- ticket=PD-86 reason=scale down 8+ digit hero figures to prevent column overlap at 1280px
+              fontSize: valueStyle.fontSize,
               // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
               fontWeight: 600,
               color: metric.color,
               marginTop: isMobileFold ? 12 : 18,
               // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
               lineHeight: 0.98,
-              whiteSpace: 'nowrap',
+              whiteSpace: valueStyle.whiteSpace,
+              overflowWrap: valueStyle.overflowWrap,
             },
           },
           metric.value
@@ -257,6 +307,6 @@ export function DashboardHeroMetrics({
         ),
         metric.details
       )
-    )
+    })
   )
 }

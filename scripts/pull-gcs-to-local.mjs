@@ -104,6 +104,7 @@ async function loadStores() {
     'api/_lib/telemetry-store.js': await import('../api/_lib/telemetry-store.js'),
     'api/_lib/analyst-reports-store.js': await import('../api/_lib/analyst-reports-store.js'),
     'api/_lib/daily-events-store.js': await import('../api/_lib/daily-events-store.js'),
+    'api/_lib/ex-rights-store.js': await import('../api/_lib/ex-rights-store.js'),
     'api/_lib/morning-note-snapshot-store.js':
       await import('../api/_lib/morning-note-snapshot-store.js'),
     'api/_lib/news-feed-store.js': await import('../api/_lib/news-feed-store.js'),
@@ -273,6 +274,7 @@ async function makeRoutes(stores) {
   }
   direct('report.analyst_reports', 'analyst-reports/*.json', 'public')
   direct('event.daily_events', 'daily-events/latest.json', 'public')
+  direct('event.ex_rights', 'ex-rights/latest.json', 'private')
   direct('snapshot.morning_note', 'snapshot/morning-note/*.json')
   direct('news.feed', 'news-feed/latest.json', 'public')
   direct('news.feed.coverage', 'news-feed/coverage/latest.json', 'public')

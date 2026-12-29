@@ -11,6 +11,7 @@ import { useAppWeeklyReportRuntime } from './useAppWeeklyReportRuntime.js'
 import { useAppLocalBackupRuntime } from './useAppLocalBackupRuntime.js'
 import { useAppPanelsRuntime } from './useAppPanelsRuntime.js'
 import { useHoldingsPriceIndex } from './useHoldingsPriceIndex.js'
+import { useExRights } from './useExRights.js'
 import { brainRuleSummary } from '../lib/brainRuntime.js'
 
 export function useAppRuntimeWorkflows({
@@ -93,6 +94,22 @@ export function useAppRuntimeWorkflows({
     watchlistRows,
     renderViewMode,
   } = derived
+
+  const holdingCodes = useMemo(
+    () =>
+      (Array.isArray(holdings) ? holdings : [])
+        .map((row) => String(row?.code || '').trim())
+        .filter(Boolean),
+    [holdings]
+  )
+  const exRightsState = useExRights(activePortfolioId, holdingCodes, {
+    viewMode: renderViewMode,
+    refreshKey:
+      marketPriceSync?.marketDate ||
+      marketPriceCache?.marketDate ||
+      todayMarketClock?.marketDate ||
+      '',
+  })
 
   const {
     tab,
@@ -480,6 +497,7 @@ export function useAppRuntimeWorkflows({
       analysisHistory,
       analysisHistoryStatus,
       holdingsPriceIndexState,
+      exRightsState,
       newsEvents,
       strategyBrain,
       reportRefreshMeta,

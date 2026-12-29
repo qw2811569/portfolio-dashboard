@@ -282,6 +282,41 @@ export async function writeJsonFile(filePath, payload, options = {}) {
   return writeTextFile(filePath, serializeJsonPayload(payload), options)
 }
 
+/**
+ * Write JSON exclusively without overwriting an existing file (`flag: 'wx'`).
+ * Throws an error with `code: 'EEXIST'` if `filePath` already exists.
+ */
+export async function writeJsonFileExclusive(
+  filePath,
+  payload,
+  {
+    logger = console,
+    loggerPrefix = 'local-json-store',
+    mkdirImpl = mkdir,
+    writeFileImpl = writeFile,
+    chmodImpl = chmod,
+  } = {}
+) {
+  const body = serializeJsonPayload(payload)
+  const parentDir = path.dirname(filePath)
+  await mkdirImpl(parentDir, { recursive: true, mode: PRIVATE_DIR_MODE })
+  await tightenWriteDirectoryPermsOnce(parentDir, { logger, loggerPrefix, chmodImpl })
+  try {
+    await writeFileImpl(filePath, body, { encoding: 'utf8', mode: PRIVATE_FILE_MODE, flag: 'wx' })
+    await chmodPathBestEffort(filePath, PRIVATE_FILE_MODE, { logger, loggerPrefix, chmodImpl })
+    return {
+      status: 'written',
+      filePath,
+      versionToken: createLocalVersionToken(body),
+    }
+  } catch (error) {
+    if (error?.code === 'EEXIST') throw error
+    const taggedError = tagLocalWriteError(error, { filePath })
+    logger.warn?.(`[${loggerPrefix}] local exclusive write failed for ${filePath}:`, taggedError)
+    throw taggedError
+  }
+}
+
 export async function deleteLocalFile(
   filePath,
   { logger = console, loggerPrefix = 'local-json-store' } = {}

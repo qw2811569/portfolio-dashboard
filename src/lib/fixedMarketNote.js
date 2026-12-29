@@ -61,7 +61,7 @@ import {
   tagDayQuotes,
 } from './dayValuation.js'
 import { countTradingDaysBetween, resolveLastTradingDayKey } from './market.js'
-import { isSkippedClosePriceInstrument } from './instrumentTypes.js'
+import { ETF_CODE_RE, isSkippedClosePriceInstrument } from './instrumentTypes.js'
 import { formatMeetingChangeNotice } from './meetingChangeNotice.js'
 import { getRelatedStockCode, normalizeNewsDedupeLink } from './newsItemContract.js'
 import { isInvalidQtyLike } from './holdingDisplayMetrics.js'
@@ -102,7 +102,6 @@ const MACRO_QUANTITY_RE =
   /(?<!\d)\d+(?:,\d{3})*(?:\.\d+)?\s*(?:[億兆萬]?(?:美元|美金|日圓|歐元|元|點|人)|[億兆萬]|%)(?!\p{Script=Han})/gu
 const STOCK_CODE_IN_TITLE_RE = /(?<!\d)\d{4,6}[A-Z]?(?!\d)/u
 const ETF_TYPE_RE = /\betf\b|指數型基金/iu
-const ETF_CODE_RE = /^00\d{2,4}[A-Z]?$/iu
 const WARRANT_TYPE_RE = /權證|warrant/i
 const WARRANT_CODE_RE = /^[0-9]{5,6}[A-Z0-9]?$/i
 
@@ -1212,6 +1211,7 @@ export function buildFixedMarketNote(input) {
       const code = String(row.code || '').trim()
       return !isUsableChipEntry(chipsMap?.[code]) || !isUsableChipEntry(prevChipsMap?.[code])
     }).length
+    const unchangedChipsCount = chipsEligibleRows.length - incompleteChipsCount
     blocks.push({
       id: 'chips-flips',
       type: 'table',
@@ -1224,7 +1224,9 @@ export function buildFixedMarketNote(input) {
           : !chipsMap || !prevChipsMap
             ? '缺少籌碼資料，無法比對。'
             : incompleteChipsCount > 0
-              ? `有資料的沒有變化，${incompleteChipsCount} 檔沒有前後兩天的籌碼可以比。`
+              ? unchangedChipsCount > 0
+                ? `${unchangedChipsCount} 檔沒變，${incompleteChipsCount} 檔前後兩天的籌碼不齊，無法比對。`
+                : `${incompleteChipsCount} 檔前後兩天的籌碼不齊，無法比對。`
               : '沒有。',
     })
   }

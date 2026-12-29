@@ -167,8 +167,191 @@ for (const file of [
   'src/lib/stockSignalBatchRunner.js',
 ])
   TARGET_FIELD_INVENTORY.add(file)
+const STALE_AUTHORITY_FILE = 'src/lib/targetStaleness.js'
+const STALE_REEXPORT_FILE = 'src/lib/targetEligibility.js'
+const STALE_FETCH_AGE_ALLOWLIST = new Set(['src/lib/dataAdapters/cronTargetsAdapter.js'])
+const STALE_HELPER_EXPORTS = new Set([
+  'TARGET_PRICE_STALE_DAYS',
+  'isTargetPriceStale',
+  'formatTargetPriceStaleLabel',
+])
+const STALE_CONSUMERS = [
+  'src/lib/targetConsensus.js',
+  'src/components/holdings/HoldingDrillPane.jsx',
+  'src/components/holdings/HoldingsTable.jsx',
+  'src/lib/holdingCompletion.js',
+  'api/research.js',
+  'src/components/reports/StockBreakdownSection.jsx',
+  'src/lib/dailyAnalysisRuntime.js',
+]
+const AGE_IDENTIFIER_NAMES = new Set([
+  'ageDays',
+  'freshnessDays',
+  'targetFreshnessDays',
+  'targetAgeDays',
+])
+const BANNED_STALE_DAYS = new Set([30, 90])
+const BANNED_STALE_COPY_PATTERN = /已過\s*(?:30|90)\s*天|過期，僅參考/u
+const STALE_CONST_NAME_PATTERN = /TARGET.*(?:STALE|FRESHNESS|EXPIRE).*DAYS/iu
+
+function referencesAgeIdentifier(node) {
+  if (!node) return false
+  if (node.type === 'Identifier') return AGE_IDENTIFIER_NAMES.has(node.name)
+  if (node.type === 'MemberExpression') {
+    const key = node.computed
+      ? node.property?.type === 'Literal' && typeof node.property.value === 'string'
+        ? node.property.value
+        : ''
+      : node.property?.type === 'Identifier'
+        ? node.property.name
+        : ''
+    return AGE_IDENTIFIER_NAMES.has(key)
+  }
+  if (node.type === 'LogicalExpression') {
+    return referencesAgeIdentifier(node.left) || referencesAgeIdentifier(node.right)
+  }
+  if (node.type === 'ConditionalExpression') {
+    return referencesAgeIdentifier(node.consequent) || referencesAgeIdentifier(node.alternate)
+  }
+  return false
+}
+
+function isBannedDayLiteral(node) {
+  return (
+    node?.type === 'Literal' && typeof node.value === 'number' && BANNED_STALE_DAYS.has(node.value)
+  )
+}
+
+function checkStalenessAuthority(root, errors) {
+  const full = path.join(root, STALE_AUTHORITY_FILE)
+  let ast
+  try {
+    ast = parse(fs.readFileSync(full, 'utf8'), {
+      ecmaVersion: 'latest',
+      sourceType: 'module',
+      ecmaFeatures: { jsx: true },
+    })
+  } catch {
+    errors.push(`${STALE_AUTHORITY_FILE}: missing or unparseable staleness authority`)
+    return
+  }
+  let hasStaleDays90 = false
+  let hasStaleLabelFn = false
+  visit(ast, (node) => {
+    if (node.type !== 'ExportNamedDeclaration' || !node.declaration) return
+    if (node.declaration.type === 'VariableDeclaration') {
+      for (const decl of node.declaration.declarations) {
+        if (
+          decl.id?.name === 'TARGET_PRICE_STALE_DAYS' &&
+          decl.init?.type === 'Literal' &&
+          decl.init.value === 90
+        ) {
+          hasStaleDays90 = true
+        }
+      }
+    }
+    if (
+      node.declaration.type === 'FunctionDeclaration' &&
+      node.declaration.id?.name === 'formatTargetPriceStaleLabel'
+    ) {
+      hasStaleLabelFn = true
+    }
+  })
+  if (!hasStaleDays90) {
+    errors.push(`${STALE_AUTHORITY_FILE}: must export TARGET_PRICE_STALE_DAYS = 90`)
+  }
+  if (!hasStaleLabelFn) {
+    errors.push(`${STALE_AUTHORITY_FILE}: must export formatTargetPriceStaleLabel`)
+  }
+  const reexportFull = path.join(root, STALE_REEXPORT_FILE)
+  try {
+    const reexportAst = parse(fs.readFileSync(reexportFull, 'utf8'), {
+      ecmaVersion: 'latest',
+      sourceType: 'module',
+      ecmaFeatures: { jsx: true },
+    })
+    const reexported = new Set()
+    visit(reexportAst, (node) => {
+      if (node.type === 'ExportNamedDeclaration' && Array.isArray(node.specifiers)) {
+        node.specifiers.forEach((spec) => {
+          if (spec.exported?.name) reexported.add(spec.exported.name)
+        })
+      }
+    })
+    for (const sym of STALE_HELPER_EXPORTS) {
+      if (!reexported.has(sym)) {
+        errors.push(`${STALE_REEXPORT_FILE}: must re-export ${sym} from ${STALE_AUTHORITY_FILE}`)
+      }
+    }
+  } catch {
+    errors.push(`${STALE_REEXPORT_FILE}: missing or unparseable staleness re-export`)
+  }
+}
+
+function checkTargetStalenessAst(file, ast, errors) {
+  if (STALE_FETCH_AGE_ALLOWLIST.has(file)) return
+  const isAuthority = file === STALE_AUTHORITY_FILE
+  visit(ast, (node) => {
+    if (node.type === 'Property') {
+      const key = node.key?.name || node.key?.value
+      if (key === 'freshnessDaysThreshold' && isBannedDayLiteral(node.value)) {
+        errors.push(`${file}: hardcoded freshnessDaysThreshold: ${node.value.value}`)
+      }
+    }
+    if (node.type === 'AssignmentPattern') {
+      if (node.left?.name === 'freshnessDaysThreshold' && isBannedDayLiteral(node.right)) {
+        errors.push(`${file}: hardcoded freshnessDaysThreshold = ${node.right.value}`)
+      }
+    }
+    if (node.type === 'BinaryExpression' && ['>', '>=', '<', '<='].includes(node.operator)) {
+      const leftAge = referencesAgeIdentifier(node.left)
+      const rightAge = referencesAgeIdentifier(node.right)
+      if (leftAge && isBannedDayLiteral(node.right)) {
+        errors.push(`${file}: hardcoded target age threshold ${node.right.value}`)
+      }
+      if (rightAge && isBannedDayLiteral(node.left)) {
+        errors.push(`${file}: hardcoded target age threshold ${node.left.value}`)
+      }
+    }
+    if (node.type === 'VariableDeclarator' && node.id?.type === 'Identifier') {
+      const name = node.id.name
+      if (name === 'TARGETS_FRESHNESS_THRESHOLDS' && node.init?.type === 'ObjectExpression') {
+        for (const prop of node.init.properties) {
+          const propKey = prop?.key?.name || prop?.key?.value
+          if (propKey === 'aging' && isBannedDayLiteral(prop.value)) {
+            errors.push(
+              `${file}: hardcoded TARGETS_FRESHNESS_THRESHOLDS aging: ${prop.value.value}`
+            )
+          }
+        }
+      }
+      if (STALE_CONST_NAME_PATTERN.test(name) && isBannedDayLiteral(node.init)) {
+        if (!(isAuthority && name === 'TARGET_PRICE_STALE_DAYS' && node.init.value === 90)) {
+          errors.push(`${file}: hardcoded target staleness constant ${name} = ${node.init.value}`)
+        }
+      }
+    }
+    if (node.type === 'Literal' && typeof node.value === 'string') {
+      if (BANNED_STALE_COPY_PATTERN.test(node.value)) {
+        errors.push(`${file}: hardcoded stale target copy literal "${node.value}"`)
+      }
+    }
+    if (node.type === 'TemplateElement') {
+      const text = node.value?.cooked ?? node.value?.raw ?? ''
+      if (BANNED_STALE_COPY_PATTERN.test(text)) {
+        errors.push(`${file}: hardcoded stale target copy template "${text}"`)
+      }
+    }
+  })
+}
+
 export function checkTargetReadEligibility(root = process.cwd()) {
   const errors = []
+  const targetFiles = new Set([
+    ...TARGET_FIELD_INVENTORY,
+    ...Object.keys(TARGET_READ_CONSUMERS),
+    'src/lib/dateUtils.js',
+  ])
   for (const full of ['src', 'api', 'scripts/lib'].flatMap((dir) =>
     sourceFiles(path.join(root, dir))
   )) {
@@ -180,6 +363,9 @@ export function checkTargetReadEligibility(root = process.cwd()) {
         sourceType: 'module',
         ecmaFeatures: { jsx: true },
       })
+      if (targetFiles.has(file)) {
+        checkTargetStalenessAst(file, ast, errors)
+      }
       const allowedFunctions = []
       if (file === 'src/lib/portfolioUtils.js')
         for (const statement of ast.body) {
@@ -257,6 +443,34 @@ export function checkTargetReadEligibility(root = process.cwd()) {
     for (const name of functions)
       if (!imports.has(name) || !calls.has(name))
         errors.push(`${file}: missing qualified read ${name}`)
+  }
+  checkStalenessAuthority(root, errors)
+  for (const file of STALE_CONSUMERS) {
+    let ast
+    try {
+      ast = parse(fs.readFileSync(path.join(root, file), 'utf8'), {
+        ecmaVersion: 'latest',
+        sourceType: 'module',
+        ecmaFeatures: { jsx: true },
+      })
+    } catch {
+      continue
+    }
+    let importsStaleHelper = false
+    visit(ast, (node) => {
+      if (node.type === 'ImportDeclaration' && /targetEligibility/.test(node.source.value)) {
+        node.specifiers.forEach((spec) => {
+          if (spec.imported && STALE_HELPER_EXPORTS.has(spec.imported.name)) {
+            importsStaleHelper = true
+          }
+        })
+      }
+    })
+    if (!importsStaleHelper) {
+      errors.push(
+        `${file}: missing shared staleness import from targetEligibility (TARGET_PRICE_STALE_DAYS / isTargetPriceStale / formatTargetPriceStaleLabel)`
+      )
+    }
   }
   return errors
 }

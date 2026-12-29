@@ -164,6 +164,7 @@ function describeTrade(read, { date, sourceIndex, sourceRowId }) {
       otherCodes: read.otherCodes,
       date,
       time: read.time,
+      ...(read.financing ? { financing: read.financing } : {}),
       // Low when anything is missing or left over: such a row is shown for the owner to complete, and
       // it must never read as a confident trade.
       confidence:

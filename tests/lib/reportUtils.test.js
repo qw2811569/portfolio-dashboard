@@ -248,7 +248,7 @@ describe('lib/reportUtils.js', () => {
       retryCount: 0,
       retryable: true,
       lastRetryAt,
-      stockSignalMeta: { targetCount: 1, validCount: 0 },
+      stockSignalMeta: { targetCount: 1, validCount: null },
     })
     expect(isRetryEligible({ report, now: lastRetryAt + 5 * 60 * 1000 - 1 })).toBe(false)
     expect(isRetryEligible({ report, now: lastRetryAt + 5 * 60 * 1000 })).toBe(true)
@@ -434,7 +434,7 @@ describe('lib/reportUtils.js', () => {
     expect(normalized.stockSignalMeta.convictionGateStatus).toBeUndefined()
   })
 
-  it('defaults required stock-signal counts to 0 but omits optional null counts during normalization', () => {
+  it('preserves explicit null on stock-signal counts and omits optional null counts during normalization', () => {
     const normalized = normalizeDailyReportEntry({
       id: 'r-null-counts',
       date: '2026/05/20',
@@ -458,18 +458,51 @@ describe('lib/reportUtils.js', () => {
         convictionGateStatus: 'ok',
       },
     })
-    expect(normalized.stockSignalMeta.targetCount).toBe(0)
-    expect(normalized.stockSignalMeta.parsedCount).toBe(0)
-    expect(normalized.stockSignalMeta.validCount).toBe(0)
-    expect(normalized.stockSignalMeta.missingCount).toBe(0)
-    expect(normalized.stockSignalMeta.invalidCount).toBe(0)
-    expect(normalized.stockSignalMeta.extraCount).toBe(0)
+    expect(normalized.stockSignalMeta.targetCount).toBeNull()
+    expect(normalized.stockSignalMeta.parsedCount).toBeNull()
+    expect(normalized.stockSignalMeta.validCount).toBeNull()
+    expect(normalized.stockSignalMeta.missingCount).toBeNull()
+    expect(normalized.stockSignalMeta.invalidCount).toBeNull()
+    expect(normalized.stockSignalMeta.extraCount).toBeNull()
     expect(Object.prototype.hasOwnProperty.call(normalized.stockSignalMeta, 'rejectedCount')).toBe(
       false
     )
     expect(normalized.stockSignalMeta.convictionHighCount).toBeUndefined()
     expect(normalized.stockSignalMeta.convictionGateLimit).toBeUndefined()
     expect(normalized.stockSignalMeta.convictionGateStatus).toBeUndefined()
+  })
+
+  it('PD-85 #12/#13: preserves null for unreadable finmindDataCount and parses formatted 1,234', () => {
+    for (const bad of [undefined, null, '', '—', true]) {
+      const input = { id: 'r-bad-fm', date: '2026/05/20', analysisStage: 't1-confirmed' }
+      if (bad !== undefined) input.finmindDataCount = bad
+      expect(normalizeDailyReportEntry(input).finmindDataCount).toBeNull()
+    }
+    expect(
+      normalizeDailyReportEntry({
+        id: 'r-zero-fm',
+        date: '2026/05/20',
+        analysisStage: 't1-confirmed',
+        finmindDataCount: 0,
+      }).finmindDataCount
+    ).toBe(0)
+    expect(
+      normalizeDailyReportEntry({
+        id: 'r-fmt-fm',
+        date: '2026/05/20',
+        analysisStage: 't1-confirmed',
+        finmindDataCount: '1,234',
+        stockSignalMeta: {
+          contractEnabled: true,
+          targetCount: '1,234',
+          validCount: '1,234',
+          source: 'ai-stock-signals',
+        },
+      })
+    ).toMatchObject({
+      finmindDataCount: 1234,
+      stockSignalMeta: { targetCount: 1234, validCount: 1234 },
+    })
   })
 
   it('omits optional stock-signal counts for boolean and garbage values during normalization', () => {

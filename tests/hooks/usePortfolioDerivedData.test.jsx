@@ -161,8 +161,11 @@ function asFinMindState(data, overrides = {}) {
   }
 }
 
+const TAIPEI_OFFSET_MS = 8 * 60 * 60 * 1000
 function formatDateDaysAgo(days, separator = '-') {
-  const value = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  const value = new Date(Date.now() + TAIPEI_OFFSET_MS - days * 24 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 10)
   return separator === '/' ? value.replace(/-/g, '/') : value
 }
 

@@ -1067,19 +1067,21 @@ export function LogPanel({
     tradeLog,
     mounted: true,
   })
-  liveRef.current = {
-    normalizedPortfolioId,
-    showHoldingsRows,
-    holdings,
-    tradeLog,
-    mounted: liveRef.current.mounted,
-  }
   useEffect(() => {
-    liveRef.current.mounted = true
-    return () => {
-      liveRef.current.mounted = false
+    liveRef.current = {
+      normalizedPortfolioId,
+      showHoldingsRows,
+      holdings,
+      tradeLog,
+      mounted: true,
     }
-  }, [])
+  }, [normalizedPortfolioId, showHoldingsRows, holdings, tradeLog])
+  useEffect(
+    () => () => {
+      liveRef.current.mounted = false
+    },
+    []
+  )
   const undoInFlightRef = useRef(false)
   const listsSync = useSyncExternalStore(
     subscribePortfolioListsSync,
@@ -1096,17 +1098,24 @@ export function LogPanel({
     normalizedPortfolioId === OWNER_PORTFOLIO_ID &&
     !isCanonicalCapture
   const [auditReloadNonce, setAuditReloadNonce] = useState(0)
-  const [undoConfirm, setUndoConfirm] = useState(null)
-  const [undoBusy, setUndoBusy] = useState(false)
-  const [undoNotice, setUndoNotice] = useState('')
-  const [undoRejectMessage, setUndoRejectMessage] = useState('')
-
-  useEffect(() => {
-    setUndoConfirm(null)
-    setUndoNotice('')
-    setUndoRejectMessage('')
-    setUndoBusy(false)
-  }, [normalizedPortfolioId, showHoldingsRows])
+  const undoScope = `${normalizedPortfolioId}:${showHoldingsRows ? '1' : '0'}`
+  const [undoUi, setUndoUi] = useState({
+    scope: '',
+    confirm: null,
+    busy: false,
+    notice: '',
+    rejectMessage: '',
+  })
+  const activeUndoUi =
+    undoUi.scope === undoScope
+      ? undoUi
+      : { scope: undoScope, confirm: null, busy: false, notice: '', rejectMessage: '' }
+  const {
+    confirm: undoConfirm,
+    busy: undoBusy,
+    notice: undoNotice,
+    rejectMessage: undoRejectMessage,
+  } = activeUndoUi
 
   const latestUndoableBatch = useMemo(
     () => (canShowUndoControl ? findLatestUndoableBatch(tradeLog) : null),
@@ -1351,22 +1360,37 @@ export function LogPanel({
   const handleOpenUndoConfirm = async () => {
     if (!canShowUndoControl || !latestUndoableBatch || undoBusy || undoInFlightRef.current) return
     const targetPid = normalizedPortfolioId
-    setUndoBusy(true)
-    setUndoConfirm(null)
-    setUndoNotice('')
-    setUndoRejectMessage('')
+    const targetScope = undoScope
+    setUndoUi({ scope: targetScope, confirm: null, busy: true, notice: '', rejectMessage: '' })
     const res = await fetchTradeAuditForUndo({ portfolioId: targetPid })
     const live = liveRef.current
     if (!live.mounted || live.normalizedPortfolioId !== targetPid || !live.showHoldingsRows) return
-    setUndoBusy(false)
-    if (!res.ok) return setUndoRejectMessage(res.message)
+    if (!res.ok) {
+      setUndoUi({
+        scope: targetScope,
+        confirm: null,
+        busy: false,
+        notice: '',
+        rejectMessage: res.message,
+      })
+      return
+    }
     const ev = evaluateTradeBatchUndo({
       portfolioId: targetPid,
       holdings: live.holdings,
       tradeLog: live.tradeLog,
       auditEntries: res.entries,
     })
-    if (!ev.ok) return setUndoRejectMessage(ev.reason)
+    if (!ev.ok) {
+      setUndoUi({
+        scope: targetScope,
+        confirm: null,
+        busy: false,
+        notice: '',
+        rejectMessage: ev.reason,
+      })
+      return
+    }
     const undoItems = (Array.isArray(live.tradeLog) ? live.tradeLog : []).map((e, idx) =>
       normalizeLogItem({
         trade: e,
@@ -1376,18 +1400,24 @@ export function LogPanel({
         undoneLoggedAts: collectUndoneBatchLoggedAts(res.entries),
       })
     )
-    setUndoConfirm({
-      portfolioId: targetPid,
-      batchLoggedAt: ev.batchLoggedAt,
-      auditEntries: res.entries,
-      preview: {
-        batchTradeCount: ev.entries.length,
-        batchDate: ev.batchDate,
-        changes: ev.changes,
-        beforeRealized: summarizeRealized(undoItems),
-        afterRealized: summarizeRealized(
-          undoItems.filter((item) => item.loggedAt !== ev.batchLoggedAt)
-        ),
+    setUndoUi({
+      scope: targetScope,
+      busy: false,
+      notice: '',
+      rejectMessage: '',
+      confirm: {
+        portfolioId: targetPid,
+        batchLoggedAt: ev.batchLoggedAt,
+        auditEntries: res.entries,
+        preview: {
+          batchTradeCount: ev.entries.length,
+          batchDate: ev.batchDate,
+          changes: ev.changes,
+          beforeRealized: summarizeRealized(undoItems),
+          afterRealized: summarizeRealized(
+            undoItems.filter((item) => item.loggedAt !== ev.batchLoggedAt)
+          ),
+        },
       },
     })
   }
@@ -1396,15 +1426,14 @@ export function LogPanel({
     if (!undoConfirm || undoBusy || undoInFlightRef.current) return
     const bound = undoConfirm
     const targetPid = bound.portfolioId
+    const targetScope = undoScope
     const live = liveRef.current
     if (!live.mounted || live.normalizedPortfolioId !== targetPid || !live.showHoldingsRows) {
-      setUndoConfirm(null)
+      setUndoUi({ scope: targetScope, confirm: null, busy: false, notice: '', rejectMessage: '' })
       return
     }
     undoInFlightRef.current = true
-    setUndoBusy(true)
-    setUndoNotice('')
-    setUndoRejectMessage('')
+    setUndoUi({ scope: targetScope, confirm: bound, busy: true, notice: '', rejectMessage: '' })
     // Synchronous commit runs before any await inside persistTradeUndo.
     persistTradeUndo({
       portfolioId: targetPid,
@@ -1419,23 +1448,25 @@ export function LogPanel({
       (result) => {
         undoInFlightRef.current = false
         if (!liveRef.current.mounted || liveRef.current.normalizedPortfolioId !== targetPid) return
-        setUndoBusy(false)
-        setUndoConfirm(null)
         const notice = result.auditSaved
           ? `已復原這 ${result.undoneCount} 筆成交。`
           : result.auditTimedOut
             ? `已復原這 ${result.undoneCount} 筆成交（稽核紀錄尚未收到伺服器確認）。`
             : `已復原這 ${result.undoneCount} 筆成交（稽核紀錄未寫入）。`
-        setUndoNotice(notice)
+        setUndoUi({ scope: targetScope, confirm: null, busy: false, notice, rejectMessage: '' })
         flashSaved?.(notice)
         setAuditReloadNonce((n) => n + 1)
       },
       (error) => {
         undoInFlightRef.current = false
         if (!liveRef.current.mounted || liveRef.current.normalizedPortfolioId !== targetPid) return
-        setUndoBusy(false)
-        setUndoConfirm(null)
-        setUndoRejectMessage(publicErrorMessage(error, '目前無法復原這一批。'))
+        setUndoUi({
+          scope: targetScope,
+          confirm: null,
+          busy: false,
+          notice: '',
+          rejectMessage: publicErrorMessage(error, '目前無法復原這一批。'),
+        })
       }
     )
   }
@@ -1550,7 +1581,13 @@ export function LogPanel({
                     className="trade-log-undo-cancel-btn"
                     data-testid="trade-log-undo-confirm-cancel"
                     disabled={undoBusy}
-                    onClick={() => setUndoConfirm(null)}
+                    onClick={() =>
+                      setUndoUi((prev) => ({
+                        ...prev,
+                        scope: undoScope,
+                        confirm: null,
+                      }))
+                    }
                   >
                     取消
                   </button>

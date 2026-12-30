@@ -6,7 +6,7 @@ import {
   filterActiveTradeLog,
   mergeLists,
 } from '../../src/lib/portfolioListsMerge.js'
-import { persistTradeApply } from '../../src/lib/tradeApply.js'
+import { persistTradeApply, previewTradeApply } from '../../src/lib/tradeApply.js'
 import {
   __resetTradeAuditCacheForTests,
   getCachedAuditTradeEntries,
@@ -1125,5 +1125,173 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
       })
     ).toEqual({ ok: false, message: UNDO_AUDIT_READ_ERROR })
     expect(brainAborted).toBe(true)
+  })
+
+  it('Round 8: clock-skewed different stocks undo previews and reverts desktop batch while keeping holdings consistent with active tradeLog', async () => {
+    const baseHoldings = [
+      { code: '2330', name: '台積電', qty: 1000, cost: 900, price: 1000 },
+      { code: '2317', name: '鴻海', qty: 1000, cost: 180, price: 200 },
+    ]
+    const { audits, fetchImpl } = makeAuditCaptureFetch()
+    const desktopStep = await applyRealBatch({
+      holdings: baseHoldings,
+      tradeLog: [],
+      trades: [
+        {
+          action: '買進',
+          code: '2330',
+          name: '台積電',
+          qty: 1000,
+          price: 1000,
+          date: '2026/12/20',
+        },
+      ],
+      now: new Date('2026-12-20T01:30:00.000Z'),
+      audits,
+      fetchImpl,
+    })
+    const phoneStep = await applyRealBatch({
+      holdings: desktopStep.holdings,
+      tradeLog: desktopStep.tradeLog,
+      trades: [
+        { action: '買進', code: '2317', name: '鴻海', qty: 1000, price: 200, date: '2026/12/20' },
+      ],
+      now: new Date('2026-12-20T01:29:50.000Z'),
+      audits,
+      fetchImpl,
+    })
+
+    const evaluation = evaluateTradeBatchUndo({
+      portfolioId: 'me',
+      holdings: phoneStep.holdings,
+      tradeLog: phoneStep.tradeLog,
+      auditEntries: audits,
+      holdingsConfirmed: true,
+    })
+    expect(evaluation.ok).toBe(true)
+    expect(evaluation.changes).toEqual([
+      expect.objectContaining({ code: '2330', beforeQty: 2000, afterQty: 1000 }),
+    ])
+
+    let holdingsNow = phoneStep.holdings
+    let tradeLogNow = phoneStep.tradeLog
+    const undoResult = await persistTradeUndo({
+      portfolioId: 'me',
+      holdings: holdingsNow,
+      tradeLog: tradeLogNow,
+      auditEntries: audits,
+      holdingsConfirmed: true,
+      now: new Date('2026-12-20T01:35:00.000Z'),
+      setHoldings: (h) => {
+        holdingsNow = h
+      },
+      setTradeLog: (l) => {
+        tradeLogNow = l
+      },
+      fetchImpl: vi.fn(async () => ({ ok: true, json: async () => ({ saved: true }) })),
+    })
+    expect(undoResult.auditSaved).toBe(true)
+    expect(holdingsNow.find((row) => row.code === '2330').qty).toBe(1000)
+    expect(holdingsNow.find((row) => row.code === '2317').qty).toBe(2000)
+
+    const desktopRow = tradeLogNow.find((row) => row.code === '2330')
+    const phoneRow = tradeLogNow.find((row) => row.code === '2317')
+    expect(isUndoneTradeRow(desktopRow)).toBe(true)
+    expect(isUndoneTradeRow(phoneRow)).toBe(false)
+
+    const recomputed = previewTradeApply({
+      holdings: baseHoldings,
+      trades: filterActiveTradeLog(tradeLogNow),
+    })
+    expect(recomputed.after.find((row) => row.code === '2330').qty).toBe(
+      holdingsNow.find((row) => row.code === '2330').qty
+    )
+    expect(recomputed.after.find((row) => row.code === '2317').qty).toBe(
+      holdingsNow.find((row) => row.code === '2317').qty
+    )
+  })
+
+  it('Round 8 (M02): accurate clocks with delayed desktop tradeLog merge still allows undoing latest phone batch', async () => {
+    const baseHoldings = [
+      { code: '2330', name: '台積電', qty: 1000, cost: 900, price: 1000 },
+      { code: '2317', name: '鴻海', qty: 1000, cost: 180, price: 200 },
+    ]
+    const { audits, fetchImpl } = makeAuditCaptureFetch()
+    const desktopStep1 = await applyRealBatch({
+      holdings: baseHoldings,
+      tradeLog: [],
+      trades: [
+        { action: '買進', code: '2317', name: '鴻海', qty: 1000, price: 200, date: '2026/12/20' },
+      ],
+      now: new Date('2026-12-20T01:30:00.000Z'),
+      audits,
+      fetchImpl,
+    })
+    const desktopStep2 = await applyRealBatch({
+      holdings: desktopStep1.holdings,
+      tradeLog: desktopStep1.tradeLog,
+      trades: [
+        {
+          action: '買進',
+          code: '2330',
+          name: '台積電',
+          qty: 1000,
+          price: 1000,
+          date: '2026/12/20',
+        },
+      ],
+      now: new Date('2026-12-20T01:31:00.000Z'),
+      audits,
+      fetchImpl,
+    })
+
+    // Phone reads latest holdings while desktop's tradeLog has not arrived yet (count 0 -> 1).
+    localStorage.clear()
+    const phoneStep = await applyRealBatch({
+      holdings: desktopStep2.holdings,
+      tradeLog: [],
+      trades: [
+        { action: '買進', code: '2317', name: '鴻海', qty: 1000, price: 210, date: '2026/12/20' },
+      ],
+      now: new Date('2026-12-20T01:32:00.000Z'),
+      audits,
+      fetchImpl,
+    })
+    expect(audits[0].before.tradeLogCount).toBe(0)
+    expect(audits[0].after.tradeLogCount).toBe(1)
+
+    const mergedLog = mergeLists(
+      { ...EMPTY_PORTFOLIO_LISTS, tradeLog: phoneStep.tradeLog },
+      { ...EMPTY_PORTFOLIO_LISTS, tradeLog: desktopStep2.tradeLog }
+    ).tradeLog
+    const evaluation = evaluateTradeBatchUndo({
+      portfolioId: 'me',
+      holdings: phoneStep.holdings,
+      tradeLog: mergedLog,
+      auditEntries: audits,
+      holdingsConfirmed: true,
+    })
+    expect(evaluation).toMatchObject({ ok: true, batchLoggedAt: '2026-12-20T01:32:00.000Z' })
+
+    let holdingsNow = phoneStep.holdings
+    let tradeLogNow = mergedLog
+    const undoResult = await persistTradeUndo({
+      portfolioId: 'me',
+      holdings: holdingsNow,
+      tradeLog: tradeLogNow,
+      auditEntries: audits,
+      holdingsConfirmed: true,
+      now: new Date('2026-12-20T01:35:00.000Z'),
+      setHoldings: (h) => {
+        holdingsNow = h
+      },
+      setTradeLog: (l) => {
+        tradeLogNow = l
+      },
+      fetchImpl: vi.fn(async () => ({ ok: true, json: async () => ({ saved: true }) })),
+    })
+    expect(undoResult.auditSaved).toBe(true)
+    expect(holdingsNow.find((row) => row.code === '2317').qty).toBe(2000)
+    expect(holdingsNow.find((row) => row.code === '2330').qty).toBe(2000)
   })
 })

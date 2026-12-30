@@ -1358,4 +1358,118 @@ describe('PD-63: A-1 audit timeout, A-2 same-day ordering, A-3 warrant precision
       expect.objectContaining({ type: 'invalid-holding-qty' }),
     ])
   })
+
+  it('Round 9: keeps loggedAt monotonic within 10m clock skew (including same-ms and undone rows) without changing audit appliedAt or normal/11m/corrupt/empty cases', async () => {
+    vi.stubGlobal('localStorage', createReportStorage())
+    try {
+      const fetchSpy = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) }))
+      global.fetch = fetchSpy
+      const baseTrade = {
+        date: '2026/12/20',
+        code: '2330',
+        name: '台積電',
+        action: '買進',
+        qty: 1000,
+        price: 1000,
+      }
+      const now = new Date('2026-12-20T01:30:00.000Z')
+      const baseHoldings = [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 1000 }]
+
+      // Normal clock: loggedAt, id, and audit appliedAt match now verbatim
+      const normal = await persistTradeApply({
+        portfolioId: 'me',
+        holdings: baseHoldings,
+        tradeLog: [{ id: 'old', loggedAt: '2026-12-20T01:20:00.000Z' }],
+        setHoldings: vi.fn(),
+        setTradeLog: vi.fn(),
+        trades: [baseTrade],
+        now,
+        disclaimerAckedAt: '2026-12-20T01:00:00.000Z',
+      })
+      expect(normal.entries[0].loggedAt).toBe('2026-12-20T01:30:00.000Z')
+      expect(normal.entries[0].id).toBe(17977302000000)
+      expect(normal.appliedAt).toBe('2026-12-20T01:30:00.000Z')
+      expect(JSON.parse(fetchSpy.mock.calls[0][1].body).appliedAt).toBe('2026-12-20T01:30:00.000Z')
+
+      // Same millisecond: bumped by +1ms while audit appliedAt stays now
+      const sameMs = await persistTradeApply({
+        portfolioId: 'me',
+        holdings: baseHoldings,
+        tradeLog: [{ id: 'eq', loggedAt: '2026-12-20T01:30:00.000Z' }],
+        setHoldings: vi.fn(),
+        setTradeLog: vi.fn(),
+        trades: [baseTrade],
+        now,
+        disclaimerAckedAt: '2026-12-20T01:00:00.000Z',
+      })
+      expect(sameMs.entries[0].loggedAt).toBe('2026-12-20T01:30:00.001Z')
+      expect(sameMs.entries[0].id).toBe(17977302000010)
+      expect(sameMs.appliedAt).toBe('2026-12-20T01:30:00.000Z')
+      expect(JSON.parse(fetchSpy.mock.calls[1][1].body).appliedAt).toBe('2026-12-20T01:30:00.000Z')
+
+      // Undone row 30s ahead: still counted as latest loggedAt
+      const undoneAhead = await persistTradeApply({
+        portfolioId: 'me',
+        holdings: baseHoldings,
+        tradeLog: [
+          {
+            id: 'undone-ahead',
+            loggedAt: '2026-12-20T01:30:30.000Z',
+            undoneAt: '2026-12-20T01:30:35.000Z',
+          },
+        ],
+        setHoldings: vi.fn(),
+        setTradeLog: vi.fn(),
+        trades: [baseTrade],
+        now,
+        disclaimerAckedAt: '2026-12-20T01:00:00.000Z',
+      })
+      expect(undoneAhead.entries[0].loggedAt).toBe('2026-12-20T01:30:30.001Z')
+      expect(undoneAhead.entries[0].id).toBe(17977302300010)
+      expect(undoneAhead.appliedAt).toBe('2026-12-20T01:30:00.000Z')
+      expect(JSON.parse(fetchSpy.mock.calls[2][1].body).appliedAt).toBe('2026-12-20T01:30:00.000Z')
+
+      // Fallback cases (>10m ahead, corrupt loggedAt, empty log) -> keep now verbatim
+      const farAhead = await persistTradeApply({
+        portfolioId: 'me',
+        holdings: baseHoldings,
+        tradeLog: [{ id: 'far', loggedAt: '2026-12-20T01:41:00.000Z' }],
+        setHoldings: vi.fn(),
+        setTradeLog: vi.fn(),
+        trades: [baseTrade],
+        now,
+        disclaimerAckedAt: '2026-12-20T01:00:00.000Z',
+      })
+      expect(farAhead.entries[0].loggedAt).toBe('2026-12-20T01:30:00.000Z')
+      expect(farAhead.entries[0].id).toBe(17977302000000)
+
+      const corrupt = await persistTradeApply({
+        portfolioId: 'me',
+        holdings: baseHoldings,
+        tradeLog: [{ id: 'bad', loggedAt: 'not-a-date' }],
+        setHoldings: vi.fn(),
+        setTradeLog: vi.fn(),
+        trades: [baseTrade],
+        now,
+        disclaimerAckedAt: '2026-12-20T01:00:00.000Z',
+      })
+      expect(corrupt.entries[0].loggedAt).toBe('2026-12-20T01:30:00.000Z')
+      expect(corrupt.entries[0].id).toBe(17977302000000)
+
+      const empty = await persistTradeApply({
+        portfolioId: 'me',
+        holdings: baseHoldings,
+        tradeLog: [],
+        setHoldings: vi.fn(),
+        setTradeLog: vi.fn(),
+        trades: [baseTrade],
+        now,
+        disclaimerAckedAt: '2026-12-20T01:00:00.000Z',
+      })
+      expect(empty.entries[0].loggedAt).toBe('2026-12-20T01:30:00.000Z')
+      expect(empty.entries[0].id).toBe(17977302000000)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })

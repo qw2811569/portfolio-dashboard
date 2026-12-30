@@ -1127,7 +1127,110 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
     expect(brainAborted).toBe(true)
   })
 
-  it('Round 8: clock-skewed different stocks undo previews and reverts desktop batch while keeping holdings consistent with active tradeLog', async () => {
+  it('Round 9 (M01): phone 30s slower doing partial sell + rebuy at same avg cost gets monotonic loggedAt so undo reverts phone batch with exact qty, cost, and realized PnL', async () => {
+    const baseHoldings = [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950 }]
+    const { audits, fetchImpl } = makeAuditCaptureFetch()
+    const desktopStep = await applyRealBatch({
+      holdings: baseHoldings,
+      tradeLog: [],
+      trades: [
+        {
+          action: '買進',
+          code: '2330',
+          name: '台積電',
+          qty: 1000,
+          price: 1000,
+          date: '2026/12/20',
+        },
+      ],
+      now: new Date('2026-12-20T01:30:00.000Z'),
+      audits,
+      fetchImpl,
+    })
+    const phoneStep = await applyRealBatch({
+      holdings: desktopStep.holdings,
+      tradeLog: desktopStep.tradeLog,
+      trades: [
+        {
+          action: '賣出',
+          code: '2330',
+          name: '台積電',
+          qty: 500,
+          price: 980,
+          date: '2026/12/20',
+        },
+        {
+          action: '買進',
+          code: '2330',
+          name: '台積電',
+          qty: 500,
+          price: 950,
+          date: '2026/12/20',
+        },
+      ],
+      now: new Date('2026-12-20T01:29:50.000Z'),
+      audits,
+      fetchImpl,
+    })
+
+    expect(phoneStep.res.entries.every((e) => e.loggedAt === '2026-12-20T01:30:00.001Z')).toBe(true)
+    expect(phoneStep.res.appliedAt).toBe('2026-12-20T01:29:50.000Z')
+
+    const evaluation = evaluateTradeBatchUndo({
+      portfolioId: 'me',
+      holdings: phoneStep.holdings,
+      tradeLog: phoneStep.tradeLog,
+      auditEntries: audits,
+      holdingsConfirmed: true,
+    })
+    expect(evaluation.ok).toBe(true)
+    expect(evaluation.batchLoggedAt).toBe('2026-12-20T01:30:00.001Z')
+    expect(evaluation.entries).toHaveLength(2)
+
+    let holdingsNow = phoneStep.holdings
+    let tradeLogNow = phoneStep.tradeLog
+    const undoResult = await persistTradeUndo({
+      portfolioId: 'me',
+      holdings: holdingsNow,
+      tradeLog: tradeLogNow,
+      auditEntries: audits,
+      holdingsConfirmed: true,
+      now: new Date('2026-12-20T01:35:00.000Z'),
+      setHoldings: (h) => {
+        holdingsNow = h
+      },
+      setTradeLog: (l) => {
+        tradeLogNow = l
+      },
+      fetchImpl: vi.fn(async () => ({ ok: true, json: async () => ({ saved: true }) })),
+    })
+    expect(undoResult.auditSaved).toBe(true)
+    const after2330 = holdingsNow.find((row) => row.code === '2330')
+    expect(after2330).toMatchObject({ qty: 2000, cost: 950 })
+
+    const desktopRow = tradeLogNow.find((row) => row.loggedAt === '2026-12-20T01:30:00.000Z')
+    const phoneRows = tradeLogNow.filter((row) => row.loggedAt === '2026-12-20T01:30:00.001Z')
+    expect(isUndoneTradeRow(desktopRow)).toBe(false)
+    expect(phoneRows).toHaveLength(2)
+    expect(phoneRows.every(isUndoneTradeRow)).toBe(true)
+
+    const activeTrades = filterActiveTradeLog(tradeLogNow)
+    const recomputed = previewTradeApply({
+      holdings: baseHoldings,
+      trades: activeTrades,
+    })
+    expect(recomputed.after.find((row) => row.code === '2330')).toMatchObject({
+      qty: after2330.qty,
+      cost: after2330.cost,
+    })
+    const activeRealized = activeTrades.reduce(
+      (sum, row) => sum + (row.action === '賣出' && row.realized != null ? row.realized : 0),
+      0
+    )
+    expect(activeRealized).toBe(recomputed.realizedPnl ?? 0)
+  })
+
+  it('Round 8: clock-skewed different stocks undo picks phone batch via monotonic loggedAt and keeps qty and cost consistent with active tradeLog', async () => {
     const baseHoldings = [
       { code: '2330', name: '台積電', qty: 1000, cost: 900, price: 1000 },
       { code: '2317', name: '鴻海', qty: 1000, cost: 180, price: 200 },
@@ -1161,6 +1264,9 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
       fetchImpl,
     })
 
+    expect(phoneStep.res.entries[0].loggedAt).toBe('2026-12-20T01:30:00.001Z')
+    expect(phoneStep.res.appliedAt).toBe('2026-12-20T01:29:50.000Z')
+
     const evaluation = evaluateTradeBatchUndo({
       portfolioId: 'me',
       holdings: phoneStep.holdings,
@@ -1169,8 +1275,15 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
       holdingsConfirmed: true,
     })
     expect(evaluation.ok).toBe(true)
+    expect(evaluation.batchLoggedAt).toBe('2026-12-20T01:30:00.001Z')
     expect(evaluation.changes).toEqual([
-      expect.objectContaining({ code: '2330', beforeQty: 2000, afterQty: 1000 }),
+      expect.objectContaining({
+        code: '2317',
+        beforeQty: 2000,
+        afterQty: 1000,
+        beforeCost: 190,
+        afterCost: 180,
+      }),
     ])
 
     let holdingsNow = phoneStep.holdings
@@ -1191,24 +1304,26 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
       fetchImpl: vi.fn(async () => ({ ok: true, json: async () => ({ saved: true }) })),
     })
     expect(undoResult.auditSaved).toBe(true)
-    expect(holdingsNow.find((row) => row.code === '2330').qty).toBe(1000)
-    expect(holdingsNow.find((row) => row.code === '2317').qty).toBe(2000)
+    expect(holdingsNow.find((row) => row.code === '2330')).toMatchObject({ qty: 2000, cost: 950 })
+    expect(holdingsNow.find((row) => row.code === '2317')).toMatchObject({ qty: 1000, cost: 180 })
 
     const desktopRow = tradeLogNow.find((row) => row.code === '2330')
     const phoneRow = tradeLogNow.find((row) => row.code === '2317')
-    expect(isUndoneTradeRow(desktopRow)).toBe(true)
-    expect(isUndoneTradeRow(phoneRow)).toBe(false)
+    expect(isUndoneTradeRow(desktopRow)).toBe(false)
+    expect(isUndoneTradeRow(phoneRow)).toBe(true)
 
     const recomputed = previewTradeApply({
       holdings: baseHoldings,
       trades: filterActiveTradeLog(tradeLogNow),
     })
-    expect(recomputed.after.find((row) => row.code === '2330').qty).toBe(
-      holdingsNow.find((row) => row.code === '2330').qty
-    )
-    expect(recomputed.after.find((row) => row.code === '2317').qty).toBe(
-      holdingsNow.find((row) => row.code === '2317').qty
-    )
+    expect(recomputed.after.find((row) => row.code === '2330')).toMatchObject({
+      qty: holdingsNow.find((row) => row.code === '2330').qty,
+      cost: holdingsNow.find((row) => row.code === '2330').cost,
+    })
+    expect(recomputed.after.find((row) => row.code === '2317')).toMatchObject({
+      qty: holdingsNow.find((row) => row.code === '2317').qty,
+      cost: holdingsNow.find((row) => row.code === '2317').cost,
+    })
   })
 
   it('Round 8 (M02): accurate clocks with delayed desktop tradeLog merge still allows undoing latest phone batch', async () => {
@@ -1264,6 +1379,7 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
       { ...EMPTY_PORTFOLIO_LISTS, tradeLog: phoneStep.tradeLog },
       { ...EMPTY_PORTFOLIO_LISTS, tradeLog: desktopStep2.tradeLog }
     ).tradeLog
+    expect(mergedLog).toHaveLength(3)
     const evaluation = evaluateTradeBatchUndo({
       portfolioId: 'me',
       holdings: phoneStep.holdings,
@@ -1293,5 +1409,15 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
     expect(undoResult.auditSaved).toBe(true)
     expect(holdingsNow.find((row) => row.code === '2317').qty).toBe(2000)
     expect(holdingsNow.find((row) => row.code === '2330').qty).toBe(2000)
+    expect(tradeLogNow).toHaveLength(3)
+    expect(
+      isUndoneTradeRow(tradeLogNow.find((row) => row.loggedAt === '2026-12-20T01:32:00.000Z'))
+    ).toBe(true)
+    expect(
+      isUndoneTradeRow(tradeLogNow.find((row) => row.loggedAt === '2026-12-20T01:30:00.000Z'))
+    ).toBe(false)
+    expect(
+      isUndoneTradeRow(tradeLogNow.find((row) => row.loggedAt === '2026-12-20T01:31:00.000Z'))
+    ).toBe(false)
   })
 })

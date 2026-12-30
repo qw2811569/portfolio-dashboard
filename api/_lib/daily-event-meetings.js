@@ -23,6 +23,14 @@ import { OFFICIAL_SECURITY_NAMES } from '../../src/lib/securityNames.js'
 export const MEETING_BACKFILL_DAYS = 14
 export const MEETING_LOOKAHEAD_DAYS = 180
 export const MEETING_RETENTION_PAST_DAYS = 30
+/**
+ * Schema/parser version persisted alongside `meetingMentions` in the daily snapshot.
+ * Only `collectDailyMeetingEvents` checks this version so read paths (events page,
+ * morning note) keep serving existing meetings between deploy and the next cron run.
+ * On mismatch, collection keeps pre-window and failed-day mentions intact and only
+ * replaces `(code, newsDate)` mentions for dates that actually succeed.
+ */
+export const MEETING_PARSER_VERSION = 2
 
 const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})/
 const CANONICAL_TS_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/
@@ -238,11 +246,97 @@ export function readMeetingNewsCursorByCode(snapshot) {
 
 /**
  * Whether a snapshot already uses the event-sourced `meetingMentions` model.
+ * Intentionally ignores `meetingParserVersion` so read paths (events page, morning note)
+ * keep serving existing meetings between deploy and the next cron backfill.
  * @param {any} snapshot
  * @returns {boolean}
  */
 export function hasPersistedMeetingMentions(snapshot) {
   return Array.isArray(snapshot?.meetingMentions)
+}
+
+/**
+ * Whether a snapshot's `meetingMentions` were produced by the current parser version.
+ * Used only by daily collection to trigger a non-destructive 14-day backfill on upgrade.
+ * @param {any} snapshot
+ * @returns {boolean}
+ */
+export function hasCurrentMeetingParserVersion(snapshot) {
+  return (
+    hasPersistedMeetingMentions(snapshot) &&
+    snapshot?.meetingParserVersion === MEETING_PARSER_VERSION
+  )
+}
+
+/**
+ * Normalize and bound pending backfill dates (oldest..today, unique, valid YYYY-MM-DD).
+ * @param {Iterable<unknown>} dates
+ * @param {unknown} todayKey
+ * @param {number} [maxAgeDays]
+ * @returns {string[]}
+ */
+export function prunePendingBackfillDates(dates, todayKey, maxAgeDays = MEETING_LOOKAHEAD_DAYS) {
+  const anchor = normalizeMeetingDateKey(todayKey)
+  const earliest = anchor ? shiftDateKey(anchor, -Math.max(0, Math.trunc(maxAgeDays))) : ''
+  /** @type {Set<string>} */
+  const kept = new Set()
+  for (const raw of dates || []) {
+    const key = normalizeMeetingDateKey(raw)
+    if (!key) continue
+    if (anchor && (key > anchor || (earliest && key < earliest))) continue
+    kept.add(key)
+  }
+  return [...kept].sort(cmpStr)
+}
+
+/**
+ * Read a sanitized map of pending backfill dates per uppercased stock code.
+ * @param {any} snapshot
+ * @returns {Record<string, string[]>}
+ */
+export function readMeetingBackfillPendingDatesByCode(snapshot) {
+  /** @type {Record<string, string[]>} */
+  const result = {}
+  const raw = snapshot?.meetingBackfillPendingDatesByCode
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return result
+  for (const [rawCode, rawDates] of Object.entries(raw)) {
+    const code = String(rawCode || '')
+      .trim()
+      .toUpperCase()
+    if (!code || !Array.isArray(rawDates)) continue
+    /** @type {Set<string>} */
+    const uniqueDates = new Set()
+    for (const rawDate of rawDates) {
+      const dateKey = normalizeMeetingDateKey(rawDate)
+      if (dateKey) uniqueDates.add(dateKey)
+    }
+    if (uniqueDates.size > 0) {
+      result[code] = [...uniqueDates].sort(cmpStr)
+    }
+  }
+  return result
+}
+
+/**
+ * Remove mentions whose `(code, newsDate)` belongs to a successfully replaced backfill day.
+ * Mentions outside the replaced set (pre-window records, failed days, non-backfilled stocks)
+ * are preserved verbatim.
+ * @param {any[]} [mentions]
+ * @param {Map<string, Set<string>>} [replacedDatesByCode]
+ * @returns {any[]}
+ */
+export function filterOutReplacedMeetingMentions(mentions = [], replacedDatesByCode = new Map()) {
+  if (!Array.isArray(mentions) || mentions.length === 0) return []
+  if (!replacedDatesByCode || replacedDatesByCode.size === 0) return mentions
+  return mentions.filter((mention) => {
+    const code = String(mention?.code || '')
+      .trim()
+      .toUpperCase()
+    const dateSet = replacedDatesByCode.get(code)
+    if (!dateSet || dateSet.size === 0) return true
+    const newsDate = normalizeNewsTimestamp(mention?.newsAt).slice(0, 10)
+    return !dateSet.has(newsDate)
+  })
 }
 
 /**
@@ -258,6 +352,7 @@ function normalizeMeetingKind(raw) {
 
 /**
  * Sanitize one raw mention record, returning null if required fields are missing/invalid.
+ * Stored `meetingDate` values are preserved verbatim without readback recomputation.
  * @param {any} raw
  * @returns {MeetingMention | null}
  */

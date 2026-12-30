@@ -1,21 +1,21 @@
 // @vitest-environment jsdom
-import { act, renderHook } from '@testing-library/react'
+import { act, render, renderHook, fireEvent, screen, cleanup } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   CLOUD_SAVE_DEBOUNCE,
   OWNER_PORTFOLIO_ID,
-  PORTFOLIO_VIEW_MODE,
+  PORTFOLIO_ALIAS_TO_SUFFIX,
 } from '../../src/constants.js'
-import { usePortfolioListsSync } from '../../src/hooks/usePortfolioListsSync.js'
+import { LogPanel } from '../../src/components/log/LogPanel.jsx'
 import { usePortfolioPersistence } from '../../src/hooks/usePortfolioPersistence.js'
 import {
   __resetHoldingsCloudSyncRuntimeForTests,
   createCleanHoldingsSyncMeta,
   writeHoldingsSyncMeta,
 } from '../../src/lib/holdingsSync.js'
-import { EMPTY_PORTFOLIO_LISTS } from '../../src/lib/portfolioListsMerge.js'
 import { __resetPortfolioListsSyncForTests } from '../../src/lib/portfolioListsSync.js'
 import { __resetPortfolioRealtimeSyncForTests } from '../../src/lib/portfolioRealtimeSync.js'
+import { pfKey } from '../../src/lib/portfolioUtils.js'
 import { persistTradeApply } from '../../src/lib/tradeApply.js'
 import { __resetTradeAuditCacheForTests } from '../../src/lib/tradeAuditCache.js'
 import { persistTradeUndo } from '../../src/lib/tradeUndo.js'
@@ -95,6 +95,7 @@ describe('tradeUndo with real usePortfolioPersistence + usePortfolioListsSync', 
   })
 
   afterEach(() => {
+    cleanup()
     vi.useRealTimers()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
@@ -232,17 +233,15 @@ describe('tradeUndo with real usePortfolioPersistence + usePortfolioListsSync', 
     expect(hostHoldings[0]).toMatchObject({ code: '2330', qty: 1000, cost: 900, alert: '880' })
   })
 
-  it('syncs undone holdings and tradeLog to the host once back online after an offline undo', async () => {
+  it('blocks undo on confirm when offline (re-fetch fails) and leaves localStorage, holdings, and tradeLog untouched (M01)', async () => {
+    vi.useRealTimers()
     const initial = [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950 }]
-    let online = false
-    let hostHoldings = initial
-    let hostVersion = 1
-    let hostLists = { ...EMPTY_PORTFOLIO_LISTS }
-    let onlineHoldingsSaves = 0
+    let online = true
     const audits = []
 
     const fetchMock = vi.fn(async (url, init) => {
       const target = String(url)
+      if (!online) throw new Error('offline')
       if (target.includes('/api/trade-audit')) {
         if (init?.method === 'POST') {
           const body = JSON.parse(init.body)
@@ -251,133 +250,62 @@ describe('tradeUndo with real usePortfolioPersistence + usePortfolioListsSync', 
         }
         return { ok: true, status: 200, json: async () => ({ entries: audits }) }
       }
-      if (!online) throw new Error('offline')
-      if (target.includes('/api/brain')) {
-        const body = JSON.parse(init.body)
-        if (body.action === 'load-holdings') {
-          return {
-            ok: true,
-            status: 200,
-            json: async () => ({ holdings: hostHoldings, version: `v${hostVersion}` }),
-          }
-        }
-        if (body.action === 'save-holdings') {
-          hostVersion += 1
-          hostHoldings = body.data
-          onlineHoldingsSaves += 1
-          return {
-            ok: true,
-            status: 200,
-            json: async () => ({ saved: true, version: `v${hostVersion}`, holdings: hostHoldings }),
-          }
-        }
-      }
-      if (target.includes('/api/portfolio-lists')) {
-        const body = JSON.parse(init.body)
-        hostLists = body.lists
-        return { ok: true, status: 200, json: async () => ({ ok: true, lists: hostLists }) }
-      }
       return { ok: true, status: 200, json: async () => ({}) }
     })
     vi.stubGlobal('fetch', fetchMock)
 
-    writeHoldingsSyncMeta('me', createCleanHoldingsSyncMeta('v1', initial))
-    const persistenceProps = makeBaseProps({
-      holdings: initial,
-      cloudSync: false,
-      cloudSyncStateRef: { current: { enabled: false, syncedAt: 0 } },
-    })
-    const { rerender } = renderHook((p) => usePortfolioPersistence(p), {
-      initialProps: persistenceProps,
-    })
-    renderHook(() =>
-      usePortfolioListsSync({
-        ready: true,
-        viewMode: PORTFOLIO_VIEW_MODE,
-        activePortfolioId: OWNER_PORTFOLIO_ID,
-        fetchImpl: fetchMock,
-      })
-    )
-
     let currentHoldings = initial
     let currentLog = []
-    await act(async () => {
-      await persistTradeApply({
-        portfolioId: 'me',
-        holdings: currentHoldings,
-        tradeLog: currentLog,
-        setHoldings: (h) => (currentHoldings = h),
-        setTradeLog: (l) => (currentLog = l),
-        trades: [
-          {
-            code: '2330',
-            name: '台積電',
-            action: '買進',
-            qty: 1000,
-            price: 1000,
-            date: '2026/12/20',
-          },
-        ],
-        tradeDate: '2026/12/20',
-        now: new Date('2026-12-20T01:30:00.000Z'),
-        disclaimerAckedAt: '2026-12-20T00:00:00.000Z',
-      })
-      // Host already has the applied batch (2,000@950) before device goes offline
-      hostHoldings = currentHoldings
-      hostVersion = 2
-      writeHoldingsSyncMeta('me', createCleanHoldingsSyncMeta('v2', currentHoldings))
-      rerender(
-        makeBaseProps({
-          holdings: currentHoldings,
-          tradeLog: currentLog,
-          cloudSync: false,
-          cloudSaveTimersRef: persistenceProps.cloudSaveTimersRef,
-          cloudSyncStateRef: persistenceProps.cloudSyncStateRef,
-        })
-      )
-      await persistTradeUndo({
-        portfolioId: 'me',
-        holdings: currentHoldings,
-        tradeLog: currentLog,
-        auditEntries: audits,
-        setHoldings: (h) => (currentHoldings = h),
-        setTradeLog: (l) => (currentLog = l),
-        now: new Date('2026-12-20T01:35:00.000Z'),
-        fetchImpl: fetchMock,
-      })
-      rerender(
-        makeBaseProps({
-          holdings: currentHoldings,
-          tradeLog: currentLog,
-          cloudSync: false,
-          cloudSaveTimersRef: persistenceProps.cloudSaveTimersRef,
-          cloudSyncStateRef: persistenceProps.cloudSyncStateRef,
-        })
-      )
-      await vi.advanceTimersByTimeAsync(1000)
+    await persistTradeApply({
+      portfolioId: 'me',
+      holdings: currentHoldings,
+      tradeLog: currentLog,
+      setHoldings: (h) => (currentHoldings = h),
+      setTradeLog: (l) => (currentLog = l),
+      trades: [
+        {
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 1000,
+          price: 1000,
+          date: '2026/12/20',
+        },
+      ],
+      tradeDate: '2026/12/20',
+      now: new Date('2026-12-20T01:30:00.000Z'),
+      disclaimerAckedAt: '2026-12-20T00:00:00.000Z',
     })
 
-    // Come back online: reconnect cloudSync for holdings + fire browser `online` event for lists sync
-    online = true
-    persistenceProps.cloudSyncStateRef.current.enabled = true
-    await act(async () => {
-      rerender(
-        makeBaseProps({
-          holdings: currentHoldings,
-          tradeLog: currentLog,
-          cloudSync: true,
-          cloudSaveTimersRef: persistenceProps.cloudSaveTimersRef,
-          cloudSyncStateRef: persistenceProps.cloudSyncStateRef,
-        })
-      )
-      window.dispatchEvent(new Event('online'))
-      await vi.advanceTimersByTimeAsync(CLOUD_SAVE_DEBOUNCE + 1500)
-    })
+    const hKey = pfKey('me', PORTFOLIO_ALIAS_TO_SUFFIX.holdings)
+    const lKey = pfKey('me', PORTFOLIO_ALIAS_TO_SUFFIX.tradeLog)
+    const holdingsSnapshot = localStorage.getItem(hKey)
+    const logSnapshot = localStorage.getItem(lKey)
+    const setHoldings = vi.fn()
+    const setTradeLog = vi.fn()
 
-    expect(onlineHoldingsSaves).toBeGreaterThan(0)
-    expect(hostHoldings).toHaveLength(1)
-    expect(hostHoldings[0]).toMatchObject({ code: '2330', qty: 1000, cost: 900 })
-    expect(hostLists.tradeLog).toHaveLength(1)
-    expect(hostLists.tradeLog[0].undoneAt).toBe('2026-12-20T01:35:00.000Z')
+    render(
+      <LogPanel
+        portfolioId="me"
+        holdings={currentHoldings}
+        holdingsConfirmed={true}
+        tradeLog={currentLog}
+        setHoldings={setHoldings}
+        setTradeLog={setTradeLog}
+      />
+    )
+
+    fireEvent.click(screen.getByTestId('trade-log-undo-button'))
+    await screen.findByTestId('trade-log-undo-confirm')
+
+    online = false
+    fireEvent.click(screen.getByTestId('trade-log-undo-confirm-submit'))
+    expect(await screen.findByTestId('trade-log-undo-reason')).toHaveTextContent(
+      '讀不到這批的紀錄，先不能復原，等一下再試'
+    )
+    expect(setHoldings).not.toHaveBeenCalled()
+    expect(setTradeLog).not.toHaveBeenCalled()
+    expect(localStorage.getItem(hKey)).toBe(holdingsSnapshot)
+    expect(localStorage.getItem(lKey)).toBe(logSnapshot)
   })
 })

@@ -20,7 +20,9 @@ import {
   UNDO_AUDIT_READ_ERROR,
   fetchTradeAuditForUndo,
 } from '../../src/lib/tradeUndo.js'
-import { pfKey } from '../../src/lib/portfolioUtils.js'
+import { isUndoneTradeRow } from '../../src/lib/portfolioListsMerge.js'
+import { normalizeHoldings } from '../../src/lib/holdings.js'
+import { getPortfolioFallback, pfKey } from '../../src/lib/portfolioUtils.js'
 import { PORTFOLIO_ALIAS_TO_SUFFIX } from '../../src/constants.js'
 
 function installMemoryStorage() {
@@ -547,5 +549,315 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
         tradeLog: [row, null],
       }).reason
     ).toBe('trade_log_invalid')
+  })
+
+  it('B01: blocks seed fallback (real getPortfolioFallback + normalizeHoldings) and unconfirmed empty holdings, but allows confirmed sell-all empty', async () => {
+    const { audits, fetchImpl } = makeAuditCaptureFetch()
+    const applied = await applyRealBatch({
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950 }],
+      tradeLog: [],
+      trades: [
+        {
+          code: '2330',
+          name: '台積電',
+          action: '賣出',
+          qty: 1000,
+          price: 1000,
+          date: '2026/12/20',
+        },
+      ],
+      now: new Date('2026-12-20T01:30:00.000Z'),
+      audits,
+      fetchImpl,
+    })
+
+    // Replay real report-L-2 B01 steps: seed fallback via getPortfolioFallback + normalizeHoldings
+    const seedHoldings = normalizeHoldings(
+      getPortfolioFallback('me', 'holdings-v2', { tagSeedFallback: true }),
+      {}
+    )
+    expect(seedHoldings).toHaveLength(20)
+    expect(seedHoldings.some((r) => r.code === '2330')).toBe(false)
+
+    expect(
+      evaluateTradeBatchUndo({
+        portfolioId: 'me',
+        holdings: seedHoldings,
+        tradeLog: applied.tradeLog,
+        auditEntries: audits,
+      })
+    ).toMatchObject({ ok: false, code: 'holdings_not_ready', reason: '持股還沒讀到，先不能復原' })
+
+    const setHoldings = vi.fn()
+    const setTradeLog = vi.fn()
+    await expect(
+      persistTradeUndo({
+        portfolioId: 'me',
+        holdings: seedHoldings,
+        tradeLog: applied.tradeLog,
+        auditEntries: audits,
+        setHoldings,
+        setTradeLog,
+        fetchImpl,
+      })
+    ).rejects.toMatchObject({ code: 'holdings_not_ready', applied: false })
+    expect(setHoldings).not.toHaveBeenCalled()
+    expect(setTradeLog).not.toHaveBeenCalled()
+
+    // Unconfirmed empty [] (failed load) must be blocked
+    expect(
+      evaluateTradeBatchUndo({
+        portfolioId: 'me',
+        holdings: [],
+        holdingsConfirmed: false,
+        tradeLog: applied.tradeLog,
+        auditEntries: audits,
+      })
+    ).toMatchObject({ ok: false, code: 'holdings_not_ready', reason: '持股還沒讀到，先不能復原' })
+
+    // Confirmed empty [] (real sell-all) must succeed
+    expect(
+      evaluateTradeBatchUndo({
+        portfolioId: 'me',
+        holdings: [],
+        holdingsConfirmed: true,
+        tradeLog: applied.tradeLog,
+        auditEntries: audits,
+      })
+    ).toMatchObject({ ok: true })
+  })
+
+  it('M02: allows undoing batch A after batch B was undone locally with trade.undo audit POST failing offline', async () => {
+    const { audits, fetchImpl } = makeAuditCaptureFetch()
+    const h0 = [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950 }]
+    const batchA = await applyRealBatch({
+      holdings: h0,
+      tradeLog: [],
+      trades: [
+        {
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 1000,
+          price: 1000,
+          date: '2026/12/20',
+        },
+      ],
+      now: new Date('2026-12-20T01:00:00.000Z'),
+      audits,
+      fetchImpl,
+    })
+    const batchB = await applyRealBatch({
+      holdings: batchA.holdings,
+      tradeLog: batchA.tradeLog,
+      trades: [
+        { code: '2317', name: '鴻海', action: '買進', qty: 1000, price: 180, date: '2026/12/20' },
+      ],
+      now: new Date('2026-12-20T02:00:00.000Z'),
+      audits,
+      fetchImpl,
+    })
+
+    // Undo B while audit POST fails (offline); trade.undo never reaches audits[]
+    let h = batchB.holdings
+    let log = batchB.tradeLog
+    const offlinePost = vi.fn(async () => {
+      throw new Error('offline')
+    })
+    const undoB = await persistTradeUndo({
+      portfolioId: 'me',
+      holdings: h,
+      tradeLog: log,
+      auditEntries: audits,
+      setHoldings: (v) => (h = v),
+      setTradeLog: (v) => (log = v),
+      now: new Date('2026-12-20T02:05:00.000Z'),
+      fetchImpl: offlinePost,
+    })
+    expect(undoB).toMatchObject({ applied: true, auditSaved: false })
+    expect(audits.some((r) => r.action === 'trade.undo')).toBe(false)
+
+    // Reload: tradeLog still has B marked undoneAt, audit still only has trade.confirm A & B
+    const evalA = evaluateTradeBatchUndo({
+      portfolioId: 'me',
+      holdings: h,
+      tradeLog: log,
+      auditEntries: audits,
+    })
+    expect(evalA).toMatchObject({ ok: true, batchLoggedAt: '2026-12-20T01:00:00.000Z' })
+  })
+
+  it('m01: reverts price to before.price when current price still equals after.price (wrong fill), preserves live quote otherwise, and recomputes via normalizeHoldingRow', async () => {
+    const { audits, fetchImpl } = makeAuditCaptureFetch()
+    const initial = [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950 }]
+    const applied = await applyRealBatch({
+      holdings: initial,
+      tradeLog: [],
+      trades: [
+        {
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 1000,
+          price: 1000,
+          date: '2026/12/20',
+        },
+      ],
+      now: new Date('2026-12-20T01:30:00.000Z'),
+      audits,
+      fetchImpl,
+    })
+    // Confirm the wrong fill price (1000) overwrote row.price
+    expect(applied.holdings[0].price).toBe(1000)
+
+    const evRevert = evaluateTradeBatchUndo({
+      portfolioId: 'me',
+      holdings: applied.holdings,
+      tradeLog: applied.tradeLog,
+      auditEntries: audits,
+    })
+    expect(evRevert.ok).toBe(true)
+    expect(evRevert.nextHoldings[0]).toMatchObject({
+      code: '2330',
+      qty: 1000,
+      cost: 900,
+      price: 950,
+      value: 950000,
+      pnl: 50000,
+    })
+
+    // Live quote moved to 980 -> keep 980 and recompute value/pnl/pct via normalizeHoldingRow
+    const withLiveQuote = applied.holdings.map((r) => ({ ...r, price: 980 }))
+    const evLive = evaluateTradeBatchUndo({
+      portfolioId: 'me',
+      holdings: withLiveQuote,
+      tradeLog: applied.tradeLog,
+      auditEntries: audits,
+    })
+    expect(evLive.ok).toBe(true)
+    expect(evLive.nextHoldings[0]).toMatchObject({
+      code: '2330',
+      qty: 1000,
+      cost: 900,
+      price: 980,
+      value: 980000,
+      pnl: 80000,
+    })
+
+    // Missing prior price (null) + wrong fill price (1000) -> must NOT keep wrong fill price
+    const auditsNoPrevPrice = audits.map((r) =>
+      r.action === 'trade.confirm'
+        ? { ...r, before: { ...r.before, holdings: [{ ...initial[0], price: null }] } }
+        : r
+    )
+    const evNoPrevPrice = evaluateTradeBatchUndo({
+      portfolioId: 'me',
+      holdings: applied.holdings,
+      tradeLog: applied.tradeLog,
+      auditEntries: auditsNoPrevPrice,
+    })
+    expect(evNoPrevPrice.ok).toBe(true)
+    expect(evNoPrevPrice.nextHoldings[0].price).not.toBe(1000)
+  })
+
+  it('m02: blocks undo with incomplete_batch when tradeLog is missing an entry from the audit batch', async () => {
+    const { audits, fetchImpl } = makeAuditCaptureFetch()
+    const applied = await applyRealBatch({
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950 }],
+      tradeLog: [],
+      trades: [
+        {
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 1000,
+          price: 1000,
+          date: '2026/12/20',
+        },
+        { code: '2454', name: '聯發科', action: '買進', qty: 500, price: 1200, date: '2026/12/20' },
+      ],
+      now: new Date('2026-12-20T01:30:00.000Z'),
+      audits,
+      fetchImpl,
+    })
+    expect(applied.tradeLog).toHaveLength(2)
+
+    expect(
+      evaluateTradeBatchUndo({
+        portfolioId: 'me',
+        holdings: applied.holdings,
+        tradeLog: [applied.tradeLog[0]],
+        auditEntries: audits,
+      })
+    ).toMatchObject({ ok: false, code: 'incomplete_batch', reason: '這一批的紀錄不完整，不能復原' })
+  })
+
+  it('m04: treats only valid timestamps as undoneAt in isUndoneTradeRow, filterActiveTradeLog, and calculateAnnualizedReturnFromHoldings', () => {
+    const row = {
+      id: 'bad-ts',
+      date: '2026/12/20',
+      time: '09:30',
+      action: '買進',
+      code: '2330',
+      qty: 1000,
+      price: 900,
+      undoneAt: 'bad',
+    }
+    expect(isUndoneTradeRow(row)).toBe(false)
+    expect(isUndoneTradeRow({ ...row, undoneAt: '2026-12-20T01:35:00.000Z' })).toBe(true)
+    expect(filterActiveTradeLog([row])).toEqual([row])
+    expect(
+      calculateAnnualizedReturnFromHoldings([{ code: '2330', qty: 1000, cost: 900, price: 950 }], {
+        tradeLog: [row],
+      }).reason
+    ).not.toBe('trade_log_missing')
+  })
+
+  it('m07: does not fabricate disclaimerAckedAt from undoneAt when both explicit and original audit disclaimerAckedAt are missing', async () => {
+    const { audits, fetchImpl } = makeAuditCaptureFetch()
+    const applied = await applyRealBatch({
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950 }],
+      tradeLog: [],
+      trades: [
+        {
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 1000,
+          price: 1000,
+          date: '2026/12/20',
+        },
+      ],
+      now: new Date('2026-12-20T01:30:00.000Z'),
+      audits,
+      fetchImpl,
+    })
+    const auditsNoAck = audits.map((r) => ({ ...r, disclaimerAckedAt: '' }))
+    const sentBodies = []
+    const capturePost = vi.fn(async (url, init) => {
+      if (String(url).includes('/api/trade-audit') && init?.method === 'POST') {
+        sentBodies.push(JSON.parse(init.body))
+        return {
+          ok: false,
+          status: 400,
+          json: async () => ({ error: 'disclaimerAckedAt is required' }),
+        }
+      }
+      return { ok: true, status: 200, json: async () => ({ entries: auditsNoAck }) }
+    })
+
+    const res = await persistTradeUndo({
+      portfolioId: 'me',
+      holdings: applied.holdings,
+      tradeLog: applied.tradeLog,
+      auditEntries: auditsNoAck,
+      disclaimerAckedAt: '',
+      now: new Date('2026-12-20T01:35:00.000Z'),
+      fetchImpl: capturePost,
+    })
+    expect(sentBodies).toHaveLength(1)
+    expect(sentBodies[0].disclaimerAckedAt).not.toBe('2026-12-20T01:35:00.000Z')
+    expect(sentBodies[0].disclaimerAckedAt).toBe('')
+    expect(res).toMatchObject({ applied: true, auditSaved: false })
   })
 })

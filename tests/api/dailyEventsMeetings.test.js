@@ -1779,7 +1779,8 @@ describe('E7 daily 16:10 meeting event persistence', () => {
     expect(saved.meetingBackfillPendingDatesByCode).toBeUndefined()
     expect(
       saved.meetingMentions.filter(
-        (m) => m.code === '2330' && m.meetingDate === '2027-01-14' && m.newsAt.startsWith('2026-12-18')
+        (m) =>
+          m.code === '2330' && m.meetingDate === '2027-01-14' && m.newsAt.startsWith('2026-12-18')
       )
     ).toHaveLength(1)
     expect(
@@ -2140,7 +2141,16 @@ describe('E7 daily 16:10 meeting event persistence', () => {
     // 1. 2026-12-31 run
     const dec31 = new Date('2026-12-31T16:10:00+08:00')
     vi.setSystemTime(dec31)
-    expect((await runDailyEventsJob({ stockCodes: codes, today: dec31, dataDir: tempDir, blobToken: '' })).status).toBe(200)
+    expect(
+      (
+        await runDailyEventsJob({
+          stockCodes: codes,
+          today: dec31,
+          dataDir: tempDir,
+          blobToken: '',
+        })
+      ).status
+    ).toBe(200)
     const snap1231 = await readDailyEventsSnapshot()
     expect(snap1231.meetingMentions.map((m) => `${m.code}:${m.meetingDate}`).sort()).toEqual([
       '2330:2026-12-31',
@@ -2150,14 +2160,20 @@ describe('E7 daily 16:10 meeting event persistence', () => {
     // 2. 2026-12-31 pre-close read (08:30) -> expects 2026-12-30 trading day
     vi.setSystemTime(new Date('2026-12-31T08:30:00+08:00'))
     const preCloseRes = createMockRes()
-    await eventCalendarHandler({ method: 'GET', query: { codes: '2330,2454', range: '30', fast: '1' } }, preCloseRes)
+    await eventCalendarHandler(
+      { method: 'GET', query: { codes: '2330,2454', range: '30', fast: '1' } },
+      preCloseRes
+    )
     expect(preCloseRes.statusCode).toBe(200)
     expect(preCloseRes.payload.dailySnapshot.expectedTradingDay).toBe('2026-12-30')
 
     // 3. 2027-01-01 (holiday) run
     const jan1 = new Date('2027-01-01T16:10:00+08:00')
     vi.setSystemTime(jan1)
-    expect((await runDailyEventsJob({ stockCodes: codes, today: jan1, dataDir: tempDir, blobToken: '' })).status).toBe(200)
+    expect(
+      (await runDailyEventsJob({ stockCodes: codes, today: jan1, dataDir: tempDir, blobToken: '' }))
+        .status
+    ).toBe(200)
     const snap0101 = await readDailyEventsSnapshot()
     expect(snap0101.meetingMentions.map((m) => `${m.code}:${m.meetingDate}`).sort()).toEqual([
       '2317:2027-01-20',
@@ -2169,7 +2185,10 @@ describe('E7 daily 16:10 meeting event persistence', () => {
     // 4. 2027-01-01 holiday read (10:00) -> expectedTradingDay stays 2026-12-31
     vi.setSystemTime(new Date('2027-01-01T10:00:00+08:00'))
     const holidayRes = createMockRes()
-    await eventCalendarHandler({ method: 'GET', query: { codes: '2330,2454,2317', range: '30', fast: '1' } }, holidayRes)
+    await eventCalendarHandler(
+      { method: 'GET', query: { codes: '2330,2454,2317', range: '30', fast: '1' } },
+      holidayRes
+    )
     expect(holidayRes.statusCode).toBe(200)
     expect(holidayRes.payload.dailySnapshot.expectedTradingDay).toBe('2026-12-31')
     expect(
@@ -2180,25 +2199,54 @@ describe('E7 daily 16:10 meeting event persistence', () => {
     // 5. 2027-01-04 run
     const jan4 = new Date('2027-01-04T16:10:00+08:00')
     vi.setSystemTime(jan4)
-    expect((await runDailyEventsJob({ stockCodes: codes, today: jan4, dataDir: tempDir, blobToken: '' })).status).toBe(200)
+    expect(
+      (await runDailyEventsJob({ stockCodes: codes, today: jan4, dataDir: tempDir, blobToken: '' }))
+        .status
+    ).toBe(200)
     const snap0104 = await readDailyEventsSnapshot()
-    expect(snap0104.meetingMentions.filter((m) => m.code === '2330' && m.meetingDate === '2027-12-31')).toEqual([])
-    expect(snap0104.meetingMentions.some((m) => m.code === '2317' && m.meetingDate === '2027-12-28')).toBe(true)
-    expect(snap0104.meetingMentions.filter((m) => m.code === '2330').every((m) => m.meetingDate === '2026-12-31')).toBe(true)
+    expect(
+      snap0104.meetingMentions.filter((m) => m.code === '2330' && m.meetingDate === '2027-12-31')
+    ).toEqual([])
+    expect(
+      snap0104.meetingMentions.some((m) => m.code === '2317' && m.meetingDate === '2027-12-28')
+    ).toBe(true)
+    expect(
+      snap0104.meetingMentions
+        .filter((m) => m.code === '2330')
+        .every((m) => m.meetingDate === '2026-12-31')
+    ).toBe(true)
 
     // 6. Post-close (2027-01-04 19:00) and midnight (2027-01-05 00:15) reads
     vi.setSystemTime(new Date('2027-01-04T19:00:00+08:00'))
     const postCloseRes = createMockRes()
-    await eventCalendarHandler({ method: 'GET', query: { codes: '2330,2454,2317', range: '30', fast: '1' } }, postCloseRes)
+    await eventCalendarHandler(
+      { method: 'GET', query: { codes: '2330,2454,2317', range: '30', fast: '1' } },
+      postCloseRes
+    )
     expect(postCloseRes.statusCode).toBe(200)
     expect(postCloseRes.payload.dailySnapshot.status).toBe('fresh')
-    expect(postCloseRes.payload.events.some((e) => e.source === 'finmind-news' && e.date === '2027-01-14')).toBe(true)
-    expect(postCloseRes.payload.events.some((e) => e.source === 'finmind-news' && e.date === '2027-01-20')).toBe(true)
-    expect(postCloseRes.payload.events.some((e) => e.source === 'finmind-news' && e.date === '2027-12-31')).toBe(false)
+    expect(
+      postCloseRes.payload.events.some(
+        (e) => e.source === 'finmind-news' && e.date === '2027-01-14'
+      )
+    ).toBe(true)
+    expect(
+      postCloseRes.payload.events.some(
+        (e) => e.source === 'finmind-news' && e.date === '2027-01-20'
+      )
+    ).toBe(true)
+    expect(
+      postCloseRes.payload.events.some(
+        (e) => e.source === 'finmind-news' && e.date === '2027-12-31'
+      )
+    ).toBe(false)
 
     vi.setSystemTime(new Date('2027-01-05T00:15:00+08:00'))
     const midnightRes = createMockRes()
-    await eventCalendarHandler({ method: 'GET', query: { codes: '2330,2454,2317', range: '30', fast: '1' } }, midnightRes)
+    await eventCalendarHandler(
+      { method: 'GET', query: { codes: '2330,2454,2317', range: '30', fast: '1' } },
+      midnightRes
+    )
     expect(midnightRes.statusCode).toBe(200)
     expect(midnightRes.payload.dailySnapshot.expectedTradingDay).toBe('2027-01-04')
     expect(midnightRes.payload.dailySnapshot.status).toBe('fresh')
@@ -2253,7 +2301,12 @@ describe('E7 daily 16:10 meeting event persistence', () => {
       asOf: '2026-12-31T13:30:00+08:00',
       basis: 'shioaji-raw',
       prices: {
-        2330: { close: 1020, previousClose: 1000, ts: '2026-12-31T13:30:00+08:00', exchange: 'TSE' },
+        2330: {
+          close: 1020,
+          previousClose: 1000,
+          ts: '2026-12-31T13:30:00+08:00',
+          exchange: 'TSE',
+        },
       },
       errors: [],
       meta: {
@@ -2280,7 +2333,9 @@ describe('E7 daily 16:10 meeting event persistence', () => {
     })
     expect(noteData.ok).toBe(true)
     expect(noteData.eventsCoverage.meetingsFromNews).toBe(true)
-    expect(noteData.events.some((e) => e.date === '2027-01-14' && /法說會/.test(e.title))).toBe(true)
+    expect(noteData.events.some((e) => e.date === '2027-01-14' && /法說會/.test(e.title))).toBe(
+      true
+    )
 
     // After v2 backfill finishes, snapshot preserves every key old code (6bbe8b6b) reads
     const jan4 = new Date('2027-01-04T16:10:00+08:00')

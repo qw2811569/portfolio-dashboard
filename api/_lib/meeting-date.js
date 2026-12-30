@@ -532,7 +532,10 @@ function hasMeetingKindContext(text, meetingKind) {
       'u'
     ).test(text)
   }
-  const withoutExtraordinary = text.replace(new RegExp(EXTRAORDINARY_SHAREHOLDER_KEYWORD_SRC, 'gu'), ' ')
+  const withoutExtraordinary = text.replace(
+    new RegExp(EXTRAORDINARY_SHAREHOLDER_KEYWORD_SRC, 'gu'),
+    ' '
+  )
   return new RegExp(`(?:${ANNUAL_SHAREHOLDER_KEYWORD_SRC})(?!${NOT_THE_MEETING_SRC})`, 'u').test(
     withoutExtraordinary
   )
@@ -548,7 +551,9 @@ function mentionsOnlyOtherMeetingKind(local, ownKind) {
   if (hasMeetingKindContext(local, ownKind)) return false
   /** @type {MeetingKind[]} */
   const allKinds = ['conference', 'shareholder', 'shareholder-extraordinary']
-  return allKinds.some((candidate) => candidate !== ownKind && hasMeetingKindContext(local, candidate))
+  return allKinds.some(
+    (candidate) => candidate !== ownKind && hasMeetingKindContext(local, candidate)
+  )
 }
 
 /**
@@ -564,7 +569,10 @@ function mentionsOnlyOtherMeetingKind(local, ownKind) {
  */
 function findMatchingYearDateInDetail(detail, targetMonthDay, kind, toIso) {
   const cleaned = stripPublisher(detail).replace(/\(\d{4,6}[A-Z]?(?:[-.]TW)?\)/giu, '')
-  const clauses = cleaned.split(CLAUSE_SPLIT_RE).map((part) => part.trim()).filter(Boolean)
+  const clauses = cleaned
+    .split(CLAUSE_SPLIT_RE)
+    .map((part) => part.trim())
+    .filter(Boolean)
   /** @type {Set<string>} */
   const matches = new Set()
 

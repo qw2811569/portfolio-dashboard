@@ -3383,18 +3383,30 @@ describe('LogPanel PD-90 client-side last-batch trade undo', () => {
       syncMePortfolioListsOnce({ fetchImpl: globalThis.fetch })
     )
     const { act } = await import('@testing-library/react')
+    const { useState } = await import('react')
     const setHoldings = vi.fn()
     const setTradeLog = vi.fn()
-    render(
-      <LogPanel
-        tradeLog={[trade]}
-        holdings={after}
-        holdingsConfirmed={true}
-        portfolioId="me"
-        setHoldings={setHoldings}
-        setTradeLog={setTradeLog}
-      />
-    )
+    function StatefulLogPanel() {
+      const [holdingsState, setHoldingsState] = useState(after)
+      const [tradeLogState, setTradeLogState] = useState([trade])
+      return (
+        <LogPanel
+          tradeLog={tradeLogState}
+          holdings={holdingsState}
+          holdingsConfirmed={true}
+          portfolioId="me"
+          setHoldings={(next) => {
+            setHoldings(next)
+            setHoldingsState(next)
+          }}
+          setTradeLog={(next) => {
+            setTradeLog(next)
+            setTradeLogState(next)
+          }}
+        />
+      )
+    }
+    render(<StatefulLogPanel />)
     fireEvent.click(screen.getByTestId('trade-log-undo-button'))
     await screen.findByTestId('trade-log-undo-confirm')
     fireEvent.click(screen.getByTestId('trade-log-undo-confirm-submit'))

@@ -1563,7 +1563,8 @@ export function LogPanel({
 
         <ListsSyncNotice portfolioId={normalizedPortfolioId} isListEmpty={items.length === 0} />
 
-        {canShowUndoControl && (latestUndoableBatch || undoNotice || undoRejectMessage) ? (
+        {canShowUndoControl &&
+        (latestUndoableBatch || undoCommitting || undoNotice || undoRejectMessage) ? (
           <div className="trade-log-undo-bar" data-testid="trade-log-undo-bar">
             {latestUndoableBatch ? (
               <div className="trade-log-undo-bar-row">

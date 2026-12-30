@@ -96,7 +96,7 @@ describe('tradeLog active filtering & privacy masking', () => {
       loggedAt: '2026-12-20T01:00:00.000Z',
     }
     recordAuditTradeEntries('me', [
-      { action: 'trade.undo', after: { undoneLoggedAt: '2026-12-20T01:00:00.000Z' } },
+      { action: 'trade.undo', after: { targetBatchLoggedAt: '2026-12-20T01:00:00.000Z' } },
       { action: 'trade.confirm', after: { appendedTradeLogEntries: [undoneEntry] } },
       { action: 'trade.confirm', after: { appendedTradeLogEntries: [keptEntry] } },
     ])

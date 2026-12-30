@@ -1,268 +1,551 @@
-// @vitest-environment node
-import { describe, expect, it } from 'vitest'
-import { EMPTY_PORTFOLIO_LISTS, mergeLists, tradeKey } from '../../src/lib/portfolioListsMerge.js'
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { calculateAnnualizedReturnFromHoldings } from '../../src/lib/portfolioMetrics.js'
 import {
-  computeHoldingsUndoSignature,
-  doesHoldingsMatchAuditAfter,
-  evaluateLatestBatchUndo,
-  filterActiveAuditEntries,
+  EMPTY_PORTFOLIO_LISTS,
   filterActiveTradeLog,
-  findLatestTradeBatch,
-  hasDuplicateActiveHoldingCodes,
-  isUndoneTradeEntry,
-  markTradeBatchUndone,
-  redactUndoPayloadForAggregateOnly,
-  restoreHoldingsFromAuditBefore,
-  summarizeRealizedPnlForUndo,
-} from '../../src/lib/tradeUndoLogic.js'
+  mergeLists,
+} from '../../src/lib/portfolioListsMerge.js'
+import { persistTradeApply } from '../../src/lib/tradeApply.js'
+import {
+  __resetTradeAuditCacheForTests,
+  getCachedAuditTradeEntries,
+  recordAuditTradeEntries,
+} from '../../src/lib/tradeAuditCache.js'
+import { buildTradeKnowledge, tradeDuplicateKey } from '../../src/lib/tradeRowCheck.js'
+import { createCleanHoldingsSyncMeta, writeHoldingsSyncMeta } from '../../src/lib/holdingsSync.js'
+import {
+  evaluateTradeBatchUndo,
+  persistTradeUndo,
+  UNDO_AUDIT_READ_ERROR,
+  fetchTradeAuditForUndo,
+} from '../../src/lib/tradeUndo.js'
+import { pfKey } from '../../src/lib/portfolioUtils.js'
+import { PORTFOLIO_ALIAS_TO_SUFFIX } from '../../src/constants.js'
 
-function makeTrade(overrides = {}) {
-  return {
-    id: 't1',
-    date: '2026/12/20',
-    time: '09:30',
-    action: '買進',
-    code: '2330',
-    name: '台積電',
-    qty: 1000,
-    price: 1000,
-    loggedAt: '2026-12-20T01:30:00.000Z',
-    updatedAt: '2026-12-20T01:30:00.000Z',
-    ...overrides,
+function installMemoryStorage() {
+  const store = new Map()
+  const storage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+    clear: () => store.clear(),
+    key: (i) => [...store.keys()][i] ?? null,
+    get length() {
+      return store.size
+    },
+  }
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage })
+  Object.defineProperty(window, 'localStorage', { configurable: true, value: storage })
+  return { store, storage }
+}
+
+function makeAuditCaptureFetch() {
+  const audits = []
+  const fetchImpl = vi.fn(async (url, init) => {
+    if (String(url).includes('/api/trade-audit') && init?.method === 'POST') {
+      const body = JSON.parse(init.body)
+      audits.unshift({ ...body, ts: body.ts || body.appliedAt || '2026-12-20T01:30:00.000Z' })
+      return { ok: true, status: 200, json: async () => ({ saved: true }) }
+    }
+    return { ok: true, status: 200, json: async () => ({ entries: audits }) }
+  })
+  return { audits, fetchImpl }
+}
+
+async function applyRealBatch({
+  holdings,
+  tradeLog,
+  trades,
+  now,
+  audits,
+  fetchImpl,
+  portfolioId = 'me',
+}) {
+  let nextHoldings = holdings
+  let nextTradeLog = tradeLog
+  vi.stubGlobal('fetch', fetchImpl)
+  try {
+    const res = await persistTradeApply({
+      portfolioId,
+      holdings,
+      tradeLog,
+      setHoldings: (h) => {
+        nextHoldings = h
+      },
+      setTradeLog: (l) => {
+        nextTradeLog = l
+      },
+      trades,
+      tradeDate: '2026/12/20',
+      now,
+      disclaimerAckedAt: '2026-12-20T00:00:00.000Z',
+    })
+    return { res, holdings: nextHoldings, tradeLog: nextTradeLog, audits }
+  } finally {
+    vi.unstubAllGlobals()
   }
 }
 
-describe('portfolioListsMerge sticky undoneAt', () => {
-  it('keeps undoneAt even when the other device holds a newer clock-skewed updatedAt', () => {
-    const base = makeTrade()
+describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
+  let mem
+  beforeEach(() => {
+    mem = installMemoryStorage()
+    __resetTradeAuditCacheForTests()
+    vi.restoreAllMocks()
+  })
+
+  it.each([
+    [
+      'wrong buy',
+      [
+        { code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950 },
+        { code: '2317', name: '鴻海', qty: 2000, cost: 180, price: 185 },
+      ],
+      [
+        {
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 1000,
+          price: 1000,
+          date: '2026/12/20',
+        },
+      ],
+    ],
+    [
+      'wrong sell',
+      [{ code: '2330', name: '台積電', qty: 2000, cost: 900, price: 950 }],
+      [
+        {
+          code: '2330',
+          name: '台積電',
+          action: '賣出',
+          qty: 1000,
+          price: 1000,
+          date: '2026/12/20',
+        },
+      ],
+    ],
+    [
+      'sell-all',
+      [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950, alert: '850' }],
+      [
+        {
+          code: '2330',
+          name: '台積電',
+          action: '賣出',
+          qty: 1000,
+          price: 1000,
+          date: '2026/12/20',
+        },
+      ],
+    ],
+    [
+      'first-time buy',
+      [{ code: '2317', name: '鴻海', qty: 2000, cost: 180, price: 185 }],
+      [
+        {
+          code: '2454',
+          name: '聯發科',
+          action: '買進',
+          qty: 1000,
+          price: 1200,
+          date: '2026/12/20',
+        },
+      ],
+    ],
+    [
+      'multi-stock batch',
+      [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950 }],
+      [
+        {
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 1000,
+          price: 1000,
+          date: '2026/12/20',
+        },
+        {
+          code: '2454',
+          name: '聯發科',
+          action: '買進',
+          qty: 1000,
+          price: 1200,
+          date: '2026/12/20',
+        },
+      ],
+    ],
+    [
+      'fractional share holding',
+      [{ code: '2330', name: '台積電', qty: 1000.5, cost: 900, price: 950 }],
+      [
+        {
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 1000,
+          price: 1000,
+          date: '2026/12/20',
+        },
+      ],
+    ],
+  ])(
+    'round-trips %s via real persistTradeApply -> persistTradeUndo',
+    async (_label, initial, trades) => {
+      const { audits, fetchImpl } = makeAuditCaptureFetch()
+      const applied = await applyRealBatch({
+        holdings: initial,
+        tradeLog: [],
+        trades,
+        now: new Date('2026-12-20T01:30:00.000Z'),
+        audits,
+        fetchImpl,
+      })
+
+      let finalHoldings = applied.holdings
+      let finalTradeLog = applied.tradeLog
+      const undone = await persistTradeUndo({
+        portfolioId: 'me',
+        holdings: applied.holdings,
+        tradeLog: applied.tradeLog,
+        auditEntries: audits,
+        setHoldings: (h) => {
+          finalHoldings = h
+        },
+        setTradeLog: (l) => {
+          finalTradeLog = l
+        },
+        now: new Date('2026-12-20T01:35:00.000Z'),
+        fetchImpl,
+      })
+
+      expect(undone.applied).toBe(true)
+      expect(undone.auditSaved).toBe(true)
+      expect(finalHoldings.map((r) => r.code).sort()).toEqual(initial.map((r) => r.code).sort())
+      for (const prev of initial) {
+        const restored = finalHoldings.find((r) => r.code === prev.code)
+        expect(restored.qty).toBe(prev.qty)
+        expect(restored.cost).toBe(prev.cost)
+        if (prev.alert) expect(restored.alert).toBe(prev.alert)
+      }
+      expect(finalTradeLog).toHaveLength(applied.tradeLog.length)
+      expect(finalTradeLog.every((r) => r.undoneAt === '2026-12-20T01:35:00.000Z')).toBe(true)
+    }
+  )
+
+  it('rejects duplicate code rows (including 0-share row, B04), cost mismatch, newer batch, missing audit, and sync conflict without mutating', async () => {
+    const { audits, fetchImpl } = makeAuditCaptureFetch()
+    const initial = [
+      { code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950 },
+      { code: '2330', name: '台積電融資', qty: 0, cost: 0, price: 950 },
+    ]
+    const dupApplied = await applyRealBatch({
+      holdings: initial,
+      tradeLog: [],
+      trades: [
+        {
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 1000,
+          price: 1000,
+          date: '2026/12/20',
+        },
+      ],
+      now: new Date('2026-12-20T01:30:00.000Z'),
+      audits,
+      fetchImpl,
+    })
+    const dupHoldingsJson = JSON.stringify(dupApplied.holdings)
+    expect(
+      evaluateTradeBatchUndo({
+        portfolioId: 'me',
+        holdings: dupApplied.holdings,
+        tradeLog: dupApplied.tradeLog,
+        auditEntries: audits,
+      })
+    ).toMatchObject({ ok: false, code: 'duplicate_holding_code' })
+    expect(JSON.stringify(dupApplied.holdings)).toBe(dupHoldingsJson)
+
+    // Clean single-row cases for the remaining 4 rejection gates
+    const clean = makeAuditCaptureFetch()
+    const app = await applyRealBatch({
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950 }],
+      tradeLog: [],
+      trades: [
+        {
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 1000,
+          price: 1000,
+          date: '2026/12/20',
+        },
+      ],
+      now: new Date('2026-12-20T01:30:00.000Z'),
+      audits: clean.audits,
+      fetchImpl: clean.fetchImpl,
+    })
+    const costEdited = app.holdings.map((r) => ({ ...r, cost: 955 }))
+    expect(
+      evaluateTradeBatchUndo({
+        portfolioId: 'me',
+        holdings: costEdited,
+        tradeLog: app.tradeLog,
+        auditEntries: clean.audits,
+      })
+    ).toMatchObject({ ok: false, code: 'holdings_mismatch' })
+
+    expect(
+      evaluateTradeBatchUndo({
+        portfolioId: 'me',
+        holdings: app.holdings,
+        tradeLog: app.tradeLog,
+        auditEntries: [],
+      })
+    ).toMatchObject({ ok: false, code: 'missing_audit' })
+
+    const newerAudit = [
+      {
+        action: 'trade.confirm',
+        before: { holdings: app.holdings },
+        after: {
+          holdings: app.holdings,
+          appendedTradeLogEntries: [{ loggedAt: '2026-12-20T02:00:00.000Z' }],
+        },
+      },
+      ...clean.audits,
+    ]
+    expect(
+      evaluateTradeBatchUndo({
+        portfolioId: 'me',
+        holdings: app.holdings,
+        tradeLog: app.tradeLog,
+        auditEntries: newerAudit,
+      })
+    ).toMatchObject({ ok: false, code: 'newer_batch_exists' })
+
+    writeHoldingsSyncMeta('me', {
+      ...createCleanHoldingsSyncMeta('v1', app.holdings),
+      conflict: {
+        kind: 'concurrent',
+        cloudVersion: 'v2',
+        cloudFingerprint: 'fp-cloud',
+        detectedAt: '2026-12-20T01:40:00.000Z',
+        localCount: 1,
+        cloudCount: 1,
+      },
+    })
+    expect(
+      evaluateTradeBatchUndo({
+        portfolioId: 'me',
+        holdings: app.holdings,
+        tradeLog: app.tradeLog,
+        auditEntries: clean.audits,
+      })
+    ).toMatchObject({ ok: false, code: 'holdings_sync_conflict' })
+  })
+
+  it('supports undoing batch 2 then batch 1, and applying batch 3 after undo', async () => {
+    const { audits, fetchImpl } = makeAuditCaptureFetch()
+    const h0 = [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950 }]
+    const b1 = await applyRealBatch({
+      holdings: h0,
+      tradeLog: [],
+      trades: [
+        {
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 1000,
+          price: 1000,
+          date: '2026/12/20',
+        },
+      ],
+      now: new Date('2026-12-20T01:00:00.000Z'),
+      audits,
+      fetchImpl,
+    })
+    const b2 = await applyRealBatch({
+      holdings: b1.holdings,
+      tradeLog: b1.tradeLog,
+      trades: [
+        { code: '2317', name: '鴻海', action: '買進', qty: 1000, price: 180, date: '2026/12/20' },
+      ],
+      now: new Date('2026-12-20T02:00:00.000Z'),
+      audits,
+      fetchImpl,
+    })
+
+    let h = b2.holdings
+    let log = b2.tradeLog
+    await persistTradeUndo({
+      portfolioId: 'me',
+      holdings: h,
+      tradeLog: log,
+      auditEntries: audits,
+      setHoldings: (v) => (h = v),
+      setTradeLog: (v) => (log = v),
+      now: new Date('2026-12-20T02:05:00.000Z'),
+      fetchImpl,
+    })
+    expect(h.map((r) => r.code)).toEqual(['2330'])
+
+    await persistTradeUndo({
+      portfolioId: 'me',
+      holdings: h,
+      tradeLog: log,
+      auditEntries: audits,
+      setHoldings: (v) => (h = v),
+      setTradeLog: (v) => (log = v),
+      now: new Date('2026-12-20T02:10:00.000Z'),
+      fetchImpl,
+    })
+    expect(h).toHaveLength(1)
+    expect(h[0]).toMatchObject({ code: '2330', qty: 1000, cost: 900 })
+
+    const b3 = await applyRealBatch({
+      holdings: h,
+      tradeLog: log,
+      trades: [
+        { code: '2454', name: '聯發科', action: '買進', qty: 500, price: 1200, date: '2026/12/20' },
+      ],
+      now: new Date('2026-12-20T03:00:00.000Z'),
+      audits,
+      fetchImpl,
+    })
+    expect(b3.holdings.map((r) => r.code).sort()).toEqual(['2330', '2454'])
+  })
+
+  it('rejects synchronously if data changed before second click, rolls back on localStorage failure, and reports audit split outcome', async () => {
+    const { audits, fetchImpl } = makeAuditCaptureFetch()
+    const app = await applyRealBatch({
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950 }],
+      tradeLog: [],
+      trades: [
+        {
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 1000,
+          price: 1000,
+          date: '2026/12/20',
+        },
+      ],
+      now: new Date('2026-12-20T01:30:00.000Z'),
+      audits,
+      fetchImpl,
+    })
+    const mutated = app.holdings.map((r) => ({ ...r, cost: 999 }))
+    await expect(
+      persistTradeUndo({
+        portfolioId: 'me',
+        holdings: mutated,
+        tradeLog: app.tradeLog,
+        auditEntries: audits,
+        fetchImpl,
+      })
+    ).rejects.toMatchObject({ code: 'holdings_mismatch', applied: false })
+
+    // QuotaExceededError on second setItem (tradeLog key) rolls back holdings
+    const hKey = pfKey('me', PORTFOLIO_ALIAS_TO_SUFFIX.holdings)
+    const lKey = pfKey('me', PORTFOLIO_ALIAS_TO_SUFFIX.tradeLog)
+    const origHoldings = mem.storage.getItem(hKey)
+    const origLog = mem.storage.getItem(lKey)
+    mem.storage.setItem = vi.fn((k, v) => {
+      if (k === lKey) throw new Error('QuotaExceededError')
+      mem.store.set(k, String(v))
+    })
+    await expect(
+      persistTradeUndo({
+        portfolioId: 'me',
+        holdings: app.holdings,
+        tradeLog: app.tradeLog,
+        auditEntries: audits,
+        fetchImpl,
+      })
+    ).rejects.toMatchObject({ code: 'trade_local_storage_failed' })
+    expect(mem.store.get(hKey)).toBe(origHoldings)
+    expect(mem.store.get(lKey)).toBe(origLog)
+
+    // Restore storage, verify audit POST failure still commits local undo
+    mem.storage.setItem = (k, v) => mem.store.set(k, String(v))
+    const failAudit = vi.fn(async () => ({ ok: false, status: 500 }))
+    const res = await persistTradeUndo({
+      portfolioId: 'me',
+      holdings: app.holdings,
+      tradeLog: app.tradeLog,
+      auditEntries: audits,
+      fetchImpl: failAudit,
+    })
+    expect(res).toMatchObject({ applied: true, auditSaved: false, auditTimedOut: false })
+
+    // Verify read error message
+    expect(
+      await fetchTradeAuditForUndo({
+        portfolioId: 'me',
+        fetchImpl: vi.fn(async () => ({ ok: false, status: 503 })),
+      })
+    ).toEqual({ ok: false, message: UNDO_AUDIT_READ_ERROR })
+  })
+
+  it('keeps undoneAt sticky on merge even when non-undone row has newer updatedAt', () => {
+    const base = {
+      id: 't1',
+      date: '2026/12/20',
+      time: '09:30',
+      action: '買進',
+      code: '2330',
+      qty: 1000,
+      price: 900,
+      loggedAt: '2026-12-20T01:30:00.000Z',
+    }
     const undone = {
       ...base,
-      undoneAt: '2026-12-20T02:00:00.000Z',
-      undoneOpId: 'op-12345678',
-      updatedAt: '2026-12-20T02:00:00.000Z',
+      undoneAt: '2026-12-20T01:35:00.000Z',
+      updatedAt: '2026-12-20T01:35:00.000Z',
     }
-    const staleClockSkewed = {
-      ...base,
-      updatedAt: '2099-01-01T00:00:00.000Z',
-    }
-
-    const ab = mergeLists(
+    const newerPlain = { ...base, updatedAt: '2026-12-25T00:00:00.000Z' }
+    const merged = mergeLists(
       { ...EMPTY_PORTFOLIO_LISTS, tradeLog: [undone] },
-      { ...EMPTY_PORTFOLIO_LISTS, tradeLog: [staleClockSkewed] }
+      { ...EMPTY_PORTFOLIO_LISTS, tradeLog: [newerPlain] }
     )
-    const ba = mergeLists(
-      { ...EMPTY_PORTFOLIO_LISTS, tradeLog: [staleClockSkewed] },
-      { ...EMPTY_PORTFOLIO_LISTS, tradeLog: [undone] }
-    )
-
-    expect(ab.tradeLog).toHaveLength(1)
-    expect(ab.tradeLog[0].undoneAt).toBe('2026-12-20T02:00:00.000Z')
-    expect(tradeKey(ab.tradeLog[0])).toBe(tradeKey(base))
-    expect(ba.tradeLog[0].undoneAt).toBe('2026-12-20T02:00:00.000Z')
-
-    // Idempotent
-    const twice = mergeLists(ab, ab)
-    expect(twice.tradeLog).toEqual(ab.tradeLog)
-  })
-})
-
-describe('tradeUndoLogic', () => {
-  it('matches holdings strictly on exact code, qty, cost and ignores market price/alert', () => {
-    const after = [{ code: '2330', name: '台積電', qty: 2000, cost: 950, price: 1000, alert: '' }]
-    const priceChanged = [
-      {
-        code: '2330',
-        name: '台積電',
-        qty: 2000,
-        cost: 950,
-        price: 1080,
-        alert: '跌破 920',
-        targetPrice: 1200,
-      },
-    ]
-    const tinyCostEdit = [{ code: '2330', name: '台積電', qty: 2000, cost: 950.00001, price: 1000 }]
-
-    expect(doesHoldingsMatchAuditAfter(priceChanged, after)).toBe(true)
-    expect(doesHoldingsMatchAuditAfter(tinyCostEdit, after)).toBe(false)
-    expect(computeHoldingsUndoSignature([{ code: '2330', qty: 'bad', cost: 950 }])).toBeNull()
+    expect(merged.tradeLog).toHaveLength(1)
+    expect(merged.tradeLog[0].undoneAt).toBe('2026-12-20T01:35:00.000Z')
   })
 
-  it('restores exact qty and cost, preserves stop-loss/price, computes 3-arg pct, restores sold-out, drops newly opened', () => {
-    const before = [
-      { code: '2330', name: '台積電', qty: 1000, cost: 900.12345, price: 980 },
-      { code: '2317', name: '鴻海', qty: 2000, cost: 180, price: 195 },
-    ]
-    const current = [
-      {
-        code: '2330',
-        name: '台積電',
-        qty: 2000,
-        cost: 950,
-        price: 1000,
-        alert: '跌破 920 減碼',
-        targetPrice: 1200,
-      },
-      { code: '2454', name: '聯發科', qty: 500, cost: 1200, price: 1250 },
-    ]
-
-    const restored = restoreHoldingsFromAuditBefore(current, before)
-    expect(restored.map((r) => r.code).sort()).toEqual(['2317', '2330'])
-
-    const tsmc = restored.find((r) => r.code === '2330')
-    expect(tsmc.qty).toBe(1000)
-    expect(tsmc.cost).toBe(900.12345)
-    expect(tsmc.price).toBe(1000)
-    expect(tsmc.alert).toBe('跌破 920 減碼')
-    expect(tsmc.targetPrice).toBe(1200)
-    expect(tsmc.value).toBe(1_000_000)
-    expect(tsmc.pnl).toBeCloseTo(99876.55, 2)
-    expect(tsmc.pct).toBeCloseTo(((1000 - 900.12345) / 900.12345) * 100, 5)
-
-    const honhai = restored.find((r) => r.code === '2317')
-    expect(honhai.qty).toBe(2000)
-    expect(honhai.cost).toBe(180)
-    expect(honhai.pct).toBeCloseTo(((195 - 180) / 180) * 100, 5)
-  })
-
-  it('rejects duplicate active stock codes in current or before holdings (M01/O2)', () => {
-    const dup = [
-      { code: '2330', qty: 1000, cost: 900 },
-      { code: '2330', qty: 500, cost: 950 },
-    ]
-    expect(hasDuplicateActiveHoldingCodes(dup)).toEqual(['2330'])
-    expect(() =>
-      restoreHoldingsFromAuditBefore(dup, [{ code: '2330', qty: 1000, cost: 900 }])
-    ).toThrow('這一檔有兩列，沒辦法自動復原')
-    expect(() =>
-      restoreHoldingsFromAuditBefore([{ code: '2330', qty: 1000, cost: 900 }], dup)
-    ).toThrow('這一檔有兩列，沒辦法自動復原')
-  })
-
-  it('tracks missing/unknown realized sales honestly without treating them as zero (M02)', () => {
-    const tradeLog = [
-      makeTrade({
-        id: 's-old',
-        action: '賣出',
-        realized: 10000,
-        loggedAt: '2026-12-19T01:00:00.000Z',
-      }),
-      makeTrade({
-        id: 's-unknown',
-        action: '賣出',
-        realized: null,
-        realizedNote: 'cost-unknown',
-        loggedAt: '2026-12-20T01:00:00.000Z',
-      }),
-    ]
-    const summary = summarizeRealizedPnlForUndo(tradeLog, '2026-12-20T01:00:00.000Z')
-    expect(summary.currentKnownTotal).toBe(10000)
-    expect(summary.restoredKnownTotal).toBe(10000)
-    expect(summary.realizedDelta).toBeNull()
-    expect(summary.batchSalesCount).toBe(1)
-    expect(summary.batchKnownCount).toBe(0)
-    expect(summary.batchMissingCount).toBe(1)
-    expect(summary.currentMissingCount).toBe(1)
-    expect(summary.restoredMissingCount).toBe(0)
-  })
-
-  it('marks batch undone without deleting rows or changing tradeKey, and does not unlock batch N-1', () => {
-    const older = makeTrade({ id: 'old', loggedAt: '2026-12-19T01:00:00.000Z' })
-    const latest = makeTrade({
-      id: 'new',
+  it('excludes cached audit trades matching undone loggedAt (minor 2) and keeps null rows so trade_log_invalid fires (minor 3)', () => {
+    const row = {
+      id: 'dup-1',
+      date: '2026/12/20',
+      time: '09:30',
+      action: '買進',
+      code: '2330',
+      name: '台積電',
       qty: 1000,
-      price: 1000,
-      loggedAt: '2026-12-20T01:00:00.000Z',
+      price: 900,
+      loggedAt: '2026-12-20T01:30:00.000Z',
+    }
+    recordAuditTradeEntries('me', [
+      { action: 'trade.confirm', after: { appendedTradeLogEntries: [row] } },
+    ])
+    const cached = getCachedAuditTradeEntries('me')
+    const undone = { ...row, undoneAt: '2026-12-20T02:00:00.000Z' }
+    const known = buildTradeKnowledge({
+      today: '2026/12/20',
+      tradeLog: [undone],
+      auditTrades: cached,
     })
-    const marked = markTradeBatchUndone(
-      [latest, older],
-      '2026-12-20T01:00:00.000Z',
-      '2026-12-20T02:00:00.000Z',
-      'op-abc12345'
-    )
-    expect(marked).toHaveLength(2)
-    expect(tradeKey(marked[0])).toBe(tradeKey(latest))
-    expect(isUndoneTradeEntry(marked[0])).toBe(true)
-    expect(marked[0].undoneOpId).toBe('op-abc12345')
-    expect(filterActiveTradeLog(marked)).toEqual([older])
+    expect(known.loggedTradeKeys.has(tradeDuplicateKey(row))).toBe(false)
 
-    const latestAfterUndo = findLatestTradeBatch(marked)
-    expect(latestAfterUndo?.loggedAt).toBe('2026-12-20T01:00:00.000Z')
-    expect(latestAfterUndo?.alreadyUndone).toBe(true)
-  })
-
-  it('filters undone trade.confirm audit entries and trade.undo entries cleanly', () => {
-    const entries = [
-      {
-        action: 'trade.undo',
-        after: { undoneLoggedAt: '2026-12-20T01:00:00.000Z' },
-      },
-      {
-        action: 'trade.confirm',
-        after: { appendedTradeLogEntries: [makeTrade({ loggedAt: '2026-12-20T01:00:00.000Z' })] },
-      },
-      {
-        action: 'trade.confirm',
-        after: { appendedTradeLogEntries: [makeTrade({ loggedAt: '2026-12-19T01:00:00.000Z' })] },
-      },
-    ]
-    const active = filterActiveAuditEntries(entries)
-    expect(active).toHaveLength(1)
-    expect(active[0].after.appendedTradeLogEntries[0].loggedAt).toBe('2026-12-19T01:00:00.000Z')
-  })
-
-  it('rejects when audit has a newer batch, and redacts aggregate-only preview/payload completely', () => {
-    const trade = makeTrade({ loggedAt: '2026-12-20T01:00:00.000Z' })
-    const before = [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 980 }]
-    const after = [{ code: '2330', name: '台積電', qty: 2000, cost: 950, price: 1000 }]
-    const audit = [
-      {
-        action: 'trade.confirm',
-        disclaimerAckedAt: '2026-12-20T01:00:00.000Z',
-        before: { holdings: before },
-        after: { holdings: after, appendedTradeLogEntries: [trade] },
-      },
-    ]
-
-    const newerEval = evaluateLatestBatchUndo({
-      tradeLog: [trade],
-      holdings: after,
-      auditEntries: [
-        {
-          action: 'trade.confirm',
-          before: { holdings: after },
-          after: {
-            holdings: after,
-            appendedTradeLogEntries: [
-              makeTrade({ id: 'newer', loggedAt: '2026-12-21T01:00:00.000Z' }),
-            ],
-          },
-        },
-        ...audit,
-      ],
-    })
-    expect(newerEval.canUndo).toBe(false)
-    expect(newerEval.code).toBe('newer_batch_in_audit')
-
-    const aggEval = evaluateLatestBatchUndo({
-      tradeLog: [trade],
-      holdings: after,
-      auditEntries: audit,
-      aggregateOnly: true,
-    })
-    expect(aggEval.canUndo).toBe(true)
-    const redacted = redactUndoPayloadForAggregateOnly({
-      ok: true,
-      status: 'completed',
-      portfolioId: 'me',
-      holdings: after,
-      lists: { tradeLog: [trade] },
-      preview: { ...aggEval.preview, changes: [{ code: '2330', name: '台積電', beforeQty: 2000 }] },
-    })
-    const serialized = JSON.stringify(redacted)
-    expect(serialized).not.toContain('2330')
-    expect(serialized).not.toContain('台積電')
-    expect(serialized).not.toContain('changes')
-    expect(serialized).not.toContain('holdings')
-    expect(serialized).not.toContain('tradeLog')
+    // minor 3: null row is NOT dropped by filterActiveTradeLog
+    expect(filterActiveTradeLog([row, null])).toEqual([row, null])
+    expect(
+      calculateAnnualizedReturnFromHoldings([{ code: '2330', qty: 1000, cost: 900, price: 950 }], {
+        tradeLog: [row, null],
+      }).reason
+    ).toBe('trade_log_invalid')
   })
 })

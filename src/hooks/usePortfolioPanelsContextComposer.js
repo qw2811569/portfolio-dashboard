@@ -930,6 +930,8 @@ export function usePortfolioPanelsContextComposer({
       log: {
         portfolioId: activePortfolioId,
         tradeLog,
+        holdings: safeHoldings,
+        disclaimerAckedAt: tradeCapture?.tradeDisclaimer?.ackedAt || '',
         viewMode: renderViewMode,
       },
       news: {
@@ -1185,6 +1187,11 @@ export function usePortfolioPanelsContextComposer({
         upsertFundamentalsEntry: tradeCapture.upsertFundamentalsEntry,
         createDefaultFundamentalDraft: tradeCapture.createDefaultFundamentalDraft,
         toSlashDate: todayInTaipei,
+      },
+      log: {
+        setHoldings: tradeCapture.setHoldings || null,
+        setTradeLog: tradeCapture.setTradeLog || null,
+        flashSaved: tradeCapture.flashSaved || null,
       },
       news: {
         setReviewForm,

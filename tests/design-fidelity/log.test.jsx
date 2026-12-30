@@ -325,4 +325,16 @@ describe('Log · DESIGN-LOCK · editorial structure', () => {
     expect(panel).toHaveAttribute('data-layout', 'mobile-single-column')
     expect(countGridTracks(getComputedStyle(grid).gridTemplateColumns)).toBe(1)
   })
+
+  it('locks undo button touch height and renders undone badge without breaking editorial layout', () => {
+    window.history.replaceState(null, '', '/portfolio/me/log?capture=canonical')
+    setViewportMatch({ width: 375, height: 812, pointer: 'coarse' })
+    const rows = buildRows()
+    rows[0] = { ...rows[0], undoneAt: '2026-07-24T05:00:00.000Z' }
+    render(<LogPanel tradeLog={rows} portfolioId="me" />)
+
+    expect(screen.getByTestId('trade-log-undone-badge')).toHaveTextContent('已復原')
+    const btnRule = extractCssRule('.trade-log-undo-btn,')
+    expect(btnRule).toContain('min-height: 44px')
+  })
 })

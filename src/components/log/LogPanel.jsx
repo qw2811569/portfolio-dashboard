@@ -1547,10 +1547,13 @@ export function LogPanel({
             {activeUndoPreview?.hasBatch ? (
               <div className="trade-log-undo-bar-row">
                 <span className="trade-log-undo-meta">
-                  {`最新一批：${activeUndoPreview.preview?.batchTradeCount ?? 0} 筆`}
-                  {activeUndoPreview.preview?.batchDate
-                    ? `（${activeUndoPreview.preview.batchDate}）`
-                    : ''}
+                  {activeUndoPreview.preview
+                    ? `最新一批：${activeUndoPreview.preview.batchTradeCount} 筆${
+                        activeUndoPreview.preview.batchDate
+                          ? `（${activeUndoPreview.preview.batchDate}）`
+                          : ''
+                      }`
+                    : '最新一批'}
                 </span>
                 <button
                   type="button"

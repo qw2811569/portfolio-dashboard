@@ -1126,4 +1126,264 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
     ).toEqual({ ok: false, message: UNDO_AUDIT_READ_ERROR })
     expect(brainAborted).toBe(true)
   })
+
+  it('M01 (Round 7): cross-checks audit tradeLogCount order for clock skew while preserving normal consecutive undo, legacy records, and shortened logs', async () => {
+    const clockSkewMsg = '兩台裝置的時間對不上，沒辦法確定哪一批是最後記的，先不能復原'
+    const baseHoldings = [
+      { code: '2330', name: '台積電', qty: 1000, cost: 900, price: 1000 },
+      { code: '2317', name: '鴻海', qty: 1000, cost: 180, price: 200 },
+    ]
+
+    // 1. Two different stocks, phone clock 30s slower, both audits saved -> blocked
+    {
+      const { audits, fetchImpl } = makeAuditCaptureFetch()
+      const step1 = await applyRealBatch({
+        holdings: baseHoldings,
+        tradeLog: [],
+        trades: [
+          {
+            action: '買進',
+            code: '2330',
+            name: '台積電',
+            qty: 1000,
+            price: 1000,
+            date: '2026/12/20',
+          },
+        ],
+        now: new Date('2026-12-20T01:30:00.000Z'),
+        audits,
+        fetchImpl,
+      })
+      const step2 = await applyRealBatch({
+        holdings: step1.holdings,
+        tradeLog: step1.tradeLog,
+        trades: [
+          { action: '買進', code: '2317', name: '鴻海', qty: 1000, price: 200, date: '2026/12/20' },
+        ],
+        now: new Date('2026-12-20T01:29:50.000Z'),
+        audits,
+        fetchImpl,
+      })
+      const holdingsBefore = structuredClone(step2.holdings)
+      const logBefore = structuredClone(step2.tradeLog)
+      const setHoldings = vi.fn()
+      const setTradeLog = vi.fn()
+
+      expect(
+        evaluateTradeBatchUndo({
+          portfolioId: 'me',
+          holdings: step2.holdings,
+          tradeLog: step2.tradeLog,
+          auditEntries: audits,
+          holdingsConfirmed: true,
+        })
+      ).toMatchObject({ ok: false, code: 'clock_skew_batch_order', reason: clockSkewMsg })
+
+      await expect(
+        persistTradeUndo({
+          portfolioId: 'me',
+          holdings: step2.holdings,
+          tradeLog: step2.tradeLog,
+          auditEntries: audits,
+          holdingsConfirmed: true,
+          setHoldings,
+          setTradeLog,
+          fetchImpl: vi.fn(async () => ({ ok: true, json: async () => ({ saved: true }) })),
+        })
+      ).rejects.toMatchObject({ code: 'clock_skew_batch_order', publicMessage: clockSkewMsg })
+
+      expect(setHoldings).not.toHaveBeenCalled()
+      expect(setTradeLog).not.toHaveBeenCalled()
+      expect(step2.holdings).toEqual(holdingsBefore)
+      expect(step2.tradeLog).toEqual(logBefore)
+    }
+
+    // 2. Normal clocks: undo B (audit POST fails offline) then A -> both succeed
+    {
+      localStorage.clear()
+      const { audits, fetchImpl } = makeAuditCaptureFetch()
+      const stepA = await applyRealBatch({
+        holdings: baseHoldings,
+        tradeLog: [],
+        trades: [
+          {
+            action: '買進',
+            code: '2330',
+            name: '台積電',
+            qty: 1000,
+            price: 1000,
+            date: '2026/12/20',
+          },
+        ],
+        now: new Date('2026-12-20T01:30:00.000Z'),
+        audits,
+        fetchImpl,
+      })
+      const stepB = await applyRealBatch({
+        holdings: stepA.holdings,
+        tradeLog: stepA.tradeLog,
+        trades: [
+          { action: '買進', code: '2317', name: '鴻海', qty: 1000, price: 200, date: '2026/12/20' },
+        ],
+        now: new Date('2026-12-20T01:40:00.000Z'),
+        audits,
+        fetchImpl,
+      })
+      let holdingsNow = stepB.holdings
+      let tradeLogNow = stepB.tradeLog
+      const undoB = await persistTradeUndo({
+        portfolioId: 'me',
+        holdings: holdingsNow,
+        tradeLog: tradeLogNow,
+        auditEntries: audits,
+        holdingsConfirmed: true,
+        now: new Date('2026-12-20T01:45:00.000Z'),
+        setHoldings: (h) => {
+          holdingsNow = h
+        },
+        setTradeLog: (l) => {
+          tradeLogNow = l
+        },
+        fetchImpl: vi.fn(async () => ({ ok: false, status: 503 })),
+      })
+      expect(undoB.auditSaved).toBe(false)
+      expect(holdingsNow.find((r) => r.code === '2317').qty).toBe(1000)
+
+      const undoA = await persistTradeUndo({
+        portfolioId: 'me',
+        holdings: holdingsNow,
+        tradeLog: tradeLogNow,
+        auditEntries: audits,
+        holdingsConfirmed: true,
+        now: new Date('2026-12-20T01:46:00.000Z'),
+        setHoldings: (h) => {
+          holdingsNow = h
+        },
+        setTradeLog: (l) => {
+          tradeLogNow = l
+        },
+        fetchImpl: vi.fn(async () => ({ ok: true, json: async () => ({ saved: true }) })),
+      })
+      expect(undoA.auditSaved).toBe(true)
+      expect(holdingsNow.find((r) => r.code === '2330').qty).toBe(1000)
+    }
+
+    // 3. Legacy audit records missing tradeLogCount -> skip count check, follow timestamp order
+    {
+      localStorage.clear()
+      const { audits, fetchImpl } = makeAuditCaptureFetch()
+      const step1 = await applyRealBatch({
+        holdings: baseHoldings,
+        tradeLog: [],
+        trades: [
+          {
+            action: '買進',
+            code: '2330',
+            name: '台積電',
+            qty: 1000,
+            price: 1000,
+            date: '2026/12/20',
+          },
+        ],
+        now: new Date('2026-12-20T01:30:00.000Z'),
+        audits,
+        fetchImpl,
+      })
+      const step2 = await applyRealBatch({
+        holdings: step1.holdings,
+        tradeLog: step1.tradeLog,
+        trades: [
+          { action: '買進', code: '2317', name: '鴻海', qty: 1000, price: 200, date: '2026/12/20' },
+        ],
+        now: new Date('2026-12-20T01:29:50.000Z'),
+        audits,
+        fetchImpl,
+      })
+      const legacyAudits = audits.map((record) => {
+        const cloned = structuredClone(record)
+        delete cloned.before.tradeLogCount
+        delete cloned.after.tradeLogCount
+        return cloned
+      })
+      expect(
+        evaluateTradeBatchUndo({
+          portfolioId: 'me',
+          holdings: step2.holdings,
+          tradeLog: step2.tradeLog,
+          auditEntries: legacyAudits,
+          holdingsConfirmed: true,
+        })
+      ).toMatchObject({ ok: true, batchLoggedAt: '2026-12-20T01:30:00.000Z' })
+
+      // Still blocks via timestamp check when a newer-timestamp batch exists
+      const olderOnlyLog = step2.tradeLog.filter(
+        (row) => row.loggedAt === '2026-12-20T01:29:50.000Z'
+      )
+      expect(
+        evaluateTradeBatchUndo({
+          portfolioId: 'me',
+          holdings: step2.holdings,
+          tradeLog: olderOnlyLog,
+          auditEntries: legacyAudits,
+          holdingsConfirmed: true,
+        })
+      ).toMatchObject({ ok: false, code: 'newer_batch_exists' })
+    }
+
+    // 4. Shortened tradeLog after backup import: old high-count record not in tradeLog does not block
+    {
+      localStorage.clear()
+      const { audits, fetchImpl } = makeAuditCaptureFetch()
+      const fresh = await applyRealBatch({
+        holdings: baseHoldings,
+        tradeLog: [],
+        trades: [
+          {
+            action: '買進',
+            code: '2330',
+            name: '台積電',
+            qty: 1000,
+            price: 1000,
+            date: '2026/12/20',
+          },
+        ],
+        now: new Date('2026-12-20T01:30:00.000Z'),
+        audits,
+        fetchImpl,
+      })
+      const staleImportedAudit = {
+        ts: '2026-12-01T01:00:05.000Z',
+        portfolioId: 'me',
+        action: 'trade.confirm',
+        disclaimerAckedAt: '2026-12-01T00:00:00.000Z',
+        before: { holdings: baseHoldings, tradeLogCount: 10 },
+        after: {
+          holdings: baseHoldings,
+          tradeLogCount: 11,
+          appendedTradeLogEntries: [
+            {
+              id: 'gone-row-1',
+              action: '買進',
+              code: '2454',
+              name: '聯發科',
+              qty: 1000,
+              price: 1200,
+              date: '2026/12/01',
+              time: '',
+              loggedAt: '2026-12-01T01:00:00.000Z',
+            },
+          ],
+        },
+      }
+      expect(
+        evaluateTradeBatchUndo({
+          portfolioId: 'me',
+          holdings: fresh.holdings,
+          tradeLog: fresh.tradeLog,
+          auditEntries: [staleImportedAudit, ...audits],
+          holdingsConfirmed: true,
+        })
+      ).toMatchObject({ ok: true, batchLoggedAt: '2026-12-20T01:30:00.000Z' })
+    }
+  })
 })

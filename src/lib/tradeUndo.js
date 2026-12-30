@@ -26,6 +26,7 @@ import { filterActiveAuditEntries, removeCachedAuditBatch } from './tradeAuditCa
 
 export const UNDO_AUDIT_READ_ERROR = '讀不到這批的紀錄，先不能復原，等一下再試'
 export const UNDO_CLOUD_CHANGED_ERROR = '持股版本還沒對上，等存檔完成或重新整理後再試'
+export const UNDO_CLOCK_SKEW_ERROR = '兩台裝置的時間對不上，沒辦法確定哪一批是最後記的，先不能復原'
 
 function normalizeCodeKey(value) {
   return String(value ?? '')
@@ -60,6 +61,31 @@ function getAppendedEntries(auditRecord) {
 
 function buildBatchSignature(entries) {
   return entries.map(tradeKey).sort().join('\n')
+}
+
+function readNonNegativeInteger(value) {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null
+}
+
+function readAuditTradeLogCounts(record) {
+  const beforeCount = readNonNegativeInteger(record?.before?.tradeLogCount)
+  const afterCount = readNonNegativeInteger(record?.after?.tradeLogCount)
+  return beforeCount != null && afterCount != null ? { beforeCount, afterCount } : null
+}
+
+function isAuditBatchActiveInTradeLog(
+  record,
+  targetBatchLoggedAt,
+  activeStampsInLog,
+  activeTradeKeysInLog
+) {
+  return getAppendedEntries(record).some((entry) => {
+    const entryStamp = readStamp(entry?.loggedAt)
+    if (entryStamp) {
+      return entryStamp !== targetBatchLoggedAt && activeStampsInLog.has(entryStamp)
+    }
+    return activeTradeKeysInLog.has(tradeKey(entry))
+  })
 }
 
 function createUndoError(message, code, status = 409) {
@@ -346,6 +372,32 @@ export function evaluateTradeBatchUndo({
     ) || null
   if (!auditRecord) {
     return fail('missing_audit', '稽核紀錄找不到這一批成交的快照，無法復原')
+  }
+
+  // Cross-check clock-independent tradeLogCount order alongside the timestamp check above.
+  const targetCounts = readAuditTradeLogCounts(auditRecord)
+  if (targetCounts) {
+    const activeLogRows = (Array.isArray(tradeLog) ? tradeLog : []).filter(
+      (row) => row && typeof row === 'object' && !isUndoneTradeRow(row)
+    )
+    const activeStampsInLog = new Set(
+      activeLogRows.map((row) => readStamp(row.loggedAt)).filter(Boolean)
+    )
+    const activeTradeKeysInLog = new Set(activeLogRows.map(tradeKey))
+    const hasLaterCountBatch = activeConfirmRecords.some((record) => {
+      if (record === auditRecord) return false
+      const candidateCounts = readAuditTradeLogCounts(record)
+      if (!candidateCounts || candidateCounts.beforeCount < targetCounts.afterCount) return false
+      return isAuditBatchActiveInTradeLog(
+        record,
+        batch.batchLoggedAt,
+        activeStampsInLog,
+        activeTradeKeysInLog
+      )
+    })
+    if (hasLaterCountBatch) {
+      return fail('clock_skew_batch_order', UNDO_CLOCK_SKEW_ERROR)
+    }
   }
 
   const auditBatchEntries = getAppendedEntries(auditRecord).filter(

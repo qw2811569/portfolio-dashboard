@@ -331,7 +331,7 @@ export function tokenizeHeadline(title, aliases, kind, toIso) {
       const day = parseIntStrict(rawDay1 ?? rawDay2 ?? '')
       if (!isValidMonthDay(month, day)) return all
       const relOffset = relYear === '明年' ? 1 : relYear === '去年' ? -1 : 0
-      return put(toIso(month, day, undefined, relOffset))
+      return `${relYear}${put(toIso(month, day, undefined, relOffset))}`
     })
     .replace(
       /(?<![\d/.])(\d{1,2})\s*(?:月\s*(\d{1,2})\s*日|\/\s*(\d{1,2})(?![\d/.])(?!\s*(?:奈米|nm|%|倍|成|分)))/giu,

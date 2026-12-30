@@ -1774,15 +1774,11 @@ describe('E7 daily 16:10 meeting event persistence', () => {
     expect(extractDate('2026-12-31 10:00:00', '2454', '聯發科明年初1月14日法說會登場')).toBe(
       '2027-01-14'
     )
-    expect(extractDate('2027-01-01 10:00:00', '2330', '台積電去年底12月31日法說會重點')).toBe(
-      '2026-12-31'
-    )
+    expect(extractDate('2027-01-01 10:00:00', '2330', '台積電去年底12月31日法說會重點')).toBeNull()
     expect(extractDate('2027-01-04 10:00:00', '2317', '鴻海今年底12月28日法說會登場')).toBe(
       '2027-12-28'
     )
-    expect(extractDate('2027-01-04 10:00:00', '2330', '台積電去年底12月29日法說會重點')).toBe(
-      '2026-12-29'
-    )
+    expect(extractDate('2027-01-04 10:00:00', '2330', '台積電去年底12月29日法說會重點')).toBeNull()
     expect(extractDate('2027-01-04 10:00:00', '2454', '聯發科明年初1月14日法說會登場')).toBe(
       '2028-01-14'
     )
@@ -1792,12 +1788,50 @@ describe('E7 daily 16:10 meeting event persistence', () => {
     expect(extractDate('2027-01-04 10:00:00', '2330', '台積電明年7月15日法說會登場')).toBe(
       '2028-07-15'
     )
-    expect(extractDate('2027-01-04 10:00:00', '2330', '台積電去年12月20日法說會重點')).toBe(
-      '2026-12-20'
-    )
+    expect(extractDate('2027-01-04 10:00:00', '2330', '台積電去年12月20日法說會重點')).toBeNull()
     expect(extractDate('2027-01-04 10:00:00', '2330', '台積電今年中6月15日法說會登場')).toBe(
       '2027-06-15'
     )
+  })
+
+  it('PD-89: preserves relative year prefix so a second dated clause never drops the primary meeting date', () => {
+    const cases = [
+      {
+        newsAt: '2027-01-04 10:00:00',
+        title: '台積電法說會訂於1月8日，去年12月31日董事會通過擴產案',
+        expectedKind: 'conference',
+        expectedDate: '2027-01-08',
+      },
+      {
+        newsAt: '2027-01-04 10:00:00',
+        title: '台積電法說會1/8，去年底12/31外資買超',
+        expectedKind: 'conference',
+        expectedDate: '2027-01-08',
+      },
+      {
+        newsAt: '2027-01-04 10:00:00',
+        title: '台積電法說會訂於1/8，今年1/5先公布營收',
+        expectedKind: 'conference',
+        expectedDate: '2027-01-08',
+      },
+      {
+        newsAt: '2027-05-20 10:00:00',
+        title: '台積電股東常會訂於6月4日，今年5月28日開放領取紀念品',
+        expectedKind: 'shareholder',
+        expectedDate: '2027-06-04',
+      },
+    ]
+
+    for (const c of cases) {
+      const mentions = extractMeetingMentionsFromNewsRows(
+        [{ date: c.newsAt, title: c.title, link: 'https://example.com/rel-prefix' }],
+        '2330',
+        { today: new Date(`${c.newsAt.slice(0, 10)}T16:10:00+08:00`) }
+      )
+      expect(mentions, c.title).toHaveLength(1)
+      expect(mentions[0].kind, c.title).toBe(c.expectedKind)
+      expect(mentions[0].meetingDate, c.title).toBe(c.expectedDate)
+    }
   })
 
   it('PD-89: keeps a single unchanged record when re-collecting a matching news article over an existing snapshot', async () => {
@@ -1846,6 +1880,8 @@ describe('E7 daily 16:10 meeting event persistence', () => {
     const saved = await readDailyEventsSnapshot()
     expect(saved.meetingParserVersion).toBeUndefined()
     expect(saved.meetingBackfillPendingDatesByCode).toBeUndefined()
+    expect(saved.stats.finmindCount).toBe(1)
+    expect(saved.stats.finmindCarriedCount).toBe(0)
     expect(saved.meetingMentions).toHaveLength(1)
     expect(saved.meetingMentions[0].meetingDate).toBe('2027-01-14')
     const confEvents = saved.events.filter(

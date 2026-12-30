@@ -17,6 +17,7 @@ import {
   getPortfolioListsSyncSnapshot,
   subscribePortfolioListsSync,
 } from '../../lib/portfolioListsSync.js'
+import { isHostSyncedPortfolio, readMeLists } from '../../lib/portfolioListsLocal.js'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
 import { isUndoneTradeRow } from '../../lib/portfolioListsMerge.js'
 import {
@@ -1386,7 +1387,7 @@ export function LogPanel({
 
   const undoPreview = undoConfirm?.preview || null
   const undoPreviewRealized = useMemo(() => {
-    if (!undoConfirm) return null
+    if (!undoConfirm || undoCommitting) return null
     if (realizedDegraded) return { degraded: true, beforeRealized: null, afterRealized: null }
     const sourceItems = useOwnerLocalTradeLog
       ? (Array.isArray(tradeLog) ? tradeLog : []).map((entry, idx) =>
@@ -1406,7 +1407,7 @@ export function LogPanel({
         sourceItems.filter((item) => item.loggedAt !== undoConfirm.batchLoggedAt)
       ),
     }
-  }, [undoConfirm, realizedDegraded, useOwnerLocalTradeLog, tradeLog, items])
+  }, [undoConfirm, undoCommitting, realizedDegraded, useOwnerLocalTradeLog, tradeLog, items])
 
   const setUndo = (patch = {}, scope = undoScope) =>
     setUndoUi({ ...EMPTY_UNDO_UI, scope, ...patch })
@@ -1509,13 +1510,17 @@ export function LogPanel({
         }
       }
       // Lock Cancel synchronously before persistTradeUndo commits local holdings and tradeLog.
+      // Read the freshly synced localStorage tradeLog (not stale component props) with zero await.
+      const syncedTradeLog = isHostSyncedPortfolio(targetPid)
+        ? readMeLists().tradeLog
+        : live.tradeLog
       undoCommittingRef.current = true
       setUndo({ confirm: boundConfirm, busy: true, committing: true }, targetScope)
       persistTradeUndo({
         portfolioId: targetPid,
         holdings: live.holdings,
         holdingsConfirmed: live.holdingsConfirmed,
-        tradeLog: live.tradeLog,
+        tradeLog: syncedTradeLog,
         auditEntries: snapshot.auditEntries,
         cloudHoldingsVersion: snapshot.cloudHoldingsVersion,
         expectedBatchLoggedAt: boundConfirm.batchLoggedAt,
@@ -1608,31 +1613,45 @@ export function LogPanel({
                     undoPreview.batchDate ? `（${undoPreview.batchDate}）` : ''
                   }`}
                 </div>
-                {undoPreview.changes.length > 0 ? (
-                  <div className="trade-log-undo-changes" data-testid="trade-log-undo-changes">
-                    {undoPreview.changes.map((change) => (
-                      <div key={change.code} className="trade-log-undo-change-row">
-                        <span className="trade-log-undo-change-code">{`${change.code} ${change.name}`}</span>
-                        <span className="trade-log-undo-change-val">{`股數 ${formatQty(change.beforeQty)} → ${formatQty(change.afterQty)}`}</span>
-                        <span className="trade-log-undo-change-val">
-                          {`成本 ${change.beforeCost == null ? '—' : formatPriceWithCurrency(change.beforeCost)} → ${change.afterCost == null ? '—' : formatPriceWithCurrency(change.afterCost)}`}
-                        </span>
+                {undoCommitting ? (
+                  <div
+                    className="trade-log-undo-committing"
+                    data-testid="trade-log-undo-committing"
+                  >
+                    已寫入，正在等稽核紀錄確認
+                  </div>
+                ) : (
+                  <>
+                    {undoPreview.changes.length > 0 ? (
+                      <div className="trade-log-undo-changes" data-testid="trade-log-undo-changes">
+                        {undoPreview.changes.map((change) => (
+                          <div key={change.code} className="trade-log-undo-change-row">
+                            <span className="trade-log-undo-change-code">{`${change.code} ${change.name}`}</span>
+                            <span className="trade-log-undo-change-val">{`股數 ${formatQty(change.beforeQty)} → ${formatQty(change.afterQty)}`}</span>
+                            <span className="trade-log-undo-change-val">
+                              {`成本 ${change.beforeCost == null ? '—' : formatPriceWithCurrency(change.beforeCost)} → ${change.afterCost == null ? '—' : formatPriceWithCurrency(change.afterCost)}`}
+                            </span>
+                          </div>
+                        ))}
                       </div>
-                    ))}
-                  </div>
-                ) : null}
-                <div className="trade-log-undo-pnl" data-testid="trade-log-undo-pnl">
-                  {!undoPreviewRealized || undoPreviewRealized.degraded
-                    ? '已實現損益：—'
-                    : `已實現損益：${undoPreviewRealized.beforeRealized.value} → ${undoPreviewRealized.afterRealized.value}`}
-                </div>
-                {undoPreviewRealized &&
-                !undoPreviewRealized.degraded &&
-                undoPreviewRealized.beforeRealized.sub?.includes('沒有紀錄') ? (
-                  <div className="trade-log-undo-reason" data-testid="trade-log-undo-missing-pnl">
-                    {undoPreviewRealized.beforeRealized.sub}
-                  </div>
-                ) : null}
+                    ) : null}
+                    <div className="trade-log-undo-pnl" data-testid="trade-log-undo-pnl">
+                      {!undoPreviewRealized || undoPreviewRealized.degraded
+                        ? '已實現損益：—'
+                        : `已實現損益：${undoPreviewRealized.beforeRealized.value} → ${undoPreviewRealized.afterRealized.value}`}
+                    </div>
+                    {undoPreviewRealized &&
+                    !undoPreviewRealized.degraded &&
+                    undoPreviewRealized.beforeRealized.sub?.includes('沒有紀錄') ? (
+                      <div
+                        className="trade-log-undo-reason"
+                        data-testid="trade-log-undo-missing-pnl"
+                      >
+                        {undoPreviewRealized.beforeRealized.sub}
+                      </div>
+                    ) : null}
+                  </>
+                )}
                 <div className="trade-log-undo-confirm-actions">
                   <button
                     type="button"

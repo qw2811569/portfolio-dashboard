@@ -25,7 +25,7 @@ import {
 import { filterActiveAuditEntries, removeCachedAuditBatch } from './tradeAuditCache.js'
 
 export const UNDO_AUDIT_READ_ERROR = '讀不到這批的紀錄，先不能復原，等一下再試'
-export const UNDO_CLOUD_CHANGED_ERROR = '另一台剛改過持股，先重新整理再復原'
+export const UNDO_CLOUD_CHANGED_ERROR = '持股版本還沒對上，等存檔完成或重新整理後再試'
 
 function normalizeCodeKey(value) {
   return String(value ?? '')
@@ -279,6 +279,7 @@ export function evaluateTradeBatchUndo({
   holdingsConfirmed,
   tradeLog = [],
   auditEntries = [],
+  expectedBatchLoggedAt = '',
   syncMeta,
   cloudHoldingsVersion,
 } = {}) {
@@ -310,6 +311,9 @@ export function evaluateTradeBatchUndo({
   const batch = findLatestUndoableBatch(tradeLog)
   if (!batch) {
     return fail('no_batch', '目前沒有可以復原的成交批次')
+  }
+  if (expectedBatchLoggedAt && batch.batchLoggedAt !== readStamp(expectedBatchLoggedAt)) {
+    return fail('batch_changed', '最新批次已變動，請重新開啟復原預覽')
   }
 
   const activeConfirmRecords = filterActiveAuditEntries(auditEntries).filter(
@@ -393,14 +397,41 @@ export function evaluateTradeBatchUndo({
   }
 }
 
-export async function fetchTradeAuditForUndo({ portfolioId, fetchImpl = fetch, limit = 240 }) {
+async function withReadTimeout(runWithSignal, timeoutMs = TRADE_AUDIT_TIMEOUT_MS) {
+  const controller = typeof AbortController === 'function' ? new AbortController() : null
+  let timeoutId = null
+  try {
+    const workPromise = runWithSignal(controller?.signal)
+    const timeoutPromise = new Promise((_, reject) => {
+      timeoutId = setTimeout(() => {
+        controller?.abort()
+        reject(new Error('undo read timeout'))
+      }, timeoutMs)
+    })
+    return await Promise.race([workPromise, timeoutPromise])
+  } finally {
+    if (timeoutId != null) clearTimeout(timeoutId)
+  }
+}
+
+export async function fetchTradeAuditForUndo({
+  portfolioId,
+  fetchImpl = fetch,
+  limit = 240,
+  timeoutMs = TRADE_AUDIT_TIMEOUT_MS,
+}) {
   if (typeof fetchImpl !== 'function') {
     return { ok: false, message: UNDO_AUDIT_READ_ERROR }
   }
   try {
     const query = `portfolioId=${encodeURIComponent(portfolioId)}&limit=${encodeURIComponent(limit)}`
-    const response = await fetchImpl(`${API_ENDPOINTS.TRADE_AUDIT}?${query}`)
-    const payload = response?.ok ? await response.json().catch(() => null) : null
+    const payload = await withReadTimeout(async (signal) => {
+      const response = await fetchImpl(
+        `${API_ENDPOINTS.TRADE_AUDIT}?${query}`,
+        signal ? { signal } : undefined
+      )
+      return response?.ok ? response.json().catch(() => null) : null
+    }, timeoutMs)
     return Array.isArray(payload?.entries)
       ? { ok: true, entries: payload.entries }
       : { ok: false, message: UNDO_AUDIT_READ_ERROR }
@@ -409,19 +440,54 @@ export async function fetchTradeAuditForUndo({ portfolioId, fetchImpl = fetch, l
   }
 }
 
+async function fetchCloudHoldingsForUndo({
+  fetchImpl = fetch,
+  timeoutMs = TRADE_AUDIT_TIMEOUT_MS,
+}) {
+  if (typeof fetchImpl !== 'function') {
+    return { ok: false, version: null }
+  }
+  try {
+    const snapshot = await withReadTimeout(
+      (signal) =>
+        fetchCloudHoldingsSnapshot({
+          fetchImpl: (url, init = {}) => fetchImpl(url, signal ? { ...init, signal } : init),
+        }),
+      timeoutMs
+    )
+    return { ok: true, version: snapshot.version }
+  } catch {
+    return { ok: false, version: null }
+  }
+}
+
 /**
- * M01: fetch `/api/trade-audit` and host holdings snapshot in parallel before confirming undo.
- * Fails closed with `UNDO_AUDIT_READ_ERROR` if either request fails.
+ * M01 (Round 5): fetch `/api/trade-audit`, host holdings snapshot, and run one immediate host
+ * portfolio-lists sync in parallel before confirming undo. Fails closed if any of the three fails,
+ * is skipped, is discarded, or has no registered sync trigger.
  */
-export async function fetchUndoConfirmSnapshot({ portfolioId, fetchImpl = fetch, limit = 240 }) {
-  const [auditResult, cloudHoldingsResult] = await Promise.all([
-    fetchTradeAuditForUndo({ portfolioId, fetchImpl, limit }),
-    fetchCloudHoldingsSnapshot({ fetchImpl }).then(
-      (snapshot) => ({ ok: true, version: snapshot.version }),
-      () => ({ ok: false, version: null })
-    ),
+export async function fetchUndoConfirmSnapshot({
+  portfolioId,
+  fetchImpl = fetch,
+  limit = 240,
+  timeoutMs = TRADE_AUDIT_TIMEOUT_MS,
+  syncListsImpl = () => requestPortfolioListsSync({ immediate: true }),
+}) {
+  const safeSyncLists = async () => {
+    try {
+      return typeof syncListsImpl === 'function' ? await syncListsImpl() : null
+    } catch {
+      return null
+    }
+  }
+  const [auditResult, cloudHoldingsResult, listsSyncResult] = await Promise.all([
+    fetchTradeAuditForUndo({ portfolioId, fetchImpl, limit, timeoutMs }),
+    fetchCloudHoldingsForUndo({ fetchImpl, timeoutMs }),
+    safeSyncLists(),
   ])
-  if (!auditResult.ok || !cloudHoldingsResult.ok) {
+  const listsSyncedOk =
+    listsSyncResult?.ok === true && !listsSyncResult.discarded && !listsSyncResult.skipped
+  if (!auditResult.ok || !cloudHoldingsResult.ok || !listsSyncedOk) {
     return { ok: false, message: UNDO_AUDIT_READ_ERROR }
   }
   return {
@@ -458,6 +524,7 @@ export async function persistTradeUndo({
     holdingsConfirmed,
     tradeLog,
     auditEntries,
+    expectedBatchLoggedAt,
     syncMeta,
     cloudHoldingsVersion,
   })

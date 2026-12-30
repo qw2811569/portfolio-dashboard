@@ -15,12 +15,8 @@ import { OFFICIAL_SECURITY_NAMES } from '../../src/lib/securityNames.js'
 
 /** @typedef {'conference' | 'shareholder' | 'shareholder-extraordinary'} MeetingKind */
 /** @typedef {{ type: 'O' | 'D' | 'K' | 'V' | 'F' | 's' | 'h' | 'x', text: string, date?: string }} HeadlineToken */
-/** @typedef {(month: number, day: number, year?: number, relativeYearOffset?: number) => string} ToIsoFn */
+/** @typedef {(month: number, day: number, year?: number) => string} ToIsoFn */
 
-const EXPLICIT_YEAR_DATE_RE =
-  /(?<![\d/.])(20\d{2}|1\d{2})\s*[年/.-]\s*(\d{1,2})\s*[月/.-]\s*(\d{1,2})\s*日?(?![\d/])/gu
-const RELATIVE_YEAR_DATE_RE =
-  /(今年|明年|去年)(?:[初中底])?(?:\s*的)?\s*(\d{1,2})\s*(?:月\s*(\d{1,2})\s*日|\/\s*(\d{1,2})(?![\d/.])(?!\s*(?:奈米|nm|%|倍|成|分)))/giu
 const NAIVE_TAIPEI_DATE_RE =
   /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?$/
 
@@ -142,13 +138,9 @@ export function coerceMonthDayToIso(month, day, baseDate = new Date()) {
  */
 export function makeMeetingDateToIso(baseDate = new Date()) {
   const baseKey = resolveTaipeiBaseDateKey(baseDate)
-  const baseYear = baseKey ? Number.parseInt(baseKey.slice(0, 4), 10) : null
-  return (month, day, year, relativeYearOffset) => {
+  return (month, day, year) => {
     if (year != null) {
       return formatStrictIsoDate(year, month, day)
-    }
-    if (relativeYearOffset != null) {
-      return baseYear != null ? formatStrictIsoDate(baseYear + relativeYearOffset, month, day) : ''
     }
     return coerceMonthDayToIso(month, day, baseKey || baseDate) || ''
   }
@@ -318,21 +310,17 @@ export function tokenizeHeadline(title, aliases, kind, toIso) {
   const put = (iso) => `\uE000${String.fromCharCode(0xe100 + dates.push(iso) - 1)}`
   let rest = maskOtherCompanyNames(title, aliases)
     .replace(/\(\d{4,6}[A-Z]?(?:[-.]TW)?\)/giu, '')
-    .replace(EXPLICIT_YEAR_DATE_RE, (all, rawYear, rawMonth, rawDay) => {
-      const yearNum = parseIntStrict(rawYear)
-      const month = parseIntStrict(rawMonth)
-      const day = parseIntStrict(rawDay)
-      if (!Number.isFinite(yearNum) || !isValidMonthDay(month, day)) return all
-      const fullYear = yearNum < 1000 ? yearNum + 1911 : yearNum
-      return put(toIso(month, day, fullYear))
-    })
-    .replace(RELATIVE_YEAR_DATE_RE, (all, relYear, rawMonth, rawDay1, rawDay2) => {
-      const month = parseIntStrict(rawMonth)
-      const day = parseIntStrict(rawDay1 ?? rawDay2 ?? '')
-      if (!isValidMonthDay(month, day)) return all
-      const relOffset = relYear === '明年' ? 1 : relYear === '去年' ? -1 : 0
-      return `${relYear}${put(toIso(month, day, undefined, relOffset))}`
-    })
+    .replace(
+      /(?<![\d/.])(20\d{2}|1\d{2})\s*[年/.-]\s*(\d{1,2})\s*[月/.-]\s*(\d{1,2})\s*日?(?![\d/])/gu,
+      (all, rawYear, rawMonth, rawDay) => {
+        const yearNum = parseIntStrict(rawYear)
+        const month = parseIntStrict(rawMonth)
+        const day = parseIntStrict(rawDay)
+        if (!Number.isFinite(yearNum) || !isValidMonthDay(month, day)) return all
+        const fullYear = yearNum < 1000 ? yearNum + 1911 : yearNum
+        return put(toIso(month, day, fullYear))
+      }
+    )
     .replace(
       /(?<![\d/.])(\d{1,2})\s*(?:月\s*(\d{1,2})\s*日|\/\s*(\d{1,2})(?![\d/.])(?!\s*(?:奈米|nm|%|倍|成|分)))/giu,
       (all, rawMonth, rawDay1, rawDay2) => {

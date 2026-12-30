@@ -1731,7 +1731,7 @@ describe('E7 daily 16:10 meeting event persistence', () => {
     }
   })
 
-  it('PD-89: resolves yearless dates to nearest year across 12/31, 1/1, 1/4, half-year edges, 2/29, and 今年底/明年初/去年底', () => {
+  it('PD-89: resolves yearless dates to nearest year across 12/31, 1/1, 1/4, half-year edges, and 2/29', () => {
     const extractDate = (newsAt, code, title) => {
       const mentions = extractMeetingMentionsFromNewsRows(
         [{ date: newsAt, title, link: 'https://example.com/year-test' }],
@@ -1766,35 +1766,9 @@ describe('E7 daily 16:10 meeting event persistence', () => {
     // Leap day
     expect(extractDate('2026-02-20 10:00:00', '2330', '台積電2月29日法說會登場')).toBeNull()
     expect(extractDate('2027-02-20 10:00:00', '2330', '台積電2月29日法說會登場')).toBe('2028-02-29')
-
-    // Relative years with 底/初/中 and plain 今年/明年/去年
-    expect(extractDate('2026-12-31 10:00:00', '2330', '台積電今年底12月31日法說會登場')).toBe(
-      '2026-12-31'
-    )
-    expect(extractDate('2026-12-31 10:00:00', '2454', '聯發科明年初1月14日法說會登場')).toBe(
-      '2027-01-14'
-    )
-    expect(extractDate('2027-01-01 10:00:00', '2330', '台積電去年底12月31日法說會重點')).toBeNull()
-    expect(extractDate('2027-01-04 10:00:00', '2317', '鴻海今年底12月28日法說會登場')).toBe(
-      '2027-12-28'
-    )
-    expect(extractDate('2027-01-04 10:00:00', '2330', '台積電去年底12月29日法說會重點')).toBeNull()
-    expect(extractDate('2027-01-04 10:00:00', '2454', '聯發科明年初1月14日法說會登場')).toBe(
-      '2028-01-14'
-    )
-    expect(extractDate('2027-01-04 10:00:00', '2330', '台積電今年6月15日法說會登場')).toBe(
-      '2027-06-15'
-    )
-    expect(extractDate('2027-01-04 10:00:00', '2330', '台積電明年7月15日法說會登場')).toBe(
-      '2028-07-15'
-    )
-    expect(extractDate('2027-01-04 10:00:00', '2330', '台積電去年12月20日法說會重點')).toBeNull()
-    expect(extractDate('2027-01-04 10:00:00', '2330', '台積電今年中6月15日法說會登場')).toBe(
-      '2027-06-15'
-    )
   })
 
-  it('PD-89: preserves relative year prefix so a second dated clause never drops the primary meeting date', () => {
+  it('PD-89: keeps primary meeting date intact when headlines contain relative-year secondary dates', () => {
     const cases = [
       {
         newsAt: '2027-01-04 10:00:00',
@@ -1820,11 +1794,37 @@ describe('E7 daily 16:10 meeting event persistence', () => {
         expectedKind: 'shareholder',
         expectedDate: '2027-06-04',
       },
+      {
+        newsAt: '2027-05-20 10:00:00',
+        title: '6/15台積電股東會今年 5/28 起開放電子投票',
+        expectedKind: 'shareholder',
+        expectedDate: '2027-06-15',
+      },
+      {
+        newsAt: '2027-05-20 10:00:00',
+        title: '6/15台積電股東會今年 5/28 起可領紀念品',
+        expectedKind: 'shareholder',
+        expectedDate: '2027-06-15',
+      },
+      {
+        newsAt: '2027-05-20 10:00:00',
+        title: '台積電股東會今年 5/28 起開放電子投票，6/15 召開',
+        description: '台積電股東會訂於6月15日召開',
+        expectedKind: 'shareholder',
+        expectedDate: '2027-06-15',
+      },
     ]
 
     for (const c of cases) {
       const mentions = extractMeetingMentionsFromNewsRows(
-        [{ date: c.newsAt, title: c.title, link: 'https://example.com/rel-prefix' }],
+        [
+          {
+            date: c.newsAt,
+            title: c.title,
+            ...(c.description ? { description: c.description } : {}),
+            link: 'https://example.com/rel-prefix',
+          },
+        ],
         '2330',
         { today: new Date(`${c.newsAt.slice(0, 10)}T16:10:00+08:00`) }
       )

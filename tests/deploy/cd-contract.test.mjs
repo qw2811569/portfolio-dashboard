@@ -43,16 +43,22 @@ const minuteOfDay = (/** @type {string} */ time) => {
 }
 const minuteOfWeek = (/** @type {string} */ day, /** @type {string} */ time) =>
   DAYS.indexOf(day) * 1440 + minuteOfDay(time)
-/** Same rule as cd-puller: end <= start means the window ends on the next day. */
-const inWindow = (/** @type {number} */ minute) =>
-  contract.blackout_windows.some((/** @type {any} */ win) => {
-    const start = minuteOfDay(win.start)
-    const length = (minuteOfDay(win.end) - start + 1440) % 1440
-    return win.weekdays.some(
-      (/** @type {string} */ day) =>
-        (minute - DAYS.indexOf(day) * 1440 - start + 2 * WEEK) % WEEK < length
-    )
-  })
+/**
+ * Minutes from `minute` to the next blackout window, 0 when inside one. Same rule as
+ * cd-puller's evaluate_blackout: end <= start means the window ends on the next day.
+ */
+const minutesToWindow = (/** @type {number} */ minute) =>
+  Math.min(
+    ...contract.blackout_windows.flatMap((/** @type {any} */ win) => {
+      const start = minuteOfDay(win.start)
+      const length = (minuteOfDay(win.end) - start + 1440) % 1440
+      return win.weekdays.map((/** @type {string} */ day) => {
+        const since = (minute - DAYS.indexOf(day) * 1440 - start + 2 * WEEK) % WEEK
+        return since < length ? 0 : WEEK - since
+      })
+    })
+  )
+const inWindow = (/** @type {number} */ minute) => minutesToWindow(minute) === 0
 
 /**
  * Check names of jobs in workflows that run on push to main. Job `if:`
@@ -177,25 +183,35 @@ describe('deploy/cd.json', () => {
       expect(fs.existsSync(path.join(repoRoot, file))).toBe(true)
   })
 
-  it('never restarts the services in market hours, during the evening chain or a health check', () => {
+  it('blocks only market hours and the evening chain, for as long as a slow disk needs', () => {
+    expect(
+      contract.blackout_windows.map(({ reason, ...win }) => {
+        expect(reason).toBeTruthy()
+        return win
+      })
+    ).toEqual([
+      { kind: 'weekly', weekdays: DAYS.slice(0, 5), start: '08:15', end: '13:45' },
+      { kind: 'weekly', weekdays: DAYS, start: '21:55', end: '00:20' },
+    ])
+    expect(component.budget_sec).toBe(1200)
+    expect(component.keep_releases).toBe(10)
+  })
+
+  it('reads a window that crosses midnight the way cd-puller does', () => {
     for (const [day, time] of [
       ['mon', '08:15'],
       ['fri', '13:44'],
       ['wed', '21:55'],
-      ['sat', '23:30'],
       ['sun', '00:19'],
       ['mon', '00:10'],
-      ['thu', '02:00'],
-      ['mon', '02:30'],
     ])
       expect(inWindow(minuteOfWeek(day, time)), `${day} ${time}`).toBe(true)
     for (const [day, time] of [
       ['mon', '13:45'],
       ['tue', '16:10'],
-      ['wed', '21:35'],
-      ['tue', '02:30'],
+      ['wed', '21:54'],
       ['sat', '10:00'],
-      ['fri', '00:20'],
+      ['mon', '00:20'],
     ])
       expect(inWindow(minuteOfWeek(day, time)), `${day} ${time}`).toBe(false)
   })
@@ -211,13 +227,11 @@ describe('deploy/cd.json', () => {
 
   it('leaves a start slot of at least one hour every day', () => {
     // A deploy starts only when the next window is more than budget_sec away.
-    const budget = Math.ceil(component.budget_sec / 60)
     for (const day of DAYS) {
       let run = 0
       let longest = 0
       for (let m = 0; m < 1440; m += 1) {
-        const at = minuteOfWeek(day, '00:00') + m
-        const free = Array.from({ length: budget + 1 }, (_, i) => at + i).every((t) => !inWindow(t))
+        const free = minutesToWindow(minuteOfWeek(day, '00:00') + m) * 60 > component.budget_sec
         run = free ? run + 1 : 0
         longest = Math.max(longest, run)
       }

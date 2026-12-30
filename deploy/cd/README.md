@@ -17,13 +17,14 @@
 | rollback        | `current` 切回前一版並重啟兩個服務                                                                                                                                          |
 
 - `path_filters` 只列會進正式 release 的路徑，包含 `deploy/cd/pd-cd.mjs`（它會打包進 release）；只改 `docs/`、`tests/`、`deploy/cd/README.md` 等不會觸發換版（cd-puller 回 `NO_MATCHING_COMPONENTS`）。
-- `manual_gate_paths`：這幾條有改動，CD 就停下來等人（`approve-gate`），其他改動一律自動換。多列一條就多一種會卡住的合併，所以只留真的要人動手的：
+- `manual_gate_paths`：這幾條有改動，CD 就停下來等人。沒碰到這幾條、符合 `path_filters`、該綠的檢查都綠，就自動換。多列一條就多一種會卡住的合併，所以只留真的要人動手的：
   - `deploy/cd.json`、`deploy/cd/pd-cd.mjs`：換版的規則，以及判斷健檢過不過、怎麼退回的程式。
   - `config/launchd/**`、`scripts/cron/schedule.mjs`：排程。改了要人去裝 plist，CD 不會裝。
   - `deploy/cd/manual/**`：這次換版要人做事才算完成（搬資料、第一次啟用）。在這個資料夾放一份說明，寫清楚換版前後要跑哪幾行、怎麼算過、怎麼退回。平常這個資料夾不存在，做完的下一次合併把那份刪掉（那次也會停一下）。
+  - 怎麼放行：`deploy/cd.json` 的內容變了用 `approve-contract`（引擎先比對這個檔的 SHA-256，只跑 `approve-gate` 下一輪還是會擋；`registry.json` 若寫死了雜湊，就改 `registry.json`）。其他幾條用 `approve-gate`。
   - cd-puller 先判人工閘門、再判 `path_filters`，所以不列整個 `deploy/cd/`（不然改這份 README 也會卡住換版）。
 - `required_checks`：`verify-local`（CI）與 `backlog-tracker`（main push）。這兩個是 main 合併 commit 上實際出現的 check 名稱（以 `cb2d3127` 核對）。
-- `keep_releases: 10`：一個 release 約 139 MB（見第 3 節），保留 10 個約 1.4 GB。接上 CD 時正式機已有 13 個，先留 10 個，第一次自動換版才不會一口氣刪掉十個；要再縮等本人看過清單。
+- `keep_releases: 10`：一個 release 約 139 MB（見第 3 節），保留 10 個約 1.4 GB。這一版和前一版一定會留，所以有時會多一個。接上 CD 時正式機已有 13 個，先留 10 個，第一次自動換版才不會一口氣刪掉十個；要再縮等本人看過清單。
 
 ## 2. 新排程：獨立 LaunchAgent `local.jcv.cd-puller`（需本人核准）
 
@@ -33,7 +34,7 @@ PD 的換版要在 prepare 階段打包前端，不適合繼續掛在 `com.jiuca
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 新增 plist     | `~/Library/LaunchAgents/local.jcv.cd-puller.plist`（以 jcv-ops `macmini/cd-puller/local.jcv.cd-puller.plist.draft` 為底），全機共用一支，五個 repo 都由它換版                                                                                      |
 | 多久跑一次     | `StartInterval` 900 秒（每 15 分鐘），`RunAtLoad` false                                                                                                                                                                                            |
-| 每輪時間上限   | `--budget-sec 1200`，跟 PD 元件的 `budget_sec` 一樣；引擎取兩個裡小的那個，所以要一起改                                                                                                                                                            |
+| 部署時間上限   | `--budget-sec 1200`，跟 PD 元件的 `budget_sec` 一樣；引擎取兩個裡小的那個，所以要一起改。從匯出原始碼之後開始算，匯出另有 600 秒上限                                                                                                               |
 | 優先權         | `Nice` 5、`LowPriorityIO` true                                                                                                                                                                                                                     |
 | 相對草稿的增補 | `EnvironmentVariables` 加 `npm_config_cache=/Volumes/JCV-Projects/runtime/_cd/npm-cache`（npm 快取放 SSD，不放內碟 `~/.npm`）；`PATH` 前面加 `/Volumes/JCV-Projects/runtime/_toolchains/node-v24.13.1/bin`（`npm` 的 shebang 要找得到固定版 node） |
 | 退場           | `com.jiucai.mac-disk-watch` 退回只跑 `prod_watch.py`（jcv-ops `DEPLOY.md` 第七節的回退步驟），試點 wrapper 停用；並把 `local.jcv.cd-puller` 加進 `prod-watch` 的監看清單                                                                           |
@@ -53,12 +54,10 @@ cd-puller 也拿這個數字當「離下一個禁止窗還有多久就不開工�
 | --------------------- | --------------------------------------------------------------------------- |
 | 平日 08:15–13:45      | 盤中與晨報，有人正在看                                                      |
 | 每天 21:55–次日 00:20 | 22:00 籌碼到 23:25 大標是一條鏈，後一支讀前一支的結果；中途換版會新舊版混算 |
-| 每天 01:55–02:05      | 02:00 健康檢查會連 API，重啟會讓它誤報                                      |
-| 週一 02:25–02:35      | 週一深度檢查，同上                                                          |
 
-16:10 到 21:35 那幾支排程不用避開：它們不經過 API，而且跑起來以後讀的是自己那一版的資料夾，換版不影響正在跑的那一次。
+其他排程不用避開，包含每天 02:00 和週一 02:30 的健康檢查：它們直接讀硬碟上的檔，不經過 API，而且跑起來以後讀的是自己那一版的資料夾，換版不影響正在跑的那一次。
 
-用 cd-puller 的 `evaluate_blackout` 逐分鐘算（含引擎內建的每天 22:20–00:20），可以開工的時段是：平日 00:20–01:34、02:05–07:54（週一從 02:35 起）、13:45–21:34；週末 00:20–01:34、02:05–21:34。
+用 cd-puller 的 `evaluate_blackout` 逐分鐘算（含引擎內建的每天 22:20–00:20），可以開工的時段是：平日 00:20–07:54、13:45–21:34；週末 00:20–21:34。
 
 ## 3. 資源用量（實測）
 
@@ -69,7 +68,7 @@ cd-puller 也拿這個數字當「離下一個禁止窗還有多久就不開工�
 | `npm ci --ignore-scripts`                                      | 10.8 秒  | 5.3 秒   | 約 0.85 GB |
 | `build-pd-release.mjs`（含 vite build 與 `npm ci --omit=dev`） | 9.0 秒   | 10.5 秒  | 約 1.2 GB  |
 
-- 磁碟：新 release 139 MB（長期保留，最多 10 個）；暫存的原始碼加 `node_modules` 實測 535 MB（打包時另有工作副本，峰值會再高一些），換版結束後清掉。cd-puller 在 SSD 可用空間低於 10 GiB 時拒跑。
+- 磁碟：新 release 139 MB（長期保留，通常 10 個）；暫存的原始碼加 `node_modules` 實測 535 MB（打包時另有工作副本，峰值會再高一些），換版結束後清掉。cd-puller 在 SSD 可用空間低於 10 GiB 時拒跑。
 - 網路：每輪先 `git ls-remote`；有新 commit 才抓 GitHub check-runs 與 git mirror。換版時兩次 `npm ci` 會連 npm registry（快取命中時大多不重新下載）。
 - 沒有新 commit 的輪次只跑 `ls-remote`，數秒內結束。
 - **沒量到的**：npm 快取全冷時的 `npm ci`。第一次換版建議先人工預熱快取（跑一次 `npm ci`，指定同一個快取目錄）。

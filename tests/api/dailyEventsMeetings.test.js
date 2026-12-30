@@ -17,16 +17,12 @@ vi.mock('../../src/lib/cronLastSuccess.js', () => ({
   markCronOutcome: vi.fn().mockResolvedValue(undefined),
 }))
 
-import { LEGACY_HOLDINGS_KEY, portfolioHoldingsStore } from '../../api/_lib/brain-store.js'
-import { writeClosePrices } from '../../api/_lib/close-price-store.js'
 import {
   readDailyEventsSnapshot,
   writeDailyEventsSnapshot,
 } from '../../api/_lib/daily-events-store.js'
-import { loadFixedMarketNoteData } from '../../api/_lib/fixed-market-note-data.js'
 import { createFinMindMaintenanceError } from '../../api/_lib/finmind-maintenance.js'
 import {
-  MEETING_PARSER_VERSION,
   buildDatesToQueryForCode,
   evaluateMeetingMentions,
   getMeetingKind,
@@ -879,7 +875,6 @@ describe('E7 daily 16:10 meeting event persistence', () => {
     const previousSnapshot = {
       generatedAt: '2026-12-27T08:10:00.000Z',
       stockCodes: codes,
-      meetingParserVersion: MEETING_PARSER_VERSION,
       meetingNewsCursorByCode: Object.fromEntries(codes.map((code) => [code, '2026-12-27'])),
       meetingMentions: seedMentions,
       events: seedMeeting,
@@ -1012,7 +1007,6 @@ describe('E7 daily 16:10 meeting event persistence', () => {
     const previousSnapshot = {
       generatedAt: '2027-06-09T08:10:00.000Z',
       stockCodes: ['2330'],
-      meetingParserVersion: MEETING_PARSER_VERSION,
       meetingNewsCursorByCode: { 2330: '2027-06-09' },
       meetingMentions: seedMentions,
       events: projectMeetingsFromMentions(seedMentions, { todayKey: '2027-06-09' }),
@@ -1062,7 +1056,6 @@ describe('E7 daily 16:10 meeting event persistence', () => {
     const previousSnapshot = {
       generatedAt: '2026-12-27T08:10:00.000Z',
       stockCodes: ['2330'],
-      meetingParserVersion: MEETING_PARSER_VERSION,
       meetingNewsCursorByCode: { 2330: '2026-12-27' },
       meetingMentions: seedMentions,
       events: projectMeetingsFromMentions(seedMentions, { todayKey: '2026-12-27' }),
@@ -1738,614 +1731,155 @@ describe('E7 daily 16:10 meeting event persistence', () => {
     }
   })
 
-  it('PD-89 Test A: preserves pre-window explicit mentions on v2 backfill when all 14 days succeed empty', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    const runToday = new Date('2027-01-04T16:10:00+08:00')
-    vi.setSystemTime(runToday)
-
-    // Unversioned snapshot produced by the previous version with a 2026-12-18 mention (before 2026-12-22..2027-01-04)
-    const preWindowMention = {
-      code: '2330',
-      kind: 'conference',
-      meetingDate: '2027-01-14',
-      newsAt: '2026-12-18 10:00:00',
-      title: '台積電 2027年1月14日法說會登場',
-      link: 'https://example.com/2026-12-18-explicit',
-    }
-    await writeDailyEventsSnapshot({
-      generatedAt: '2027-01-03T08:10:00.000Z',
-      stockCodes: ['2330'],
-      meetingNewsCursorByCode: { 2330: '2027-01-03' },
-      meetingMentions: [preWindowMention],
-      events: projectMeetingsFromMentions([preWindowMention], { todayKey: '2027-01-03' }),
-      sourceStatus: { 'twse-ex-rights': { status: 'ok', count: 0 } },
-    })
-
-    queryFinMindDataset.mockResolvedValue([])
-
-    const run = await runDailyEventsJob({
-      stockCodes: ['2330'],
-      today: runToday,
-      dataDir: tempDir,
-      blobToken: '',
-    })
-    expect(run.status).toBe(200)
-    const newsCalls = queryFinMindDataset.mock.calls.filter(([ds]) => ds === 'news')
-    expect(newsCalls).toHaveLength(14)
-
-    const saved = await readDailyEventsSnapshot()
-    expect(saved.meetingParserVersion).toBe(2)
-    expect(saved.meetingNewsCursorByCode['2330']).toBe('2027-01-04')
-    expect(saved.meetingBackfillPendingDatesByCode).toBeUndefined()
-    expect(
-      saved.meetingMentions.filter(
-        (m) =>
-          m.code === '2330' && m.meetingDate === '2027-01-14' && m.newsAt.startsWith('2026-12-18')
-      )
-    ).toHaveLength(1)
-    expect(
-      saved.events.filter((e) => e.source === 'finmind-news' && e.date === '2027-01-14')
-    ).toHaveLength(1)
-  })
-
-  it('PD-89 Test B: keeps old mentions on two failed backfill days and retries both days next day beyond 14-day window', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    const day1 = new Date('2027-01-04T16:10:00+08:00')
-    vi.setSystemTime(day1)
-
-    const seedMentions = [
-      {
-        code: '2330',
-        kind: 'conference',
-        meetingDate: '2027-01-14',
-        newsAt: '2026-12-18 10:00:00',
-        title: '台積電 2027年1月14日法說會登場',
-        link: 'https://example.com/pre-window',
-      },
-      {
-        code: '2330',
-        kind: 'conference',
-        meetingDate: '2027-01-19',
-        newsAt: '2026-12-22 10:00:00',
-        title: '台積電 2027年1月19日法說會登場',
-        link: 'https://example.com/day-1222-old',
-      },
-      {
-        code: '2330',
-        kind: 'conference',
-        meetingDate: '2027-02-09',
-        newsAt: '2026-12-28 10:00:00',
-        title: '台積電 2027年2月9日法說會登場',
-        link: 'https://example.com/day-1228-old',
-      },
-      {
-        code: '2330',
-        kind: 'conference',
-        meetingDate: '2027-07-30',
-        newsAt: '2026-12-30 10:00:00',
-        title: '台積電7月30日法說會重點整理',
-        link: 'https://example.com/day-1230-bogus',
-      },
-    ]
-    await writeDailyEventsSnapshot({
-      generatedAt: '2027-01-03T08:10:00.000Z',
-      stockCodes: ['2330'],
-      meetingNewsCursorByCode: { 2330: '2027-01-03' },
-      meetingMentions: seedMentions,
-      events: projectMeetingsFromMentions(seedMentions, { todayKey: '2027-01-03' }),
-      sourceStatus: { 'twse-ex-rights': { status: 'ok', count: 0 } },
-    })
-
-    queryFinMindDataset.mockImplementation(async (dataset, { code, startDate }) => {
-      if (dataset !== 'news' || code !== '2330') return []
-      if (startDate === '2026-12-22' || startDate === '2026-12-28') {
-        throw new Error(`FinMind timeout on ${startDate}`)
-      }
-      if (startDate === '2026-12-30') {
-        return [
-          {
-            date: '2026-12-30 10:00:00',
-            title: '台積電7月30日法說會重點整理',
-            link: 'https://example.com/day-1230-bogus',
-          },
-        ]
-      }
-      return []
-    })
-
-    const run1 = await runDailyEventsJob({
-      stockCodes: ['2330'],
-      today: day1,
-      dataDir: tempDir,
-      blobToken: '',
-    })
-    expect(run1.status).toBe(200)
-
-    const saved1 = await readDailyEventsSnapshot()
-    expect(saved1.meetingParserVersion).toBe(2)
-    expect(saved1.meetingBackfillPendingDatesByCode).toEqual({
-      2330: ['2026-12-22', '2026-12-28'],
-    })
-    // Pre-window 12/18 and failed days 12/22 & 12/28 stay intact; succeeded 12/30 bogus 2027-07-30 is gone
-    expect(saved1.meetingMentions.map((m) => m.meetingDate).sort()).toEqual([
-      '2027-01-14',
-      '2027-01-19',
-      '2027-02-09',
-    ])
-
-    // Day 2: 2027-01-05 (normal 14-day window starts 2026-12-23, so 2026-12-22 would drop out without pending tracking)
-    const day2 = new Date('2027-01-05T16:10:00+08:00')
-    vi.setSystemTime(day2)
-    queryFinMindDataset.mockReset()
-    queryFinMindDataset.mockImplementation(async (dataset, { code, startDate }) => {
-      if (dataset !== 'news' || code !== '2330') return []
-      if (startDate === '2026-12-22') {
-        return [
-          {
-            date: '2026-12-22 10:00:00',
-            title: '台積電1月20日法說會登場',
-            link: 'https://example.com/day-1222-fresh',
-          },
-        ]
-      }
-      if (startDate === '2026-12-28') {
-        return [
-          {
-            date: '2026-12-28 10:00:00',
-            title: '台積電2月10日法說會登場',
-            link: 'https://example.com/day-1228-fresh',
-          },
-        ]
-      }
-      return []
-    })
-
-    const run2 = await runDailyEventsJob({
-      stockCodes: ['2330'],
-      today: day2,
-      dataDir: tempDir,
-      blobToken: '',
-    })
-    expect(run2.status).toBe(200)
-
-    const day2Dates = queryFinMindDataset.mock.calls
-      .filter(([ds, args]) => ds === 'news' && args.code === '2330')
-      .map(([, args]) => args.startDate)
-    expect(day2Dates).toContain('2026-12-22')
-    expect(day2Dates).toContain('2026-12-28')
-
-    const saved2 = await readDailyEventsSnapshot()
-    expect(saved2.meetingParserVersion).toBe(2)
-    expect(saved2.meetingNewsCursorByCode['2330']).toBe('2027-01-05')
-    expect(saved2.meetingBackfillPendingDatesByCode).toBeUndefined()
-    // 12/18 kept; 12/22 and 12/28 old mentions replaced by fresh ones (no duplicates)
-    expect(saved2.meetingMentions.map((m) => m.meetingDate).sort()).toEqual([
-      '2027-01-14',
-      '2027-01-20',
-      '2027-02-10',
-    ])
-  })
-
-  it('PD-89 Test C: replaces wrong next-year meeting dates so only one corrected record remains', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    const runToday = new Date('2027-01-04T16:10:00+08:00')
-    vi.setSystemTime(runToday)
-
-    const wrongMentions = [
-      {
-        code: '2330',
-        kind: 'conference',
-        meetingDate: '2027-12-29',
-        newsAt: '2027-01-02 10:00:00',
-        title: '台積電12月29日法說會重點回顧',
-        link: 'https://example.com/2330-wrong-year',
-      },
-      {
-        code: '2454',
-        kind: 'conference',
-        meetingDate: '2027-07-30',
-        newsAt: '2026-12-30 10:00:00',
-        title: '聯發科7月30日法說會重點整理',
-        link: 'https://example.com/2454-wrong-year',
-      },
-    ]
-    await writeDailyEventsSnapshot({
-      generatedAt: '2027-01-03T08:10:00.000Z',
-      stockCodes: ['2330', '2454'],
-      meetingNewsCursorByCode: { 2330: '2027-01-03', 2454: '2027-01-03' },
-      meetingMentions: wrongMentions,
-      events: projectMeetingsFromMentions(wrongMentions, { todayKey: '2027-01-03' }),
-      sourceStatus: { 'twse-ex-rights': { status: 'ok', count: 0 } },
-    })
-
-    queryFinMindDataset.mockImplementation(async (dataset, { code, startDate }) => {
-      if (dataset !== 'news') return []
-      if (code === '2330' && startDate === '2027-01-02') {
-        return [
-          {
-            date: '2027-01-02 10:00:00',
-            title: '台積電12月29日法說會重點回顧',
-            link: 'https://example.com/2330-wrong-year',
-          },
-        ]
-      }
-      if (code === '2454' && startDate === '2026-12-30') {
-        return [
-          {
-            date: '2026-12-30 10:00:00',
-            title: '聯發科7月30日法說會重點整理',
-            link: 'https://example.com/2454-wrong-year',
-          },
-        ]
-      }
-      return []
-    })
-
-    const run = await runDailyEventsJob({
-      stockCodes: ['2330', '2454'],
-      today: runToday,
-      dataDir: tempDir,
-      blobToken: '',
-    })
-    expect(run.status).toBe(200)
-
-    const saved = await readDailyEventsSnapshot()
-    const tsmcMentions = saved.meetingMentions.filter((m) => m.code === '2330')
-    expect(tsmcMentions).toHaveLength(1)
-    expect(tsmcMentions[0].meetingDate).toBe('2026-12-29')
-    expect(saved.meetingMentions.filter((m) => m.code === '2454')).toEqual([])
-    expect(
-      saved.events.filter((e) => e.source === 'finmind-news' && e.date === '2027-12-29')
-    ).toEqual([])
-    expect(
-      saved.events.filter((e) => e.source === 'finmind-news' && e.date === '2027-07-30')
-    ).toEqual([])
-  })
-
-  it('PD-89 Test D: ignores non-meeting detail dates (publish date, last transfer date, ex-dividend) when picking year', () => {
-    const extract = (newsAt, code, title, description) => {
+  it('PD-89: resolves yearless dates to nearest year across 12/31, 1/1, 1/4, half-year edges, 2/29, and 今年底/明年初/去年底', () => {
+    const extractDate = (newsAt, code, title) => {
       const mentions = extractMeetingMentionsFromNewsRows(
-        [{ date: newsAt, title, description, link: 'https://example.com/purpose' }],
+        [{ date: newsAt, title, link: 'https://example.com/year-test' }],
         code,
-        { today: new Date('2026-12-30T16:10:00+08:00') }
+        { today: new Date(`${newsAt.slice(0, 10)}T16:10:00+08:00`) }
       )
       return mentions[0]?.meetingDate ?? null
     }
 
-    // Non-meeting dates matching 01/14 must NOT override 2027-01-14 to 2026-01-14
-    const nonMeetingDetails = [
-      '上次新聞發布日為 2026/01/14',
-      '最後過戶日為 2026/01/14',
-      '2026/01/14 最後過戶日',
-      '除息日為 2026/01/14',
-      '除息交易日 2026/01/14',
-      '2026/01/14 除息',
-      '停止過戶日 2026/01/14',
-      '基準日為 2026/01/14',
-      '公告日：2026/01/14',
-    ]
-    for (const detail of nonMeetingDetails) {
+    for (const day of ['2026-12-31', '2027-01-01', '2027-01-04']) {
       expect(
-        extract('2026-12-30 10:00:00', '2330', '台積電1月14日法說會登場', detail),
-        detail
-      ).toBe('2027-01-14')
+        extractDate(`${day} 10:00:00`, '2330', '台積電12月29日法說會登場'),
+        `${day} 12/29`
+      ).toBe('2026-12-29')
+      expect(extractDate(`${day} 10:00:00`, '2330', '台積電1月14日法說會登場'), `${day} 1/14`).toBe(
+        '2027-01-14'
+      )
+      expect(extractDate(`${day} 10:00:00`, '2330', '台積電6月30日法說會登場'), `${day} 6/30`).toBe(
+        '2027-06-30'
+      )
+      expect(extractDate(`${day} 10:00:00`, '2330', '台積電7月1日法說會登場'), `${day} 7/1`).toBe(
+        '2027-07-01'
+      )
     }
 
-    // Mixed non-meeting date + explicit meeting date -> uses explicit meeting year
-    expect(
-      extract(
-        '2026-12-30 10:00:00',
-        '2330',
-        '台積電1月14日法說會登場',
-        '上次新聞發布日為 2026/01/14，本次訂於 2027/01/14 召開法說會'
-      )
-    ).toBe('2027-01-14')
+    // Half-year boundary both sides
+    expect(extractDate('2026-12-31 10:00:00', '2330', '台積電7月1日法說會登場')).toBe('2027-07-01')
+    expect(extractDate('2026-12-31 10:00:00', '2330', '台積電7月2日法說會登場')).toBe('2026-07-02')
+    expect(extractDate('2027-01-01 10:00:00', '2330', '台積電7月2日法說會登場')).toBe('2027-07-02')
+    expect(extractDate('2027-01-01 10:00:00', '2330', '台積電7月3日法說會登場')).toBe('2026-07-03')
 
-    // Positive meeting-purpose explicit/ROC/relative dates in detail
-    expect(
-      extract(
-        '2026-12-30 10:00:00',
-        '2882',
-        '國泰金7月30日法說會登場',
-        '預計 2027/07/30 召開法人說明會'
-      )
-    ).toBe('2027-07-30')
-    expect(
-      extract(
-        '2026-12-30 10:00:00',
-        '2882',
-        '國泰金7月30日法說會登場',
-        '預計 116 年 7 月 30 日召開法人說明會'
-      )
-    ).toBe('2027-07-30')
-    expect(
-      extract('2026-12-30 10:00:00', '2882', '國泰金7月30日法說會登場', '預計明年7月30日召開')
-    ).toBe('2027-07-30')
-    expect(
-      extract(
-        '2026-12-30 10:00:00',
-        '2882',
-        '國泰金7月30日法說會登場',
-        '上次新聞發布日為 2026/07/30，預計 2027/07/30 召開法人說明會'
-      )
-    ).toBe('2027-07-30')
-    // Ambiguous conflicting meeting years -> keep title nearest-year result
-    expect(
-      extract(
-        '2026-12-30 10:00:00',
-        '2882',
-        '國泰金7月30日法說會登場',
-        '去年7月30日法說會與明年7月30日法說會對照'
-      )
-    ).toBe('2026-07-30')
-    // Explicit year in title always wins over detail
-    expect(
-      extract(
-        '2026-12-30 10:00:00',
-        '2882',
-        '國泰金2026年7月30日法說會登場',
-        '預計 2027/07/30 召開法人說明會'
-      )
-    ).toBe('2026-07-30')
+    // Leap day
+    expect(extractDate('2026-02-20 10:00:00', '2330', '台積電2月29日法說會登場')).toBeNull()
+    expect(extractDate('2027-02-20 10:00:00', '2330', '台積電2月29日法說會登場')).toBe('2028-02-29')
+
+    // Relative years with 底/初/中 and plain 今年/明年/去年
+    expect(extractDate('2026-12-31 10:00:00', '2330', '台積電今年底12月31日法說會登場')).toBe(
+      '2026-12-31'
+    )
+    expect(extractDate('2026-12-31 10:00:00', '2454', '聯發科明年初1月14日法說會登場')).toBe(
+      '2027-01-14'
+    )
+    expect(extractDate('2027-01-01 10:00:00', '2330', '台積電去年底12月31日法說會重點')).toBe(
+      '2026-12-31'
+    )
+    expect(extractDate('2027-01-04 10:00:00', '2317', '鴻海今年底12月28日法說會登場')).toBe(
+      '2027-12-28'
+    )
+    expect(extractDate('2027-01-04 10:00:00', '2330', '台積電去年底12月29日法說會重點')).toBe(
+      '2026-12-29'
+    )
+    expect(extractDate('2027-01-04 10:00:00', '2454', '聯發科明年初1月14日法說會登場')).toBe(
+      '2028-01-14'
+    )
+    expect(extractDate('2027-01-04 10:00:00', '2330', '台積電今年6月15日法說會登場')).toBe(
+      '2027-06-15'
+    )
+    expect(extractDate('2027-01-04 10:00:00', '2330', '台積電明年7月15日法說會登場')).toBe(
+      '2028-07-15'
+    )
+    expect(extractDate('2027-01-04 10:00:00', '2330', '台積電去年12月20日法說會重點')).toBe(
+      '2026-12-20'
+    )
+    expect(extractDate('2027-01-04 10:00:00', '2330', '台積電今年中6月15日法說會登場')).toBe(
+      '2027-06-15'
+    )
   })
 
-  it('PD-89 Test E: handles 12/31, 1/1 (holiday), and 1/4 runs with 今年底/明年初 and pre/post-close/midnight reads', async () => {
+  it('PD-89: keeps a single unchanged record when re-collecting a matching news article over an existing snapshot', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
-    const newsRows = [
-      {
-        code: '2330',
-        date: '2026-12-31 09:00:00',
-        title: '台積電今年底12月31日法說會登場',
-        link: 'https://example.com/1231-tsmc',
-      },
-      {
-        code: '2454',
-        date: '2026-12-31 11:00:00',
-        title: '聯發科明年初1月14日法說會登場',
-        link: 'https://example.com/1231-mtk',
-      },
-      {
-        code: '2330',
-        date: '2027-01-01 09:00:00',
-        title: '台積電去年底12月31日法說會重點',
-        link: 'https://example.com/0101-tsmc',
-      },
-      {
-        code: '2317',
-        date: '2027-01-01 10:00:00',
-        title: '鴻海1月20日法說會登場',
-        link: 'https://example.com/0101-hh',
-      },
-      {
-        code: '2317',
-        date: '2027-01-04 09:00:00',
-        title: '鴻海今年底12月28日法說會登場',
-        link: 'https://example.com/0104-hh',
-      },
-      {
-        code: '2330',
-        date: '2027-01-04 10:00:00',
-        title: '台積電12月31日法說會重點',
-        link: 'https://example.com/0104-tsmc',
-      },
-    ]
+    const runToday = new Date('2026-12-31T16:10:00+08:00')
+    vi.setSystemTime(runToday)
 
-    const mockByDate = async (dataset, { code, startDate }) => {
-      if (dataset !== 'news') return []
-      return newsRows.filter((r) => r.code === code && r.date.startsWith(startDate))
-    }
-    queryFinMindDataset.mockImplementation(mockByDate)
-
-    const codes = ['2330', '2454', '2317']
-
-    // 1. 2026-12-31 run
-    const dec31 = new Date('2026-12-31T16:10:00+08:00')
-    vi.setSystemTime(dec31)
-    expect(
-      (
-        await runDailyEventsJob({
-          stockCodes: codes,
-          today: dec31,
-          dataDir: tempDir,
-          blobToken: '',
-        })
-      ).status
-    ).toBe(200)
-    const snap1231 = await readDailyEventsSnapshot()
-    expect(snap1231.meetingMentions.map((m) => `${m.code}:${m.meetingDate}`).sort()).toEqual([
-      '2330:2026-12-31',
-      '2454:2027-01-14',
-    ])
-
-    // 2. 2026-12-31 pre-close read (08:30) -> expects 2026-12-30 trading day
-    vi.setSystemTime(new Date('2026-12-31T08:30:00+08:00'))
-    const preCloseRes = createMockRes()
-    await eventCalendarHandler(
-      { method: 'GET', query: { codes: '2330,2454', range: '30', fast: '1' } },
-      preCloseRes
-    )
-    expect(preCloseRes.statusCode).toBe(200)
-    expect(preCloseRes.payload.dailySnapshot.expectedTradingDay).toBe('2026-12-30')
-
-    // 3. 2027-01-01 (holiday) run
-    const jan1 = new Date('2027-01-01T16:10:00+08:00')
-    vi.setSystemTime(jan1)
-    expect(
-      (await runDailyEventsJob({ stockCodes: codes, today: jan1, dataDir: tempDir, blobToken: '' }))
-        .status
-    ).toBe(200)
-    const snap0101 = await readDailyEventsSnapshot()
-    expect(snap0101.meetingMentions.map((m) => `${m.code}:${m.meetingDate}`).sort()).toEqual([
-      '2317:2027-01-20',
-      '2330:2026-12-31',
-      '2330:2026-12-31',
-      '2454:2027-01-14',
-    ])
-
-    // 4. 2027-01-01 holiday read (10:00) -> expectedTradingDay stays 2026-12-31
-    vi.setSystemTime(new Date('2027-01-01T10:00:00+08:00'))
-    const holidayRes = createMockRes()
-    await eventCalendarHandler(
-      { method: 'GET', query: { codes: '2330,2454,2317', range: '30', fast: '1' } },
-      holidayRes
-    )
-    expect(holidayRes.statusCode).toBe(200)
-    expect(holidayRes.payload.dailySnapshot.expectedTradingDay).toBe('2026-12-31')
-    expect(
-      holidayRes.payload.events.find((e) => e.source === 'finmind-news' && e.date === '2026-12-31')
-        ?.status
-    ).toBe('closed')
-
-    // 5. 2027-01-04 run
-    const jan4 = new Date('2027-01-04T16:10:00+08:00')
-    vi.setSystemTime(jan4)
-    expect(
-      (await runDailyEventsJob({ stockCodes: codes, today: jan4, dataDir: tempDir, blobToken: '' }))
-        .status
-    ).toBe(200)
-    const snap0104 = await readDailyEventsSnapshot()
-    expect(
-      snap0104.meetingMentions.filter((m) => m.code === '2330' && m.meetingDate === '2027-12-31')
-    ).toEqual([])
-    expect(
-      snap0104.meetingMentions.some((m) => m.code === '2317' && m.meetingDate === '2027-12-28')
-    ).toBe(true)
-    expect(
-      snap0104.meetingMentions
-        .filter((m) => m.code === '2330')
-        .every((m) => m.meetingDate === '2026-12-31')
-    ).toBe(true)
-
-    // 6. Post-close (2027-01-04 19:00) and midnight (2027-01-05 00:15) reads
-    vi.setSystemTime(new Date('2027-01-04T19:00:00+08:00'))
-    const postCloseRes = createMockRes()
-    await eventCalendarHandler(
-      { method: 'GET', query: { codes: '2330,2454,2317', range: '30', fast: '1' } },
-      postCloseRes
-    )
-    expect(postCloseRes.statusCode).toBe(200)
-    expect(postCloseRes.payload.dailySnapshot.status).toBe('fresh')
-    expect(
-      postCloseRes.payload.events.some(
-        (e) => e.source === 'finmind-news' && e.date === '2027-01-14'
-      )
-    ).toBe(true)
-    expect(
-      postCloseRes.payload.events.some(
-        (e) => e.source === 'finmind-news' && e.date === '2027-01-20'
-      )
-    ).toBe(true)
-    expect(
-      postCloseRes.payload.events.some(
-        (e) => e.source === 'finmind-news' && e.date === '2027-12-31'
-      )
-    ).toBe(false)
-
-    vi.setSystemTime(new Date('2027-01-05T00:15:00+08:00'))
-    const midnightRes = createMockRes()
-    await eventCalendarHandler(
-      { method: 'GET', query: { codes: '2330,2454,2317', range: '30', fast: '1' } },
-      midnightRes
-    )
-    expect(midnightRes.statusCode).toBe(200)
-    expect(midnightRes.payload.dailySnapshot.expectedTradingDay).toBe('2027-01-04')
-    expect(midnightRes.payload.dailySnapshot.status).toBe('fresh')
-  })
-
-  it('PD-89 Test F: events page and morning note read unversioned snapshots, and v2 snapshots stay rollback-compatible', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    vi.setSystemTime(new Date('2027-01-02T10:00:00+08:00'))
-    const mention = {
+    const existingMention = {
       code: '2330',
       kind: 'conference',
       meetingDate: '2027-01-14',
-      newsAt: '2026-12-28 10:00:00',
+      newsAt: '2026-12-24 10:00:00',
       title: '台積電1月14日法說會登場',
-      link: 'https://example.com/unversioned',
+      link: 'https://example.com/2330-2026-12-24',
     }
-    const events = projectMeetingsFromMentions([mention], { todayKey: '2026-12-30' })
-
-    // Unversioned snapshot (matches production schema without meetingParserVersion)
     await writeDailyEventsSnapshot({
-      generatedAt: '2026-12-30T08:10:00.000Z',
+      generatedAt: '2026-12-24T08:10:00.000Z',
       stockCodes: ['2330'],
-      meetingNewsCursorByCode: { 2330: '2026-12-30' },
-      meetingMentions: [mention],
-      events,
-      sourceStatus: {
-        'twse-ex-rights': { status: 'ok', count: 0, label: '證交所除權息' },
-        'finmind-news': { status: 'ok', count: 1, label: 'FinMind 新聞' },
-        mops: { status: 'not_checked', count: 0, label: 'MOPS 公告' },
-      },
+      meetingNewsCursorByCode: { 2330: '2026-12-24' },
+      meetingMentions: [existingMention],
+      events: projectMeetingsFromMentions([existingMention], { todayKey: '2026-12-24' }),
+      sourceStatus: { 'twse-ex-rights': { status: 'ok', count: 0 } },
     })
 
-    // Events page fast=1 reads unversioned snapshot
-    queryFinMindDataset.mockResolvedValue([])
-    const res = createMockRes()
-    await eventCalendarHandler(
-      { method: 'GET', query: { codes: '2330', range: '60', fast: '1' } },
-      res
+    queryFinMindDataset.mockImplementation(async (dataset, { code, startDate }) => {
+      if (dataset === 'news' && code === '2330' && startDate === '2026-12-24') {
+        return [
+          {
+            date: '2026-12-24 10:00:00',
+            title: '台積電1月14日法說會登場',
+            link: 'https://example.com/2330-2026-12-24',
+          },
+        ]
+      }
+      return []
+    })
+
+    const run = await runDailyEventsJob({
+      stockCodes: ['2330'],
+      today: runToday,
+      dataDir: tempDir,
+      blobToken: '',
+    })
+    expect(run.status).toBe(200)
+
+    const saved = await readDailyEventsSnapshot()
+    expect(saved.meetingParserVersion).toBeUndefined()
+    expect(saved.meetingBackfillPendingDatesByCode).toBeUndefined()
+    expect(saved.meetingMentions).toHaveLength(1)
+    expect(saved.meetingMentions[0].meetingDate).toBe('2027-01-14')
+    const confEvents = saved.events.filter(
+      (event) => event.source === 'finmind-news' && event.eventType === 'earnings'
     )
-    expect(res.statusCode).toBe(200)
-    expect(res.payload.dailySnapshot.hasMeetingMentions).toBe(true)
-    expect(
-      res.payload.events.filter((e) => e.source === 'finmind-news' && e.date === '2027-01-14')
-    ).toHaveLength(1)
+    expect(confEvents).toHaveLength(1)
+    expect(confEvents[0].date).toBe('2027-01-14')
+  })
 
-    // Morning note reads unversioned snapshot
-    await portfolioHoldingsStore.write(LEGACY_HOLDINGS_KEY, [
-      { code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' },
-    ])
-    await writeClosePrices('2026-12-31', {
-      date: '2026-12-31',
-      asOf: '2026-12-31T13:30:00+08:00',
-      basis: 'shioaji-raw',
-      prices: {
-        2330: {
-          close: 1020,
-          previousClose: 1000,
-          ts: '2026-12-31T13:30:00+08:00',
-          exchange: 'TSE',
-        },
-      },
-      errors: [],
-      meta: {
-        source: 'shioaji',
-        sourceUniverse: 'active',
-        collector: 'fixture',
-        collectedAt: '2026-12-31T14:00:00.000Z',
-        universeCount: 1,
-        trackedTotal: 1,
-        skippedNonEquity: 0,
-        noDataSkips: 0,
-        noDataSkipCodes: [],
-        diagnostics: 0,
-        priceCount: 1,
-        errorCount: 0,
-        readOnly: { SHIOAJI_READONLY: 'true', SHIOAJI_ALLOW_ORDER: 'false' },
-      },
-    })
-    const noteData = await loadFixedMarketNoteData({
-      portfolioKey: 'me',
-      targetDate: '2027-01-04',
-      kind: 'morning',
-      eventRangeDays: 14,
-    })
-    expect(noteData.ok).toBe(true)
-    expect(noteData.eventsCoverage.meetingsFromNews).toBe(true)
-    expect(noteData.events.some((e) => e.date === '2027-01-14' && /法說會/.test(e.title))).toBe(
-      true
-    )
-
-    // After v2 backfill finishes, snapshot preserves every key old code (6bbe8b6b) reads
-    const jan4 = new Date('2027-01-04T16:10:00+08:00')
-    vi.setSystemTime(jan4)
-    await runDailyEventsJob({ stockCodes: ['2330'], today: jan4, dataDir: tempDir, blobToken: '' })
-    const v2Snap = await readDailyEventsSnapshot()
-    expect(v2Snap.meetingParserVersion).toBe(2)
-    expect(Array.isArray(v2Snap.events)).toBe(true)
-    expect(Array.isArray(v2Snap.meetingMentions)).toBe(true)
-    expect(v2Snap.meetingNewsCursorByCode['2330']).toBe('2027-01-04')
-    expect(v2Snap.meetingBackfillPendingDatesByCode).toBeUndefined()
+  it('PD-89: title meeting date is never overridden by detail dates for 2027-01-04 news', () => {
+    const today = new Date('2027-01-04T16:10:00+08:00')
+    const details = [
+      '上次新聞發布日為 2026/01/08',
+      '最後過戶日為 2026/01/08，提醒投資人留意',
+      '除息日為 2026/01/08，法人關注法說會展望',
+      '去年1月8日法說會簡報與財報回顧',
+      '聯發科於 2026/01/08 召開法說會，台積電接棒登場',
+      '公司於 115年1月8日 召開記者會說明營運，本次再辦說明會',
+    ]
+    for (const description of details) {
+      const mentions = extractMeetingMentionsFromNewsRows(
+        [
+          {
+            date: '2027-01-04 10:00:00',
+            title: '台積電1月8日法說會登場',
+            description,
+            link: 'https://example.com/title-wins',
+          },
+        ],
+        '2330',
+        { today }
+      )
+      expect(mentions, description).toHaveLength(1)
+      expect(mentions[0].meetingDate, description).toBe('2027-01-08')
+    }
   })
 })

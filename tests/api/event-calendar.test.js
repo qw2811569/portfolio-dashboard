@@ -125,26 +125,40 @@ describe('event-calendar.js - TW official calendar helpers', () => {
     expect(parseRocDateString('2026-05-08')).toBe('2026-05-08')
   })
 
-  it('picks the nearest year (future on tie) for yearless month/day dates via shared coerceMonthDayToIso', () => {
-    expect(coerceMonthDayToIso(7, 16, '2026-08-20')).toBe('2026-07-16')
-    expect(coerceMonthDayToIso(12, 29, '2027-01-05')).toBe('2026-12-29')
-    expect(coerceMonthDayToIso(1, 14, '2026-12-28')).toBe('2027-01-14')
-    expect(coerceMonthDayToIso(1, 2, '2026-12-31')).toBe('2027-01-02')
-    expect(coerceMonthDayToIso(12, 31, '2027-01-01')).toBe('2026-12-31')
-    expect(coerceMonthDayToIso(2, 29, '2027-02-20')).toBe('2028-02-29')
-    expect(coerceMonthDayToIso(2, 29, '2026-02-20')).toBeNull()
+  it('picks the nearest year (future on tie) for yearless dates across cross-year, half-year boundary, leap day, and shareholder notice', () => {
+    for (const baseDate of ['2026-12-31', '2027-01-01', '2027-01-04']) {
+      expect(coerceMonthDayToIso(12, 29, baseDate), `${baseDate} 12/29`).toBe('2026-12-29')
+      expect(coerceMonthDayToIso(1, 14, baseDate), `${baseDate} 1/14`).toBe('2027-01-14')
+      expect(coerceMonthDayToIso(6, 30, baseDate), `${baseDate} 6/30`).toBe('2027-06-30')
+      expect(coerceMonthDayToIso(7, 1, baseDate), `${baseDate} 7/1`).toBe('2027-07-01')
+    }
+
+    // Half-year boundary both sides and exact tie (future wins)
+    expect(coerceMonthDayToIso(7, 1, '2026-12-31')).toBe('2027-07-01')
+    expect(coerceMonthDayToIso(7, 2, '2026-12-31')).toBe('2026-07-02')
+    expect(coerceMonthDayToIso(7, 2, '2027-01-01')).toBe('2027-07-02')
+    expect(coerceMonthDayToIso(7, 3, '2027-01-01')).toBe('2026-07-03')
+    expect(coerceMonthDayToIso(7, 1, '2028-01-01')).toBe('2028-07-01')
     expect(coerceMonthDayToIso(7, 2, '2028-01-01')).toBe('2028-07-02')
+    expect(coerceMonthDayToIso(7, 3, '2028-01-01')).toBe('2027-07-03')
+
+    // Leap day handling
+    expect(coerceMonthDayToIso(2, 29, '2026-02-20')).toBeNull()
+    expect(coerceMonthDayToIso(2, 29, '2027-02-20')).toBe('2028-02-29')
+    expect(coerceMonthDayToIso(2, 29, '2028-02-20')).toBe('2028-02-29')
+
+    // Base date formats & invalid numeric inputs
     expect(coerceMonthDayToIso(7, 2, new Date('2027-01-01T00:30:00+08:00'))).toBe('2027-07-02')
     expect(coerceMonthDayToIso(7, 2, '2026-12-31T16:30:00Z')).toBe('2027-07-02')
     expect(coerceMonthDayToIso(7, 2, Date.parse('2026-12-31T16:30:00Z'))).toBe('2027-07-02')
     expect(coerceMonthDayToIso(12, 31, Date.parse('2026-12-31T16:30:00Z'))).toBe('2026-12-31')
     expect(coerceMonthDayToIso(7, 2, Number.NaN)).toBeNull()
     expect(coerceMonthDayToIso(7, 2, Number.POSITIVE_INFINITY)).toBeNull()
-    expect(extractIsoDateFromText('7月16日法說會重點整理', '2026-08-20')).toBe('2026-07-16')
-    expect(extractIsoDateFromText('12月29日法說會', '2027-01-05')).toBe('2026-12-29')
-    expect(extractIsoDateFromText('1月14日法說會', '2026-12-28')).toBe('2027-01-14')
-    expect(extractIsoDateFromText('2月29日法說會', '2027-02-20')).toBe('2028-02-29')
-    expect(extractIsoDateFromText('2月29日法說會', '2026-02-20')).toBeNull()
+
+    // Shareholder announcement & meeting headline via extractIsoDateFromText
+    expect(extractIsoDateFromText('台積電股東常會6月4日召開', '2026-08-20')).toBe('2026-06-04')
+    expect(extractIsoDateFromText('台積電股東常會6月4日召開', '2026-12-31')).toBe('2027-06-04')
+    expect(extractIsoDateFromText('台積電12月29日法說會重點整理', '2027-01-04')).toBe('2026-12-29')
   })
 
   it('builds DGBAS macro events from the official release calendar payload', () => {

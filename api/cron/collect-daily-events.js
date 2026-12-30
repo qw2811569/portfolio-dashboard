@@ -8,20 +8,15 @@ import {
 import {
   MEETING_BACKFILL_DAYS,
   MEETING_LOOKAHEAD_DAYS,
-  MEETING_PARSER_VERSION,
   MEETING_RETENTION_PAST_DAYS,
   buildDatesToQueryForCode,
   evaluateMeetingMentions,
-  filterOutReplacedMeetingMentions,
   getMeetingKind,
   getMeetingStockCode,
-  hasCurrentMeetingParserVersion,
   hasPersistedMeetingMentions,
   mergeMeetingMentions,
   normalizeMeetingDateKey,
   projectMeetingsFromMentions,
-  prunePendingBackfillDates,
-  readMeetingBackfillPendingDatesByCode,
   readMeetingMentions,
   readMeetingNewsCursorByCode,
 } from '../_lib/daily-event-meetings.js'
@@ -251,11 +246,7 @@ export async function collectDailyMeetingEvents(
 ) {
   const todayKey = formatDateForFinMind(today)
   const hasMentions = hasPersistedMeetingMentions(previousSnapshot)
-  const hasCurrentVersion = hasCurrentMeetingParserVersion(previousSnapshot)
-  const nextCursorByCode = hasCurrentVersion ? readMeetingNewsCursorByCode(previousSnapshot) : {}
-  const nextPendingDatesByCode = hasCurrentVersion
-    ? readMeetingBackfillPendingDatesByCode(previousSnapshot)
-    : {}
+  const nextCursorByCode = hasMentions ? readMeetingNewsCursorByCode(previousSnapshot) : {}
   const previousMentions = hasMentions ? readMeetingMentions(previousSnapshot) : []
 
   if (stats) {
@@ -278,35 +269,15 @@ export async function collectDailyMeetingEvents(
       freshCount: 0,
       carriedForwardCount: carried.length,
       cursorByCode: nextCursorByCode,
-      pendingBackfillDatesByCode: nextPendingDatesByCode,
     }
   }
 
-  const jobs = stockCodes.map((code) => {
-    const normalizedCode = String(code || '')
-      .trim()
-      .toUpperCase()
-    const incrementalDates = buildDatesToQueryForCode(
-      nextCursorByCode[code],
-      todayKey,
-      MEETING_BACKFILL_DAYS
-    )
-    const priorPendingDates = hasCurrentVersion
-      ? nextPendingDatesByCode[normalizedCode] || nextPendingDatesByCode[code] || []
-      : []
-    const replaceDateSet = new Set(hasCurrentVersion ? priorPendingDates : incrementalDates)
-    const dates = [...new Set([...priorPendingDates, ...incrementalDates])].sort()
-    return {
-      code,
-      normalizedCode,
-      incrementalDates,
-      replaceDateSet,
-      dates,
-    }
-  })
+  const jobs = stockCodes.map((code) => ({
+    code,
+    dates: buildDatesToQueryForCode(nextCursorByCode[code], todayKey, MEETING_BACKFILL_DAYS),
+  }))
   const failedCodes = new Set()
   const maintenanceCodes = new Set()
-  const replacedDatesByCode = new Map()
   const freshMentions = []
   let cursor = 0
 
@@ -314,8 +285,7 @@ export async function collectDailyMeetingEvents(
     while (cursor < jobs.length) {
       const job = jobs[cursor]
       cursor += 1
-      const succeededDates = new Set()
-      const failedDates = new Set()
+      let stockFailed = false
       let stockMaintenance = false
       for (const dateKey of job.dates) {
         if (stats) stats.requests += 1
@@ -331,7 +301,6 @@ export async function collectDailyMeetingEvents(
             qualityMode,
           })
           freshMentions.push(...mentions)
-          succeededDates.add(dateKey)
         } catch (error) {
           if (isFinMindMaintenanceError(error)) {
             stockMaintenance = true
@@ -340,46 +309,15 @@ export async function collectDailyMeetingEvents(
             }
             break
           }
-          failedDates.add(dateKey)
+          stockFailed = true
         }
       }
       if (stockMaintenance) {
         maintenanceCodes.add(job.code)
+      } else if (stockFailed) {
+        failedCodes.add(job.code)
       } else {
-        const replacedDates = new Set()
-        for (const dateKey of succeededDates) {
-          if (job.replaceDateSet.has(dateKey)) {
-            replacedDates.add(dateKey)
-          }
-        }
-        if (replacedDates.size > 0) {
-          replacedDatesByCode.set(job.normalizedCode, replacedDates)
-        }
-        const remainingPending = prunePendingBackfillDates(
-          [...job.replaceDateSet].filter((dateKey) => !succeededDates.has(dateKey)),
-          todayKey
-        )
-        delete nextPendingDatesByCode[job.code]
-        delete nextPendingDatesByCode[job.normalizedCode]
-        if (remainingPending.length > 0) {
-          nextPendingDatesByCode[job.normalizedCode] = remainingPending
-        }
-
-        const incrementalFailed = job.incrementalDates.some((dateKey) => failedDates.has(dateKey))
-        if (failedDates.size === 0) {
-          nextCursorByCode[job.code] = todayKey
-        } else {
-          failedCodes.add(job.code)
-          if (!hasCurrentVersion) {
-            if (succeededDates.size > 0) {
-              nextCursorByCode[job.code] = [...succeededDates].sort().at(-1)
-            } else {
-              delete nextCursorByCode[job.code]
-            }
-          } else if (!incrementalFailed) {
-            nextCursorByCode[job.code] = todayKey
-          }
-        }
+        nextCursorByCode[job.code] = todayKey
       }
     }
   }
@@ -397,11 +335,7 @@ export async function collectDailyMeetingEvents(
     retainPastDays: MEETING_RETENTION_PAST_DAYS,
     lookaheadDays: MEETING_LOOKAHEAD_DAYS,
   })
-  const preservedPreviousMentions = filterOutReplacedMeetingMentions(
-    previousMentions,
-    replacedDatesByCode
-  )
-  const combinedMentions = mergeMeetingMentions(preservedPreviousMentions, freshMentions)
+  const combinedMentions = mergeMeetingMentions(previousMentions, freshMentions)
   const { events: merged, retainedMentions } = evaluateMeetingMentions(combinedMentions, {
     todayKey,
     retainPastDays: MEETING_RETENTION_PAST_DAYS,
@@ -418,7 +352,6 @@ export async function collectDailyMeetingEvents(
     freshCount: freshEvents.length,
     carriedForwardCount,
     cursorByCode: nextCursorByCode,
-    pendingBackfillDatesByCode: nextPendingDatesByCode,
   }
 }
 
@@ -692,16 +625,11 @@ export async function runDailyEventsJob(options = {}) {
         }
       }
 
-      const pendingBackfillDatesByCode = meetingResult.pendingBackfillDatesByCode || {}
       const snapshot = {
         generatedAt: new Date().toISOString(),
         lookaheadDays: LOOKAHEAD_DAYS,
         stockCodes,
-        meetingParserVersion: MEETING_PARSER_VERSION,
         meetingNewsCursorByCode: meetingResult.cursorByCode,
-        ...(Object.keys(pendingBackfillDatesByCode).length > 0
-          ? { meetingBackfillPendingDatesByCode: pendingBackfillDatesByCode }
-          : {}),
         meetingMentions: meetingResult.mentions,
         sources,
         sourceStatus,

@@ -17,7 +17,8 @@ import {
   coerceMonthDayToIso,
   companyAliases,
   hasMeetingChangeNotice,
-  resolveMeetingDateForCompany,
+  makeMeetingDateToIso,
+  readMeetingDate,
 } from './_lib/meeting-date.js'
 import {
   FINMIND_MAINTENANCE_LABEL,
@@ -1687,6 +1688,7 @@ function parseNewsRowMeetingFacts(row, code, { today = new Date() } = {}) {
   const hasInformationalKeyword = /紀念品|股東贈品|股東禮/u.test(combinedText)
   const companyName = OFFICIAL_SECURITY_NAMES.get(String(code || '').toUpperCase()) || ''
   const aliases = companyAliases(companyName)
+  const toIso = makeMeetingDateToIso(anchorDate)
   const titlePrefix = companyName && !title.includes(companyName) ? `${companyName}(${code})` : code
 
   const findMeetingInfo = (kind) => {
@@ -1695,13 +1697,9 @@ function parseNewsRowMeetingFacts(row, code, { today = new Date() } = {}) {
     if (hasMeetingChangeNotice(title, { aliases, kind })) {
       return { action: 'notice', date: '' }
     }
-    const directDate = resolveMeetingDateForCompany({
-      code,
-      kind,
-      title,
-      detail: description,
-      anchorDate,
-    })
+    const directDate =
+      readMeetingDate(title, { aliases, kind, toIso }) ||
+      (description ? readMeetingDate(description, { aliases, kind, toIso }) : null)
     if (directDate) {
       return { action: 'schedule', date: directDate }
     }

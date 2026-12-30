@@ -78,14 +78,15 @@ export function recordAuditTradeEntries(portfolioId, auditEntries) {
 
 /** Evict an undone batch before `/api/trade-audit` refetches (M06). */
 export function removeCachedAuditBatch(portfolioId, batchLoggedAt) {
-  const pid = String(portfolioId || '').trim(),
-    stamp = String(batchLoggedAt || '').trim()
+  const pid = String(portfolioId || '').trim()
+  const stamp = String(batchLoggedAt || '').trim()
   const existing = pid && stamp ? auditTradesByPortfolio.get(pid) : null
-  if (Array.isArray(existing) && existing.length > 0)
+  if (Array.isArray(existing) && existing.length > 0) {
     auditTradesByPortfolio.set(
       pid,
-      existing.filter((e) => String(e?.loggedAt || '').trim() !== stamp)
+      existing.filter((entry) => String(entry?.loggedAt || '').trim() !== stamp)
     )
+  }
 }
 
 /**

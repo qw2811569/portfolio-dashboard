@@ -160,13 +160,11 @@ export const tradeKey = (row) =>
   [row?.id, row?.date, row?.time, row?.action, row?.code, row?.qty, row?.price].map(text).join('|')
 
 /** @param {any} row @returns {boolean} */
-export const isUndoneTradeRow = (row) =>
-  Boolean(
-    row &&
-    typeof row === 'object' &&
-    typeof row.undoneAt === 'string' &&
-    Number.isFinite(Date.parse(row.undoneAt.trim()))
-  )
+export const isUndoneTradeRow = (row) => {
+  if (!row || typeof row !== 'object' || typeof row.undoneAt !== 'string') return false
+  const parsed = new Date(row.undoneAt)
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString() === row.undoneAt
+}
 /** Exclude only undone rows; keep null/corrupt rows so validators still flag them. */
 export const filterActiveTradeLog = (tradeLog) =>
   Array.isArray(tradeLog) ? tradeLog.filter((entry) => !isUndoneTradeRow(entry)) : []

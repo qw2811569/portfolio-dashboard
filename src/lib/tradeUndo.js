@@ -1,9 +1,16 @@
 // @ts-check
-/** Client-side last-batch trade undo mirroring `persistTradeApply` (sync commit before await). */
+/**
+ * Client-side last-batch trade undo mirroring `persistTradeApply`.
+ * Validation, localStorage writes, and state updates run synchronously before any await.
+ */
 import { API_ENDPOINTS } from './apiEndpoints.js'
 import { isInvalidQtyLike } from './holdingDisplayMetrics.js'
 import { normalizeHoldingRow } from './holdings.js'
-import { readHoldingsSyncMeta, requestImmediateHoldingsCloudSave } from './holdingsSync.js'
+import {
+  fetchCloudHoldingsSnapshot,
+  readHoldingsSyncMeta,
+  requestImmediateHoldingsCloudSave,
+} from './holdingsSync.js'
 import { parseFormattedNumber } from './numericUtils.js'
 import { isHostSyncedPortfolio } from './portfolioListsLocal.js'
 import { isUndoneTradeRow, nextStamp, tradeKey } from './portfolioListsMerge.js'
@@ -18,202 +25,382 @@ import {
 import { filterActiveAuditEntries, removeCachedAuditBatch } from './tradeAuditCache.js'
 
 export const UNDO_AUDIT_READ_ERROR = '讀不到這批的紀錄，先不能復原，等一下再試'
-const codeKey = (v) => `${v ?? ''}`.toUpperCase().trim()
-const stampOf = (v) => (typeof v === 'string' ? v.trim() : '')
-const epochOf = (v) => (stampOf(v) ? Date.parse(stampOf(v)) : NaN)
-const numOf = (v) =>
-  v == null || v === '' ? null : ((n) => (Number.isFinite(n) ? n : null))(parseFormattedNumber(v))
-const isRowObj = (v) => Boolean(v && typeof v === 'object')
-const isRowArr = (v) => Array.isArray(v) && v.every(isRowObj)
-const appendedOf = (r) =>
-  Array.isArray(r?.after?.appendedTradeLogEntries) ? r.after.appendedTradeLogEntries : []
-const batchSig = (list) => list.map(tradeKey).sort().join('\n')
-const undoErr = (msg, code, status = 409) =>
-  Object.assign(new Error(msg), { status, code, publicMessage: msg, applied: false })
-const chg = (r, c, bq, aq, bc, ac) => {
-  const code = String(r?.code || c)
+export const UNDO_CLOUD_CHANGED_ERROR = '另一台剛改過持股，先重新整理再復原'
+
+function normalizeCodeKey(value) {
+  return String(value ?? '')
+    .trim()
+    .toUpperCase()
+}
+
+function readStamp(value) {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function parseStampEpoch(value) {
+  const stamp = readStamp(value)
+  return stamp ? Date.parse(stamp) : NaN
+}
+
+function parseOptionalNumber(value) {
+  if (value == null || value === '') return null
+  const parsed = parseFormattedNumber(value)
+  return parsed != null && Number.isFinite(parsed) ? parsed : null
+}
+
+function isObjectRowArray(value) {
+  return Array.isArray(value) && value.every((row) => Boolean(row && typeof row === 'object'))
+}
+
+function getAppendedEntries(auditRecord) {
+  return Array.isArray(auditRecord?.after?.appendedTradeLogEntries)
+    ? auditRecord.after.appendedTradeLogEntries
+    : []
+}
+
+function buildBatchSignature(entries) {
+  return entries.map(tradeKey).sort().join('\n')
+}
+
+function createUndoError(message, code, status = 409) {
+  return Object.assign(new Error(message), {
+    status,
+    code,
+    publicMessage: message,
+    applied: false,
+  })
+}
+
+function createHoldingChange({ row, fallbackCode, beforeQty, afterQty, beforeCost, afterCost }) {
+  const code = String(row?.code || fallbackCode)
   return {
     code,
-    name: String(r?.name || code),
-    beforeQty: bq,
-    afterQty: aq,
-    beforeCost: bc,
-    afterCost: ac,
+    name: String(row?.name || code),
+    beforeQty,
+    afterQty,
+    beforeCost,
+    afterCost,
   }
 }
 
+/** Rule 三: latest non-undone batch grouped by valid ISO `loggedAt`. */
 export function findLatestUndoableBatch(tradeLog) {
-  let best = '',
-    bestEp = -Infinity,
-    entries = []
-  for (const r of Array.isArray(tradeLog) ? tradeLog : []) {
-    if (!r || typeof r !== 'object' || isUndoneTradeRow(r)) continue
-    const s = stampOf(r.loggedAt),
-      ep = epochOf(s)
-    if (ep > bestEp || (ep === bestEp && s > best)) [bestEp, best, entries] = [ep, s, [r]]
-    else if (s && s === best) entries.push(r)
+  let latestStamp = ''
+  let latestEpoch = -Infinity
+  let entries = []
+
+  for (const row of Array.isArray(tradeLog) ? tradeLog : []) {
+    if (!row || typeof row !== 'object' || isUndoneTradeRow(row)) continue
+    const stamp = readStamp(row.loggedAt)
+    const epoch = parseStampEpoch(stamp)
+    if (epoch > latestEpoch || (epoch === latestEpoch && stamp > latestStamp)) {
+      latestEpoch = epoch
+      latestStamp = stamp
+      entries = [row]
+    } else if (stamp && stamp === latestStamp) {
+      entries.push(row)
+    }
   }
-  const batchDate = stampOf(entries[0]?.date || entries[0]?.tradeDate)
-  return best ? { batchLoggedAt: best, batchDate, entries } : null
+
+  if (!latestStamp) return null
+  const batchDate = readStamp(entries[0]?.date || entries[0]?.tradeDate)
+  return { batchLoggedAt: latestStamp, batchDate, entries }
 }
 
 /** Rule 四 / B04: touched codes must appear at most once per snapshot; 0-share rows count. */
-export const findDuplicateTouchedCode = (codes, ...lists) =>
-  codes.find((c) => lists.some((rows) => rows.filter((r) => codeKey(r?.code) === c).length > 1)) ||
-  null
+export function findDuplicateTouchedCode(touchedCodes, ...holdingSnapshots) {
+  for (const code of touchedCodes) {
+    for (const snapshot of holdingSnapshots) {
+      const count = snapshot.filter((row) => normalizeCodeKey(row?.code) === code).length
+      if (count > 1) return code
+    }
+  }
+  return null
+}
 
-function exactQtyCost(row) {
+function readExactQtyAndCost(row) {
   if (!row || isInvalidQtyLike(row)) return null
-  const qty = numOf(row.qty)
+  const qty = parseOptionalNumber(row.qty)
   if (qty == null || qty < 0) return null
-  if (row.cost === undefined || row.cost === null || row.cost === '') return { qty, cost: null }
-  const cost = numOf(row.cost)
+  if (row.cost === undefined || row.cost === null || row.cost === '') {
+    return { qty, cost: null }
+  }
+  const cost = parseOptionalNumber(row.cost)
   return cost == null ? null : { qty, cost }
 }
 
-/** Rule 四: exact qty & cost match for touched codes only; untouched codes untouched. */
-export function doesTouchedHoldingsMatchAuditAfter(codes, curRows, afterRows) {
-  for (const code of codes) {
-    const cr = curRows.find((r) => codeKey(r?.code) === code) || null
-    const ar = afterRows.find((r) => codeKey(r?.code) === code) || null
-    if (!cr && !ar) continue
-    const cur = exactQtyCost(cr),
-      after = exactQtyCost(ar)
-    if (!cur || !after || cur.qty !== after.qty || cur.cost !== after.cost) return false
+/** Rule 四: exact qty & cost match for touched codes only; untouched codes stay untouched. */
+export function doesTouchedHoldingsMatchAuditAfter(touchedCodes, currentHoldings, afterHoldings) {
+  for (const code of touchedCodes) {
+    const currentRow = currentHoldings.find((row) => normalizeCodeKey(row?.code) === code) || null
+    const afterRow = afterHoldings.find((row) => normalizeCodeKey(row?.code) === code) || null
+    if (!currentRow && !afterRow) continue
+    const currentQtyCost = readExactQtyAndCost(currentRow)
+    const afterQtyCost = readExactQtyAndCost(afterRow)
+    if (
+      !currentQtyCost ||
+      !afterQtyCost ||
+      currentQtyCost.qty !== afterQtyCost.qty ||
+      currentQtyCost.cost !== afterQtyCost.cost
+    ) {
+      return false
+    }
   }
   return true
 }
 
-function restoreTouchedHoldings(codes, curRows, beforeRows, afterRows) {
-  const touched = new Set(codes)
-  const mapOf = (rows) =>
-    new Map(rows.filter((r) => touched.has(codeKey(r?.code))).map((r) => [codeKey(r.code), r]))
-  const beforeMap = mapOf(beforeRows),
-    afterMap = mapOf(afterRows)
-  const nextHoldings = [],
-    seen = new Set(),
-    changes = []
-  for (const row of curRows) {
-    const k = codeKey(row?.code)
-    if (!touched.has(k)) {
+function indexTouchedRowsByCode(rows, touchedCodeSet) {
+  const map = new Map()
+  for (const row of rows) {
+    const code = normalizeCodeKey(row?.code)
+    if (touchedCodeSet.has(code)) {
+      map.set(code, row)
+    }
+  }
+  return map
+}
+
+function restoreTouchedHoldings(touchedCodes, currentHoldings, beforeHoldings, afterHoldings) {
+  const touchedCodeSet = new Set(touchedCodes)
+  const beforeByCode = indexTouchedRowsByCode(beforeHoldings, touchedCodeSet)
+  const afterByCode = indexTouchedRowsByCode(afterHoldings, touchedCodeSet)
+  const nextHoldings = []
+  const seenCodes = new Set()
+  const changes = []
+
+  for (const row of currentHoldings) {
+    const code = normalizeCodeKey(row?.code)
+    if (!touchedCodeSet.has(code)) {
       nextHoldings.push(row)
       continue
     }
-    seen.add(k)
-    const prev = beforeMap.get(k) || null
-    if (!prev) {
-      changes.push(chg(row, k, numOf(row.qty) ?? 0, 0, numOf(row.cost), null))
+    seenCodes.add(code)
+    const beforeRow = beforeByCode.get(code) || null
+    if (!beforeRow) {
+      changes.push(
+        createHoldingChange({
+          row,
+          fallbackCode: code,
+          beforeQty: parseOptionalNumber(row.qty) ?? 0,
+          afterQty: 0,
+          beforeCost: parseOptionalNumber(row.cost),
+          afterCost: null,
+        })
+      )
       continue
     }
-    const qty = numOf(prev.qty) ?? 0,
-      cost = numOf(prev.cost)
-    const curP = numOf(row.price),
-      afterP = numOf(afterMap.get(k)?.price),
-      prevP = numOf(prev.price)
-    const price =
-      curP != null && afterP != null && curP === afterP ? (prevP ?? null) : (curP ?? prevP ?? null)
-    nextHoldings.push(
-      normalizeHoldingRow({ ...row, qty, cost, price }, price) || { ...row, qty, cost, price }
+
+    const restoredQty = parseOptionalNumber(beforeRow.qty) ?? 0
+    const restoredCost = parseOptionalNumber(beforeRow.cost)
+    const currentPrice = parseOptionalNumber(row.price)
+    const afterPrice = parseOptionalNumber(afterByCode.get(code)?.price)
+    const beforePrice = parseOptionalNumber(beforeRow.price)
+    const priceMatchesWrongFill =
+      currentPrice != null && afterPrice != null && currentPrice === afterPrice
+    const nextPrice = priceMatchesWrongFill
+      ? (beforePrice ?? null)
+      : (currentPrice ?? beforePrice ?? null)
+
+    // M02: clear stale derived value/pnl/pct before normalizeHoldingRow so missing-price rows
+    // never derive a fake price from the pre-undo market value.
+    const clearedRow = {
+      ...row,
+      qty: restoredQty,
+      cost: restoredCost,
+      price: nextPrice,
+      value: null,
+      pnl: null,
+      pct: null,
+    }
+    nextHoldings.push(normalizeHoldingRow(clearedRow, nextPrice) || clearedRow)
+    changes.push(
+      createHoldingChange({
+        row,
+        fallbackCode: code,
+        beforeQty: parseOptionalNumber(row.qty) ?? 0,
+        afterQty: restoredQty,
+        beforeCost: parseOptionalNumber(row.cost),
+        afterCost: restoredCost,
+      })
     )
-    changes.push(chg(row, k, numOf(row.qty) ?? 0, qty, numOf(row.cost), cost))
   }
-  for (const code of codes) {
-    const prev = !seen.has(code) ? beforeMap.get(code) : null
-    if (!prev) continue
-    const cloned = structuredClone(prev)
-    nextHoldings.push(normalizeHoldingRow(cloned, numOf(prev.price)) || cloned)
-    changes.push(chg(prev, code, 0, numOf(prev.qty) ?? 0, null, numOf(prev.cost)))
+
+  for (const code of touchedCodes) {
+    if (seenCodes.has(code)) continue
+    const beforeRow = beforeByCode.get(code)
+    if (!beforeRow) continue
+    const beforePrice = parseOptionalNumber(beforeRow.price)
+    const clonedRow = {
+      ...structuredClone(beforeRow),
+      value: null,
+      pnl: null,
+      pct: null,
+    }
+    nextHoldings.push(normalizeHoldingRow(clonedRow, beforePrice) || clonedRow)
+    changes.push(
+      createHoldingChange({
+        row: beforeRow,
+        fallbackCode: code,
+        beforeQty: 0,
+        afterQty: parseOptionalNumber(beforeRow.qty) ?? 0,
+        beforeCost: null,
+        afterCost: parseOptionalNumber(beforeRow.cost),
+      })
+    )
   }
+
   return { nextHoldings, changes }
 }
 
 /** Rule 七: keep every row and original field intact; only add `undoneAt` + `updatedAt`. */
 export function markTradeBatchUndone(tradeLog, batchLoggedAt, undoneAt) {
-  const target = stampOf(batchLoggedAt)
-  return (Array.isArray(tradeLog) ? tradeLog : []).map((r) =>
-    !r || typeof r !== 'object' || isUndoneTradeRow(r) || stampOf(r.loggedAt) !== target
-      ? r
-      : { ...r, undoneAt, updatedAt: nextStamp(epochOf(undoneAt), r.updatedAt, undoneAt) }
-  )
+  const targetStamp = readStamp(batchLoggedAt)
+  const undoneEpoch = parseStampEpoch(undoneAt)
+  return (Array.isArray(tradeLog) ? tradeLog : []).map((row) => {
+    if (
+      !row ||
+      typeof row !== 'object' ||
+      isUndoneTradeRow(row) ||
+      readStamp(row.loggedAt) !== targetStamp
+    ) {
+      return row
+    }
+    return {
+      ...row,
+      undoneAt,
+      updatedAt: nextStamp(undoneEpoch, row.updatedAt, undoneAt),
+    }
+  })
 }
 
-export function evaluateTradeBatchUndo(opts = {}) {
-  const {
-    portfolioId = '',
-    holdings = [],
-    holdingsConfirmed,
-    tradeLog = [],
-    auditEntries = [],
-  } = opts
+export function evaluateTradeBatchUndo({
+  portfolioId = '',
+  holdings = [],
+  holdingsConfirmed,
+  tradeLog = [],
+  auditEntries = [],
+  syncMeta,
+  cloudHoldingsVersion,
+} = {}) {
   const fail = (code, reason) => ({ ok: false, code, reason })
   const meta =
-    opts.syncMeta !== undefined
-      ? opts.syncMeta
-      : portfolioId
-        ? readHoldingsSyncMeta(portfolioId)
-        : null
+    syncMeta !== undefined ? syncMeta : portfolioId ? readHoldingsSyncMeta(portfolioId) : null
+
   if (
     holdingsConfirmed === false ||
     isSeedFallbackReference(holdings) ||
     isUnverifiedBuiltInHoldings(portfolioId, holdings, meta)
-  )
+  ) {
     return fail('holdings_not_ready', '持股還沒讀到，先不能復原')
-  if (meta?.conflict)
+  }
+
+  if (cloudHoldingsVersion !== undefined) {
+    if (!meta?.baseVersion) {
+      return fail('holdings_not_ready', '持股還沒讀到，先不能復原')
+    }
+    if (cloudHoldingsVersion !== meta.baseVersion) {
+      return fail('cloud_holdings_changed', UNDO_CLOUD_CHANGED_ERROR)
+    }
+  }
+
+  if (meta?.conflict) {
     return fail('holdings_sync_conflict', '持股目前正在兩邊不一樣的狀態，請先解決同步衝突再復原')
+  }
+
   const batch = findLatestUndoableBatch(tradeLog)
-  if (!batch) return fail('no_batch', '目前沒有可以復原的成交批次')
-  const active = filterActiveAuditEntries(auditEntries).filter((r) => r?.action === 'trade.confirm')
-  const undoneInLog = new Set(
+  if (!batch) {
+    return fail('no_batch', '目前沒有可以復原的成交批次')
+  }
+
+  const activeConfirmRecords = filterActiveAuditEntries(auditEntries).filter(
+    (record) => record?.action === 'trade.confirm'
+  )
+  const undoneStampsInLog = new Set(
     (Array.isArray(tradeLog) ? tradeLog : [])
-      .filter((r) => isUndoneTradeRow(r) && stampOf(r?.loggedAt))
-      .map((r) => stampOf(r.loggedAt))
+      .filter((row) => isUndoneTradeRow(row) && readStamp(row?.loggedAt))
+      .map((row) => readStamp(row.loggedAt))
   )
-  const ep0 = epochOf(batch.batchLoggedAt)
-  if (
-    active.some((r) =>
-      appendedOf(r).some(
-        (e) => epochOf(e?.loggedAt) > ep0 && !undoneInLog.has(stampOf(e?.loggedAt))
-      )
-    )
+  const targetEpoch = parseStampEpoch(batch.batchLoggedAt)
+  const hasNewerBatch = activeConfirmRecords.some((record) =>
+    getAppendedEntries(record).some((entry) => {
+      const entryStamp = readStamp(entry?.loggedAt)
+      return parseStampEpoch(entryStamp) > targetEpoch && !undoneStampsInLog.has(entryStamp)
+    })
   )
+  if (hasNewerBatch) {
     return fail('newer_batch_exists', '後面已經記過別批成交，不能跳過復原這一批')
-  const rec =
-    active.find(
-      (r) =>
-        isRowArr(r?.before?.holdings) &&
-        isRowArr(r?.after?.holdings) &&
-        appendedOf(r).some((e) => stampOf(e?.loggedAt) === batch.batchLoggedAt)
+  }
+
+  const auditRecord =
+    activeConfirmRecords.find(
+      (record) =>
+        isObjectRowArray(record?.before?.holdings) &&
+        isObjectRowArray(record?.after?.holdings) &&
+        getAppendedEntries(record).some(
+          (entry) => readStamp(entry?.loggedAt) === batch.batchLoggedAt
+        )
     ) || null
-  if (!rec) return fail('missing_audit', '稽核紀錄找不到這一批成交的快照，無法復原')
-  const recEntries = appendedOf(rec).filter((e) => stampOf(e?.loggedAt) === batch.batchLoggedAt)
-  if (
-    recEntries.length !== batch.entries.length ||
-    batchSig(recEntries) !== batchSig(batch.entries)
+  if (!auditRecord) {
+    return fail('missing_audit', '稽核紀錄找不到這一批成交的快照，無法復原')
+  }
+
+  const auditBatchEntries = getAppendedEntries(auditRecord).filter(
+    (entry) => readStamp(entry?.loggedAt) === batch.batchLoggedAt
   )
+  if (
+    auditBatchEntries.length !== batch.entries.length ||
+    buildBatchSignature(auditBatchEntries) !== buildBatchSignature(batch.entries)
+  ) {
     return fail('incomplete_batch', '這一批的紀錄不完整，不能復原')
-  const cur = Array.isArray(holdings) ? holdings : []
-  const { holdings: before } = rec.before
-  const { holdings: after } = rec.after
-  const codes = [...new Set(batch.entries.map((e) => codeKey(e?.code)).filter(Boolean))].sort()
-  const dup = findDuplicateTouchedCode(codes, cur, before, after)
-  if (dup) return fail('duplicate_holding_code', `${dup} 有多列持股（含 0 股列），沒辦法自動復原`)
-  if (!doesTouchedHoldingsMatchAuditAfter(codes, cur, after))
+  }
+
+  const currentHoldings = Array.isArray(holdings) ? holdings : []
+  const beforeHoldings = auditRecord.before.holdings
+  const afterHoldings = auditRecord.after.holdings
+  const touchedCodes = [
+    ...new Set(batch.entries.map((entry) => normalizeCodeKey(entry?.code)).filter(Boolean)),
+  ].sort()
+
+  const duplicateCode = findDuplicateTouchedCode(
+    touchedCodes,
+    currentHoldings,
+    beforeHoldings,
+    afterHoldings
+  )
+  if (duplicateCode) {
+    return fail(
+      'duplicate_holding_code',
+      `${duplicateCode} 有多列持股（含 0 股列），沒辦法自動復原`
+    )
+  }
+
+  if (!doesTouchedHoldingsMatchAuditAfter(touchedCodes, currentHoldings, afterHoldings)) {
     return fail('holdings_mismatch', '這批碰到的持股股數或成本跟當時記完不一樣，不能復原')
+  }
+
+  const restored = restoreTouchedHoldings(
+    touchedCodes,
+    currentHoldings,
+    beforeHoldings,
+    afterHoldings
+  )
   return {
     ok: true,
     ...batch,
-    touchedCodes: codes,
-    auditRecord: rec,
-    ...restoreTouchedHoldings(codes, cur, before, after),
+    touchedCodes,
+    auditRecord,
+    ...restored,
   }
 }
 
 export async function fetchTradeAuditForUndo({ portfolioId, fetchImpl = fetch, limit = 240 }) {
-  if (typeof fetchImpl !== 'function') return { ok: false, message: UNDO_AUDIT_READ_ERROR }
+  if (typeof fetchImpl !== 'function') {
+    return { ok: false, message: UNDO_AUDIT_READ_ERROR }
+  }
   try {
-    const q = `portfolioId=${encodeURIComponent(portfolioId)}&limit=${encodeURIComponent(limit)}`
-    const res = await fetchImpl(`${API_ENDPOINTS.TRADE_AUDIT}?${q}`)
-    const payload = res?.ok ? await res.json().catch(() => null) : null
+    const query = `portfolioId=${encodeURIComponent(portfolioId)}&limit=${encodeURIComponent(limit)}`
+    const response = await fetchImpl(`${API_ENDPOINTS.TRADE_AUDIT}?${query}`)
+    const payload = response?.ok ? await response.json().catch(() => null) : null
     return Array.isArray(payload?.entries)
       ? { ok: true, entries: payload.entries }
       : { ok: false, message: UNDO_AUDIT_READ_ERROR }
@@ -222,56 +409,121 @@ export async function fetchTradeAuditForUndo({ portfolioId, fetchImpl = fetch, l
   }
 }
 
-export async function persistTradeUndo(opts = {}) {
-  const pid = String(opts.portfolioId || '').trim()
-  if (!pid) throw undoErr('不知道要復原哪個組合', 'trade_portfolio_id_required', 400)
-  const ev = evaluateTradeBatchUndo({ ...opts, portfolioId: pid })
-  if (!ev.ok) throw undoErr(ev.reason, ev.code)
-  if (opts.expectedBatchLoggedAt && ev.batchLoggedAt !== stampOf(opts.expectedBatchLoggedAt))
-    throw undoErr('最新批次已變動，請重新開啟復原預覽', 'batch_changed')
+/**
+ * M01: fetch `/api/trade-audit` and host holdings snapshot in parallel before confirming undo.
+ * Fails closed with `UNDO_AUDIT_READ_ERROR` if either request fails.
+ */
+export async function fetchUndoConfirmSnapshot({ portfolioId, fetchImpl = fetch, limit = 240 }) {
+  const [auditResult, cloudHoldingsResult] = await Promise.all([
+    fetchTradeAuditForUndo({ portfolioId, fetchImpl, limit }),
+    fetchCloudHoldingsSnapshot({ fetchImpl }).then(
+      (snapshot) => ({ ok: true, version: snapshot.version }),
+      () => ({ ok: false, version: null })
+    ),
+  ])
+  if (!auditResult.ok || !cloudHoldingsResult.ok) {
+    return { ok: false, message: UNDO_AUDIT_READ_ERROR }
+  }
+  return {
+    ok: true,
+    auditEntries: auditResult.entries,
+    cloudHoldingsVersion: cloudHoldingsResult.version,
+  }
+}
+
+export async function persistTradeUndo({
+  portfolioId,
+  holdings,
+  holdingsConfirmed,
+  tradeLog,
+  auditEntries,
+  expectedBatchLoggedAt = '',
+  setHoldings,
+  setTradeLog,
+  disclaimerAckedAt = '',
+  now = new Date(),
+  syncMeta,
+  cloudHoldingsVersion,
+  fetchImpl = fetch,
+  auditTimeoutMs = TRADE_AUDIT_TIMEOUT_MS,
+} = {}) {
+  const pid = String(portfolioId || '').trim()
+  if (!pid) {
+    throw createUndoError('不知道要復原哪個組合', 'trade_portfolio_id_required', 400)
+  }
+
+  const evaluation = evaluateTradeBatchUndo({
+    portfolioId: pid,
+    holdings,
+    holdingsConfirmed,
+    tradeLog,
+    auditEntries,
+    syncMeta,
+    cloudHoldingsVersion,
+  })
+  if (!evaluation.ok) {
+    throw createUndoError(evaluation.reason, evaluation.code)
+  }
+  if (expectedBatchLoggedAt && evaluation.batchLoggedAt !== readStamp(expectedBatchLoggedAt)) {
+    throw createUndoError('最新批次已變動，請重新開啟復原預覽', 'batch_changed')
+  }
 
   // Synchronous commit block (zero `await` before storage + state updates).
-  const parsedNow = opts.now instanceof Date ? opts.now : new Date(opts.now || Date.now())
+  const parsedNow = now instanceof Date ? now : new Date(now || Date.now())
   const undoneAt = Number.isNaN(parsedNow.getTime())
     ? new Date().toISOString()
     : parsedNow.toISOString()
-  const beforeH = Array.isArray(opts.holdings) ? opts.holdings : []
-  const beforeL = Array.isArray(opts.tradeLog) ? opts.tradeLog : []
-  const nextHoldings = stripSeedFallbackFlag(ev.nextHoldings)
+  const beforeHoldingsSnapshot = Array.isArray(holdings) ? holdings : []
+  const beforeTradeLogSnapshot = Array.isArray(tradeLog) ? tradeLog : []
+  const nextHoldings = stripSeedFallbackFlag(evaluation.nextHoldings)
+  const nextTradeLog = markTradeBatchUndone(
+    beforeTradeLogSnapshot,
+    evaluation.batchLoggedAt,
+    undoneAt
+  )
   const persistedTradeLog = persistTradeApplyStorage({
     portfolioId: pid,
     holdings: nextHoldings,
-    tradeLog: markTradeBatchUndone(beforeL, ev.batchLoggedAt, undoneAt),
+    tradeLog: nextTradeLog,
   })
   requestImmediateHoldingsCloudSave(pid)
-  if (isHostSyncedPortfolio(pid)) requestPortfolioListsSync({ immediate: true })
-  removeCachedAuditBatch(pid, ev.batchLoggedAt)
-  opts.setHoldings?.(nextHoldings)
-  opts.setTradeLog?.(persistedTradeLog)
-  const rawAck = !Number.isNaN(epochOf(opts.disclaimerAckedAt))
-    ? opts.disclaimerAckedAt
-    : ev.auditRecord?.disclaimerAckedAt
-  const payload = {
+  if (isHostSyncedPortfolio(pid)) {
+    requestPortfolioListsSync({ immediate: true })
+  }
+  removeCachedAuditBatch(pid, evaluation.batchLoggedAt)
+  setHoldings?.(nextHoldings)
+  setTradeLog?.(persistedTradeLog)
+
+  const candidateAck = !Number.isNaN(parseStampEpoch(disclaimerAckedAt))
+    ? disclaimerAckedAt
+    : evaluation.auditRecord?.disclaimerAckedAt
+  const resolvedDisclaimerAckedAt = !Number.isNaN(parseStampEpoch(candidateAck)) ? candidateAck : ''
+
+  const auditPayload = {
     portfolioId: pid,
     action: 'trade.undo',
     ts: undoneAt,
-    disclaimerAckedAt: !Number.isNaN(epochOf(rawAck)) ? rawAck : '',
-    before: { holdings: beforeH, tradeLogCount: beforeL.length },
+    disclaimerAckedAt: resolvedDisclaimerAckedAt,
+    before: {
+      holdings: beforeHoldingsSnapshot,
+      tradeLogCount: beforeTradeLogSnapshot.length,
+    },
     after: {
       holdings: nextHoldings,
       tradeLogCount: persistedTradeLog.length,
-      targetBatchLoggedAt: ev.batchLoggedAt,
-      undoneTradeIds: ev.entries.map((e) => e?.id).filter(Boolean),
+      targetBatchLoggedAt: evaluation.batchLoggedAt,
+      undoneTradeIds: evaluation.entries.map((entry) => entry?.id).filter(Boolean),
     },
   }
-  const { auditSaved, auditTimedOut } = await postTradeAudit(payload, {
-    fetchImpl: opts.fetchImpl ?? fetch,
-    timeoutMs: opts.auditTimeoutMs ?? TRADE_AUDIT_TIMEOUT_MS,
+  const { auditSaved, auditTimedOut } = await postTradeAudit(auditPayload, {
+    fetchImpl,
+    timeoutMs: auditTimeoutMs,
   })
+
   return {
     applied: true,
-    batchLoggedAt: ev.batchLoggedAt,
-    undoneCount: ev.entries.length,
+    batchLoggedAt: evaluation.batchLoggedAt,
+    undoneCount: evaluation.entries.length,
     after: nextHoldings,
     nextTradeLog: persistedTradeLog,
     undoneAt,

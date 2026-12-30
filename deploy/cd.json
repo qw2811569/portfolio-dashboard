@@ -10,14 +10,35 @@
       "start": "08:15",
       "end": "13:45",
       "reason": "盤中與晨報時段：com.portfolio.local-server（3002）與 local.jcv.pd-api 正在被看盤使用，換版會重啟兩個服務"
+    },
+    {
+      "kind": "weekly",
+      "weekdays": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+      "start": "21:55",
+      "end": "00:20",
+      "reason": "盤後鏈：22:00 籌碼到 23:25 大標，後一支讀前一支的結果，中途換版會新舊版混算"
+    },
+    {
+      "kind": "weekly",
+      "weekdays": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+      "start": "01:55",
+      "end": "02:05",
+      "reason": "02:00 健康檢查會連 API，重啟會讓它誤報"
+    },
+    {
+      "kind": "weekly",
+      "weekdays": ["mon"],
+      "start": "02:25",
+      "end": "02:35",
+      "reason": "週一 02:30 深度檢查會連 API，重啟會讓它誤報"
     }
   ],
   "manual_gate_paths": [
     "deploy/cd.json",
     "deploy/cd/pd-cd.mjs",
+    "deploy/cd/manual/**",
     "config/launchd/**",
-    "scripts/build-pd-release.mjs",
-    "scripts/release/**"
+    "scripts/cron/schedule.mjs"
   ],
   "components": [
     {
@@ -37,8 +58,8 @@
         "package.json",
         "package-lock.json"
       ],
-      "budget_sec": 480,
-      "keep_releases": 3,
+      "budget_sec": 1200,
+      "keep_releases": 10,
       "maintenance_marker": true,
       "preflight": [
         [

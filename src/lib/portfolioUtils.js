@@ -28,6 +28,7 @@ import { getPersistedMarketQuotes } from './market.js'
 import { normalizeTradingDayKey, todayStorageDate } from './datetime.js'
 import { toNullableNumber } from './numericUtils.js'
 import { normalizeTradeAction } from './tradeParseUtils.js'
+import { filterActiveTradeLog } from './tradeUndoLogic.js'
 import { normalizeWatchlist } from './watchlistUtils.js'
 import { broadcastWatchlistSync } from './watchlistSync.js'
 import {
@@ -683,7 +684,7 @@ function recoverHoldingCostFromTradeLog(holding, tradeLog) {
     return null
   }
 
-  const relevant = (Array.isArray(tradeLog) ? tradeLog : []).filter(
+  const relevant = filterActiveTradeLog(tradeLog).filter(
     (entry) => normalizeStoredHoldingCode(entry) === code
   )
   if (relevant.length === 0) return null

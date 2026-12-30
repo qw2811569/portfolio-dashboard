@@ -53,7 +53,7 @@
 8. **復原最後一批成交（照記成交同一條路倒過來走、按了才查稽核、不刪紀錄）（2026-12-31）**
    - 僅擁有者組合（`portfolioId === 'me'`）且看得到個股的模式（`isViewModeEnabled('showHoldingsRows', viewMode)`）具寫入控制項時顯示 `[data-testid="trade-log-undo-bar"]`；只看合計時整塊不出現。
    - 開頁不查任何東西。按鈕 `[data-testid="trade-log-undo-button"]`（「復原這一批」）與確認／取消按鈕一律 `min-height: 44px`，沿用既有 `--surface`、`--ink`、`--iron`、`--cta` tokens。
-   - 點擊「復原這一批」才向主機讀 `GET /api/trade-audit`；讀不到或不符條件（同步衝突、稽核缺那批、較新批次存在、碰到的代號在三份資料中任一份出現兩列含 0 股列、碰到的代號股數或成本不符）時在 `[data-testid="trade-log-undo-reason"]` 顯示明確原因，不修改任何資料。
-   - 符合條件時開啟 `[data-testid="trade-log-undo-confirm"]`，列出碰到的個股股數與成本變化，以及累積已實現損益變化（沒有賣出時顯示 `$0`，與正式統計一致）；再按一次 `[data-testid="trade-log-undo-confirm-submit"]` 才以同步區塊重新驗證並寫入本機持股與日誌（重用 `persistTradeApplyStorage`、立即雲端存檔與清單同步），最後補送 `trade.undo` 稽核。沒有「不確定有沒有復原」或查詢結果按鈕。
-   - 原成交列保留並標示 `[data-testid="trade-log-undone-badge"]`（「已復原」，列套用 `.is-undone`）及詳情 `[data-testid="trade-log-detail-undone-badge"]`；已復原列與 `trade.undo` 稽核事件不計入「今年總筆數」、「本月」、買／賣筆數、可能重複標記、累積實現損益與「後台另有 N 筆」提示。
+   - 點擊「復原這一批」才向主機讀 `GET /api/trade-audit`；讀不到或不符條件（持股尚未確認讀到含範例持股、同步衝突、稽核缺那批、批次紀錄不完整、較新批次存在、碰到的代號在三份資料中任一份出現兩列含 0 股列、碰到的代號股數或成本不符）時在 `[data-testid="trade-log-undo-reason"]` 顯示明確原因，不修改任何資料。
+   - 符合條件時開啟 `[data-testid="trade-log-undo-confirm"]`，列出碰到的個股股數與成本變化，以及累積已實現損益變化（沿用正式統計同步狀態，未對完顯示 `—`；對完且沒有賣出時顯示 `$0`，與正式統計一致）；確認時再查一次稽核（期間按鈕鎖住、離線或讀不到擋下並保留原資料），讀回後以同步區塊重新驗證並寫入本機持股與日誌（重用 `persistTradeApplyStorage`、立即雲端存檔與清單同步），最後補送 `trade.undo` 稽核。沒有「不確定有沒有復原」或查詢結果按鈕。
+   - 原成交列保留並標示 `[data-testid="trade-log-undone-badge"]`（「已復原」，列套用 `.is-undone`）及詳情 `[data-testid="trade-log-detail-undone-badge"]`；頁首筆數只算有效成交，已復原列與 `trade.undo` 稽核事件不計入「今年總筆數」、「本月」、買／賣筆數、可能重複標記、累積實現損益與「後台另有 N 筆」提示。
    - Selector: `[data-testid="trade-log-undo-bar"]`, `[data-testid="trade-log-undo-button"]`, `[data-testid="trade-log-undo-confirm"]`, `[data-testid="trade-log-undo-reason"]`, `[data-testid="trade-log-undone-badge"]`

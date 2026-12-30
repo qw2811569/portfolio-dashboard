@@ -165,7 +165,7 @@ export const isUndoneTradeRow = (row) =>
     row &&
     typeof row === 'object' &&
     typeof row.undoneAt === 'string' &&
-    row.undoneAt.trim().length > 0
+    Number.isFinite(Date.parse(row.undoneAt.trim()))
   )
 /** Exclude only undone rows; keep null/corrupt rows so validators still flag them. */
 export const filterActiveTradeLog = (tradeLog) =>

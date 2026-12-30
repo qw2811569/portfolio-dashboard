@@ -649,56 +649,29 @@ export async function persistTradeApply({
   setHoldings?.(nextHoldings)
   setTradeLog?.(persistedTradeLog)
 
-  let auditSaved = false
-  let auditTimedOut = false
-  let auditResponse = null
-  if (typeof fetch === 'function') {
-    const controller = typeof AbortController === 'function' ? new AbortController() : null
-    let timeoutId = null
-    try {
-      const fetchPromise = fetch(API_ENDPOINTS.TRADE_AUDIT, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        ...(controller ? { signal: controller.signal } : {}),
-        body: JSON.stringify({
-          portfolioId: normalizedPortfolioId,
-          action: 'trade.confirm',
-          appliedAt,
-          disclaimerAckedAt: normalizedDisclaimerAckedAt,
-          before: {
-            holdings: Array.isArray(holdings) ? holdings : [],
-            tradeLogCount: beforeTradeLog.length,
-          },
-          after: {
-            holdings: nextHoldings,
-            tradeLogCount: nextTradeLog.length,
-            appendedTradeLogEntries: entries,
-            targetPriceUpdates: [],
-            // B-NEW-001: surface the note in the audit payload too so
-            // the trade-audit log can be reviewed for unexpected/blank
-            // note discipline issues.
-            memoAnswers,
-          },
-        }),
-      })
-      const timeoutPromise = new Promise((_, reject) => {
-        timeoutId = setTimeout(() => {
-          auditTimedOut = true
-          controller?.abort()
-          reject(new Error('trade audit timeout'))
-        }, auditTimeoutMs)
-      })
-      auditResponse = await Promise.race([fetchPromise, timeoutPromise])
-      auditSaved = auditResponse?.ok === true
-    } catch {
-      // Local holdings + trade log are already durably applied. Report the
-      // split outcome below so callers never label the whole apply as failed or
-      // invite a duplicate batch resubmission.
-      auditSaved = false
-    } finally {
-      if (timeoutId != null) clearTimeout(timeoutId)
-    }
-  }
+  const { auditSaved, auditTimedOut, auditResponse } = await postTradeAudit(
+    {
+      portfolioId: normalizedPortfolioId,
+      action: 'trade.confirm',
+      appliedAt,
+      disclaimerAckedAt: normalizedDisclaimerAckedAt,
+      before: {
+        holdings: Array.isArray(holdings) ? holdings : [],
+        tradeLogCount: beforeTradeLog.length,
+      },
+      after: {
+        holdings: nextHoldings,
+        tradeLogCount: nextTradeLog.length,
+        appendedTradeLogEntries: entries,
+        targetPriceUpdates: [],
+        // B-NEW-001: surface the note in the audit payload too so
+        // the trade-audit log can be reviewed for unexpected/blank
+        // note discipline issues.
+        memoAnswers,
+      },
+    },
+    { fetchImpl: typeof fetch === 'function' ? fetch : null, timeoutMs: auditTimeoutMs }
+  )
 
   return {
     ...preview,
@@ -711,4 +684,39 @@ export async function persistTradeApply({
     auditTimedOut,
     retryable: auditResponse ? auditResponse.status >= 500 : true,
   }
+}
+
+export async function postTradeAudit(
+  body,
+  { fetchImpl = globalThis.fetch, timeoutMs = TRADE_AUDIT_TIMEOUT_MS } = {}
+) {
+  let auditSaved = false
+  let auditTimedOut = false
+  let auditResponse = null
+  if (typeof fetchImpl === 'function') {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null
+    let timeoutId = null
+    try {
+      const fetchPromise = fetchImpl(API_ENDPOINTS.TRADE_AUDIT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        ...(controller ? { signal: controller.signal } : {}),
+        body: JSON.stringify(body),
+      })
+      const timeoutPromise = new Promise((_, reject) => {
+        timeoutId = setTimeout(() => {
+          auditTimedOut = true
+          controller?.abort()
+          reject(new Error('trade audit timeout'))
+        }, timeoutMs)
+      })
+      auditResponse = await Promise.race([fetchPromise, timeoutPromise])
+      auditSaved = auditResponse?.ok === true
+    } catch {
+      auditSaved = false
+    } finally {
+      if (timeoutId != null) clearTimeout(timeoutId)
+    }
+  }
+  return { auditSaved, auditTimedOut, auditResponse }
 }

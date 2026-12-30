@@ -930,7 +930,9 @@ export function usePortfolioPanelsContextComposer({
       log: {
         portfolioId: activePortfolioId,
         tradeLog,
-        holdings: safeHoldings,
+        holdings: rawHoldings,
+        displayHoldings: safeHoldings,
+        holdingsConfirmed: dashboardMetricRead.status === 'confirmed',
         disclaimerAckedAt: tradeCapture?.tradeDisclaimer?.ackedAt || '',
         viewMode: renderViewMode,
       },
@@ -981,6 +983,7 @@ export function usePortfolioPanelsContextComposer({
       filterType,
       filteredEvents,
       safeHoldings,
+      rawHoldings,
       dayQuoteHoldings,
       holdingsQuoteDay,
       holdingsQuoteDayIsFallback,

@@ -159,7 +159,7 @@ export function markTradeBatchUndone(tradeLog, batchLoggedAt, undoneAt) {
   return (Array.isArray(tradeLog) ? tradeLog : []).map((r) =>
     !r || typeof r !== 'object' || isUndoneTradeRow(r) || stampOf(r.loggedAt) !== target
       ? r
-      : { ...r, undoneAt, updatedAt: nextStamp(r.updatedAt, undoneAt) }
+      : { ...r, undoneAt, updatedAt: nextStamp(epochOf(undoneAt), r.updatedAt, undoneAt) }
   )
 }
 
@@ -311,7 +311,7 @@ export async function persistTradeUndo({
         holdings: nextHoldings,
         tradeLogCount: persistedTradeLog.length,
         targetBatchLoggedAt: ev.batchLoggedAt,
-        undoneTradeIds: ev.batchEntries.map((e) => e?.id).filter(Boolean),
+        undoneTradeIds: ev.entries.map((e) => e?.id).filter(Boolean),
       },
     },
     fetchImpl,
@@ -320,7 +320,7 @@ export async function persistTradeUndo({
   return {
     applied: true,
     batchLoggedAt: ev.batchLoggedAt,
-    undoneCount: ev.batchEntries.length,
+    undoneCount: ev.entries.length,
     after: nextHoldings,
     nextTradeLog: persistedTradeLog,
     undoneAt,

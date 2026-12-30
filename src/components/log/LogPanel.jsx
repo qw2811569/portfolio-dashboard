@@ -1381,7 +1381,7 @@ export function LogPanel({
       batchLoggedAt: ev.batchLoggedAt,
       auditEntries: res.entries,
       preview: {
-        batchTradeCount: ev.batchEntries.length,
+        batchTradeCount: ev.entries.length,
         batchDate: ev.batchDate,
         changes: ev.changes,
         beforeRealized: summarizeRealized(undoItems),

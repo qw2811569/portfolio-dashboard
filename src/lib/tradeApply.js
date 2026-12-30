@@ -5,7 +5,12 @@ import { applyTradeEntryToHoldings } from './holdings.js'
 import { requestImmediateHoldingsCloudSave } from './holdingsSync.js'
 import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
 import { isHostSyncedPortfolio, readMeLists } from './portfolioListsLocal.js'
-import { EMPTY_PORTFOLIO_LISTS, filterActiveTradeLog, mergeLists } from './portfolioListsMerge.js'
+import {
+  EMPTY_PORTFOLIO_LISTS,
+  filterActiveTradeLog,
+  mergeLists,
+  timeOf,
+} from './portfolioListsMerge.js'
 import { requestPortfolioListsSync } from './portfolioListsSync.js'
 import { pfKey, SEED_FALLBACK_FLAG } from './portfolioUtils.js'
 import {
@@ -22,6 +27,24 @@ import {
 import { normalizeTradingDayKey, todayStorageDate } from './datetime.js'
 
 export const TRADE_AUDIT_TIMEOUT_MS = 10_000
+const TRADE_LOG_CLOCK_SKEW_GUARD_MS = 10 * 60 * 1000
+
+function resolveMonotonicTradeLogNow(now, tradeLog) {
+  if (!(now instanceof Date) || !Number.isFinite(now.getTime())) return now
+  const nowEpoch = now.getTime()
+  let latestEpoch = -Infinity
+  for (const row of Array.isArray(tradeLog) ? tradeLog : []) {
+    const epoch = timeOf(row?.loggedAt)
+    if (epoch > 0 && epoch > latestEpoch) {
+      latestEpoch = epoch
+    }
+  }
+  const skewMs = latestEpoch - nowEpoch
+  if (skewMs >= 0 && skewMs <= TRADE_LOG_CLOCK_SKEW_GUARD_MS) {
+    return new Date(latestEpoch + 1)
+  }
+  return now
+}
 
 function normalizeCodeKey(code) {
   return String(code || '')
@@ -625,14 +648,15 @@ export async function persistTradeApply({
   const normalizedNote = String(tradeNote || '').trim()
   const memoQuestions = normalizedNote ? ['交易備註'] : []
   const memoAnswers = normalizedNote ? [normalizedNote] : []
+  const beforeTradeLog = Array.isArray(tradeLog) ? tradeLog : []
+  const entryNow = resolveMonotonicTradeLogNow(now, beforeTradeLog)
   const entries = buildTradeLogEntries({
     parsed,
     tradeDate,
     memoQuestions,
     memoAnswers,
-    now,
+    now: entryNow,
   })
-  const beforeTradeLog = Array.isArray(tradeLog) ? tradeLog : []
   const nextTradeLog = [...entries, ...beforeTradeLog]
 
   const nextHoldings = stripSeedFallbackFlag(preview.after)

@@ -921,6 +921,7 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
     const snap = await tradeUndoModule.fetchUndoConfirmSnapshot({
       portfolioId: 'me',
       fetchImpl: parallelFetch,
+      syncListsImpl: async () => ({ ok: true }),
     })
     expect(snap).toEqual({ ok: true, auditEntries: audits, cloudHoldingsVersion: 'v3' })
     expect(calledUrls.some((u) => u.includes('/api/trade-audit'))).toBe(true)
@@ -933,7 +934,11 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
         : { ok: false, status: 503 }
     )
     expect(
-      await tradeUndoModule.fetchUndoConfirmSnapshot({ portfolioId: 'me', fetchImpl: failBrain })
+      await tradeUndoModule.fetchUndoConfirmSnapshot({
+        portfolioId: 'me',
+        fetchImpl: failBrain,
+        syncListsImpl: async () => ({ ok: true }),
+      })
     ).toEqual({ ok: false, message: UNDO_AUDIT_READ_ERROR })
 
     // 2. Never synced (no baseVersion) -> blocked with holdings_not_ready
@@ -968,7 +973,7 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
       })
     ).rejects.toMatchObject({
       code: 'cloud_holdings_changed',
-      publicMessage: '另一台剛改過持股，先重新整理再復原',
+      publicMessage: '持股版本還沒對上，等存檔完成或重新整理後再試',
       applied: false,
     })
     expect(setHoldings).not.toHaveBeenCalled()
@@ -989,5 +994,136 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
         cloudHoldingsVersion: 'v2',
       })
     ).toMatchObject({ ok: true })
+  })
+
+  it('M01 (Round 5): syncs host lists in parallel during confirm, fails closed when sync fails/unregistered/discarded, and blocks batch_changed when tradeLog gains a newer batch missing from audit', async () => {
+    const { audits, fetchImpl } = makeAuditCaptureFetch()
+    const applied = await applyRealBatch({
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 800, price: 1000 }],
+      tradeLog: [],
+      trades: [
+        {
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 1000,
+          price: 1000,
+          date: '2026/12/20',
+        },
+      ],
+      now: new Date('2026-12-20T01:30:00.000Z'),
+      audits,
+      fetchImpl,
+    })
+
+    const parallelFetch = vi.fn(async (url, init) => {
+      if (String(url).includes('/api/trade-audit')) {
+        return { ok: true, status: 200, json: async () => ({ entries: audits }) }
+      }
+      if (String(url).includes('/api/brain') && init?.method === 'POST') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ holdings: applied.holdings, version: 'v2' }),
+        }
+      }
+      return { ok: false, status: 500 }
+    })
+
+    const syncOk = vi.fn(async () => ({ ok: true, lists: EMPTY_PORTFOLIO_LISTS, pendingCount: 0 }))
+    const snapOk = await tradeUndoModule.fetchUndoConfirmSnapshot({
+      portfolioId: 'me',
+      fetchImpl: parallelFetch,
+      syncListsImpl: syncOk,
+    })
+    expect(syncOk).toHaveBeenCalledTimes(1)
+    expect(snapOk).toEqual({ ok: true, auditEntries: audits, cloudHoldingsVersion: 'v2' })
+
+    // Fail closed for unregistered trigger (null), failed sync, skipped sync, discarded sync
+    for (const badSync of [
+      () => null,
+      async () => ({ ok: false, error: 'network-or-timeout' }),
+      async () => ({ ok: false, skipped: 'backup-import-paused' }),
+      async () => ({ ok: true, discarded: 'portfolio-changed' }),
+    ]) {
+      expect(
+        await tradeUndoModule.fetchUndoConfirmSnapshot({
+          portfolioId: 'me',
+          fetchImpl: parallelFetch,
+          syncListsImpl: badSync,
+        })
+      ).toEqual({ ok: false, message: UNDO_AUDIT_READ_ERROR })
+    }
+
+    // Newer batch present in tradeLog even though missing from auditEntries -> batch_changed
+    const newerTrade = {
+      id: 'phone-rebuy',
+      date: '2026/12/20',
+      time: '10:00',
+      action: '買進',
+      code: '2330',
+      name: '台積電',
+      qty: 2000,
+      price: 900,
+      loggedAt: '2026-12-20T02:00:00.000Z',
+    }
+    writeHoldingsSyncMeta('me', createCleanHoldingsSyncMeta('v2', applied.holdings))
+    expect(
+      evaluateTradeBatchUndo({
+        portfolioId: 'me',
+        holdings: applied.holdings,
+        tradeLog: [newerTrade, ...applied.tradeLog],
+        auditEntries: audits,
+        cloudHoldingsVersion: 'v2',
+        expectedBatchLoggedAt: applied.tradeLog[0].loggedAt,
+      })
+    ).toMatchObject({
+      ok: false,
+      code: 'batch_changed',
+      reason: '最新批次已變動，請重新開啟復原預覽',
+    })
+  })
+
+  it('m02 (Round 5): aborts and returns UNDO_AUDIT_READ_ERROR when audit GET or host holdings GET hangs past timeoutMs', async () => {
+    let auditAborted = false
+    const hangingAudit = vi.fn(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            auditAborted = true
+            reject(new Error('aborted'))
+          })
+        })
+    )
+    expect(
+      await fetchTradeAuditForUndo({
+        portfolioId: 'me',
+        fetchImpl: hangingAudit,
+        timeoutMs: 25,
+      })
+    ).toEqual({ ok: false, message: UNDO_AUDIT_READ_ERROR })
+    expect(auditAborted).toBe(true)
+
+    let brainAborted = false
+    const hangingBrain = vi.fn((url, init) => {
+      if (String(url).includes('/api/trade-audit')) {
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ entries: [] }) })
+      }
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          brainAborted = true
+          reject(new Error('aborted'))
+        })
+      })
+    })
+    expect(
+      await tradeUndoModule.fetchUndoConfirmSnapshot({
+        portfolioId: 'me',
+        fetchImpl: hangingBrain,
+        timeoutMs: 25,
+        syncListsImpl: async () => ({ ok: true, lists: EMPTY_PORTFOLIO_LISTS, pendingCount: 0 }),
+      })
+    ).toEqual({ ok: false, message: UNDO_AUDIT_READ_ERROR })
+    expect(brainAborted).toBe(true)
   })
 })

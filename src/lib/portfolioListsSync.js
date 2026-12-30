@@ -8,6 +8,7 @@ import {
   readMeLists,
   subscribeMeLocalListsChanged,
   writeMeHostSyncRecord,
+  writeMeListsAuthoritative,
 } from './portfolioListsLocal.js'
 import { isValidPortfolioListsShape } from './portfolioListsMerge.js'
 
@@ -22,6 +23,7 @@ export const PORTFOLIO_LISTS_SYNC_TIMEOUT_MS = 15_000
  *   isLocalOnly: boolean,
  *   portfolioId: string,
  *   lastSyncedAt: number | null,
+ *   lastHostListsVersion: string | null,
  * }} PortfolioListsSyncState
  */
 
@@ -34,6 +36,7 @@ let state = {
   isLocalOnly: false,
   portfolioId: OWNER_PORTFOLIO_ID,
   lastSyncedAt: null,
+  lastHostListsVersion: null,
 }
 
 let backupImportReviewOpen = false
@@ -44,6 +47,8 @@ let lastDiscardedSyncOptions = null
 const listeners = new Set()
 /** @type {((options?: { immediate?: boolean }) => void) | null} */
 let registeredSyncTrigger = null
+/** @type {(() => void) | null} */
+let registeredCancelHandler = null
 /** @type {Promise<any> | null} */
 let inFlightSync = null
 let pendingUserRequestedSync = false
@@ -106,6 +111,82 @@ export function isBackupImportReviewOpen() {
 /** @param {((options?: { immediate?: boolean }) => void) | null} fn */
 export function registerPortfolioListsSyncTrigger(fn) {
   registeredSyncTrigger = typeof fn === 'function' ? fn : null
+}
+
+/** @param {(() => void) | null} fn */
+export function registerPortfolioListsCancelHandler(fn) {
+  registeredCancelHandler = typeof fn === 'function' ? fn : null
+}
+
+/**
+ * Cancel any pending debounced lists sync, suppress queued retries, and wait for
+ * any currently in-flight sync request to settle (B01).
+ * @param {string} [portfolioId]
+ */
+export async function cancelPendingPortfolioListsSyncAndWait(portfolioId = OWNER_PORTFOLIO_ID) {
+  if (String(portfolioId || '').trim() !== OWNER_PORTFOLIO_ID) return
+  pendingUserRequestedSync = false
+  pendingRemainingRetry = false
+  if (registeredCancelHandler) {
+    registeredCancelHandler()
+  }
+  const active = inFlightSync
+  if (active) {
+    await active.catch(() => {})
+  }
+}
+
+/**
+ * Replace local `me` lists with an authoritative host lists snapshot (after host undo)
+ * and update host sync fingerprints without triggering a rebound sync.
+ * React state setters run ONLY if `isPortfolioActive()` returns true (B02).
+ *
+ * @param {any} hostLists
+ * @param {{
+ *   version?: string | null,
+ *   storage?: Storage | null,
+ *   isPortfolioActive?: () => boolean,
+ *   setTradeLog?: ((next: any[]) => void) | null,
+ *   setWatchlist?: ((next: any[]) => void) | null,
+ * }} [options]
+ */
+export function adoptAuthoritativeMeLists(
+  hostLists,
+  {
+    version = null,
+    storage = null,
+    isPortfolioActive = () => true,
+    setTradeLog = null,
+    setWatchlist = null,
+  } = {}
+) {
+  if (!isValidPortfolioListsShape(hostLists)) {
+    return { adopted: false }
+  }
+  const writeRes = writeMeListsAuthoritative(hostLists, { storage, notify: false })
+  if (!writeRes.written) {
+    return { adopted: false, error: writeRes.error }
+  }
+  if (!storage) {
+    writeMeHostSyncRecord(hostLists)
+  }
+  const remainingPending = storage ? 0 : computeMeListsPendingCount()
+  setPortfolioListsSyncState({
+    status: 'synced',
+    errorKind: null,
+    pendingCount: remainingPending,
+    hasLoadedOnce: true,
+    isLocalOnly: false,
+    portfolioId: OWNER_PORTFOLIO_ID,
+    lastSyncedAt: Date.now(),
+    lastHostListsVersion: version == null ? null : String(version),
+  })
+  const updatedUi = Boolean(isPortfolioActive())
+  if (updatedUi) {
+    setTradeLog?.(hostLists.tradeLog)
+    setWatchlist?.(hostLists.watchlist)
+  }
+  return { adopted: true, updatedUi, lists: hostLists }
 }
 
 /** @param {{ immediate?: boolean }} [options] */
@@ -285,6 +366,7 @@ export async function syncMePortfolioListsOnce({
         isLocalOnly: false,
         portfolioId: OWNER_PORTFOLIO_ID,
         lastSyncedAt: Date.now(),
+        lastHostListsVersion: payload?.version == null ? null : String(payload.version),
       })
 
       applyMergedLists(mergedResult.lists)
@@ -345,11 +427,13 @@ export function __resetPortfolioListsSyncForTests() {
     isLocalOnly: false,
     portfolioId: OWNER_PORTFOLIO_ID,
     lastSyncedAt: null,
+    lastHostListsVersion: null,
   }
   backupImportReviewOpen = false
   pendingResyncAfterReview = false
   lastDiscardedSyncOptions = null
   registeredSyncTrigger = null
+  registeredCancelHandler = null
   inFlightSync = null
   pendingUserRequestedSync = false
   pendingRemainingRetry = false

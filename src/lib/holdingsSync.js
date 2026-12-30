@@ -1082,7 +1082,7 @@ export async function adoptCloudHoldingsLocally({
 const immediateSaveRequests = new Set()
 /** @type {Map<string, HoldingsCloudSyncStatus>} */
 const cloudSyncStatusByPortfolio = new Map()
-/** @type {Map<string, { cloudEnabled?: boolean, isCloudEnabled?: () => boolean, retry: () => any }>} */
+/** @type {Map<string, { cloudEnabled?: boolean, isCloudEnabled?: () => boolean, retry: () => any, cancelPendingAndWait?: () => Promise<void>, adoptAuthoritativeHoldings?: (args: { portfolioId: string, holdings: any[], version: string | null }) => any }>} */
 const cloudSaveRuntimes = new Map()
 /** @type {Set<() => void>} */
 const cloudSyncStatusListeners = new Set()
@@ -1150,7 +1150,7 @@ export function subscribeHoldingsCloudSyncStatus(listener) {
 
 /**
  * @param {string} portfolioId
- * @param {{ cloudEnabled?: boolean, isCloudEnabled?: () => boolean, retry: () => any }} runtime
+ * @param {{ cloudEnabled?: boolean, isCloudEnabled?: () => boolean, retry: () => any, cancelPendingAndWait?: () => Promise<void>, adoptAuthoritativeHoldings?: (args: { portfolioId: string, holdings: any[], version: string | null }) => any }} runtime
  */
 export function registerHoldingsCloudSaveRuntime(portfolioId, runtime) {
   const pid = String(portfolioId || '').trim()
@@ -1159,6 +1159,56 @@ export function registerHoldingsCloudSaveRuntime(portfolioId, runtime) {
   return () => {
     if (cloudSaveRuntimes.get(pid) === runtime) cloudSaveRuntimes.delete(pid)
   }
+}
+
+/**
+ * Cancel any pending debounced holdings save timer, invalidate queued writes, and wait
+ * for any currently in-flight holdings save request to settle (B01).
+ * @param {string} portfolioId
+ */
+export async function cancelPendingHoldingsSaveAndWait(portfolioId) {
+  const pid = String(portfolioId || '').trim()
+  const runtime = pid ? cloudSaveRuntimes.get(pid) : null
+  if (runtime && typeof runtime.cancelPendingAndWait === 'function') {
+    await runtime.cancelPendingAndWait()
+  }
+}
+
+/**
+ * Overwrite local storage + sync meta for `portfolioId` with authoritative host holdings
+ * without scheduling a rebound `save-holdings` POST. React state is updated ONLY if
+ * `portfolioId` is still the active portfolio (B02).
+ * @param {string} portfolioId
+ * @param {{ holdings: any[], version: string | null, storage?: Storage | null, onMetaChange?: (meta: any) => void }} args
+ */
+export function adoptAuthoritativeHoldings(
+  portfolioId,
+  { holdings, version, storage = null, onMetaChange }
+) {
+  const pid = String(portfolioId || '').trim()
+  if (!pid || !Array.isArray(holdings)) return { adopted: false }
+  const runtime = cloudSaveRuntimes.get(pid)
+  if (!storage && runtime && typeof runtime.adoptAuthoritativeHoldings === 'function') {
+    return runtime.adoptAuthoritativeHoldings({
+      portfolioId: pid,
+      holdings,
+      version: toOpaqueVersion(version),
+    })
+  }
+  const target = resolveStorage(storage)
+  if (target) {
+    try {
+      target.setItem(getHoldingsStorageKey(pid), JSON.stringify(holdings))
+    } catch {
+      return { adopted: false }
+    }
+  }
+  const cleanMeta = createCleanHoldingsSyncMeta(toOpaqueVersion(version), holdings)
+  clearSentHoldingsSinceBase(pid, storage)
+  clearConflictCloudHoldings(pid)
+  writeHoldingsSyncMeta(pid, cleanMeta, storage)
+  onMetaChange?.(cleanMeta)
+  return { adopted: true, meta: cleanMeta }
 }
 
 /** @param {string} portfolioId */

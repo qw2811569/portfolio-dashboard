@@ -1379,7 +1379,13 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
       { ...EMPTY_PORTFOLIO_LISTS, tradeLog: phoneStep.tradeLog },
       { ...EMPTY_PORTFOLIO_LISTS, tradeLog: desktopStep2.tradeLog }
     ).tradeLog
+    const expectedBatchStamps = [
+      '2026-12-20T01:30:00.000Z',
+      '2026-12-20T01:31:00.000Z',
+      '2026-12-20T01:32:00.000Z',
+    ]
     expect(mergedLog).toHaveLength(3)
+    expect(mergedLog.map((row) => row.loggedAt).sort()).toEqual(expectedBatchStamps)
     const evaluation = evaluateTradeBatchUndo({
       portfolioId: 'me',
       holdings: phoneStep.holdings,
@@ -1410,14 +1416,15 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
     expect(holdingsNow.find((row) => row.code === '2317').qty).toBe(2000)
     expect(holdingsNow.find((row) => row.code === '2330').qty).toBe(2000)
     expect(tradeLogNow).toHaveLength(3)
-    expect(
-      isUndoneTradeRow(tradeLogNow.find((row) => row.loggedAt === '2026-12-20T01:32:00.000Z'))
-    ).toBe(true)
-    expect(
-      isUndoneTradeRow(tradeLogNow.find((row) => row.loggedAt === '2026-12-20T01:30:00.000Z'))
-    ).toBe(false)
-    expect(
-      isUndoneTradeRow(tradeLogNow.find((row) => row.loggedAt === '2026-12-20T01:31:00.000Z'))
-    ).toBe(false)
+    expect(tradeLogNow.map((row) => row.loggedAt).sort()).toEqual(expectedBatchStamps)
+    const row0130 = tradeLogNow.find((row) => row.loggedAt === '2026-12-20T01:30:00.000Z')
+    const row0131 = tradeLogNow.find((row) => row.loggedAt === '2026-12-20T01:31:00.000Z')
+    const row0132 = tradeLogNow.find((row) => row.loggedAt === '2026-12-20T01:32:00.000Z')
+    expect(row0130).toBeDefined()
+    expect(row0131).toBeDefined()
+    expect(row0132).toBeDefined()
+    expect(isUndoneTradeRow(row0132)).toBe(true)
+    expect(isUndoneTradeRow(row0130)).toBe(false)
+    expect(isUndoneTradeRow(row0131)).toBe(false)
   })
 })

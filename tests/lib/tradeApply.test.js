@@ -1375,7 +1375,53 @@ describe('PD-63: A-1 audit timeout, A-2 same-day ordering, A-3 warrant precision
       const now = new Date('2026-12-20T01:30:00.000Z')
       const baseHoldings = [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 1000 }]
 
-      // Normal clock: loggedAt, id, and audit appliedAt match now verbatim
+      // Normal clock: full trade entry and audit payload match origin/main verbatim
+      const expectedNormalEntry = {
+        action: '買進',
+        code: '2330',
+        date: '2026/12/20',
+        id: 17977302000000,
+        loggedAt: '2026-12-20T01:30:00.000Z',
+        name: '台積電',
+        price: 1000,
+        qa: [],
+        qty: 1000,
+        time: '',
+      }
+      const expectedNormalAuditBody = {
+        portfolioId: 'me',
+        action: 'trade.confirm',
+        appliedAt: '2026-12-20T01:30:00.000Z',
+        disclaimerAckedAt: '2026-12-20T01:00:00.000Z',
+        before: {
+          holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 1000 }],
+          tradeLogCount: 1,
+        },
+        after: {
+          holdings: [
+            {
+              alert: '',
+              alertUpdatedAt: null,
+              code: '2330',
+              cost: 950,
+              expire: null,
+              integrityIssue: null,
+              name: '台積電',
+              pct: 5.26,
+              pnl: 100000,
+              price: 1000,
+              qty: 2000,
+              targetPrice: null,
+              type: '股票',
+              value: 2000000,
+            },
+          ],
+          tradeLogCount: 2,
+          appendedTradeLogEntries: [expectedNormalEntry],
+          targetPriceUpdates: [],
+          memoAnswers: [],
+        },
+      }
       const normal = await persistTradeApply({
         portfolioId: 'me',
         holdings: baseHoldings,
@@ -1386,10 +1432,9 @@ describe('PD-63: A-1 audit timeout, A-2 same-day ordering, A-3 warrant precision
         now,
         disclaimerAckedAt: '2026-12-20T01:00:00.000Z',
       })
-      expect(normal.entries[0].loggedAt).toBe('2026-12-20T01:30:00.000Z')
-      expect(normal.entries[0].id).toBe(17977302000000)
+      expect(normal.entries).toEqual([expectedNormalEntry])
       expect(normal.appliedAt).toBe('2026-12-20T01:30:00.000Z')
-      expect(JSON.parse(fetchSpy.mock.calls[0][1].body).appliedAt).toBe('2026-12-20T01:30:00.000Z')
+      expect(JSON.parse(fetchSpy.mock.calls[0][1].body)).toEqual(expectedNormalAuditBody)
 
       // Same millisecond: bumped by +1ms while audit appliedAt stays now
       const sameMs = await persistTradeApply({

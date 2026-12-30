@@ -514,14 +514,15 @@ it('hybrid-factory-inventory: tracked AST sites and actual instance null grammar
       ['api/_lib/silentDropLog.js', 1],
       ['api/_lib/tdcc-cache-store.js', 1],
       ['api/_lib/telemetry-store.js', 1],
+      ['api/_lib/trade-undo-ops-store.js', 1],
     ].sort()
   )
   expect(result).toMatchObject({
-    domainModules: 18,
-    callSites: 20,
-    runtimeInstances: 21,
-    descriptorCases: 38,
-    customInstances: 13,
+    domainModules: 19,
+    callSites: 21,
+    runtimeInstances: 22,
+    descriptorCases: 39,
+    customInstances: 14,
     accepted: [],
     ioCalls: 0,
   })

@@ -12,8 +12,6 @@ import path from 'node:path'
 
 import { createFlatDataPathResolver, createHybridStore } from './hybrid-store.js'
 import { resolveStorageLocalDataDir } from './local-data-root.js'
-import { withPortfolioUndoLock } from './portfolio-undo-lock.js'
-import { isTradeUndoOpsStorageAvailable, readActiveUndoOp } from './trade-undo-ops-store.js'
 import { formatTaipeiDate } from '../../src/lib/datetime.js'
 import {
   EMPTY_PORTFOLIO_LISTS,
@@ -29,6 +27,9 @@ import {
 export const PORTFOLIO_LISTS_AUTHORITY_SOURCE = 'remote'
 export const PORTFOLIO_LISTS_PRIMARY_FALLBACK = 'gcs'
 const MAX_CAS_ATTEMPTS = 3
+
+/** @type {Map<string, Promise<unknown>>} */
+const queueByPortfolio = new Map()
 
 export class PortfolioListsValidationError extends Error {
   /** @param {string} message @param {string} [code] */
@@ -121,27 +122,24 @@ export async function writePortfolioListsBackup(key, payload, options = {}) {
 }
 
 /**
- * Serialize async operations targeting the same portfolioId via the shared portfolio undo lock.
+ * Serialize async operations targeting the same portfolioId within this process.
  * @template T
  * @param {string} portfolioId
  * @param {() => Promise<T>} work
  * @returns {Promise<T>}
  */
 function runSerializedForPortfolio(portfolioId, work) {
-  return withPortfolioUndoLock(portfolioId, work)
-}
-
-/**
- * Reconcile any incomplete trade-undo operation for `portfolioId` before reading/writing lists.
- * Uses dynamic import to avoid a circular dependency with `trade-undo-coordinator.js`.
- * @param {string} portfolioId
- */
-async function reconcilePendingUndoIfNeeded(portfolioId) {
-  if (portfolioId !== 'me' || !isTradeUndoOpsStorageAvailable()) return
-  const active = await readActiveUndoOp(portfolioId)
-  if (!active || active.status === 'completed') return
-  const { reconcilePendingUndoForPortfolio } = await import('./trade-undo-coordinator.js')
-  await reconcilePendingUndoForPortfolio(portfolioId, { mode: 'write' })
+  const previous = queueByPortfolio.get(portfolioId) || Promise.resolve()
+  const next = previous.catch(() => {}).then(work)
+  const settled = next
+    .catch(() => {})
+    .finally(() => {
+      if (queueByPortfolio.get(portfolioId) === settled) {
+        queueByPortfolio.delete(portfolioId)
+      }
+    })
+  queueByPortfolio.set(portfolioId, settled)
+  return next
 }
 
 /**
@@ -211,7 +209,7 @@ async function ensureBackupWrittenOnce(key, payload, storeOptions) {
  *   logger?: Pick<Console, 'info' | 'warn' | 'error'>,
  *   storeOptions?: Record<string, any>,
  * }} params
- * @returns {Promise<{ lists: any, changed: boolean, version: string | null }>}
+ * @returns {Promise<{ lists: any, changed: boolean }>}
  */
 export async function mergeAndPersistPortfolioLists({
   portfolioId,
@@ -232,7 +230,6 @@ export async function mergeAndPersistPortfolioLists({
   }
 
   return runSerializedForPortfolio(pid, async () => {
-    await reconcilePendingUndoIfNeeded(pid)
     for (let attempt = 1; attempt <= MAX_CAS_ATTEMPTS; attempt += 1) {
       let current = null
       try {
@@ -302,11 +299,7 @@ export async function mergeAndPersistPortfolioLists({
           thesesCount: existingNormalized.theses.length,
           deletedCount: Object.keys(existingNormalized.watchlistDeleted || {}).length,
         })
-        return {
-          lists: existingNormalized,
-          changed: false,
-          version: current?.versionToken ?? null,
-        }
+        return { lists: existingNormalized, changed: false }
       }
 
       // Final pre-write safety check before touching the authoritative file.
@@ -330,9 +323,8 @@ export async function mergeAndPersistPortfolioLists({
         }
       }
 
-      let writeResult
       try {
-        writeResult = await writePortfolioListsIfVersion(pid, merged, expectedVersion, storeOptions)
+        await writePortfolioListsIfVersion(pid, merged, expectedVersion, storeOptions)
       } catch (error) {
         if (isVersionConflict(error) && attempt < MAX_CAS_ATTEMPTS) {
           logger?.warn?.('[portfolio-lists] cas retry', { portfolioId: pid, attempt })
@@ -358,11 +350,7 @@ export async function mergeAndPersistPortfolioLists({
         thesesCount: merged.theses.length,
         deletedCount: Object.keys(merged.watchlistDeleted || {}).length,
       })
-      return {
-        lists: merged,
-        changed: true,
-        version: writeResult?.versionToken ?? null,
-      }
+      return { lists: merged, changed: true }
     }
 
     throw new PortfolioListsStorageError(

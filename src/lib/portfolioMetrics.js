@@ -1,7 +1,7 @@
 import { getHoldingMarketValue } from './holdings.js'
 import { isMissingPriceLike } from './holdingDisplayMetrics.js'
 import { toNullableNumber } from './numericUtils.js'
-import { filterActiveTradeLog } from './tradeUndoLogic.js'
+import { filterActiveTradeLog } from './portfolioListsMerge.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const MIN_ANNUALIZED_HOLDING_DAYS = 30

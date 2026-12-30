@@ -1,6 +1,30 @@
 // @ts-check
 import { tradeDuplicateKey } from './tradeRowCheck.js'
-import { filterActiveAuditEntries } from './tradeUndoLogic.js'
+
+/** @param {unknown} auditEntries @returns {Set<string>} */
+export function collectUndoneBatchLoggedAts(auditEntries) {
+  /** @type {Set<string>} */
+  const undone = new Set()
+  if (!Array.isArray(auditEntries)) return undone
+  for (const r of auditEntries) {
+    if (r?.action !== 'trade.undo') continue
+    const target = String(r?.after?.targetBatchLoggedAt || '').trim()
+    if (target) undone.add(target)
+  }
+  return undone
+}
+
+/** @param {unknown} auditEntries @returns {any[]} */
+export function filterActiveAuditEntries(auditEntries) {
+  if (!Array.isArray(auditEntries)) return []
+  const undone = collectUndoneBatchLoggedAts(auditEntries)
+  return auditEntries.filter((r) => {
+    if (!r || typeof r !== 'object' || r.action === 'trade.undo') return false
+    const appended = r?.after?.appendedTradeLogEntries
+    if (undone.size === 0 || r.action !== 'trade.confirm' || !Array.isArray(appended)) return true
+    return !appended.some((e) => undone.has(String(e?.loggedAt || '').trim()))
+  })
+}
 
 /** @type {Map<string, any[]>} */
 const auditTradesByPortfolio = new Map()
@@ -52,23 +76,16 @@ export function recordAuditTradeEntries(portfolioId, auditEntries) {
   auditTradesByPortfolio.set(pid, trades)
 }
 
-/**
- * Remove entries belonging to an undone batch immediately so re-entering the trade
- * does not trigger a false duplicate warning before `/api/trade-audit` refetches (M06).
- *
- * @param {string} portfolioId
- * @param {string} batchLoggedAt
- */
+/** Evict an undone batch before `/api/trade-audit` refetches (M06). */
 export function removeCachedAuditBatch(portfolioId, batchLoggedAt) {
   const pid = String(portfolioId || '').trim()
   const stamp = String(batchLoggedAt || '').trim()
-  if (!pid || !stamp) return
-  const existing = auditTradesByPortfolio.get(pid)
-  if (!Array.isArray(existing) || existing.length === 0) return
-  auditTradesByPortfolio.set(
-    pid,
-    existing.filter((entry) => String(entry?.loggedAt || '').trim() !== stamp)
-  )
+  const existing = pid && stamp ? auditTradesByPortfolio.get(pid) : null
+  if (Array.isArray(existing) && existing.length > 0)
+    auditTradesByPortfolio.set(
+      pid,
+      existing.filter((e) => String(e?.loggedAt || '').trim() !== stamp)
+    )
 }
 
 /**

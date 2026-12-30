@@ -1,462 +1,330 @@
 // @ts-check
 /**
- * Browser client coordinator for host-driven last-batch trade undo.
- *
- * Guarantees:
- * - Cancels pending holdings & lists saves and waits for in-flight saves before calling host.
- * - Sends ONLY identifiers and expected versions — never computed holdings.
- * - Adopts authoritative host holdings & lists ONLY into the originating portfolio; never writes
- *   into a newly switched portfolio's React state or storage.
- * - Reports `uncertain` (never "not undone" or "undone") on timeout / network loss / ambiguous 5xx,
- *   keeping `operationId` so the user can query the authoritative outcome.
+ * Client-side last-batch trade undo mirroring `persistTradeApply`.
+ * Validation + localStorage + state commit run synchronously before any await.
  */
-import { API_ENDPOINTS, buildApiUrl } from './apiEndpoints.js'
-import { adoptAuthoritativeHoldings, cancelPendingHoldingsSaveAndWait } from './holdingsSync.js'
+import { API_ENDPOINTS } from './apiEndpoints.js'
+import { isInvalidQtyLike } from './holdingDisplayMetrics.js'
+import { calculateHoldingReturnPct, calculateHoldingUnrealizedPnl } from './holdingMath.js'
+import { readHoldingsSyncMeta, requestImmediateHoldingsCloudSave } from './holdingsSync.js'
+import { parseFormattedNumber } from './numericUtils.js'
+import { isHostSyncedPortfolio } from './portfolioListsLocal.js'
+import { isUndoneTradeRow, nextStamp } from './portfolioListsMerge.js'
+import { requestPortfolioListsSync } from './portfolioListsSync.js'
 import {
-  adoptAuthoritativeMeLists,
-  cancelPendingPortfolioListsSyncAndWait,
-} from './portfolioListsSync.js'
-import { removeCachedAuditBatch } from './tradeAuditCache.js'
+  persistTradeApplyStorage,
+  stripSeedFallbackFlag,
+  TRADE_AUDIT_TIMEOUT_MS,
+} from './tradeApply.js'
+import {
+  collectUndoneBatchLoggedAts,
+  filterActiveAuditEntries,
+  removeCachedAuditBatch,
+} from './tradeAuditCache.js'
 
-export * from './tradeUndoLogic.js'
+export { collectUndoneBatchLoggedAts, filterActiveAuditEntries }
+export const UNDO_AUDIT_READ_ERROR = '讀不到這批的紀錄，先不能復原，等一下再試'
 
-export const TRADE_UNDO_REQUEST_TIMEOUT_MS = 15_000
-
-const UNDO_CURATED_MESSAGES = Object.freeze({
-  version_conflict: '主機上的持股或日誌版本已變更（可能另一台或舊分頁剛寫過），請重新開啟預覽。',
-  version_required: '缺少預覽版本資訊，請重新開啟預覽。',
-  batch_mismatch: '最新批次已經不是你預覽的那一批，請重新開啟預覽。',
-  already_undone: '這一批已經復原過了。',
-  newer_batch_in_audit: '後台已經有更新的一批成交，請先重新同步日誌再確認。',
-  missing_audit: '這一批沒有存到套用前的持股。',
-  holdings_mismatch:
-    '現在的持股和這批套用後不一樣（可能中間改過成本、記過別批，或另一台寫過），不能直接復原。',
-  duplicate_holding_code: '這一檔有兩列，沒辦法自動復原。',
-  invalid_holdings_snapshot: '持股快照格式不完整，暫時沒辦法自動復原。',
-  host_undo_me_only: '這個組合的持股和日誌只留在本機，無法由主機復原。',
-  undo_recovery_blocked: '上一筆復原中斷且無法自動接續，主機已先擋住新的寫入。',
-  holdings_diverged_during_recovery: '復原中斷期間持股已變動，無法自動接續，主機已先擋住新的寫入。',
-  lists_diverged_during_recovery:
-    '復原中斷期間出現更新的批次，無法自動接續，主機已先擋住新的寫入。',
-  lists_batch_missing_during_recovery:
-    '復原中斷期間找不到原本的批次，無法自動接續，已先擋住新的寫入。',
-  undo_backup_failed: '復原前備份持股失敗，尚未修改資料。',
-  no_batch: '目前沒有可復原的批次紀錄。',
-  invalid_operation_id: '操作識別無效，請重新開啟預覽。',
-  missing_batch_logged_at: '缺少批次識別，請重新開啟預覽。',
+const codeKey = (v) =>
+  String(v ?? '')
+    .trim()
+    .toUpperCase()
+const stampOf = (v) => (typeof v === 'string' ? v.trim() : '')
+const epochOf = (v) => (stampOf(v) ? Date.parse(stampOf(v)) : NaN)
+const numOf = (v) => {
+  const n = v == null || v === '' ? null : parseFormattedNumber(v)
+  return n != null && Number.isFinite(n) ? n : null
+}
+const isRowArr = (v) => Array.isArray(v) && v.every((r) => r && typeof r === 'object')
+const appendedOf = (rec) =>
+  Array.isArray(rec?.after?.appendedTradeLogEntries) ? rec.after.appendedTradeLogEntries : []
+const undoError = (message, code, status = 409) =>
+  Object.assign(new Error(message), { status, code, publicMessage: message, applied: false })
+const makeChange = (row, fallbackCode, beforeQty, afterQty, beforeCost, afterCost) => ({
+  code: String(row?.code || fallbackCode),
+  name: String(row?.name || row?.code || fallbackCode),
+  beforeQty,
+  afterQty,
+  beforeCost,
+  afterCost,
 })
 
-const DETERMINISTIC_REJECT_CODES = new Set([
-  'version_conflict',
-  'version_required',
-  'batch_mismatch',
-  'already_undone',
-  'newer_batch_in_audit',
-  'missing_audit',
-  'holdings_mismatch',
-  'duplicate_holding_code',
-  'invalid_holdings_snapshot',
-  'host_undo_me_only',
-  'undo_recovery_blocked',
-  'holdings_diverged_during_recovery',
-  'lists_diverged_during_recovery',
-  'lists_batch_missing_during_recovery',
-  'undo_backup_failed',
-  'no_batch',
-  'invalid_operation_id',
-  'missing_batch_logged_at',
-])
+/** Rule 三: latest non-undone batch grouped by valid ISO `loggedAt`. */
+export function findLatestUndoableBatch(tradeLog) {
+  if (!Array.isArray(tradeLog)) return null
+  let best = ''
+  let bestEp = -Infinity
+  for (const r of tradeLog) {
+    if (!r || typeof r !== 'object' || isUndoneTradeRow(r)) continue
+    const s = stampOf(r.loggedAt)
+    const ep = epochOf(s)
+    if (!Number.isNaN(ep) && (ep > bestEp || (ep === bestEp && s > best))) [bestEp, best] = [ep, s]
+  }
+  if (!best) return null
+  const entries = tradeLog.filter(
+    (r) => r && typeof r === 'object' && !isUndoneTradeRow(r) && stampOf(r.loggedAt) === best
+  )
+  return {
+    batchLoggedAt: best,
+    batchDate: String(entries[0]?.date || entries[0]?.tradeDate || '').trim(),
+    entries,
+  }
+}
 
-export const UNCERTAIN_UNDO_MESSAGE =
-  '連線中斷或逾時，還不確定有沒有復原。請按「查詢復原結果」確認，不要重複記成交。'
-
-/**
- * Curated zh-TW message resolver (never renders raw server/network error strings).
- * @param {string} code
- * @param {string} [fallback]
- * @returns {string}
- */
-export function resolveUndoStatusMessage(
-  code,
-  fallback = '目前無法復原這一批，請重新整理後再試。'
+/** Rule 四 / B04: touched codes must appear at most once per snapshot; 0-share rows count. */
+export function findDuplicateTouchedCode(
+  touchedCodes,
+  currentHoldings,
+  beforeHoldings,
+  afterHoldings
 ) {
-  const key = String(code || '').trim()
-  if (key && Object.hasOwn(UNDO_CURATED_MESSAGES, key)) {
-    return UNDO_CURATED_MESSAGES[key]
+  for (const code of touchedCodes) {
+    for (const rows of [currentHoldings, beforeHoldings, afterHoldings]) {
+      let count = 0
+      for (const row of rows) if (codeKey(row?.code) === code && ++count > 1) return code
+    }
   }
-  return fallback
+  return null
 }
 
-/** @returns {string} */
-export function generateUndoOperationId() {
-  if (typeof globalThis.crypto?.randomUUID === 'function') {
-    return `undo-${globalThis.crypto.randomUUID()}`
-  }
-  const stamp = Date.now().toString(36)
-  const rand = Math.random().toString(36).slice(2, 12)
-  return `undo-${stamp}-${rand}`
+function exactQtyCost(row) {
+  if (!row || isInvalidQtyLike(row)) return null
+  const qty = numOf(row.qty)
+  if (qty == null || qty < 0) return null
+  if (row.cost === undefined || row.cost === null || row.cost === '') return { qty, cost: null }
+  const cost = numOf(row.cost)
+  return cost == null ? null : { qty, cost }
 }
 
-/**
- * @param {typeof fetch} fetchImpl
- * @param {string} url
- * @param {RequestInit} init
- * @param {number} timeoutMs
- */
-async function fetchJsonWithTimeout(fetchImpl, url, init, timeoutMs) {
-  const controller = typeof AbortController === 'function' ? new AbortController() : null
-  /** @type {ReturnType<typeof setTimeout> | null} */
-  let timer = null
+/** Rule 四: exact qty & cost match for touched codes only; untouched codes untouched. */
+export function doesTouchedHoldingsMatchAuditAfter(touchedCodes, currentHoldings, afterHoldings) {
+  for (const code of touchedCodes) {
+    const curRow = currentHoldings.find((r) => codeKey(r?.code) === code) || null
+    const afterRow = afterHoldings.find((r) => codeKey(r?.code) === code) || null
+    if (!curRow && !afterRow) continue
+    const cur = exactQtyCost(curRow)
+    const after = exactQtyCost(afterRow)
+    if (!cur || !after || cur.qty !== after.qty || cur.cost !== after.cost) return false
+  }
+  return true
+}
+
+function restoreTouchedHoldings(touchedCodes, currentHoldings, beforeHoldings) {
+  const touched = new Set(touchedCodes)
+  const beforeMap = new Map(
+    beforeHoldings.filter((r) => touched.has(codeKey(r?.code))).map((r) => [codeKey(r.code), r])
+  )
+  const nextHoldings = []
+  const seen = new Set()
+  const changes = []
+  for (const row of currentHoldings) {
+    const k = codeKey(row?.code)
+    if (!touched.has(k)) {
+      nextHoldings.push(row)
+      continue
+    }
+    seen.add(k)
+    const prev = beforeMap.get(k) || null
+    if (!prev) {
+      changes.push(makeChange(row, k, numOf(row.qty) ?? 0, 0, numOf(row.cost), null))
+      continue
+    }
+    const qty = numOf(prev.qty) ?? 0
+    const cost = numOf(prev.cost)
+    const price = numOf(row.price) ?? numOf(prev.price)
+    const value = qty > 0 && price != null ? qty * price : qty === 0 ? 0 : row.value
+    const pnl =
+      price != null && cost != null ? calculateHoldingUnrealizedPnl(price, qty, cost) : null
+    const pct =
+      price != null && cost != null && cost > 0 ? calculateHoldingReturnPct(price, qty, cost) : null
+    nextHoldings.push({ ...row, qty, cost, value, pnl, pct })
+    changes.push(makeChange(row, k, numOf(row.qty) ?? 0, qty, numOf(row.cost), cost))
+  }
+  for (const code of touchedCodes) {
+    const prev = !seen.has(code) ? beforeMap.get(code) : null
+    if (!prev) continue
+    nextHoldings.push(
+      typeof structuredClone === 'function'
+        ? structuredClone(prev)
+        : JSON.parse(JSON.stringify(prev))
+    )
+    changes.push(makeChange(prev, code, 0, numOf(prev.qty) ?? 0, null, numOf(prev.cost)))
+  }
+  return { nextHoldings, changes }
+}
+
+/** Rule 七: keep every row and original field intact; only add `undoneAt` + `updatedAt`. */
+export function markTradeBatchUndone(tradeLog, batchLoggedAt, undoneAt) {
+  const target = stampOf(batchLoggedAt)
+  return (Array.isArray(tradeLog) ? tradeLog : []).map((r) =>
+    !r || typeof r !== 'object' || isUndoneTradeRow(r) || stampOf(r.loggedAt) !== target
+      ? r
+      : { ...r, undoneAt, updatedAt: nextStamp(r.updatedAt, undoneAt) }
+  )
+}
+
+export function evaluateTradeBatchUndo({
+  portfolioId = '',
+  holdings = [],
+  tradeLog = [],
+  auditEntries = [],
+  syncMeta,
+} = {}) {
+  const fail = (code, reason) => ({ ok: false, code, reason })
+  const meta =
+    syncMeta !== undefined ? syncMeta : portfolioId ? readHoldingsSyncMeta(portfolioId) : null
+  if (meta?.conflict)
+    return fail('holdings_sync_conflict', '持股目前正在兩邊不一樣的狀態，請先解決同步衝突再復原')
+  const batch = findLatestUndoableBatch(tradeLog)
+  if (!batch) return fail('no_batch', '目前沒有可以復原的成交批次')
+  const active = filterActiveAuditEntries(auditEntries).filter((r) => r?.action === 'trade.confirm')
+  const ep0 = epochOf(batch.batchLoggedAt)
+  if (active.some((r) => appendedOf(r).some((e) => epochOf(e?.loggedAt) > ep0)))
+    return fail('newer_batch_exists', '後面已經記過別批成交，不能跳過復原這一批')
+  const rec =
+    active.find(
+      (r) =>
+        isRowArr(r?.before?.holdings) &&
+        isRowArr(r?.after?.holdings) &&
+        appendedOf(r).some((e) => stampOf(e?.loggedAt) === batch.batchLoggedAt)
+    ) || null
+  if (!rec) return fail('missing_audit', '稽核紀錄找不到這一批成交的快照，無法復原')
+  const cur = Array.isArray(holdings) ? holdings : []
+  const { holdings: before } = rec.before
+  const { holdings: after } = rec.after
+  const codes = [...new Set(batch.entries.map((e) => codeKey(e?.code)).filter(Boolean))].sort()
+  const dup = findDuplicateTouchedCode(codes, cur, before, after)
+  if (dup) return fail('duplicate_holding_code', `${dup} 有多列持股（含 0 股列），沒辦法自動復原`)
+  if (!doesTouchedHoldingsMatchAuditAfter(codes, cur, after))
+    return fail('holdings_mismatch', '這批碰到的持股股數或成本跟當時記完不一樣，不能復原')
+  return {
+    ok: true,
+    ...batch,
+    touchedCodes: codes,
+    auditRecord: rec,
+    ...restoreTouchedHoldings(codes, cur, before),
+  }
+}
+
+export async function fetchTradeAuditForUndo({ portfolioId, fetchImpl = fetch, limit = 240 }) {
+  if (typeof fetchImpl !== 'function') return { ok: false, message: UNDO_AUDIT_READ_ERROR }
   try {
-    const reqPromise = fetchImpl(url, {
-      ...init,
-      ...(controller ? { signal: controller.signal } : {}),
+    const res = await fetchImpl(
+      `${API_ENDPOINTS.TRADE_AUDIT}?portfolioId=${encodeURIComponent(portfolioId)}&limit=${encodeURIComponent(String(limit))}`
+    )
+    const payload = res?.ok ? await res.json().catch(() => null) : null
+    return Array.isArray(payload?.entries)
+      ? { ok: true, entries: payload.entries }
+      : { ok: false, message: UNDO_AUDIT_READ_ERROR }
+  } catch {
+    return { ok: false, message: UNDO_AUDIT_READ_ERROR }
+  }
+}
+
+async function postUndoAudit(body, fetchImpl, timeoutMs) {
+  if (typeof fetchImpl !== 'function') return { auditSaved: false, auditTimedOut: false }
+  const ctrl = typeof AbortController === 'function' ? new AbortController() : null
+  let timer = null,
+    auditTimedOut = false
+  try {
+    const req = fetchImpl(API_ENDPOINTS.TRADE_AUDIT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      ...(ctrl ? { signal: ctrl.signal } : {}),
+      body: JSON.stringify(body),
     })
-    const timeoutPromise = new Promise((_, reject) => {
+    const cap = new Promise((_, rej) => {
       timer = setTimeout(() => {
-        controller?.abort()
-        reject(new Error('undo-request-timeout'))
+        auditTimedOut = true
+        ctrl?.abort()
+        rej(new Error('timeout'))
       }, timeoutMs)
     })
-    const response = /** @type {Response} */ (await Promise.race([reqPromise, timeoutPromise]))
-    const payload = await response.json().catch(() => null)
-    return { response, payload }
+    return { auditSaved: (await Promise.race([req, cap]))?.ok === true, auditTimedOut }
+  } catch {
+    return { auditSaved: false, auditTimedOut }
   } finally {
     if (timer != null) clearTimeout(timer)
   }
 }
 
-/**
- * Fetch host-computed undo preview for the latest batch.
- * @param {{
- *   portfolioId: string,
- *   viewMode?: string,
- *   fetchImpl?: typeof fetch,
- *   timeoutMs?: number,
- * }} args
- */
-export async function fetchHostTradeUndoPreview({
+export async function persistTradeUndo({
   portfolioId,
-  viewMode = 'retail',
-  fetchImpl = globalThis.fetch,
-  timeoutMs = TRADE_UNDO_REQUEST_TIMEOUT_MS,
+  holdings,
+  tradeLog,
+  auditEntries,
+  expectedBatchLoggedAt = '',
+  setHoldings,
+  setTradeLog,
+  disclaimerAckedAt = '',
+  now = new Date(),
+  syncMeta,
+  fetchImpl = fetch,
+  auditTimeoutMs = TRADE_AUDIT_TIMEOUT_MS,
 }) {
   const pid = String(portfolioId || '').trim()
-  if (!pid || typeof fetchImpl !== 'function') {
-    return { ok: false, code: 'unavailable', message: '目前無法連線到主機。' }
-  }
-  const url = buildApiUrl(API_ENDPOINTS.TRADE_UNDO, {
-    action: 'preview',
+  if (!pid) throw undoError('不知道要復原哪個組合', 'trade_portfolio_id_required', 400)
+  const ev = evaluateTradeBatchUndo({
     portfolioId: pid,
-    ...(viewMode === 'insider-compressed' ? { viewMode } : {}),
+    holdings,
+    tradeLog,
+    auditEntries,
+    syncMeta,
   })
-  try {
-    const { response, payload } = await fetchJsonWithTimeout(fetchImpl, url, {}, timeoutMs)
-    if (!response?.ok || !payload?.ok) {
-      const code = String(payload?.code || '').trim()
-      return {
-        ok: false,
-        code: code || 'preview_failed',
-        message: resolveUndoStatusMessage(code, '目前讀不到復原預覽，請稍後再試。'),
-      }
-    }
-    return {
-      ok: true,
-      ...payload,
-    }
-  } catch {
-    return {
-      ok: false,
-      code: 'network_error',
-      message: '連線中斷，目前讀不到復原預覽，請稍後再試。',
-    }
-  }
-}
+  if (!ev.ok) throw undoError(ev.reason, ev.code)
+  if (expectedBatchLoggedAt && ev.batchLoggedAt !== stampOf(expectedBatchLoggedAt))
+    throw undoError('最新批次已變動，請重新開啟復原預覽', 'batch_changed')
 
-/**
- * Adopt authoritative completed undo result strictly into `targetPortfolioId`.
- * Updates React state ONLY if `getActivePortfolioId() === targetPortfolioId` (B02).
- * @param {{
- *   targetPortfolioId: string,
- *   payload: any,
- *   batchLoggedAt?: string,
- *   getActivePortfolioId?: () => string,
- *   setHoldings?: ((next: any[]) => void) | null,
- *   setTradeLog?: ((next: any[]) => void) | null,
- *   storage?: Storage | null,
- * }} args
- */
-function applyCompletedUndoResult({
-  targetPortfolioId,
-  payload,
-  batchLoggedAt = '',
-  getActivePortfolioId = () => targetPortfolioId,
-  setHoldings = null,
-  setTradeLog = null,
-  storage = null,
-}) {
-  const undoneStamp = String(payload?.undoneLoggedAt || batchLoggedAt || '').trim()
-  if (undoneStamp) {
-    removeCachedAuditBatch(targetPortfolioId, undoneStamp)
-  }
-  const isTargetActive = () => getActivePortfolioId() === targetPortfolioId
-  let updatedUi = false
+  // Synchronous commit block (zero `await` before storage + state updates).
+  const parsedNow = now instanceof Date ? now : new Date(now || Date.now())
+  const undoneAt = Number.isNaN(parsedNow.getTime())
+    ? new Date().toISOString()
+    : parsedNow.toISOString()
+  const beforeHoldings = Array.isArray(holdings) ? holdings : []
+  const beforeTradeLog = Array.isArray(tradeLog) ? tradeLog : []
+  const nextHoldings = stripSeedFallbackFlag(ev.nextHoldings)
+  const nextTradeLog = markTradeBatchUndone(beforeTradeLog, ev.batchLoggedAt, undoneAt)
+  const persistedTradeLog = persistTradeApplyStorage({
+    portfolioId: pid,
+    holdings: nextHoldings,
+    tradeLog: nextTradeLog,
+  })
+  requestImmediateHoldingsCloudSave(pid)
+  if (isHostSyncedPortfolio(pid)) requestPortfolioListsSync({ immediate: true })
+  removeCachedAuditBatch(pid, ev.batchLoggedAt)
+  setHoldings?.(nextHoldings)
+  setTradeLog?.(persistedTradeLog)
 
-  if (payload?.aggregateOnly !== true) {
-    if (Array.isArray(payload?.holdings)) {
-      const hRes = adoptAuthoritativeHoldings(targetPortfolioId, {
-        holdings: payload.holdings,
-        version: payload.holdingsVersion ?? null,
-        storage,
-      })
-      if (hRes?.updatedUi) {
-        updatedUi = true
-      } else if (
-        !hRes?.updatedUi &&
-        !storage &&
-        isTargetActive() &&
-        typeof setHoldings === 'function'
-      ) {
-        setHoldings(payload.holdings)
-        updatedUi = true
-      }
-    }
-    if (payload?.lists && typeof payload.lists === 'object') {
-      const lRes = adoptAuthoritativeMeLists(payload.lists, {
-        version: payload.listsVersion ?? null,
-        storage,
-        isPortfolioActive: isTargetActive,
-        setTradeLog,
-      })
-      if (lRes?.updatedUi) updatedUi = true
-    }
-  }
-
-  return { updatedUi, undoneLoggedAt: undoneStamp }
-}
-
-/**
- * Execute host-coordinated last-batch trade undo.
- * Cancels pending saves first, waits for in-flight saves, sends ONLY identifiers & versions,
- * and handles completed / rejected / uncertain outcomes honestly.
- *
- * @param {{
- *   portfolioId: string,
- *   batchLoggedAt: string,
- *   operationId: string,
- *   expectedHoldingsVersion: string | null,
- *   expectedListsVersion: string | null,
- *   disclaimerAckedAt?: string,
- *   viewMode?: string,
- *   getActivePortfolioId?: () => string,
- *   setHoldings?: ((next: any[]) => void) | null,
- *   setTradeLog?: ((next: any[]) => void) | null,
- *   fetchImpl?: typeof fetch,
- *   storage?: Storage | null,
- *   timeoutMs?: number,
- * }} args
- */
-export async function executeHostTradeBatchUndo({
-  portfolioId,
-  batchLoggedAt,
-  operationId,
-  expectedHoldingsVersion,
-  expectedListsVersion,
-  disclaimerAckedAt = '',
-  viewMode = 'retail',
-  getActivePortfolioId = () => portfolioId,
-  setHoldings = null,
-  setTradeLog = null,
-  fetchImpl = globalThis.fetch,
-  storage = null,
-  timeoutMs = TRADE_UNDO_REQUEST_TIMEOUT_MS,
-}) {
-  const targetPid = String(portfolioId || '').trim()
-  const opId = String(operationId || '').trim() || generateUndoOperationId()
-  if (!targetPid) {
-    return {
-      outcome: 'rejected',
-      code: 'missing_portfolio',
-      operationId: opId,
-      message: '不知道要復原哪個組合。',
-    }
-  }
-  if (typeof fetchImpl !== 'function') {
-    return {
-      outcome: 'uncertain',
-      code: 'no_fetch',
-      operationId: opId,
-      message: UNCERTAIN_UNDO_MESSAGE,
-    }
-  }
-
-  // B01: stop pending debounced writes and wait for any in-flight save before submitting undo.
-  await cancelPendingHoldingsSaveAndWait(targetPid)
-  await cancelPendingPortfolioListsSyncAndWait(targetPid)
-
-  try {
-    const { response, payload } = await fetchJsonWithTimeout(
-      fetchImpl,
-      API_ENDPOINTS.TRADE_UNDO,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'execute',
-          portfolioId: targetPid,
-          batchLoggedAt,
-          operationId: opId,
-          expectedHoldingsVersion,
-          expectedListsVersion,
-          ...(disclaimerAckedAt ? { disclaimerAckedAt } : {}),
-          ...(viewMode === 'insider-compressed' ? { viewMode } : {}),
-        }),
+  const ack = !Number.isNaN(epochOf(disclaimerAckedAt))
+    ? disclaimerAckedAt
+    : !Number.isNaN(epochOf(ev.auditRecord?.disclaimerAckedAt))
+      ? ev.auditRecord.disclaimerAckedAt
+      : undoneAt
+  const { auditSaved, auditTimedOut } = await postUndoAudit(
+    {
+      portfolioId: pid,
+      action: 'trade.undo',
+      ts: undoneAt,
+      disclaimerAckedAt: ack,
+      before: { holdings: beforeHoldings, tradeLogCount: beforeTradeLog.length },
+      after: {
+        holdings: nextHoldings,
+        tradeLogCount: persistedTradeLog.length,
+        targetBatchLoggedAt: ev.batchLoggedAt,
+        undoneTradeIds: ev.batchEntries.map((e) => e?.id).filter(Boolean),
       },
-      timeoutMs
-    )
-
-    if (response?.ok && payload?.ok === true && payload?.status === 'completed') {
-      const applied = applyCompletedUndoResult({
-        targetPortfolioId: targetPid,
-        payload,
-        batchLoggedAt,
-        getActivePortfolioId,
-        setHoldings,
-        setTradeLog,
-        storage,
-      })
-      return {
-        outcome: 'completed',
-        operationId: opId,
-        replayed: payload.replayed === true,
-        aggregateOnly: payload.aggregateOnly === true,
-        summary: payload.summary || null,
-        undoneLoggedAt: applied.undoneLoggedAt,
-        updatedUi: applied.updatedUi,
-      }
-    }
-
-    const code = String(payload?.code || '').trim()
-    if (response && response.status >= 400 && response.status < 500 && code) {
-      return {
-        outcome: 'rejected',
-        code,
-        operationId: opId,
-        message: resolveUndoStatusMessage(code),
-      }
-    }
-    if (code && DETERMINISTIC_REJECT_CODES.has(code)) {
-      return {
-        outcome: 'rejected',
-        code,
-        operationId: opId,
-        message: resolveUndoStatusMessage(code),
-      }
-    }
-
-    // Ambiguous 5xx or malformed response: never claim undone or not-undone.
-    return {
-      outcome: 'uncertain',
-      code: code || 'ambiguous_response',
-      operationId: opId,
-      message: UNCERTAIN_UNDO_MESSAGE,
-    }
-  } catch {
-    return {
-      outcome: 'uncertain',
-      code: 'network_or_timeout',
-      operationId: opId,
-      message: UNCERTAIN_UNDO_MESSAGE,
-    }
-  }
-}
-
-/**
- * Query the authoritative status of a previously submitted undo `operationId`.
- * If completed, adopts the authoritative host state into `targetPortfolioId`.
- * @param {{
- *   portfolioId: string,
- *   operationId: string,
- *   batchLoggedAt?: string,
- *   viewMode?: string,
- *   getActivePortfolioId?: () => string,
- *   setHoldings?: ((next: any[]) => void) | null,
- *   setTradeLog?: ((next: any[]) => void) | null,
- *   fetchImpl?: typeof fetch,
- *   storage?: Storage | null,
- *   timeoutMs?: number,
- * }} args
- */
-export async function queryHostTradeUndoStatus({
-  portfolioId,
-  operationId,
-  batchLoggedAt = '',
-  viewMode = 'retail',
-  getActivePortfolioId = () => portfolioId,
-  setHoldings = null,
-  setTradeLog = null,
-  fetchImpl = globalThis.fetch,
-  storage = null,
-  timeoutMs = TRADE_UNDO_REQUEST_TIMEOUT_MS,
-}) {
-  const targetPid = String(portfolioId || '').trim()
-  const opId = String(operationId || '').trim()
-  if (!targetPid || !opId || typeof fetchImpl !== 'function') {
-    return { outcome: 'uncertain', operationId: opId, message: UNCERTAIN_UNDO_MESSAGE }
-  }
-  const url = buildApiUrl(API_ENDPOINTS.TRADE_UNDO, {
-    action: 'status',
-    portfolioId: targetPid,
-    operationId: opId,
-    ...(viewMode === 'insider-compressed' ? { viewMode } : {}),
-  })
-  try {
-    const { response, payload } = await fetchJsonWithTimeout(fetchImpl, url, {}, timeoutMs)
-    if (response?.ok && payload?.status === 'completed') {
-      const applied = applyCompletedUndoResult({
-        targetPortfolioId: targetPid,
-        payload,
-        batchLoggedAt,
-        getActivePortfolioId,
-        setHoldings,
-        setTradeLog,
-        storage,
-      })
-      return {
-        outcome: 'completed',
-        operationId: opId,
-        aggregateOnly: payload.aggregateOnly === true,
-        summary: payload.summary || null,
-        undoneLoggedAt: applied.undoneLoggedAt,
-        updatedUi: applied.updatedUi,
-      }
-    }
-    if (response?.ok && payload?.status === 'not_found') {
-      return {
-        outcome: 'not_found',
-        operationId: opId,
-        message: '主機沒有收到這次復原操作，這一批沒有復原。',
-      }
-    }
-    if (payload?.status === 'blocked') {
-      const code = String(payload.code || 'undo_recovery_blocked').trim()
-      return {
-        outcome: 'blocked',
-        operationId: opId,
-        code,
-        message: resolveUndoStatusMessage(code),
-      }
-    }
-    return {
-      outcome: 'uncertain',
-      operationId: opId,
-      message: UNCERTAIN_UNDO_MESSAGE,
-    }
-  } catch {
-    return {
-      outcome: 'uncertain',
-      operationId: opId,
-      message: UNCERTAIN_UNDO_MESSAGE,
-    }
+    },
+    fetchImpl,
+    auditTimeoutMs
+  )
+  return {
+    applied: true,
+    batchLoggedAt: ev.batchLoggedAt,
+    undoneCount: ev.batchEntries.length,
+    after: nextHoldings,
+    nextTradeLog: persistedTradeLog,
+    undoneAt,
+    auditSaved,
+    auditTimedOut,
   }
 }

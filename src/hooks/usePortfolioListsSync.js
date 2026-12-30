@@ -9,7 +9,6 @@ import {
   subscribeMeLocalListsChanged,
 } from '../lib/portfolioListsLocal.js'
 import {
-  registerPortfolioListsCancelHandler,
   registerPortfolioListsSyncTrigger,
   setPortfolioListsSyncState,
   syncMePortfolioListsOnce,
@@ -138,12 +137,6 @@ export function usePortfolioListsSync({
     }
 
     registerPortfolioListsSyncTrigger(triggerSync)
-    registerPortfolioListsCancelHandler(() => {
-      if (debounceTimerRef.current != null) {
-        clearTimeout(debounceTimerRef.current)
-        debounceTimerRef.current = null
-      }
-    })
     setPortfolioListsSyncState({
       isLocalOnly: false,
       portfolioId: OWNER_PORTFOLIO_ID,
@@ -174,7 +167,6 @@ export function usePortfolioListsSync({
     return () => {
       unsubscribeLocal()
       registerPortfolioListsSyncTrigger(null)
-      registerPortfolioListsCancelHandler(null)
       if (debounceTimerRef.current != null) {
         clearTimeout(debounceTimerRef.current)
         debounceTimerRef.current = null

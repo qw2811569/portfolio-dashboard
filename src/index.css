@@ -7933,25 +7933,6 @@ textarea {
   line-height: 1.5;
 }
 
-.trade-log-undo-error {
-  color: var(--cta, #ec662d);
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.5;
-}
-
-.trade-log-undo-uncertain {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 10px 12px;
-  border: 1px solid rgba(236, 102, 45, 0.35);
-  border-radius: 8px;
-  background: rgba(236, 102, 45, 0.08);
-}
-
 .trade-log-undo-confirm {
   display: grid;
   gap: 10px;

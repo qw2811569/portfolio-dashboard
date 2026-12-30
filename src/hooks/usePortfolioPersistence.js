@@ -27,7 +27,6 @@ import {
   adoptCloudHoldingsLocally,
   clearConflictCloudHoldings,
   consumeImmediateHoldingsCloudSave,
-  createCleanHoldingsSyncMeta,
   isHoldingsSyncPortfolioCurrent,
   markHoldingsSyncDirty,
   mergeHoldingsTargetOrigin,
@@ -38,7 +37,6 @@ import {
   registerHoldingsCloudSaveRuntime,
   saveVersionedHoldings,
   stableHashHoldingsForCloudSync,
-  writeHoldingsSyncMeta,
 } from '../lib/holdingsSync.js'
 import {
   getPortfolioFieldStorageKey,
@@ -354,7 +352,6 @@ export function usePortfolioPersistence({
   const latestHoldingsRef = useRef(holdings)
   latestHoldingsRef.current = holdings
   const holdingsSaveSeqRef = useRef(0)
-  const inFlightHoldingsSaveRef = useRef(null)
 
   const scheduleHoldingsCloudSave = useCallback(
     (data, { immediate = false } = {}) => {
@@ -386,7 +383,7 @@ export function usePortfolioPersistence({
         publishHoldingsCloudSyncStatus(activePortfolioId, 'saving')
         // The helper awaits a load before it may save, and commits meta after the reply;
         // the same epoch gates the actual send and every commit.
-        const savePromise = saveVersionedHoldings({
+        const result = await saveVersionedHoldings({
           portfolioId: activePortfolioId,
           holdings: data,
           onMetaChange: applyHoldingsSyncMeta,
@@ -394,15 +391,6 @@ export function usePortfolioPersistence({
           canCommit: () => isImportEpochCurrent(epoch) && saveSeq === holdingsSaveSeqRef.current,
           canAdvanceBase: () => isImportEpochCurrent(epoch),
         })
-        inFlightHoldingsSaveRef.current = savePromise
-        let result
-        try {
-          result = await savePromise
-        } finally {
-          if (inFlightHoldingsSaveRef.current === savePromise) {
-            inFlightHoldingsSaveRef.current = null
-          }
-        }
         if (!isImportEpochCurrent(epoch) || saveSeq !== holdingsSaveSeqRef.current) return
         if (result?.status === 'saved' || result?.status === 'clean') {
           publishHoldingsCloudSyncStatus(activePortfolioId, 'saved')
@@ -441,58 +429,8 @@ export function usePortfolioPersistence({
             scheduleHoldingsCloudSave(latestHoldingsRef.current, { immediate: true })
           }
         },
-        cancelPendingAndWait: async () => {
-          clearTimeout(cloudSaveTimersRef.current['save-holdings'])
-          delete cloudSaveTimersRef.current['save-holdings']
-          holdingsSaveSeqRef.current += 1
-          const inFlight = inFlightHoldingsSaveRef.current
-          if (inFlight) {
-            await inFlight.catch(() => {})
-          }
-        },
-        adoptAuthoritativeHoldings: ({
-          portfolioId: targetPid,
-          holdings: nextHoldings,
-          version,
-        }) => {
-          if (!targetPid || !Array.isArray(nextHoldings)) return { adopted: false }
-          clearTimeout(cloudSaveTimersRef.current['save-holdings'])
-          delete cloudSaveTimersRef.current['save-holdings']
-          holdingsSaveSeqRef.current += 1
-          const nextHash = stableHashHoldingsForCloudSync(nextHoldings)
-          holdingsCloudSyncBaselineRef.current.set(targetPid, nextHash)
-          clearConflictCloudHoldings(targetPid)
-          const cleanMeta = createCleanHoldingsSyncMeta(version, nextHoldings)
-          writeHoldingsSyncMeta(targetPid, cleanMeta)
-          savePortfolioData(targetPid, PORTFOLIO_ALIAS_TO_SUFFIX.holdings, nextHoldings)
-          const stillOnTarget = isHoldingsSyncPortfolioCurrent(
-            targetPid,
-            readingsOwner,
-            activePortfolioIdRef.current
-          )
-          if (stillOnTarget) {
-            setHoldingsSyncConflict(null)
-            publishHoldingsCloudSyncStatus(targetPid, 'saved')
-            if (readingsOwner) {
-              readingsOwner.edit(targetPid, 'holdings', nextHoldings)
-            }
-            setHoldings(nextHoldings)
-            markCloudSyncCompleted()
-          }
-          return { adopted: true, updatedUi: stillOnTarget, meta: cleanMeta }
-        },
       }),
-    [
-      activePortfolioId,
-      cloudSaveTimersRef,
-      cloudSyncStateRef,
-      markCloudSyncCompleted,
-      readingsOwner,
-      savePortfolioData,
-      scheduleHoldingsCloudSave,
-      setHoldings,
-      setHoldingsSyncConflict,
-    ]
+    [activePortfolioId, cloudSyncStateRef, scheduleHoldingsCloudSave]
   )
 
   // Wave 2 Review #3 & #5: auto-resend dirty owner holdings once cloud connects after boot,

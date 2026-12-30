@@ -406,68 +406,6 @@ export function mergeAndSaveMeLists(patch, { notify = true, immediateSync = fals
 }
 
 /**
- * Overwrite owner (`me`) local lists directly from an authoritative host snapshot
- * (used after host-coordinated trade undo so stale local state cannot bleed back in).
- * Rolls back all written keys if any `setItem` throws.
- *
- * @param {any} hostLists
- * @param {{ storage?: Storage | null, notify?: boolean }} [options]
- * @returns {{ lists: any, written: boolean, error: unknown }}
- */
-export function writeMeListsAuthoritative(hostLists, { storage = null, notify = false } = {}) {
-  if (!isValidPortfolioListsShape(hostLists)) {
-    return { lists: hostLists, written: false, error: new Error('invalid host lists shape') }
-  }
-  const target = storage || getStorage()
-  const fields = /** @type {const} */ (['watchlist', 'watchlistDeleted', 'tradeLog', 'theses'])
-  /** @type {Record<string, string | null>} */
-  const prevRawByField = {}
-  for (const field of fields) {
-    prevRawByField[field] = target ? target.getItem(LIST_KEYS[field]) : null
-  }
-  /** @type {Array<{ key: string, prevRaw: string | null }>} */
-  const writtenEntries = []
-  for (const field of fields) {
-    const key = LIST_KEYS[field]
-    const nextRaw = JSON.stringify(hostLists[field])
-    if (prevRawByField[field] === nextRaw) continue
-    if (!target) continue
-    try {
-      target.setItem(key, nextRaw)
-      writtenEntries.push({ key, prevRaw: prevRawByField[field] })
-    } catch (err) {
-      reportLocalStorageWriteFailure({ key, error: err })
-      for (const entry of writtenEntries) {
-        if (entry.prevRaw == null) {
-          try {
-            target.removeItem(entry.key)
-          } catch {
-            // best-effort rollback
-          }
-        }
-      }
-      for (const entry of writtenEntries) {
-        if (entry.prevRaw != null) {
-          try {
-            target.setItem(entry.key, entry.prevRaw)
-          } catch {
-            // best-effort rollback
-          }
-        }
-      }
-      return { lists: readMeLists(), written: false, error: err }
-    }
-  }
-  for (const entry of writtenEntries) {
-    clearLocalStorageWriteFailure(entry.key)
-  }
-  if (notify && writtenEntries.length > 0) {
-    broadcastThesesSync(OWNER_PORTFOLIO_ID)
-  }
-  return { lists: hostLists, written: true, error: null }
-}
-
-/**
  * Merge and save a single owner list field, returning the merged array.
  * @param {'watchlist' | 'tradeLog' | 'theses'} field
  * @param {any[]} rows

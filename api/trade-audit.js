@@ -1,19 +1,11 @@
 import { withApiAuth } from './_lib/auth-middleware.js'
-import {
-  getAuthClaimFromRequest,
-  normalizeAuthClaim,
-  resolvePolicyPortfolioId,
-} from './_lib/portfolio-policy.js'
+import { getAuthClaimFromRequest, normalizeAuthClaim } from './_lib/portfolio-policy.js'
 import { PortfolioAccessError, requirePortfolioOrLocalDev } from './_lib/require-portfolio.js'
 import {
   appendTradeAuditEntry,
   readTradeAuditEntries,
   TradeAuditScopeError,
 } from './_lib/trade-audit.js'
-import {
-  TradeUndoBlockedError,
-  reconcilePendingUndoForPortfolio,
-} from './_lib/trade-undo-coordinator.js'
 
 function getQueryValue(req, key) {
   const value = req?.query?.[key]
@@ -36,9 +28,6 @@ async function handler(req, res) {
       // :180) — it only relaxes the missing-claim case, and only when isLocalRequest, which is hard-false
       // under production runtime detection.
       requirePortfolioOrLocalDev(req, portfolioId, { allowMissing: false })
-      if (resolvePolicyPortfolioId(portfolioId) === 'me') {
-        await reconcilePendingUndoForPortfolio('me', { mode: 'read' })
-      }
       const entries = await readTradeAuditEntries({ portfolioId, limit })
 
       return res.status(200).json({
@@ -75,9 +64,6 @@ async function handler(req, res) {
     // themselves rather than collapsing into the generic 400 below.
     if (error instanceof PortfolioAccessError) {
       return res.status(error.status).json({ error: error.message, code: error.code })
-    }
-    if (error instanceof TradeUndoBlockedError) {
-      return res.status(503).json({ error: error.message, code: 'undo_recovery_blocked' })
     }
     if (error instanceof TradeAuditScopeError) {
       return res.status(400).json({ error: error.message, code: 'missing_portfolio_id' })

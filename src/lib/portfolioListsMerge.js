@@ -167,6 +167,9 @@ export const isUndoneTradeRow = (row) =>
     typeof row.undoneAt === 'string' &&
     row.undoneAt.trim().length > 0
   )
+/** Exclude only undone rows; keep null/corrupt rows so validators still flag them. */
+export const filterActiveTradeLog = (tradeLog) =>
+  Array.isArray(tradeLog) ? tradeLog.filter((entry) => !isUndoneTradeRow(entry)) : []
 
 /**
  * Version ordering for two rows sharing the same identity key:
@@ -180,19 +183,9 @@ export function compareVersions(a, b) {
   return timeOf(a?.updatedAt) - timeOf(b?.updatedAt) || x.length - y.length || ascending(x, y)
 }
 
-/**
- * Version ordering for tradeLog rows sharing the same `tradeKey#nth` slot:
- * an undone row (`undoneAt`) ALWAYS wins over a non-undone row regardless of device clock skew,
- * then falls back to `compareVersions` so the merge remains commutative, associative, and idempotent.
- * @param {any} a
- * @param {any} b
- * @returns {number}
- */
-export function compareTradeVersions(a, b) {
-  const undoneDiff = (isUndoneTradeRow(a) ? 1 : 0) - (isUndoneTradeRow(b) ? 1 : 0)
-  if (undoneDiff !== 0) return undoneDiff
-  return compareVersions(a, b)
-}
+/** Trade version order: undone rows always beat non-undone rows regardless of clock skew. */
+export const compareTradeVersions = (a, b) =>
+  (isUndoneTradeRow(a) ? 1 : 0) - (isUndoneTradeRow(b) ? 1 : 0) || compareVersions(a, b)
 
 /**
  * Parse a trade date string into `[year, month, day]` for descending sort (B7).

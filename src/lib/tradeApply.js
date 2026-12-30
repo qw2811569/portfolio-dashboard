@@ -5,7 +5,7 @@ import { applyTradeEntryToHoldings } from './holdings.js'
 import { requestImmediateHoldingsCloudSave } from './holdingsSync.js'
 import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
 import { isHostSyncedPortfolio, readMeLists } from './portfolioListsLocal.js'
-import { EMPTY_PORTFOLIO_LISTS, mergeLists } from './portfolioListsMerge.js'
+import { EMPTY_PORTFOLIO_LISTS, filterActiveTradeLog, mergeLists } from './portfolioListsMerge.js'
 import { requestPortfolioListsSync } from './portfolioListsSync.js'
 import { pfKey, SEED_FALLBACK_FLAG } from './portfolioUtils.js'
 import {
@@ -20,7 +20,6 @@ import {
   sortTradeDraftsChronologically,
 } from './tradeParseUtils.js'
 import { normalizeTradingDayKey, todayStorageDate } from './datetime.js'
-import { filterActiveTradeLog } from './tradeUndoLogic.js'
 
 export const TRADE_AUDIT_TIMEOUT_MS = 10_000
 
@@ -353,7 +352,7 @@ function restoreLocalStorageValue(storage, key, previousValue) {
   storage.setItem(key, previousValue)
 }
 
-function stripSeedFallbackFlag(rows) {
+export function stripSeedFallbackFlag(rows) {
   return (Array.isArray(rows) ? rows : []).map((row) => {
     if (!row || typeof row !== 'object' || !(SEED_FALLBACK_FLAG in row)) return row
     const next = { ...row }
@@ -362,7 +361,7 @@ function stripSeedFallbackFlag(rows) {
   })
 }
 
-function persistTradeApplyStorage({ portfolioId, holdings, tradeLog }) {
+export function persistTradeApplyStorage({ portfolioId, holdings, tradeLog }) {
   if (typeof window === 'undefined' || !window.localStorage) return tradeLog
 
   const storage = window.localStorage

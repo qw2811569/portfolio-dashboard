@@ -24,7 +24,6 @@ export const API_ENDPOINTS = Object.freeze({
   TELEMETRY: '/api/telemetry',
   TRACKED_STOCKS: '/api/tracked-stocks',
   TRADE_AUDIT: '/api/trade-audit',
-  TRADE_UNDO: '/api/trade-undo',
   TWSE: '/api/twse',
   TWSE_ANNOUNCEMENT: '/api/twse-announcement',
   TWSE_INSTITUTIONAL: '/api/twse-institutional',

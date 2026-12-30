@@ -5,7 +5,7 @@ import { isInvalidQtyLike } from './holdingDisplayMetrics.js'
 import { getInstrumentTypeLabel } from './instrumentTypes.js'
 import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
 import { PORTFOLIO_CLOUD_FAILURE_REASONS } from '../hooks/usePortfolioReadingsRuntime.js'
-import { filterActiveTradeLog } from './tradeUndoLogic.js'
+import { filterActiveTradeLog } from './portfolioListsMerge.js'
 
 /** Selected values are usable only when the current attempt endorses this exact version. */
 export function confirmedMetricField(readings, portfolioId, field) {

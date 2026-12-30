@@ -28,7 +28,7 @@ import { getPersistedMarketQuotes } from './market.js'
 import { normalizeTradingDayKey, todayStorageDate } from './datetime.js'
 import { toNullableNumber } from './numericUtils.js'
 import { normalizeTradeAction } from './tradeParseUtils.js'
-import { filterActiveTradeLog } from './tradeUndoLogic.js'
+import { filterActiveTradeLog } from './portfolioListsMerge.js'
 import { normalizeWatchlist } from './watchlistUtils.js'
 import { broadcastWatchlistSync } from './watchlistSync.js'
 import {

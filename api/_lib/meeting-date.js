@@ -9,11 +9,170 @@ import {
   EXTRAORDINARY_SHAREHOLDER_KEYWORD_SRC,
   EXTRAORDINARY_SHAREHOLDER_RE,
 } from '../../src/lib/eventSemanticKey.js'
+import { formatTaipeiDate, normalizeTradingDayKey } from '../../src/lib/datetime.js'
+import { toNullableNumber } from '../../src/lib/numericUtils.js'
 import { OFFICIAL_SECURITY_NAMES } from '../../src/lib/securityNames.js'
 
 /** @typedef {'conference' | 'shareholder' | 'shareholder-extraordinary'} MeetingKind */
-/** @typedef {{ type: 'O' | 'D' | 'K' | 'V' | 'F' | 's' | 'h' | 'x', text: string, date?: string }} HeadlineToken */
-/** @typedef {(month: number, day: number, year?: number) => string} ToIsoFn */
+/** @typedef {{ type: 'O' | 'D' | 'K' | 'V' | 'F' | 's' | 'h' | 'x', text: string, date?: string, hasYear?: boolean }} HeadlineToken */
+/** @typedef {(month: number, day: number, year?: number, relativeYearOffset?: number) => string} ToIsoFn */
+
+const EXPLICIT_YEAR_DATE_RE =
+  /(?<![\d/.])(20\d{2}|1\d{2})\s*[年/.-]\s*(\d{1,2})\s*[月/.-]\s*(\d{1,2})\s*日?(?![\d/])/gu
+const RELATIVE_YEAR_DATE_RE =
+  /(今年|明年|去年)(?:[初中底])?(?:\s*的)?\s*(\d{1,2})\s*(?:月\s*(\d{1,2})\s*日|\/\s*(\d{1,2})(?![\d/.])(?!\s*(?:奈米|nm|%|倍|成|分)))/giu
+
+const NAIVE_TAIPEI_DATE_RE =
+  /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?$/
+
+const CLAUSE_SPLIT_RE = /[，,。；;！？!?\n]+/u
+const NON_MEETING_DATE_BEFORE_RE =
+  /(?:(?:新聞|媒體|訊息|資料)?(?:發布|發佈|公告|更新|報導|刊登|截稿|資料|上傳|申報|建檔)日(?:期)?|最後過戶|停止過戶(?:起訖|起始|截止|期間)?|最後買進|除權息(?:交易)?|除息(?:交易)?|除權(?:交易)?|(?:現金)?股利發放|配息(?:基準|發放)?|發放|(?:除權息|減資|增資|認股)?基準|(?:融券)?最後回補|融券回補|電子投票(?:起訖|期間)?|紀念品(?:發放|領取|寄發)?|董事會(?:決議|通過)?|財報公布|營收公布|減資(?:換股)?(?:停止交易|恢復交易)?)日?(?:期)?\s*(?:為|是|在|於|定於|訂於|落在|：|:)?\s*$/u
+const NON_MEETING_DATE_AFTER_RE =
+  /^\s*(?:為|是)?\s*(?:(?:新聞|媒體|訊息|資料)?(?:發布|發佈|公告|更新|報導|刊登|截稿|資料|上傳|申報|建檔)(?:日(?:期)?)?|最後過戶|停止過戶|最後買進|除權息|除息|除權|(?:現金)?股利發放|配息|發放日|基準日|最後回補|融券回補|電子投票|紀念品|年報|議案|委託書|公布(?:財報|營收)|收盤)/u
+const MEETING_HOLD_VERB_RE = /(?:召開|舉行|舉辦|登場|開會|會議(?:日期|時間))/u
+const MEETING_HOLD_VERB_AFTER_RE = /^\s*(?:召開|舉行|舉辦|登場)/u
+const NOT_THE_MEETING_SRC = '(?:前(?!瞻)|後|行情|概念|題材|效應|倒數|在即|將至|落幕|結束)'
+const BEFORE_NOT_THE_MEETING_RE = new RegExp(
+  `(?:法人說明會|法說會|${EXTRAORDINARY_SHAREHOLDER_KEYWORD_SRC}|${ANNUAL_SHAREHOLDER_KEYWORD_SRC})${NOT_THE_MEETING_SRC}`,
+  'u'
+)
+
+/**
+ * Format a strict calendar ISO date (YYYY-MM-DD), or '' if the date does not exist
+ * (e.g. Feb 29 in a non-leap year).
+ * @param {number} year
+ * @param {number} month
+ * @param {number} day
+ * @returns {string}
+ */
+function formatStrictIsoDate(year, month, day) {
+  if (
+    !Number.isInteger(year) ||
+    !Number.isInteger(month) ||
+    !Number.isInteger(day) ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31
+  ) {
+    return ''
+  }
+  const ms = Date.UTC(year, month - 1, day)
+  const probe = new Date(ms)
+  if (
+    probe.getUTCFullYear() !== year ||
+    probe.getUTCMonth() !== month - 1 ||
+    probe.getUTCDate() !== day
+  ) {
+    return ''
+  }
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+}
+
+/**
+ * Resolve a base date/timestamp into a Taipei `YYYY-MM-DD` key.
+ * Naive date/datetime strings are treated as Asia/Taipei local time; timezone-bearing
+ * ISO strings, `Date` instances, and finite numeric millisecond timestamps are
+ * converted to Asia/Taipei.
+ * @param {unknown} value
+ * @returns {string}
+ */
+function resolveTaipeiBaseDateKey(value) {
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed) return ''
+    const naiveMatch = NAIVE_TAIPEI_DATE_RE.exec(trimmed)
+    if (naiveMatch) {
+      return formatStrictIsoDate(
+        Number.parseInt(naiveMatch[1], 10),
+        Number.parseInt(naiveMatch[2], 10),
+        Number.parseInt(naiveMatch[3], 10)
+      )
+    }
+    const direct = normalizeTradingDayKey(trimmed)
+    if (direct) return direct
+    const parsedMs = Date.parse(trimmed)
+    return Number.isFinite(parsedMs) ? formatTaipeiDate(new Date(parsedMs)) : ''
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return formatTaipeiDate(new Date(value))
+  }
+  if (value instanceof Date && Number.isFinite(value.getTime())) {
+    return formatTaipeiDate(value)
+  }
+  const direct = normalizeTradingDayKey(value)
+  if (direct) return direct
+  return ''
+}
+
+/**
+ * Resolve a yearless month/day against `[baseYear - 1, baseYear, baseYear + 1]`,
+ * picking the calendar date closest to the Taipei base date (future wins on tie).
+ * Nonexistent candidates (e.g. Feb 29 in a non-leap year) are skipped.
+ * @param {unknown} month
+ * @param {unknown} day
+ * @param {unknown} [baseDate]
+ * @returns {string | null}
+ */
+export function coerceMonthDayToIso(month, day, baseDate = new Date()) {
+  const m = toNullableNumber(month)
+  const d = toNullableNumber(day)
+  if (
+    m == null ||
+    d == null ||
+    !Number.isInteger(m) ||
+    !Number.isInteger(d) ||
+    m < 1 ||
+    m > 12 ||
+    d < 1 ||
+    d > 31
+  ) {
+    return null
+  }
+  const baseKey = resolveTaipeiBaseDateKey(baseDate)
+  if (!baseKey) return null
+  const [baseYear, baseMonth, baseDay] = baseKey.split('-').map((part) => Number.parseInt(part, 10))
+  const baseMs = Date.UTC(baseYear, baseMonth - 1, baseDay)
+
+  /** @type {string | null} */
+  let bestIso = null
+  let bestAbsDiff = Infinity
+  let bestMs = -Infinity
+
+  for (const year of [baseYear - 1, baseYear, baseYear + 1]) {
+    const iso = formatStrictIsoDate(year, m, d)
+    if (!iso) continue
+    const candidateMs = Date.UTC(year, m - 1, d)
+    const absDiff = Math.abs(candidateMs - baseMs)
+    if (absDiff < bestAbsDiff || (absDiff === bestAbsDiff && candidateMs > bestMs)) {
+      bestAbsDiff = absDiff
+      bestMs = candidateMs
+      bestIso = iso
+    }
+  }
+
+  return bestIso
+}
+
+/**
+ * Build a `ToIsoFn` anchored to `baseDate` (Asia/Taipei) for `readMeetingDate`.
+ * @param {unknown} [baseDate]
+ * @returns {ToIsoFn}
+ */
+export function makeMeetingDateToIso(baseDate = new Date()) {
+  const baseKey = resolveTaipeiBaseDateKey(baseDate)
+  const baseYear = baseKey ? Number.parseInt(baseKey.slice(0, 4), 10) : null
+  return (month, day, year, relativeYearOffset) => {
+    if (year != null) {
+      return formatStrictIsoDate(year, month, day)
+    }
+    if (relativeYearOffset != null) {
+      return baseYear != null ? formatStrictIsoDate(baseYear + relativeYearOffset, month, day) : ''
+    }
+    return coerceMonthDayToIso(month, day, baseKey || baseDate) || ''
+  }
+}
 
 const KEYWORD = Object.freeze({
   conference: '法人說明會|法說會',
@@ -173,29 +332,37 @@ export function maskOtherCompanyNames(text, aliases = []) {
  * @returns {HeadlineToken[]}
  */
 export function tokenizeHeadline(title, aliases, kind, toIso) {
-  /** @type {string[]} */
+  /** @type {Array<{ date: string, hasYear: boolean }>} */
   const dates = []
-  /** @param {string} iso */
-  const put = (iso) => `\uE000${String.fromCharCode(0xe100 + dates.push(iso) - 1)}`
+  /**
+   * @param {string} iso
+   * @param {boolean} hasYear
+   */
+  const put = (iso, hasYear) =>
+    `\uE000${String.fromCharCode(0xe100 + dates.push({ date: iso, hasYear }) - 1)}`
   let rest = maskOtherCompanyNames(title, aliases)
     .replace(/\(\d{4,6}[A-Z]?(?:[-.]TW)?\)/giu, '')
-    .replace(
-      /(?<![\d/.])(20\d{2}|1\d{2})\s*[年/.-]\s*(\d{1,2})\s*[月/.-]\s*(\d{1,2})\s*日?(?![\d/])/gu,
-      (all, rawYear, rawMonth, rawDay) => {
-        const yearNum = parseIntStrict(rawYear)
-        const month = parseIntStrict(rawMonth)
-        const day = parseIntStrict(rawDay)
-        if (!Number.isFinite(yearNum) || !isValidMonthDay(month, day)) return all
-        const fullYear = yearNum < 1000 ? yearNum + 1911 : yearNum
-        return put(toIso(month, day, fullYear))
-      }
-    )
+    .replace(EXPLICIT_YEAR_DATE_RE, (all, rawYear, rawMonth, rawDay) => {
+      const yearNum = parseIntStrict(rawYear)
+      const month = parseIntStrict(rawMonth)
+      const day = parseIntStrict(rawDay)
+      if (!Number.isFinite(yearNum) || !isValidMonthDay(month, day)) return all
+      const fullYear = yearNum < 1000 ? yearNum + 1911 : yearNum
+      return put(toIso(month, day, fullYear), true)
+    })
+    .replace(RELATIVE_YEAR_DATE_RE, (all, relYear, rawMonth, rawDay1, rawDay2) => {
+      const month = parseIntStrict(rawMonth)
+      const day = parseIntStrict(rawDay1 ?? rawDay2 ?? '')
+      if (!isValidMonthDay(month, day)) return all
+      const relOffset = relYear === '明年' ? 1 : relYear === '去年' ? -1 : 0
+      return put(toIso(month, day, undefined, relOffset), true)
+    })
     .replace(
       /(?<![\d/.])(\d{1,2})\s*(?:月\s*(\d{1,2})\s*日|\/\s*(\d{1,2})(?![\d/.])(?!\s*(?:奈米|nm|%|倍|成|分)))/giu,
       (all, rawMonth, rawDay1, rawDay2) => {
         const month = parseIntStrict(rawMonth)
         const day = parseIntStrict(rawDay1 ?? rawDay2 ?? '')
-        return isValidMonthDay(month, day) ? put(toIso(month, day)) : all
+        return isValidMonthDay(month, day) ? put(toIso(month, day), false) : all
       }
     )
     .replace(
@@ -227,7 +394,12 @@ export function tokenizeHeadline(title, aliases, kind, toIso) {
     let size = 1
     const alias = aliases.find((item) => rest.startsWith(item))
     if (rest[0] === '\uE000') {
-      add('D', '', dates[rest.charCodeAt(1) - 0xe100])
+      const entry = dates[rest.charCodeAt(1) - 0xe100]
+      if (entry?.date) {
+        tokens.push({ type: 'D', text: '', date: entry.date, hasYear: entry.hasYear })
+      } else {
+        tokens.push({ type: 'D', text: '' })
+      }
       size = 2
     } else if (alias) {
       add('O', alias)
@@ -263,20 +435,20 @@ export function tokenizeHeadline(title, aliases, kind, toIso) {
 }
 
 /**
- * Extract the meeting date from a single headline or description string.
- * Returns null when ambiguous or when the text does not match one of the four strict patterns.
+ * Extract the meeting date (and whether the text supplied an explicit/relative year)
+ * from a single headline or description string.
  * @param {string} title
  * @param {{ aliases: string[], kind: MeetingKind, toIso: ToIsoFn }} options
- * @returns {string | null}
+ * @returns {{ date: string, hasYear: boolean } | null}
  */
-export function readMeetingDate(title, { aliases, kind, toIso }) {
+function readMeetingDateMatch(title, { aliases, kind, toIso }) {
   if (!aliases.length) return null
   const masked = maskOtherCompanyNames(title, aliases)
   if (MEETING_CHANGE_WORD_RE.test(masked)) return null
   const tokens = tokenizeHeadline(title, aliases, kind, toIso)
   const shape = tokens.map((token) => token.type).join('')
-  /** @type {Set<string>} */
-  const found = new Set()
+  /** @type {Map<string, boolean>} */
+  const found = new Map()
 
   /**
    * @param {RegExp} pattern
@@ -288,7 +460,10 @@ export function readMeetingDate(title, { aliases, kind, toIso }) {
       const endIndex = startIndex + match[0].length
       const part = tokens.slice(startIndex, endIndex)
       const dateToken = part.find((token) => token.type === 'D')
-      if (dateToken?.date && accept(match, endIndex)) found.add(dateToken.date)
+      if (dateToken?.date && accept(match, endIndex)) {
+        const prev = found.get(dateToken.date) || false
+        found.set(dateToken.date, prev || Boolean(dateToken.hasYear))
+      }
     }
   }
   /** @param {number} index */
@@ -325,7 +500,169 @@ export function readMeetingDate(title, { aliases, kind, toIso }) {
   // 4. Clause starts with date immediately followed by company + meeting: 1/14台積電法說會
   scan(/(?<=^|h)DO[sF]*K/g, (_match, end) => !NOT_THE_MEETING.test(textAt(end)))
 
-  return found.size === 1 ? [...found][0] : null
+  if (found.size !== 1) return null
+  const [entry] = found.entries()
+  return { date: entry[0], hasYear: entry[1] }
+}
+
+/**
+ * Extract the meeting date from a single headline or description string.
+ * Returns null when ambiguous or when the text does not match one of the four strict patterns.
+ * @param {string} title
+ * @param {{ aliases: string[], kind: MeetingKind, toIso: ToIsoFn }} options
+ * @returns {string | null}
+ */
+export function readMeetingDate(title, options) {
+  return readMeetingDateMatch(title, options)?.date ?? null
+}
+
+/**
+ * Return whether `text` contains a positive (non-before/after) keyword for `meetingKind`.
+ * @param {string} text
+ * @param {MeetingKind} meetingKind
+ * @returns {boolean}
+ */
+function hasMeetingKindContext(text, meetingKind) {
+  if (meetingKind === 'conference') {
+    return new RegExp(`(?:法人說明會|法說會)(?!${NOT_THE_MEETING_SRC})`, 'u').test(text)
+  }
+  if (meetingKind === 'shareholder-extraordinary') {
+    return new RegExp(
+      `(?:${EXTRAORDINARY_SHAREHOLDER_KEYWORD_SRC})(?!${NOT_THE_MEETING_SRC})`,
+      'u'
+    ).test(text)
+  }
+  const withoutExtraordinary = text.replace(new RegExp(EXTRAORDINARY_SHAREHOLDER_KEYWORD_SRC, 'gu'), ' ')
+  return new RegExp(`(?:${ANNUAL_SHAREHOLDER_KEYWORD_SRC})(?!${NOT_THE_MEETING_SRC})`, 'u').test(
+    withoutExtraordinary
+  )
+}
+
+/**
+ * Check whether `local` mentions another meeting kind without mentioning `ownKind`.
+ * @param {string} local
+ * @param {MeetingKind} ownKind
+ * @returns {boolean}
+ */
+function mentionsOnlyOtherMeetingKind(local, ownKind) {
+  if (hasMeetingKindContext(local, ownKind)) return false
+  /** @type {MeetingKind[]} */
+  const allKinds = ['conference', 'shareholder', 'shareholder-extraordinary']
+  return allKinds.some((candidate) => candidate !== ownKind && hasMeetingKindContext(local, candidate))
+}
+
+/**
+ * Find a unique explicit or relative year in `detail` matching `targetMonthDay` (`MM-DD`)
+ * whose local clause context genuinely describes the target meeting (never publish dates,
+ * last transfer dates, ex-dividend dates, record dates, etc.).
+ * Returns null when absent or ambiguous (conflicting years for the same month/day).
+ * @param {string} detail
+ * @param {string} targetMonthDay
+ * @param {MeetingKind} kind
+ * @param {ToIsoFn} toIso
+ * @returns {string | null}
+ */
+function findMatchingYearDateInDetail(detail, targetMonthDay, kind, toIso) {
+  const cleaned = stripPublisher(detail).replace(/\(\d{4,6}[A-Z]?(?:[-.]TW)?\)/giu, '')
+  const clauses = cleaned.split(CLAUSE_SPLIT_RE).map((part) => part.trim()).filter(Boolean)
+  /** @type {Set<string>} */
+  const matches = new Set()
+
+  for (const clause of clauses) {
+    if (MEETING_CHANGE_WORD_RE.test(clause)) continue
+    /** @type {Array<{ start: number, end: number, iso: string }>} */
+    const spans = []
+
+    for (const match of clause.matchAll(EXPLICIT_YEAR_DATE_RE)) {
+      const start = match.index ?? 0
+      const yearNum = parseIntStrict(match[1])
+      const month = parseIntStrict(match[2])
+      const day = parseIntStrict(match[3])
+      if (!Number.isFinite(yearNum) || !isValidMonthDay(month, day)) continue
+      const fullYear = yearNum < 1000 ? yearNum + 1911 : yearNum
+      const iso = toIso(month, day, fullYear)
+      if (iso) spans.push({ start, end: start + match[0].length, iso })
+    }
+
+    for (const match of clause.matchAll(RELATIVE_YEAR_DATE_RE)) {
+      const start = match.index ?? 0
+      const end = start + match[0].length
+      if (spans.some((existing) => start < existing.end && end > existing.start)) continue
+      const relYear = match[1]
+      const month = parseIntStrict(match[2])
+      const day = parseIntStrict(match[3] ?? match[4] ?? '')
+      if (!isValidMonthDay(month, day)) continue
+      const relOffset = relYear === '明年' ? 1 : relYear === '去年' ? -1 : 0
+      const iso = toIso(month, day, undefined, relOffset)
+      if (iso) spans.push({ start, end, iso })
+    }
+
+    spans.sort((a, b) => a.start - b.start)
+    for (let i = 0; i < spans.length; i += 1) {
+      const span = spans[i]
+      if (span.iso.slice(5) !== targetMonthDay) continue
+      const prevEnd = i > 0 ? spans[i - 1].end : 0
+      const nextStart = i + 1 < spans.length ? spans[i + 1].start : clause.length
+      const before = clause.slice(prevEnd, span.start)
+      const after = clause.slice(span.end, nextStart)
+
+      if (NON_MEETING_DATE_BEFORE_RE.test(before) || NON_MEETING_DATE_AFTER_RE.test(after)) continue
+      if (BEFORE_NOT_THE_MEETING_RE.test(before) && !MEETING_HOLD_VERB_AFTER_RE.test(after)) {
+        continue
+      }
+
+      const local = `${before} ${after}`
+      if (mentionsOnlyOtherMeetingKind(local, kind)) continue
+      if (!MEETING_HOLD_VERB_RE.test(local) && !hasMeetingKindContext(local, kind)) continue
+
+      matches.add(span.iso)
+    }
+  }
+
+  return matches.size === 1 ? [...matches][0] : null
+}
+
+/**
+ * Single shared entry point for resolving a company's meeting date from title/detail
+ * anchored to `anchorDate` (Asia/Taipei). When `title` resolves only a yearless
+ * month/day and `detail` uniquely states a full/relative year for the same month/day
+ * in a meeting-purpose clause, prefer `detail`'s explicit year.
+ * @param {{ code: string, kind: MeetingKind, title: string, detail?: string, anchorDate: unknown }} params
+ * @returns {string | null}
+ */
+export function resolveMeetingDateForCompany({ code, kind, title, detail = '', anchorDate }) {
+  const normalizedCode = String(code || '')
+    .trim()
+    .toUpperCase()
+  const companyName = OFFICIAL_SECURITY_NAMES.get(normalizedCode) || ''
+  const aliases = companyAliases(companyName)
+  if (!aliases.length) return null
+  const toIso = makeMeetingDateToIso(anchorDate)
+  const cleanTitle = String(title || '').trim()
+  const cleanDetail = String(detail || '').trim()
+  if (cleanTitle) {
+    const titleMatch = readMeetingDateMatch(cleanTitle, { aliases, kind, toIso })
+    if (titleMatch) {
+      if (!titleMatch.hasYear && cleanDetail) {
+        const strictDetailMatch = readMeetingDateMatch(cleanDetail, { aliases, kind, toIso })
+        if (
+          strictDetailMatch?.hasYear &&
+          strictDetailMatch.date.slice(5) === titleMatch.date.slice(5)
+        ) {
+          return strictDetailMatch.date
+        }
+        const detailDate = findMatchingYearDateInDetail(
+          cleanDetail,
+          titleMatch.date.slice(5),
+          kind,
+          toIso
+        )
+        if (detailDate) return detailDate
+      }
+      return titleMatch.date
+    }
+  }
+  return cleanDetail ? readMeetingDate(cleanDetail, { aliases, kind, toIso }) : null
 }
 
 /**

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   LogPanel,
   compareLogItems,
@@ -17,6 +17,7 @@ import {
 } from '../../src/lib/portfolioListsSync.js'
 import { tradeDuplicateKey } from '../../src/lib/tradeRowCheck.js'
 import { persistTradeApply } from '../../src/lib/tradeApply.js'
+import { createCleanHoldingsSyncMeta, writeHoldingsSyncMeta } from '../../src/lib/holdingsSync.js'
 
 const originalMatchMedia = window.matchMedia
 
@@ -312,7 +313,7 @@ describe('components/LogPanel', () => {
     const detail = screen.getByTestId('trade-log-detail')
     expect(detail).toHaveTextContent('稽核事件')
     expect(detail).not.toHaveTextContent('股數')
-    expect(screen.getByText('交易日誌 · TradeLog · 1 筆')).toBeInTheDocument()
+    expect(screen.getByText('交易日誌 · TradeLog')).toBeInTheDocument()
     expect(
       within(screen.getByText('今年總筆數').closest('.trade-log-stat')).getByText('1')
     ).toBeInTheDocument()
@@ -1077,7 +1078,7 @@ describe('components/LogPanel', () => {
     expect(screen.queryByText('所有成交，一覽到底。')).not.toBeInTheDocument()
     expect(screen.queryByText('成交都在，部分日期待確認。')).not.toBeInTheDocument()
     expect(screen.queryByTestId('trade-log-date-warning')).not.toBeInTheDocument()
-    expect(screen.getByText('交易日誌 · TradeLog · 顯示 80 筆 · 尚有更早紀錄')).toBeInTheDocument()
+    expect(screen.getByText('交易日誌 · TradeLog · 顯示 2 筆 · 尚有更早紀錄')).toBeInTheDocument()
 
     const yearStat = screen.getByText('今年總筆數').closest('.trade-log-stat')
     expect(yearStat).toHaveAttribute('data-quality', 'degraded')
@@ -2390,9 +2391,36 @@ describe('components/LogPanel sort key (#1106 Codex R6)', () => {
 })
 
 describe('LogPanel PD-90 client-side last-batch trade undo', () => {
+  const originalGlobalLocalStorage = globalThis.localStorage
+  const originalWindowLocalStorage = window.localStorage
+
+  beforeEach(() => {
+    const store = new Map()
+    const storage = {
+      getItem: (key) => (store.has(key) ? store.get(key) : null),
+      setItem: (key, value) => store.set(key, String(value)),
+      removeItem: (key) => store.delete(key),
+      clear: () => store.clear(),
+      key: (index) => [...store.keys()][index] ?? null,
+      get length() {
+        return store.size
+      },
+    }
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage })
+    Object.defineProperty(window, 'localStorage', { configurable: true, value: storage })
+  })
+
   afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: originalGlobalLocalStorage,
+    })
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      value: originalWindowLocalStorage,
+    })
     __resetPortfolioListsSyncForTests()
     window.history.replaceState(null, '', '/')
   })
@@ -2486,7 +2514,11 @@ describe('LogPanel PD-90 client-side last-batch trade undo', () => {
     }
 
     let failRead = true
+    writeHoldingsSyncMeta('me', createCleanHoldingsSyncMeta('v1', after))
     vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => {
+      if (String(url).includes('/api/brain')) {
+        return Promise.resolve({ ok: true, json: async () => ({ holdings: after, version: 'v1' }) })
+      }
       if (String(url).includes('/api/trade-audit') && init?.method === 'POST') {
         return Promise.resolve({ ok: false, status: 500 })
       }
@@ -2557,10 +2589,12 @@ describe('LogPanel PD-90 client-side last-batch trade undo', () => {
       before: { holdings: before, tradeLogCount: 0 },
       after: { holdings: after, tradeLogCount: 1, appendedTradeLogEntries: [trade] },
     }
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
-      ok: true,
-      json: async () => ({ entries: [auditRecord] }),
-    })
+    writeHoldingsSyncMeta('me', createCleanHoldingsSyncMeta('v1', after))
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) =>
+      String(url).includes('/api/brain')
+        ? { ok: true, json: async () => ({ holdings: after, version: 'v1' }) }
+        : { ok: true, json: async () => ({ entries: [auditRecord] }) }
+    )
 
     const setHoldings = vi.fn()
     const setTradeLog = vi.fn()
@@ -2674,10 +2708,12 @@ describe('LogPanel PD-90 client-side last-batch trade undo', () => {
       },
     }
     let currentEntries = [audit1]
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => ({
-      ok: true,
-      json: async () => ({ entries: currentEntries }),
-    }))
+    writeHoldingsSyncMeta('me', createCleanHoldingsSyncMeta('v1', after))
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) =>
+      String(url).includes('/api/brain')
+        ? { ok: true, json: async () => ({ holdings: after, version: 'v1' }) }
+        : { ok: true, json: async () => ({ entries: currentEntries }) }
+    )
     const setHoldings = vi.fn()
     const setTradeLog = vi.fn()
     render(
@@ -2735,10 +2771,12 @@ describe('LogPanel PD-90 client-side last-batch trade undo', () => {
       before: { holdings: before, tradeLogCount: 0 },
       after: { holdings: after, tradeLogCount: 1, appendedTradeLogEntries: [trade] },
     }
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
-      ok: true,
-      json: async () => ({ entries: [auditRecord] }),
-    })
+    writeHoldingsSyncMeta('me', createCleanHoldingsSyncMeta('v1', after))
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) =>
+      String(url).includes('/api/brain')
+        ? { ok: true, json: async () => ({ holdings: after, version: 'v1' }) }
+        : { ok: true, json: async () => ({ entries: [auditRecord] }) }
+    )
     const setHoldings = vi.fn()
     render(
       <LogPanel
@@ -2855,5 +2893,337 @@ describe('LogPanel PD-90 client-side last-batch trade undo', () => {
     for (const badge of dupBadges) {
       expect(badge.closest('[data-testid="trade-log-entry-button"]')).not.toHaveClass('is-undone')
     }
+  })
+
+  it('M01 (Round 3): blocks confirm when phone saved a new trade to host (audit dropped offline) and when device has no baseVersion', async () => {
+    const before = [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 900 }]
+    const after = [{ code: '2330', name: '台積電', qty: 2000, cost: 900, price: 900 }]
+    const trade = buildTradeLogEntry({
+      id: 'm01-r3-buy',
+      action: 'BUY',
+      code: '2330',
+      name: '台積電',
+      qty: 1000,
+      price: 900,
+      date: '2026/12/20',
+      realized: null,
+      loggedAt: '2026-12-20T01:30:00.000Z',
+    })
+    const audit1 = {
+      ts: '2026-12-20T01:30:05.000Z',
+      portfolioId: 'me',
+      action: 'trade.confirm',
+      disclaimerAckedAt: '2026-12-20T01:00:00.000Z',
+      before: { holdings: before, tradeLogCount: 0 },
+      after: { holdings: after, tradeLogCount: 1, appendedTradeLogEntries: [trade] },
+    }
+    let hostVersion = 'v2'
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (String(url).includes('/api/brain')) {
+        return { ok: true, json: async () => ({ holdings: after, version: hostVersion }) }
+      }
+      return { ok: true, json: async () => ({ entries: [audit1] }) }
+    })
+
+    writeHoldingsSyncMeta('me', createCleanHoldingsSyncMeta('v2', after))
+    const setHoldings = vi.fn()
+    const setTradeLog = vi.fn()
+    render(
+      <LogPanel
+        tradeLog={[trade]}
+        holdings={after}
+        holdingsConfirmed={true}
+        portfolioId="me"
+        setHoldings={setHoldings}
+        setTradeLog={setTradeLog}
+      />
+    )
+    fireEvent.click(screen.getByTestId('trade-log-undo-button'))
+    await screen.findByTestId('trade-log-undo-confirm')
+
+    // Phone saves a trade to host (version bumps v2 -> v3), phone audit POST dropped offline
+    hostVersion = 'v3'
+    fireEvent.click(screen.getByTestId('trade-log-undo-confirm-submit'))
+    expect(await screen.findByTestId('trade-log-undo-reason')).toHaveTextContent(
+      '另一台剛改過持股，先重新整理再復原'
+    )
+    expect(setHoldings).not.toHaveBeenCalled()
+    expect(setTradeLog).not.toHaveBeenCalled()
+
+    // Never synced device (no baseVersion) must also be blocked on confirm
+    writeHoldingsSyncMeta('me', { ...createCleanHoldingsSyncMeta('v2', after), baseVersion: null })
+    fireEvent.click(screen.getByTestId('trade-log-undo-button'))
+    await screen.findByTestId('trade-log-undo-confirm')
+    fireEvent.click(screen.getByTestId('trade-log-undo-confirm-submit'))
+    expect(await screen.findByTestId('trade-log-undo-reason')).toHaveTextContent(
+      '持股還沒讀到，先不能復原'
+    )
+    expect(setHoldings).not.toHaveBeenCalled()
+    expect(setTradeLog).not.toHaveBeenCalled()
+  })
+
+  it('M03 (Round 3): invalidates in-flight confirm across switch-away-and-back, resolve-while-away, aggregate-only toggle, unmount, and cancel while loading', async () => {
+    const before = [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 900 }]
+    const after = [{ code: '2330', name: '台積電', qty: 2000, cost: 900, price: 900 }]
+    const trade = buildTradeLogEntry({
+      id: 'm03-r3-buy',
+      action: 'BUY',
+      code: '2330',
+      name: '台積電',
+      qty: 1000,
+      price: 900,
+      date: '2026/12/20',
+      realized: null,
+      loggedAt: '2026-12-20T01:30:00.000Z',
+    })
+    const auditRecord = {
+      ts: '2026-12-20T01:30:05.000Z',
+      portfolioId: 'me',
+      action: 'trade.confirm',
+      disclaimerAckedAt: '2026-12-20T01:00:00.000Z',
+      before: { holdings: before, tradeLogCount: 0 },
+      after: { holdings: after, tradeLogCount: 1, appendedTradeLogEntries: [trade] },
+    }
+    const { act } = await import('@testing-library/react')
+
+    const makeDeferredFetch = () => {
+      const pendingAudits = []
+      let deferAudit = false
+      const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+        if (String(url).includes('/api/brain')) {
+          return Promise.resolve({
+            ok: true,
+            json: async () => ({ holdings: after, version: 'v2' }),
+          })
+        }
+        if (deferAudit) {
+          return new Promise((resolve) => {
+            pendingAudits.push(() =>
+              resolve({ ok: true, json: async () => ({ entries: [auditRecord] }) })
+            )
+          })
+        }
+        return Promise.resolve({ ok: true, json: async () => ({ entries: [auditRecord] }) })
+      })
+      return {
+        spy,
+        setDefer: (val) => {
+          deferAudit = val
+        },
+        resolveLatest: async () => {
+          const resolve = pendingAudits.pop()
+          if (resolve) await act(async () => resolve())
+        },
+      }
+    }
+
+    const setupPanel = (overrides = {}) => {
+      writeHoldingsSyncMeta('me', createCleanHoldingsSyncMeta('v2', after))
+      const setHoldings = vi.fn()
+      const setTradeLog = vi.fn()
+      const props = {
+        tradeLog: [trade],
+        holdings: after,
+        holdingsConfirmed: true,
+        portfolioId: 'me',
+        viewMode: 'retail',
+        setHoldings,
+        setTradeLog,
+        ...overrides,
+      }
+      const view = render(<LogPanel {...props} />)
+      return { view, props, setHoldings, setTradeLog }
+    }
+
+    // 1. Switch me -> other -> me BEFORE confirm resolves
+    let ctl = makeDeferredFetch()
+    let panel = setupPanel()
+    fireEvent.click(screen.getByTestId('trade-log-undo-button'))
+    await screen.findByTestId('trade-log-undo-confirm')
+    ctl.setDefer(true)
+    fireEvent.click(screen.getByTestId('trade-log-undo-confirm-submit'))
+    panel.view.rerender(<LogPanel {...panel.props} portfolioId="other" />)
+    panel.view.rerender(<LogPanel {...panel.props} portfolioId="me" />)
+    await ctl.resolveLatest()
+    expect(panel.setHoldings).not.toHaveBeenCalled()
+    expect(panel.setTradeLog).not.toHaveBeenCalled()
+    expect(screen.getByTestId('trade-log-undo-button')).not.toBeDisabled()
+    expect(screen.getByTestId('trade-log-undo-button')).toHaveTextContent('復原這一批')
+    expect(screen.queryByTestId('trade-log-undo-confirm')).not.toBeInTheDocument()
+    cleanup()
+    vi.restoreAllMocks()
+
+    // 2. Switch me -> other, resolve WHILE on other, switch back to me -> not stuck loading
+    ctl = makeDeferredFetch()
+    panel = setupPanel()
+    fireEvent.click(screen.getByTestId('trade-log-undo-button'))
+    await screen.findByTestId('trade-log-undo-confirm')
+    ctl.setDefer(true)
+    fireEvent.click(screen.getByTestId('trade-log-undo-confirm-submit'))
+    panel.view.rerender(<LogPanel {...panel.props} portfolioId="other" />)
+    await ctl.resolveLatest()
+    panel.view.rerender(<LogPanel {...panel.props} portfolioId="me" />)
+    expect(panel.setHoldings).not.toHaveBeenCalled()
+    expect(panel.setTradeLog).not.toHaveBeenCalled()
+    expect(screen.getByTestId('trade-log-undo-button')).not.toBeDisabled()
+    expect(screen.getByTestId('trade-log-undo-button')).toHaveTextContent('復原這一批')
+    cleanup()
+    vi.restoreAllMocks()
+
+    // 3. Toggle to aggregate-only (insider-compressed) and back while confirm is in-flight
+    ctl = makeDeferredFetch()
+    panel = setupPanel()
+    fireEvent.click(screen.getByTestId('trade-log-undo-button'))
+    await screen.findByTestId('trade-log-undo-confirm')
+    ctl.setDefer(true)
+    fireEvent.click(screen.getByTestId('trade-log-undo-confirm-submit'))
+    panel.view.rerender(<LogPanel {...panel.props} viewMode="insider-compressed" />)
+    panel.view.rerender(<LogPanel {...panel.props} viewMode="retail" />)
+    await ctl.resolveLatest()
+    expect(panel.setHoldings).not.toHaveBeenCalled()
+    expect(panel.setTradeLog).not.toHaveBeenCalled()
+    expect(screen.getByTestId('trade-log-undo-button')).not.toBeDisabled()
+    cleanup()
+    vi.restoreAllMocks()
+
+    // 4. Unmount while confirm is in-flight
+    ctl = makeDeferredFetch()
+    panel = setupPanel()
+    fireEvent.click(screen.getByTestId('trade-log-undo-button'))
+    await screen.findByTestId('trade-log-undo-confirm')
+    ctl.setDefer(true)
+    fireEvent.click(screen.getByTestId('trade-log-undo-confirm-submit'))
+    panel.view.unmount()
+    await ctl.resolveLatest()
+    expect(panel.setHoldings).not.toHaveBeenCalled()
+    expect(panel.setTradeLog).not.toHaveBeenCalled()
+    vi.restoreAllMocks()
+
+    // 5. Cancel stays clickable while loading and invalidates the in-flight confirm
+    ctl = makeDeferredFetch()
+    panel = setupPanel()
+    fireEvent.click(screen.getByTestId('trade-log-undo-button'))
+    await screen.findByTestId('trade-log-undo-confirm')
+    ctl.setDefer(true)
+    fireEvent.click(screen.getByTestId('trade-log-undo-confirm-submit'))
+    const cancelBtn = screen.getByTestId('trade-log-undo-confirm-cancel')
+    expect(cancelBtn).not.toBeDisabled()
+    fireEvent.click(cancelBtn)
+    expect(screen.queryByTestId('trade-log-undo-confirm')).not.toBeInTheDocument()
+    await ctl.resolveLatest()
+    expect(panel.setHoldings).not.toHaveBeenCalled()
+    expect(panel.setTradeLog).not.toHaveBeenCalled()
+  })
+
+  it('m05 (Round 3): recomputes preview realized PnL live when lists sync status changes after opening preview', async () => {
+    const before = [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950 }]
+    const after = [{ code: '2330', name: '台積電', qty: 2000, cost: 950, price: 1000 }]
+    const trade = buildTradeLogEntry({
+      id: 'm05-r3-buy',
+      action: 'BUY',
+      code: '2330',
+      name: '台積電',
+      qty: 1000,
+      price: 1000,
+      date: '2026/12/20',
+      realized: null,
+      loggedAt: '2026-12-20T01:30:00.000Z',
+    })
+    const auditRecord = {
+      ts: '2026-12-20T01:30:05.000Z',
+      portfolioId: 'me',
+      action: 'trade.confirm',
+      disclaimerAckedAt: '2026-12-20T01:00:00.000Z',
+      before: { holdings: before, tradeLogCount: 0 },
+      after: { holdings: after, tradeLogCount: 1, appendedTradeLogEntries: [trade] },
+    }
+    setPortfolioListsSyncState({
+      status: 'synced',
+      portfolioId: 'me',
+      hasLoadedOnce: true,
+      lastSyncedAt: Date.now(),
+      pendingCount: 0,
+    })
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({ entries: [auditRecord] }),
+    })
+    const { act } = await import('@testing-library/react')
+    render(
+      <LogPanel
+        tradeLog={[trade]}
+        holdings={after}
+        holdingsConfirmed={true}
+        portfolioId="me"
+        setHoldings={vi.fn()}
+        setTradeLog={vi.fn()}
+      />
+    )
+    fireEvent.click(screen.getByTestId('trade-log-undo-button'))
+    await screen.findByTestId('trade-log-undo-confirm')
+    expect(screen.getByTestId('trade-log-undo-pnl')).toHaveTextContent('已實現損益：$0 → $0')
+
+    act(() => {
+      setPortfolioListsSyncState({
+        status: 'synced',
+        portfolioId: 'me',
+        hasLoadedOnce: true,
+        lastSyncedAt: Date.now(),
+        pendingCount: 1,
+      })
+    })
+    expect(screen.getByTestId('trade-log-undo-pnl')).toHaveTextContent('已實現損益：—')
+
+    act(() => {
+      setPortfolioListsSyncState({
+        status: 'synced',
+        portfolioId: 'me',
+        hasLoadedOnce: true,
+        lastSyncedAt: Date.now(),
+        pendingCount: 0,
+      })
+    })
+    expect(screen.getByTestId('trade-log-undo-pnl')).toHaveTextContent('已實現損益：$0 → $0')
+  })
+
+  it('m06 (Round 3): header kicker excludes all audit-event rows (including non-undo portfolio.reconcile)', async () => {
+    const trade1 = buildTradeLogEntry({
+      id: 'm06-r3-1',
+      action: 'BUY',
+      code: '2330',
+      name: '台積電',
+      qty: 1000,
+      price: 950,
+      date: '2026/12/20',
+      realized: null,
+      loggedAt: '2026-12-20T01:00:00.000Z',
+    })
+    const trade2 = buildTradeLogEntry({
+      id: 'm06-r3-2',
+      action: 'BUY',
+      code: '2317',
+      name: '鴻海',
+      qty: 1000,
+      price: 180,
+      date: '2026/12/21',
+      realized: null,
+      loggedAt: '2026-12-21T01:00:00.000Z',
+    })
+    const reconcileEvent = buildAuditEntry(undefined, {
+      ts: '2026-12-22T01:00:00.000Z',
+      action: 'portfolio.reconcile',
+      after: { holdings: [], tradeLogCount: 2, targetPriceUpdates: [] },
+    })
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        entries: [reconcileEvent],
+        summary: { portfolioId: 'me', count: 1, lastUpdatedAt: '2026-12-22T01:00:00.000Z' },
+      }),
+    })
+    render(<LogPanel tradeLog={[trade1, trade2]} portfolioId="me" />)
+    await screen.findByTestId('trade-log-list')
+    expect(document.querySelector('.trade-log-kicker')).toHaveTextContent('2 筆')
+    expect(document.querySelector('.trade-log-kicker')).not.toHaveTextContent('3 筆')
   })
 })

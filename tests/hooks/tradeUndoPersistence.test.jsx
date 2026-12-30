@@ -139,7 +139,12 @@ describe('tradeUndo with real usePortfolioPersistence + usePortfolioListsSync', 
           return {
             ok: true,
             status: 200,
-            json: async () => ({ saved: true, version: `v${hostVersion}`, holdings: hostHoldings }),
+            json: async () => ({
+              ok: true,
+              saved: true,
+              version: `v${hostVersion}`,
+              holdings: hostHoldings,
+            }),
           }
         }
       }
@@ -206,6 +211,7 @@ describe('tradeUndo with real usePortfolioPersistence + usePortfolioListsSync', 
         holdings: withStopLoss,
         tradeLog: currentLog,
         auditEntries: audits,
+        cloudHoldingsVersion: `v${hostVersion}`,
         setHoldings: (h) => (currentHoldings = h),
         setTradeLog: (l) => (currentLog = l),
         now: new Date('2026-12-20T01:31:00.000Z'),

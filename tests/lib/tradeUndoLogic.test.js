@@ -20,6 +20,7 @@ import {
   UNDO_AUDIT_READ_ERROR,
   fetchTradeAuditForUndo,
 } from '../../src/lib/tradeUndo.js'
+import * as tradeUndoModule from '../../src/lib/tradeUndo.js'
 import { isUndoneTradeRow } from '../../src/lib/portfolioListsMerge.js'
 import { normalizeHoldings } from '../../src/lib/holdings.js'
 import { getPortfolioFallback, pfKey } from '../../src/lib/portfolioUtils.js'
@@ -742,22 +743,38 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
       price: 980,
       value: 980000,
       pnl: 80000,
+      pct: 8.89,
+      integrityIssue: null,
+    })
+    expect(evRevert.nextHoldings[0]).toMatchObject({
+      pct: 5.56,
+      integrityIssue: null,
     })
 
-    // Missing prior price (null) + wrong fill price (1000) -> must NOT keep wrong fill price
+    // M02 (Round 3): missing prior price (null) + wrong buy 1000@1000 (value: 2000000)
+    // must clear old value/pnl/pct before normalizeHoldingRow so it NEVER derives price 2000.
     const auditsNoPrevPrice = audits.map((r) =>
       r.action === 'trade.confirm'
-        ? { ...r, before: { ...r.before, holdings: [{ ...initial[0], price: null }] } }
+        ? { ...r, before: { ...r.before, holdings: [{ ...initial[0], price: null, value: null }] } }
         : r
     )
     const evNoPrevPrice = evaluateTradeBatchUndo({
       portfolioId: 'me',
-      holdings: applied.holdings,
+      holdings: applied.holdings.map((r) => ({ ...r, value: 2000000, pnl: 100000, pct: 5.26 })),
       tradeLog: applied.tradeLog,
       auditEntries: auditsNoPrevPrice,
     })
     expect(evNoPrevPrice.ok).toBe(true)
-    expect(evNoPrevPrice.nextHoldings[0].price).not.toBe(1000)
+    expect(evNoPrevPrice.nextHoldings[0]).toMatchObject({
+      code: '2330',
+      qty: 1000,
+      cost: 900,
+      price: 0,
+      value: null,
+      pnl: null,
+      pct: null,
+      integrityIssue: 'missing-price',
+    })
   })
 
   it('m02: blocks undo with incomplete_batch when tradeLog is missing an entry from the audit batch', async () => {
@@ -804,6 +821,9 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
       undoneAt: 'bad',
     }
     expect(isUndoneTradeRow(row)).toBe(false)
+    expect(isUndoneTradeRow({ ...row, undoneAt: '0' })).toBe(false)
+    expect(isUndoneTradeRow({ ...row, undoneAt: '1' })).toBe(false)
+    expect(isUndoneTradeRow({ ...row, undoneAt: '2026-02-30T00:00:00Z' })).toBe(false)
     expect(isUndoneTradeRow({ ...row, undoneAt: '2026-12-20T01:35:00.000Z' })).toBe(true)
     expect(filterActiveTradeLog([row])).toEqual([row])
     expect(
@@ -859,5 +879,115 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
     expect(sentBodies[0].disclaimerAckedAt).not.toBe('2026-12-20T01:35:00.000Z')
     expect(sentBodies[0].disclaimerAckedAt).toBe('')
     expect(res).toMatchObject({ applied: true, auditSaved: false })
+  })
+
+  it('M01 (Round 3): checks cloud holdings version in parallel with audit, blocks version mismatch and missing baseVersion, allows dirty local stop-loss with matching version', async () => {
+    const { audits, fetchImpl } = makeAuditCaptureFetch()
+    const applied = await applyRealBatch({
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950 }],
+      tradeLog: [],
+      trades: [
+        {
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 1000,
+          price: 1000,
+          date: '2026/12/20',
+        },
+      ],
+      now: new Date('2026-12-20T01:30:00.000Z'),
+      audits,
+      fetchImpl,
+    })
+
+    // 1. fetchUndoConfirmSnapshot reads audit + /api/brain load-holdings in parallel
+    expect(typeof tradeUndoModule.fetchUndoConfirmSnapshot).toBe('function')
+    const calledUrls = []
+    const parallelFetch = vi.fn(async (url, init) => {
+      calledUrls.push(String(url))
+      if (String(url).includes('/api/trade-audit')) {
+        return { ok: true, status: 200, json: async () => ({ entries: audits }) }
+      }
+      if (String(url).includes('/api/brain') && init?.method === 'POST') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ holdings: applied.holdings, version: 'v3' }),
+        }
+      }
+      return { ok: false, status: 500 }
+    })
+    const snap = await tradeUndoModule.fetchUndoConfirmSnapshot({
+      portfolioId: 'me',
+      fetchImpl: parallelFetch,
+    })
+    expect(snap).toEqual({ ok: true, auditEntries: audits, cloudHoldingsVersion: 'v3' })
+    expect(calledUrls.some((u) => u.includes('/api/trade-audit'))).toBe(true)
+    expect(calledUrls.some((u) => u.includes('/api/brain'))).toBe(true)
+
+    // Either read failing returns UNDO_AUDIT_READ_ERROR
+    const failBrain = vi.fn(async (url) =>
+      String(url).includes('/api/trade-audit')
+        ? { ok: true, status: 200, json: async () => ({ entries: audits }) }
+        : { ok: false, status: 503 }
+    )
+    expect(
+      await tradeUndoModule.fetchUndoConfirmSnapshot({ portfolioId: 'me', fetchImpl: failBrain })
+    ).toEqual({ ok: false, message: UNDO_AUDIT_READ_ERROR })
+
+    // 2. Never synced (no baseVersion) -> blocked with holdings_not_ready
+    writeHoldingsSyncMeta('me', {
+      ...createCleanHoldingsSyncMeta('v2', applied.holdings),
+      baseVersion: null,
+    })
+    expect(
+      evaluateTradeBatchUndo({
+        portfolioId: 'me',
+        holdings: applied.holdings,
+        tradeLog: applied.tradeLog,
+        auditEntries: audits,
+        cloudHoldingsVersion: 'v2',
+      })
+    ).toMatchObject({ ok: false, code: 'holdings_not_ready', reason: '持股還沒讀到，先不能復原' })
+
+    // 3. Phone saved trade on host (v2 -> v3) with phone's audit POST failing offline -> blocked
+    writeHoldingsSyncMeta('me', createCleanHoldingsSyncMeta('v2', applied.holdings))
+    const setHoldings = vi.fn()
+    const setTradeLog = vi.fn()
+    await expect(
+      persistTradeUndo({
+        portfolioId: 'me',
+        holdings: applied.holdings,
+        tradeLog: applied.tradeLog,
+        auditEntries: audits,
+        cloudHoldingsVersion: 'v3',
+        setHoldings,
+        setTradeLog,
+        fetchImpl,
+      })
+    ).rejects.toMatchObject({
+      code: 'cloud_holdings_changed',
+      publicMessage: '另一台剛改過持股，先重新整理再復原',
+      applied: false,
+    })
+    expect(setHoldings).not.toHaveBeenCalled()
+    expect(setTradeLog).not.toHaveBeenCalled()
+
+    // 4. Local dirty stop-loss edit with matching host baseVersion (v2 === v2) -> allowed
+    const withStopLoss = applied.holdings.map((r) => ({ ...r, alert: '880' }))
+    writeHoldingsSyncMeta('me', {
+      ...createCleanHoldingsSyncMeta('v2', applied.holdings),
+      dirty: true,
+    })
+    expect(
+      evaluateTradeBatchUndo({
+        portfolioId: 'me',
+        holdings: withStopLoss,
+        tradeLog: applied.tradeLog,
+        auditEntries: audits,
+        cloudHoldingsVersion: 'v2',
+      })
+    ).toMatchObject({ ok: true })
   })
 })

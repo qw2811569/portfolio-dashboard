@@ -5,6 +5,7 @@ import {
   PortfolioListsValidationError,
   mergeAndPersistPortfolioLists,
 } from './_lib/portfolio-lists-store.js'
+import { TradeUndoBlockedError } from './_lib/trade-undo-coordinator.js'
 import { isValidPortfolioListsShape } from '../src/lib/portfolioListsMerge.js'
 
 const OWNER_PORTFOLIO_ID = 'me'
@@ -43,6 +44,7 @@ async function handler(req, res) {
       portfolioId,
       lists: result.lists,
       changed: result.changed,
+      version: result.version ?? null,
     })
   } catch (error) {
     if (error instanceof PortfolioAccessError) {
@@ -50,6 +52,9 @@ async function handler(req, res) {
     }
     if (error instanceof PortfolioListsValidationError) {
       return res.status(400).json({ error: error.message, code: error.code })
+    }
+    if (error instanceof TradeUndoBlockedError) {
+      return res.status(503).json({ error: error.message, code: 'undo_recovery_blocked' })
     }
     return res.status(503).json({
       error: 'Portfolio lists storage unavailable',

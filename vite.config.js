@@ -111,6 +111,7 @@ const LOCAL_API_ROUTE_MODULES = {
   '/api/target-prices': './api/target-prices.js',
   '/api/telemetry': './api/telemetry.js',
   '/api/trade-audit': './api/trade-audit.js',
+  '/api/trade-undo': './api/trade-undo.js',
   '/api/tracked-stocks': './api/tracked-stocks.js',
   '/api/twse-announcement': './api/twse-announcement.js',
   '/api/twse-institutional': './api/twse-institutional.js',

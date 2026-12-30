@@ -995,6 +995,40 @@ export const STORAGE_KEYSPACES = Object.freeze([
     ],
     findings: ['F2', 'F3'],
   },
+  {
+    envPrefix: 'TRADE_UNDO_OPS',
+    keyspaceId: 'trade_undo_ops',
+    factory: 'hybrid',
+    definedIn: 'api/_lib/trade-undo-ops-store.js',
+    sites: [{ file: 'api/_lib/trade-undo-ops-store.js', factory: 'hybrid' }],
+    observe: {
+      kind: 'hybrid-store',
+      module: 'api/_lib/trade-undo-ops-store.js',
+      export: 'tradeUndoOpsStore',
+    },
+    construction: {
+      authoritySource: 'remote',
+      promoteOnFallback: false,
+      storagePolicyFallback: 'gcs',
+    },
+    effectivePrimaryDefault: 'gcs',
+    envAliases: [],
+    diag: { listed: false, knownMismatch: NO_DIAG_MISMATCH },
+    roles: [
+      {
+        role: 'active-op',
+        contract: 'cas',
+        writers: ['api/_lib/trade-undo-ops-store.js#writeActiveUndoOpIfVersion'],
+        runtimeGuard: {
+          status: 'pending',
+          finding:
+            'F3 類：無 per-call guard；PD_STORAGE_LOCAL_ONLY=1 走機內 lock＋local token CAS，GCS primary 走原生 generation CAS',
+        },
+      },
+      lww('op-records', ['api/_lib/trade-undo-ops-store.js#writeUndoOpRecord']),
+    ],
+    findings: ['F3', 'F5'],
+  },
   // ------------------------------------------------------------- singleton
   {
     envPrefix: 'ANALYST_REPORTS',

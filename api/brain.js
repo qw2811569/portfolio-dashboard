@@ -21,6 +21,11 @@ import {
   writeBrainObject,
   writePortfolioHoldingsIfVersion,
 } from './_lib/brain-store.js'
+import { withPortfolioUndoLock } from './_lib/portfolio-undo-lock.js'
+import {
+  TradeUndoBlockedError,
+  reconcilePendingUndoForPortfolio,
+} from './_lib/trade-undo-coordinator.js'
 
 const OWNER_PORTFOLIO_ID = 'me'
 
@@ -249,6 +254,33 @@ function mapHoldingsMetaReadResult({ payload, meta }) {
 }
 
 export async function mapHoldingsReadAction() {
+  try {
+    await reconcilePendingUndoForPortfolio(OWNER_PORTFOLIO_ID, { mode: 'read' })
+  } catch (error) {
+    if (error instanceof TradeUndoBlockedError) {
+      const body = {
+        ...createStorageUnavailableBody({
+          source: 'trade-undo-recovery',
+          degraded: true,
+          degradedReason: error.code || 'undo-recovery-blocked',
+          writable: false,
+        }),
+        error: 'undo-recovery-blocked',
+        code: 'UNDO_RECOVERY_BLOCKED',
+        message: error.message,
+        version: null,
+      }
+      return {
+        status: 503,
+        available: false,
+        value: null,
+        storage: body.storage,
+        body,
+      }
+    }
+    throw error
+  }
+
   let result
   try {
     result = await readBrainObjectWithMeta(LEGACY_HOLDINGS_KEY, {
@@ -699,43 +731,51 @@ async function handler(req, res) {
         if (!hasExpectedVersion) throw createHoldingsVersionRequiredError()
         const expectedVersion = toOpaqueHoldingsVersion(req.body.expectedVersion)
         assertHoldingsRemoteAuthorityConfigured()
-        const previousResult = await readBrainObjectWithMeta(LEGACY_HOLDINGS_KEY, {
-          includeSidecarOnMiss: true,
-        })
-        const previousStorage = normalizeStorageMarker(previousResult?.meta)
-        if (
-          previousResult?.payload == null &&
-          previousStorage.degraded !== true &&
-          previousStorage.source === 'local'
-        ) {
-          const hasBackup = await hasHoldingsBackupForPortfolio(OWNER_PORTFOLIO_ID)
-          if (hasBackup) {
-            throw createStorageUnavailableError('save-holdings blocked: holdings object vanished', {
-              ...previousStorage,
-              degradedReason: 'holdings-file-missing-with-backup',
-            })
+        const saveOutcome = await withPortfolioUndoLock(OWNER_PORTFOLIO_ID, async () => {
+          await reconcilePendingUndoForPortfolio(OWNER_PORTFOLIO_ID, { mode: 'write' })
+          const previousResult = await readBrainObjectWithMeta(LEGACY_HOLDINGS_KEY, {
+            includeSidecarOnMiss: true,
+          })
+          const previousStorage = normalizeStorageMarker(previousResult?.meta)
+          if (
+            previousResult?.payload == null &&
+            previousStorage.degraded !== true &&
+            previousStorage.source === 'local'
+          ) {
+            const hasBackup = await hasHoldingsBackupForPortfolio(OWNER_PORTFOLIO_ID)
+            if (hasBackup) {
+              throw createStorageUnavailableError(
+                'save-holdings blocked: holdings object vanished',
+                {
+                  ...previousStorage,
+                  degradedReason: 'holdings-file-missing-with-backup',
+                }
+              )
+            }
           }
-        }
-        assertExpectedHoldingsVersion(previousResult, expectedVersion)
-        const { previousHoldings } = assertHoldingsPreviousStateSafe(previousResult, {
-          confirmEmpty: req.body?.confirmEmpty === true || data?.confirmEmpty === true,
+          assertExpectedHoldingsVersion(previousResult, expectedVersion)
+          const { previousHoldings } = assertHoldingsPreviousStateSafe(previousResult, {
+            confirmEmpty: req.body?.confirmEmpty === true || data?.confirmEmpty === true,
+          })
+          validateHoldingsOverwrite(holdings, {
+            previousHoldings,
+            confirmOverwrite:
+              req.body?.confirmOverwrite === true || data?.confirmOverwrite === true,
+          })
+          const backupResult = await backupHoldingsBeforeWrite({
+            portfolioId: req.body?.portfolioId || data?.portfolioId || 'me',
+            previousHoldings,
+            nextHoldings: holdings,
+          })
+          assertHoldingsBackupSafe(backupResult)
+          const writeResult = await writePortfolioHoldingsIfVersion(holdings, expectedVersion)
+          const version = toOpaqueHoldingsVersion(writeResult?.versionToken)
+          if (version == null) {
+            throw new Error('save-holdings CAS write did not return a version')
+          }
+          return { ok: true, version }
         })
-        validateHoldingsOverwrite(holdings, {
-          previousHoldings,
-          confirmOverwrite: req.body?.confirmOverwrite === true || data?.confirmOverwrite === true,
-        })
-        const backupResult = await backupHoldingsBeforeWrite({
-          portfolioId: req.body?.portfolioId || data?.portfolioId || 'me',
-          previousHoldings,
-          nextHoldings: holdings,
-        })
-        assertHoldingsBackupSafe(backupResult)
-        const writeResult = await writePortfolioHoldingsIfVersion(holdings, expectedVersion)
-        const version = toOpaqueHoldingsVersion(writeResult?.versionToken)
-        if (version == null) {
-          throw new Error('save-holdings CAS write did not return a version')
-        }
-        return res.status(200).json({ ok: true, version })
+        return res.status(200).json(saveOutcome)
       }
 
       if (action === 'load-holdings') {
@@ -753,6 +793,14 @@ async function handler(req, res) {
     }
     if (req.body?.action === 'save-holdings' && err?.code === 'VERSION_REQUIRED') {
       return res.status(428).json({ error: 'version-required' })
+    }
+    if (err instanceof TradeUndoBlockedError) {
+      return res.status(503).json({
+        ok: false,
+        error: 'undo-recovery-blocked',
+        code: 'UNDO_RECOVERY_BLOCKED',
+        message: err.message,
+      })
     }
     if (err?.publicError === 'storage-unavailable' || err?.code === 'STORAGE_UNAVAILABLE') {
       const body = {

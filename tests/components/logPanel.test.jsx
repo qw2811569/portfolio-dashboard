@@ -313,7 +313,7 @@ describe('components/LogPanel', () => {
     const detail = screen.getByTestId('trade-log-detail')
     expect(detail).toHaveTextContent('稽核事件')
     expect(detail).not.toHaveTextContent('股數')
-    expect(screen.getByText('交易日誌 · TradeLog')).toBeInTheDocument()
+    expect(screen.getByText('交易日誌 · TradeLog · 1 筆')).toBeInTheDocument()
     expect(
       within(screen.getByText('今年總筆數').closest('.trade-log-stat')).getByText('1')
     ).toBeInTheDocument()
@@ -1078,7 +1078,7 @@ describe('components/LogPanel', () => {
     expect(screen.queryByText('所有成交，一覽到底。')).not.toBeInTheDocument()
     expect(screen.queryByText('成交都在，部分日期待確認。')).not.toBeInTheDocument()
     expect(screen.queryByTestId('trade-log-date-warning')).not.toBeInTheDocument()
-    expect(screen.getByText('交易日誌 · TradeLog · 顯示 2 筆 · 尚有更早紀錄')).toBeInTheDocument()
+    expect(screen.getByText('交易日誌 · TradeLog · 顯示 80 筆 · 尚有更早紀錄')).toBeInTheDocument()
 
     const yearStat = screen.getByText('今年總筆數').closest('.trade-log-stat')
     expect(yearStat).toHaveAttribute('data-quality', 'degraded')
@@ -3186,7 +3186,7 @@ describe('LogPanel PD-90 client-side last-batch trade undo', () => {
     expect(screen.getByTestId('trade-log-undo-pnl')).toHaveTextContent('已實現損益：$0 → $0')
   })
 
-  it('m06 (Round 3): header kicker excludes all audit-event rows (including non-undo portfolio.reconcile)', async () => {
+  it('m06 (Round 4): header kicker keeps general audit-event rows and excludes only undone trades and trade.undo events', async () => {
     const trade1 = buildTradeLogEntry({
       id: 'm06-r3-1',
       action: 'BUY',
@@ -3209,21 +3209,105 @@ describe('LogPanel PD-90 client-side last-batch trade undo', () => {
       realized: null,
       loggedAt: '2026-12-21T01:00:00.000Z',
     })
+    const undoneTrade = buildTradeLogEntry({
+      id: 'm06-r4-undone',
+      action: 'BUY',
+      code: '2454',
+      name: '聯發科',
+      qty: 1000,
+      price: 1200,
+      date: '2026/12/19',
+      realized: null,
+      loggedAt: '2026-12-19T01:00:00.000Z',
+      undoneAt: '2026-12-19T02:00:00.000Z',
+    })
     const reconcileEvent = buildAuditEntry(undefined, {
       ts: '2026-12-22T01:00:00.000Z',
       action: 'portfolio.reconcile',
-      after: { holdings: [], tradeLogCount: 2, targetPriceUpdates: [] },
+      after: { holdings: [], tradeLogCount: 3, targetPriceUpdates: [] },
+    })
+    const undoEvent = buildAuditEntry(undefined, {
+      ts: '2026-12-19T02:00:00.000Z',
+      action: 'trade.undo',
+      after: { holdings: [], tradeLogCount: 3, targetBatchLoggedAt: '2026-12-19T01:00:00.000Z' },
     })
     vi.spyOn(globalThis, 'fetch').mockResolvedValue({
       ok: true,
       json: async () => ({
-        entries: [reconcileEvent],
-        summary: { portfolioId: 'me', count: 1, lastUpdatedAt: '2026-12-22T01:00:00.000Z' },
+        entries: [reconcileEvent, undoEvent],
+        summary: { portfolioId: 'me', count: 2, lastUpdatedAt: '2026-12-22T01:00:00.000Z' },
       }),
     })
-    render(<LogPanel tradeLog={[trade1, trade2]} portfolioId="me" />)
+    render(<LogPanel tradeLog={[trade1, trade2, undoneTrade]} portfolioId="me" />)
     await screen.findByTestId('trade-log-list')
-    expect(document.querySelector('.trade-log-kicker')).toHaveTextContent('2 筆')
-    expect(document.querySelector('.trade-log-kicker')).not.toHaveTextContent('3 筆')
+    expect(document.querySelector('.trade-log-kicker')).toHaveTextContent('3 筆')
+    expect(document.querySelector('.trade-log-kicker')).not.toHaveTextContent('5 筆')
+  })
+
+  it('Round 4: locks Cancel once persistTradeUndo starts writing (while awaiting audit POST) and shows notice once POST resolves', async () => {
+    const before = [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950 }]
+    const after = [{ code: '2330', name: '台積電', qty: 2000, cost: 950, price: 1000 }]
+    const trade = buildTradeLogEntry({
+      id: 'r4-lock-cancel',
+      action: 'BUY',
+      code: '2330',
+      name: '台積電',
+      qty: 1000,
+      price: 1000,
+      date: '2026/12/20',
+      realized: null,
+      loggedAt: '2026-12-20T01:30:00.000Z',
+    })
+    const auditRecord = {
+      ts: '2026-12-20T01:30:05.000Z',
+      portfolioId: 'me',
+      action: 'trade.confirm',
+      disclaimerAckedAt: '2026-12-20T01:00:00.000Z',
+      before: { holdings: before, tradeLogCount: 0 },
+      after: { holdings: after, tradeLogCount: 1, appendedTradeLogEntries: [trade] },
+    }
+    let resolveAuditPost = null
+    const auditPostPending = new Promise((resolve) => {
+      resolveAuditPost = () =>
+        resolve({ ok: true, status: 200, json: async () => ({ saved: true }) })
+    })
+    writeHoldingsSyncMeta('me', createCleanHoldingsSyncMeta('v1', after))
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => {
+      if (String(url).includes('/api/brain')) {
+        return Promise.resolve({ ok: true, json: async () => ({ holdings: after, version: 'v1' }) })
+      }
+      if (String(url).includes('/api/trade-audit') && init?.method === 'POST') {
+        return auditPostPending
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ entries: [auditRecord] }) })
+    })
+    const { act } = await import('@testing-library/react')
+    const setHoldings = vi.fn()
+    const setTradeLog = vi.fn()
+    render(
+      <LogPanel
+        tradeLog={[trade]}
+        holdings={after}
+        holdingsConfirmed={true}
+        portfolioId="me"
+        setHoldings={setHoldings}
+        setTradeLog={setTradeLog}
+      />
+    )
+    fireEvent.click(screen.getByTestId('trade-log-undo-button'))
+    await screen.findByTestId('trade-log-undo-confirm')
+    fireEvent.click(screen.getByTestId('trade-log-undo-confirm-submit'))
+
+    await waitFor(() => {
+      expect(setHoldings).toHaveBeenCalledTimes(1)
+      expect(screen.getByTestId('trade-log-undo-confirm-cancel')).toBeDisabled()
+    })
+    fireEvent.click(screen.getByTestId('trade-log-undo-confirm-cancel'))
+    expect(screen.getByTestId('trade-log-undo-confirm')).toBeInTheDocument()
+
+    await act(async () => resolveAuditPost())
+    expect(await screen.findByTestId('trade-log-undo-notice')).toHaveTextContent(
+      '已復原這 1 筆成交。'
+    )
   })
 })

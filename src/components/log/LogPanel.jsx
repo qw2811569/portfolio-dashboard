@@ -31,6 +31,7 @@ const EMPTY_UNDO_UI = Object.freeze({
   scope: '',
   confirm: null,
   busy: false,
+  committing: false,
   notice: '',
   rejectMessage: '',
 })
@@ -1083,6 +1084,7 @@ export function LogPanel({
     mounted: true,
   })
   const undoInFlightRef = useRef(false)
+  const undoCommittingRef = useRef(false)
   const undoRequestSeqRef = useRef(0)
   const listsSync = useSyncExternalStore(
     subscribePortfolioListsSync,
@@ -1108,14 +1110,17 @@ export function LogPanel({
   useEffect(() => {
     undoRequestSeqRef.current += 1
     undoInFlightRef.current = false
+    undoCommittingRef.current = false
     return () => {
       undoRequestSeqRef.current += 1
       undoInFlightRef.current = false
+      undoCommittingRef.current = false
     }
   }, [undoScope])
   const {
     confirm: undoConfirm,
     busy: undoBusy,
+    committing: undoCommitting,
     notice: undoNotice,
     rejectMessage: undoRejectMessage,
   } = undoUi.scope === undoScope ? undoUi : { ...EMPTY_UNDO_UI, scope: undoScope }
@@ -1361,9 +1366,7 @@ export function LogPanel({
     filteredItems.find((item) => item.id === selectedCandidateId) || filteredItems[0] || null
   const shouldShowSkeleton = activeAuditStatus === 'loading' && !items.length && shouldFetchAudit
   const safeAuditErrorMessage = publicErrorMessage(auditPayload.error, '').trim()
-  const activeVisibleCount = items.filter(
-    (item) => item.kind !== 'audit-event' && !item.isUndone
-  ).length
+  const activeVisibleCount = items.filter((item) => !isUndoExcludedItem(item)).length
   const logCountSuffix = resolveLogCountSuffix({
     visibleCount: activeVisibleCount,
     summary: activeVisibleCount === items.length ? activeAuditSummary : null,
@@ -1413,6 +1416,7 @@ export function LogPanel({
   }
 
   const handleCancelUndo = () => {
+    if (undoCommittingRef.current) return
     undoRequestSeqRef.current += 1
     undoInFlightRef.current = false
     setUndo()
@@ -1496,6 +1500,7 @@ export function LogPanel({
       const finishUndo = (patch, noticeMessage) => {
         if (undoRequestSeqRef.current !== requestSeq) return
         undoInFlightRef.current = false
+        undoCommittingRef.current = false
         if (!liveRef.current.mounted || liveRef.current.normalizedPortfolioId !== targetPid) return
         setUndo(patch, targetScope)
         if (noticeMessage) {
@@ -1503,6 +1508,9 @@ export function LogPanel({
           setAuditReloadNonce((nonce) => nonce + 1)
         }
       }
+      // Lock Cancel synchronously before persistTradeUndo commits local holdings and tradeLog.
+      undoCommittingRef.current = true
+      setUndo({ confirm: boundConfirm, busy: true, committing: true }, targetScope)
       persistTradeUndo({
         portfolioId: targetPid,
         holdings: live.holdings,
@@ -1639,6 +1647,7 @@ export function LogPanel({
                     type="button"
                     className="trade-log-undo-cancel-btn"
                     data-testid="trade-log-undo-confirm-cancel"
+                    disabled={undoCommitting}
                     onClick={handleCancelUndo}
                   >
                     取消

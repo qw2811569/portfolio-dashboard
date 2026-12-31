@@ -303,6 +303,51 @@ describe('components/AppShellFrame.jsx', () => {
     expect(screen.getByText('這次會把持股清空，先擋下來等你確認')).toBeInTheDocument()
   })
 
+  it('renders same-holdings-trades banner with both devices trades and only one acknowledge button', async () => {
+    const adoptCloudHoldings = vi.fn()
+    const overwriteCloudWithLocal = vi.fn()
+    const acknowledgeHoldingsConflict = vi.fn().mockResolvedValue({ status: 'acknowledged' })
+
+    renderReadyAppShellFrame({
+      holdingsSync: {
+        conflict: {
+          kind: 'same-holdings-trades',
+          cloudVersion: 'v2',
+          localTrades: [
+            { date: '2026/12/30', code: '2330', name: '台積電', action: '賣出', qty: 500 },
+          ],
+          remoteTrades: [
+            { date: '2026/12/30', code: '2330', name: '台積電', action: '賣出', qty: 500 },
+          ],
+        },
+        adoptCloudHoldings,
+        overwriteCloudWithLocal,
+        acknowledgeHoldingsConflict,
+      },
+    })
+
+    expect(screen.getByTestId('holdings-sync-conflict')).toHaveTextContent(
+      '兩邊持股剛好一樣，但只扣了一次，請對一下持股再改'
+    )
+    const tradeList = screen.getByTestId('holdings-sync-conflict-trades')
+    expect(tradeList).toHaveTextContent('這台記的：2026/12/30 台積電 賣出 500 股')
+    expect(tradeList).toHaveTextContent('另一台記的：2026/12/30 台積電 賣出 500 股')
+    expect(screen.queryByTestId('holdings-sync-conflict-diff')).toBeNull()
+    expect(screen.queryByTestId('holdings-sync-conflict-incomplete')).toBeNull()
+
+    const ackButton = screen.getByTestId('holdings-sync-ack')
+    expect(ackButton).toHaveTextContent('我對過了')
+    expect(screen.queryByRole('button', { name: '採用雲端' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '以本機覆寫' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '確定存到主機' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '改回主機的' })).toBeNull()
+
+    fireEvent.click(ackButton)
+    await waitFor(() => expect(acknowledgeHoldingsConflict).toHaveBeenCalledTimes(1))
+    expect(adoptCloudHoldings).not.toHaveBeenCalled()
+    expect(overwriteCloudWithLocal).not.toHaveBeenCalled()
+  })
+
   it('suppresses global overlays in canonical capture mode', () => {
     window.history.replaceState({}, '', '/portfolio/me/holdings?capture=canonical')
 

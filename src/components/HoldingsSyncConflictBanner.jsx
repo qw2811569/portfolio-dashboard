@@ -1,6 +1,7 @@
 // @ts-check
 
 import { useState } from 'react'
+import { normalizeTradeActionLabel } from '../lib/tradeBatchTracking.js'
 import { C, alpha } from '../theme.js'
 
 const qtyFormatter = new Intl.NumberFormat('en-US')
@@ -16,11 +17,23 @@ function formatHoldingBucket(items, more) {
   return more > 0 ? `${names.join('、')}，還有 ${more} 檔` : names.join('、')
 }
 
+/** @param {Array<{ date?: string, code?: string, name?: string, action?: string, qty?: number | null }>} items @param {number} more */
+function formatTradeBucket(items, more) {
+  const rows = items.map((item) => {
+    const date = item.date || '日期不明'
+    const label = item.name || item.code || '股票'
+    const action = normalizeTradeActionLabel(item.action) || '成交'
+    return `${date} ${label} ${action} ${formatQty(item.qty)} 股`
+  })
+  return more > 0 ? `${rows.join('、')}，還有 ${more} 筆` : rows.join('、')
+}
+
 /** @param {Record<string, any>} props */
 export function HoldingsSyncConflictBanner({
   conflict,
   adoptCloudHoldings,
   overwriteCloudWithLocal,
+  acknowledgeHoldingsConflict,
 }) {
   const [busyAction, setBusyAction] = useState('')
   const [actionError, setActionError] = useState('')
@@ -45,41 +58,66 @@ export function HoldingsSyncConflictBanner({
 
   const isMigration = conflict.kind === 'migration'
   const isShrink = conflict.kind === 'shrink'
+  const isSameHoldingsTrades = conflict.kind === 'same-holdings-trades'
   const shrinkTitle =
     conflict.localCount === 0
       ? '這次會把持股清空，先擋下來等你確認'
       : `這次會把主機的持股從 ${conflict.cloudCount ?? '?'} 檔改成 ${conflict.localCount ?? '?'} 檔，先擋下來等你確認`
   const cloudLabel = isShrink ? '改回主機的' : '採用雲端'
   const localLabel = isShrink ? '確定存到主機' : '以本機覆寫'
-  const actions = isShrink
+  const actions = isSameHoldingsTrades
     ? [
         {
-          key: 'local',
-          label: localLabel,
-          action: overwriteCloudWithLocal,
-        },
-        {
-          key: 'cloud',
-          label: cloudLabel,
-          action: adoptCloudHoldings,
+          key: 'ack',
+          label: '我對過了',
+          action: acknowledgeHoldingsConflict,
         },
       ]
-    : [
-        {
-          key: 'cloud',
-          label: cloudLabel,
-          action: adoptCloudHoldings,
-        },
-        {
-          key: 'local',
-          label: localLabel,
-          action: overwriteCloudWithLocal,
-        },
-      ]
+    : isShrink
+      ? [
+          {
+            key: 'local',
+            label: localLabel,
+            action: overwriteCloudWithLocal,
+          },
+          {
+            key: 'cloud',
+            label: cloudLabel,
+            action: adoptCloudHoldings,
+          },
+        ]
+      : [
+          {
+            key: 'cloud',
+            label: cloudLabel,
+            action: adoptCloudHoldings,
+          },
+          {
+            key: 'local',
+            label: localLabel,
+            action: overwriteCloudWithLocal,
+          },
+        ]
 
-  const diffIncomplete = conflict.diffIncomplete === true
+  const localTrades = Array.isArray(conflict.localTrades) ? conflict.localTrades : []
+  const remoteTrades = Array.isArray(conflict.remoteTrades) ? conflict.remoteTrades : []
+  const tradeLines = []
+  if (isSameHoldingsTrades) {
+    if (localTrades.length > 0) {
+      tradeLines.push(`這台記的：${formatTradeBucket(localTrades, conflict.localTradesMore || 0)}`)
+    }
+    if (remoteTrades.length > 0) {
+      tradeLines.push(
+        `另一台記的：${formatTradeBucket(remoteTrades, conflict.remoteTradesMore || 0)}`
+      )
+    }
+  }
+
+  const diffIncomplete = !isSameHoldingsTrades && conflict.diffIncomplete === true
   const diff =
-    !diffIncomplete && conflict.diff && typeof conflict.diff === 'object' ? conflict.diff : null
+    !isSameHoldingsTrades && !diffIncomplete && conflict.diff && typeof conflict.diff === 'object'
+      ? conflict.diff
+      : null
   const diffLines = []
   if (diff) {
     if (Array.isArray(diff.localOnly) && diff.localOnly.length > 0) {
@@ -124,18 +162,32 @@ export function HoldingsSyncConflictBanner({
       >
         <div>
           <div className="holdings-sync-conflict-title">
-            {isShrink
-              ? shrinkTitle
-              : isMigration
-                ? '本機與雲端持倉第一次同步時不同'
-                : '本機與雲端持倉同時有變更'}
+            {isSameHoldingsTrades
+              ? '兩邊持股剛好一樣，但只扣了一次'
+              : isShrink
+                ? shrinkTitle
+                : isMigration
+                  ? '本機與雲端持倉第一次同步時不同'
+                  : '本機與雲端持倉同時有變更'}
           </div>
           <div className="holdings-sync-conflict-copy" style={{ color: C.textSec }}>
-            {isShrink
-              ? '這是主動刪減部位觸發的安全確認，不是另一台同時修改。'
-              : '系統沒有覆寫或自動合併任何一邊。請確認差異後選擇採用雲端或以本機覆寫。'}
+            {isSameHoldingsTrades
+              ? '兩邊持股剛好一樣，但只扣了一次，請對一下持股再改。系統沒有自動改股數。'
+              : isShrink
+                ? '這是主動刪減部位觸發的安全確認，不是另一台同時修改。'
+                : '系統沒有覆寫或自動合併任何一邊。請確認差異後選擇採用雲端或以本機覆寫。'}
           </div>
-          {diffIncomplete ? (
+          {isSameHoldingsTrades && tradeLines.length > 0 ? (
+            <ul
+              className="holdings-sync-conflict-diff"
+              data-testid="holdings-sync-conflict-trades"
+              style={{ margin: '6px 0 0', paddingLeft: 18, color: C.textSec }}
+            >
+              {tradeLines.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          ) : diffIncomplete ? (
             <div
               className="holdings-sync-conflict-diff-incomplete"
               data-testid="holdings-sync-conflict-incomplete"

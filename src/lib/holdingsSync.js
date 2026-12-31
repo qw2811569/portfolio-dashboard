@@ -13,7 +13,7 @@ import {
   recordHoldingsAlignedWithHost,
   setHoldingsReflectedTradeBatches,
 } from './portfolioListsLocal.js'
-import { EMPTY_PORTFOLIO_LISTS, isUndoneTradeRow, mergeLists } from './portfolioListsMerge.js'
+import { isUndoneTradeRow } from './portfolioListsMerge.js'
 import { syncMePortfolioListsOnce } from './portfolioListsSync.js'
 import { mergeHoldingsTargetOrigin } from './targetProvenance.js'
 
@@ -582,51 +582,21 @@ function findSameHoldingsTradeConflictEntries(tradeLog, syncMeta) {
 
 /**
  * Sync owner portfolio lists so the 409 reconcile path sees any remote trade that has not yet
- * reached this device's localStorage. Uses the shared `syncMePortfolioListsOnce` when operating
- * on the browser's global `localStorage`, or performs a scoped read-merge when a test injects
- * an isolated storage instance.
- * @param {{ fetchImpl?: typeof fetch, storage?: Storage | null }} args
+ * reached this device's localStorage. Always delegates to `syncMePortfolioListsOnce`.
+ * @param {{ fetchImpl?: typeof fetch }} args
  * @returns {Promise<{ ok: boolean, tradeLog: any[] | null }>}
  */
-async function syncPortfolioListsForConflictCheck({ fetchImpl, storage }) {
-  const usesGlobalStorage =
-    typeof localStorage !== 'undefined' && (!storage || resolveStorage(storage) === localStorage)
-  if (usesGlobalStorage) {
-    const result = await syncMePortfolioListsOnce({ fetchImpl })
-    if (
-      result?.ok === true &&
-      !result.discarded &&
-      !result.skipped &&
-      Array.isArray(result.lists?.tradeLog)
-    ) {
-      return { ok: true, tradeLog: result.lists.tradeLog }
-    }
-    return { ok: false, tradeLog: null }
+async function syncPortfolioListsForConflictCheck({ fetchImpl }) {
+  const result = await syncMePortfolioListsOnce({ fetchImpl })
+  if (
+    result?.ok === true &&
+    !result.discarded &&
+    !result.skipped &&
+    Array.isArray(result.lists?.tradeLog)
+  ) {
+    return { ok: true, tradeLog: result.lists.tradeLog }
   }
-  if (typeof fetchImpl !== 'function') return { ok: false, tradeLog: null }
-  const localTradeLog = readStoredTradeLogForSync(OWNER_PORTFOLIO_ID, storage)
-  try {
-    const response = await fetchImpl(API_ENDPOINTS.PORTFOLIO_LISTS, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        portfolioId: OWNER_PORTFOLIO_ID,
-        lists: { ...EMPTY_PORTFOLIO_LISTS, tradeLog: localTradeLog },
-        first: false,
-      }),
-    })
-    if (!response?.ok) return { ok: false, tradeLog: null }
-    const payload = await response.json().catch(() => null)
-    const hostTradeLog = payload?.lists?.tradeLog
-    if (!Array.isArray(hostTradeLog)) return { ok: false, tradeLog: null }
-    const merged = mergeLists(
-      { ...EMPTY_PORTFOLIO_LISTS, tradeLog: localTradeLog },
-      { ...EMPTY_PORTFOLIO_LISTS, tradeLog: hostTradeLog }
-    )
-    return { ok: true, tradeLog: merged.tradeLog }
-  } catch {
-    return { ok: false, tradeLog: null }
-  }
+  return { ok: false, tradeLog: null }
 }
 
 /** @param {string | null} baseVersion @param {unknown} holdings */
@@ -1249,7 +1219,7 @@ async function checkRemoteTradeConflictForSync({
     syncMeta
   )
   if (!detected.hasConflict && isHostSyncedPortfolio(portfolioId)) {
-    const listsSync = await syncPortfolioListsForConflictCheck({ fetchImpl, storage })
+    const listsSync = await syncPortfolioListsForConflictCheck({ fetchImpl })
     if (!canCommit()) return { status: 'superseded', detected }
     if (!listsSync.ok) return { status: 'deferred', detected }
     detected = findSameHoldingsTradeConflictEntries(listsSync.tradeLog, syncMeta)

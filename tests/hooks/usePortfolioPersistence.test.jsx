@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { act, cleanup, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { webcrypto } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -20,6 +21,7 @@ import { createReportStorage } from '../support/dailyReportStorage.mjs'
 import { applyMarketQuotesToHoldings } from '../../src/lib/holdings.js'
 import { createPersonalTargetOrigin } from '../../src/lib/targetProvenance.js'
 import { usePortfolioPersistence } from '../../src/hooks/usePortfolioPersistence.js'
+import { usePortfolioListsSync } from '../../src/hooks/usePortfolioListsSync.js'
 import { createPortfolioReadingsOwner } from '../../src/hooks/usePortfolioReadingsRuntime.js'
 import * as localCrypto from '../../src/lib/localStorageCrypto.js'
 import {
@@ -4172,6 +4174,255 @@ describe('PD-91 same-holdings-trades acknowledge', () => {
       hook2.unmount()
     } finally {
       vi.useRealTimers()
+    }
+  })
+
+  function useFullSyncRaceHarness(options = {}) {
+    const race = useBackupImportRaceHarness(options)
+    const activePidRef = useRef(race.activePortfolioId)
+    activePidRef.current = race.activePortfolioId
+    usePortfolioListsSync({
+      ready: race.ready,
+      viewMode: race.viewMode,
+      activePortfolioId: race.activePortfolioId,
+      activePortfolioIdRef: activePidRef,
+      isBackupImportPaused: race.pause.controller.isPaused,
+      readingsOwner: race.owner,
+      setWatchlist: race.setWatchlist,
+      setTradeLog: race.setTradeLog,
+      fetchImpl: options.listsFetchImpl,
+    })
+    return race
+  }
+
+  it.each([
+    ['ok-200', 'lists-before-settle'],
+    ['ok-200', 'lists-after-settle'],
+    ['conflict-409', 'lists-before-settle'],
+    ['conflict-409', 'lists-after-settle'],
+    ['error-503', 'lists-before-settle'],
+    ['error-503', 'lists-after-settle'],
+    ['import-reply-409', 'lists-before-settle'],
+    ['import-reply-409', 'lists-after-settle'],
+    ['import-reply-503', 'lists-before-settle'],
+    ['import-reply-503', 'lists-after-settle'],
+    ['import-timer-m1', 'lists-before-settle'],
+    ['import-timer-m1', 'lists-after-settle'],
+  ])('Fix-9 settle matrix: %s (%s) never stalls in saving', async (ending, ordering) => {
+    const isTimerCase = ending === 'import-timer-m1'
+    if (isTimerCase) vi.useFakeTimers({ shouldAdvanceTime: true })
+    const { syncMePortfolioListsOnce, __resetPortfolioListsSyncForTests } =
+      await import('../../src/lib/portfolioListsSync.js')
+    try {
+      __resetPortfolioListsSyncForTests()
+      __resetHoldingsCloudSyncRuntimeForTests()
+      localStorage.clear()
+
+      const startRows = [
+        { code: '2330', name: '台積電', type: '股票', qty: 1000, cost: 900, alert: '' },
+      ]
+      const localRows = [
+        { code: '2330', name: '台積電', type: '股票', qty: 800, cost: 900, alert: '' },
+      ]
+      const localTrade = {
+        id: 1,
+        loggedAt: '2026-12-30T09:00:00.000Z',
+        date: '2026/12/30',
+        action: '賣出',
+        code: '2330',
+        name: '台積電',
+        qty: 200,
+        price: 980,
+      }
+      const remoteTrade = {
+        id: 2,
+        loggedAt: '2026-12-30T09:05:00.000Z',
+        date: '2026/12/30',
+        action: '賣出',
+        code: '2330',
+        name: '台積電',
+        qty: 200,
+        price: 990,
+      }
+      localStorage.setItem('pf-me-holdings-v2', JSON.stringify(startRows))
+      localStorage.setItem('pf-me-log-v2', JSON.stringify([localTrade]))
+      writeHoldingsSyncMeta('me', {
+        schemaVersion: 1,
+        baseVersion: 'v1',
+        baseFingerprint: stableHashHoldingsForCloudSync(startRows),
+        dirty: false,
+        conflict: null,
+      })
+
+      const slowSave = deferred()
+      let saveCalls = 0
+      const listsFetch = vi.fn(async () =>
+        jsonResponse({
+          ok: true,
+          lists: {
+            schemaVersion: 1,
+            watchlist: [],
+            watchlistDeleted: {},
+            tradeLog: ending.includes('409') ? [remoteTrade, localTrade] : [localTrade],
+            theses: [],
+          },
+        })
+      )
+      global.fetch = vi.fn(async (url, init) => {
+        const target = String(url)
+        if (target.includes('/api/portfolio-lists')) return listsFetch(url, init)
+        if (target.includes('/api/brain')) {
+          const body = init?.body ? JSON.parse(init.body) : {}
+          if (body.action === 'save-holdings') {
+            saveCalls += 1
+            if (saveCalls === 1) return slowSave.promise
+            if (ending === 'import-reply-409') {
+              return jsonResponse({ error: 'version mismatch', currentVersion: 'v2' }, 409)
+            }
+            return jsonResponse({ ok: true, version: 'v2' }, 200)
+          }
+          if (body.action === 'load-holdings') {
+            return jsonResponse({
+              holdings: localRows,
+              version: 'v2',
+              tradeReceipts: [
+                {
+                  batches: [remoteTrade.loggedAt],
+                  version: 'v2',
+                  savedAt: '2026-12-30T09:05:01.000Z',
+                },
+              ],
+            })
+          }
+        }
+        return jsonResponse({ ok: true })
+      })
+
+      const harness = await mountRaceHarness(renderHook, act, useFullSyncRaceHarness, {
+        portfolios: HARNESS_PORTFOLIOS,
+        requestConfirmation: async () => true,
+        listsFetchImpl: listsFetch,
+      })
+      harness.result.current.cloudSyncStateRef.current.enabled = true
+
+      // Start save #1 in flight (status = 'saving').
+      await act(async () => {
+        localStorage.setItem('pf-me-holdings-v2', JSON.stringify(localRows))
+        writeHoldingsSyncMeta('me', {
+          schemaVersion: 1,
+          baseVersion: 'v1',
+          baseFingerprint: stableHashHoldingsForCloudSync(startRows),
+          dirty: true,
+          conflict: null,
+          unsavedTradeBatches: [localTrade.loggedAt],
+        })
+        requestImmediateHoldingsCloudSave('me')
+        harness.result.current.setHoldings([...localRows])
+      })
+      await waitFor(() => {
+        expect(saveCalls).toBe(1)
+        expect(getHoldingsCloudSyncStatus('me')).toBe('saving')
+      })
+
+      const runWatchlistImport = async () => {
+        const watchlistOnlyBackup = new File(
+          [
+            JSON.stringify({
+              version: 1,
+              app: 'portfolio-dashboard',
+              storage: {
+                'pf-portfolios-v1': HARNESS_PORTFOLIOS,
+                'pf-active-portfolio-v1': 'me',
+                'pf-view-mode-v1': 'portfolio',
+                'pf-schema-version': 3,
+                'pf-me-watchlist-v1': [{ code: '2454', name: '聯發科' }],
+              },
+            }),
+          ],
+          'backup-watchlist-only.json',
+          { type: 'application/json' }
+        )
+        await act(async () => {
+          await harness.result.current.backup.importLocalBackup({
+            target: { files: [watchlistOnlyBackup], value: 'picked' },
+          })
+        })
+      }
+
+      if (ending === 'import-timer-m1') {
+        // Edit alert so debounced timer #2 takes the latest saveSeq while save #1 is in flight.
+        await act(async () => {
+          harness.result.current.setHoldings(localRows.map((r) => ({ ...r, alert: 'watch' })))
+        })
+        await act(async () => {
+          slowSave.resolve(jsonResponse({ error: 'offline' }, 503))
+        })
+        await runWatchlistImport()
+        if (ordering === 'lists-before-settle') {
+          await act(async () => {
+            await syncMePortfolioListsOnce({ fetchImpl: listsFetch })
+          })
+          expect(saveCalls).toBe(1)
+          await act(async () => {
+            vi.advanceTimersByTime(CLOUD_SAVE_DEBOUNCE + 500)
+            await Promise.resolve()
+          })
+        } else {
+          await act(async () => {
+            vi.advanceTimersByTime(CLOUD_SAVE_DEBOUNCE + 500)
+            await Promise.resolve()
+          })
+          expect(getHoldingsCloudSyncStatus('me')).toBe('failed')
+          await act(async () => {
+            await syncMePortfolioListsOnce({ fetchImpl: listsFetch })
+          })
+        }
+        await waitFor(() => {
+          expect(saveCalls).toBe(2)
+          expect(getHoldingsCloudSyncStatus('me')).toBe('saved')
+        })
+      } else {
+        if (ending.startsWith('import-reply-')) {
+          await runWatchlistImport()
+        }
+        if (ordering === 'lists-before-settle') {
+          await act(async () => {
+            await syncMePortfolioListsOnce({ fetchImpl: listsFetch })
+          })
+        }
+        const statusCode =
+          ending === 'ok-200'
+            ? 200
+            : ending === 'conflict-409' || ending === 'import-reply-409'
+              ? 409
+              : 503
+        const replyBody = statusCode === 200 ? { ok: true, version: 'v2' } : { error: 'status' }
+        await act(async () => {
+          slowSave.resolve(jsonResponse(replyBody, statusCode))
+        })
+        if (ordering === 'lists-after-settle') {
+          if (statusCode === 503 || ending.startsWith('import-reply-')) {
+            await waitFor(() => {
+              expect(getHoldingsCloudSyncStatus('me')).toBe('failed')
+            })
+          }
+          await act(async () => {
+            await syncMePortfolioListsOnce({ fetchImpl: listsFetch })
+          })
+        }
+        const expectedStatus = ending.includes('409') ? 'blocked' : 'saved'
+        const expectedCalls = ending === 'ok-200' || ending === 'conflict-409' ? 1 : 2
+        await waitFor(() => {
+          expect(getHoldingsCloudSyncStatus('me')).toBe(expectedStatus)
+          expect(saveCalls).toBe(expectedCalls)
+        })
+      }
+
+      expect(getHoldingsCloudSyncStatus('me')).not.toBe('saving')
+      harness.unmount()
+    } finally {
+      __resetPortfolioListsSyncForTests()
+      if (isTimerCase) vi.useRealTimers()
     }
   })
 })

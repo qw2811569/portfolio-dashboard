@@ -30,6 +30,7 @@ import {
   consumeHoldingsPostSaveRetry,
   consumeImmediateHoldingsCloudSave,
   getHoldingsCloudSyncStatus,
+  hasImmediateHoldingsCloudSave,
   isHoldingsSyncPortfolioCurrent,
   markHoldingsSyncDirty,
   mergeHoldingsTargetOrigin,
@@ -500,7 +501,11 @@ export function usePortfolioPersistence({
     const syncMeta = readHoldingsSyncMeta(activePortfolioId)
     if (syncMeta?.conflict) {
       setHoldingsSyncConflict(syncMeta.conflict)
-    } else if (syncMeta?.dirty && syncMeta.baseVersion != null) {
+    } else if (
+      syncMeta?.dirty &&
+      syncMeta.baseVersion != null &&
+      !hasImmediateHoldingsCloudSave(activePortfolioId)
+    ) {
       scheduleHoldingsCloudSave(latestHoldingsRef.current, { immediate: true })
     }
   }, [

@@ -1198,7 +1198,7 @@ export async function saveVersionedHoldings({
       cloudAvailable: true,
       localKeyExists: true,
       localIsSeedFallback: false,
-      syncMeta: meta,
+      syncMeta: meta?.unsavedTradeBatches?.length ? meta : null,
       tradeReceipts: cloud.tradeReceipts,
       tradeLog,
       now,
@@ -1483,6 +1483,12 @@ export function requestImmediateHoldingsCloudSave(portfolioId) {
   }
   immediateSaveRequests.add(pid)
   publishHoldingsCloudSyncStatus(pid, 'saving')
+}
+
+/** @param {string} portfolioId */
+export function hasImmediateHoldingsCloudSave(portfolioId) {
+  const pid = String(portfolioId || '').trim()
+  return Boolean(pid && immediateSaveRequests.has(pid))
 }
 
 /** @param {string} portfolioId */

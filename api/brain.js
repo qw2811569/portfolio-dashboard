@@ -319,7 +319,14 @@ export async function mapHoldingsReadAction() {
     meta: result?.meta,
   })
   if (mapped.status === 200) {
-    const tradeReceipts = mapped.body.degraded ? null : await readHoldingsTradeReceipts()
+    let tradeReceipts = null
+    if (!mapped.body.degraded) {
+      try {
+        tradeReceipts = await readHoldingsTradeReceipts()
+      } catch {
+        tradeReceipts = null
+      }
+    }
     return {
       ...mapped,
       body: {

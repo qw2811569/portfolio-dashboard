@@ -1931,7 +1931,6 @@ describe('fresh browser holdings adoption (real arbitrateHoldingsBootstrap)', ()
       dirty: true,
       conflict: null,
       unsavedTradeBatches: [localTrade.loggedAt],
-      baseTradeBatches: [],
     })
 
     const listsCalls = []
@@ -1960,7 +1959,17 @@ describe('fresh browser holdings adoption (real arbitrateHoldingsBootstrap)', ()
           return {
             ok: true,
             status: 200,
-            json: async () => ({ holdings: localRows, version: 'v2' }),
+            json: async () => ({
+              holdings: localRows,
+              version: 'v2',
+              tradeReceipts: [
+                {
+                  batches: [remoteTrade.loggedAt],
+                  version: 'v2',
+                  savedAt: '2026-12-30T02:05:01.000Z',
+                },
+              ],
+            }),
           }
         }
         return { ok: true, status: 200, json: async () => ({ events: [], history: [] }) }
@@ -2019,7 +2028,6 @@ describe('fresh browser holdings adoption (real arbitrateHoldingsBootstrap)', ()
       dirty: true,
       conflict: null,
       unsavedTradeBatches: [localTrade.loggedAt],
-      baseTradeBatches: [],
     })
 
     global.fetch = vi.fn(async (url, init) => {
@@ -2046,7 +2054,17 @@ describe('fresh browser holdings adoption (real arbitrateHoldingsBootstrap)', ()
           return {
             ok: true,
             status: 200,
-            json: async () => ({ holdings: localRows, version: 'v2' }),
+            json: async () => ({
+              holdings: localRows,
+              version: 'v2',
+              tradeReceipts: [
+                {
+                  batches: [localTrade.loggedAt],
+                  version: 'v2',
+                  savedAt: '2026-12-30T02:00:01.000Z',
+                },
+              ],
+            }),
           }
         }
         return { ok: true, status: 200, json: async () => ({ events: [], history: [] }) }
@@ -2101,7 +2119,6 @@ describe('fresh browser holdings adoption (real arbitrateHoldingsBootstrap)', ()
         ],
       },
       unsavedTradeBatches: ['2026-12-30T02:00:00.000Z'],
-      baseTradeBatches: [],
     })
     setupBrainFetch({ holdings: localRows, version: 'v2' })
     const props = createBootstrapProps({

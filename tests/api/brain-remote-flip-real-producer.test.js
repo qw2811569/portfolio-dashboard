@@ -458,7 +458,7 @@ describe('api/brain remote-authority real producer paths', () => {
     const miss = await callPost({ action: 'load-holdings' })
 
     expect(miss.statusCode).toBe(200)
-    expect(miss.payload).toEqual({ holdings: [], version: null })
+    expect(miss.payload).toEqual({ holdings: [], version: null, tradeReceipts: [] })
 
     gcs.setObject(BUCKET, HOLDINGS_KEY, [{ code: '2330', qty: 1 }], { generation: '21' })
 
@@ -468,6 +468,7 @@ describe('api/brain remote-authority real producer paths', () => {
     expect(clean.payload).toEqual({
       holdings: [{ code: '2330', qty: 1 }],
       version: '21',
+      tradeReceipts: [],
     })
   })
 

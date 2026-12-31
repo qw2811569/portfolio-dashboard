@@ -17,6 +17,8 @@ import { isUndoneTradeRow, nextStamp, tradeKey } from './portfolioListsMerge.js'
 import { requestPortfolioListsSync } from './portfolioListsSync.js'
 import { isSeedFallbackReference, isUnverifiedBuiltInHoldings } from './portfolioUtils.js'
 import {
+  clearLastSessionTradeBatch,
+  getLastSessionTradeBatch,
   persistTradeApplyStorage,
   postTradeAudit,
   stripSeedFallbackFlag,
@@ -26,6 +28,8 @@ import { filterActiveAuditEntries, removeCachedAuditBatch } from './tradeAuditCa
 
 export const UNDO_AUDIT_READ_ERROR = '讀不到這批的紀錄，先不能復原，等一下再試'
 export const UNDO_CLOUD_CHANGED_ERROR = '持股版本還沒對上，等存檔完成或重新整理後再試'
+export const UNDO_SESSION_ONLY_NOTICE =
+  '只能復原這次打開看板後、在這台剛記的那一批。重新整理過，或之後又記了別批，就不能復原。'
 
 function normalizeCodeKey(value) {
   return String(value ?? '')
@@ -83,28 +87,35 @@ function createHoldingChange({ row, fallbackCode, beforeQty, afterQty, beforeCos
   }
 }
 
-/** Rule 三: latest non-undone batch grouped by valid ISO `loggedAt`. */
-export function findLatestUndoableBatch(tradeLog) {
-  let latestStamp = ''
-  let latestEpoch = -Infinity
-  let entries = []
+/**
+ * Single source of truth for whether a batch can be undone in this page session.
+ * Matches by exact `loggedAt` membership against the in-memory record written by
+ * `persistTradeApply` — never compares timestamps across devices.
+ */
+export function resolveSessionUndoBatch(portfolioId, tradeLog) {
+  const sessionBatch = getLastSessionTradeBatch(portfolioId)
+  if (!sessionBatch) {
+    return { ok: false, code: 'no_session_batch', reason: UNDO_SESSION_ONLY_NOTICE }
+  }
+  const knownPrior = new Set(sessionBatch.priorBatchLoggedAts)
+  const batchEntries = []
 
   for (const row of Array.isArray(tradeLog) ? tradeLog : []) {
-    if (!row || typeof row !== 'object' || isUndoneTradeRow(row)) continue
+    if (!row || typeof row !== 'object') continue
     const stamp = readStamp(row.loggedAt)
-    const epoch = parseStampEpoch(stamp)
-    if (epoch > latestEpoch || (epoch === latestEpoch && stamp > latestStamp)) {
-      latestEpoch = epoch
-      latestStamp = stamp
-      entries = [row]
-    } else if (stamp && stamp === latestStamp) {
-      entries.push(row)
+    if (!stamp) continue
+    if (stamp === sessionBatch.batchLoggedAt) {
+      if (!isUndoneTradeRow(row)) batchEntries.push(row)
+    } else if (!knownPrior.has(stamp)) {
+      return { ok: false, code: 'unseen_batch_in_log', reason: UNDO_SESSION_ONLY_NOTICE }
     }
   }
 
-  if (!latestStamp) return null
-  const batchDate = readStamp(entries[0]?.date || entries[0]?.tradeDate)
-  return { batchLoggedAt: latestStamp, batchDate, entries }
+  if (batchEntries.length === 0) {
+    return { ok: false, code: 'session_batch_unavailable', reason: UNDO_SESSION_ONLY_NOTICE }
+  }
+  const batchDate = readStamp(batchEntries[0]?.date || batchEntries[0]?.tradeDate)
+  return { ok: true, batchLoggedAt: sessionBatch.batchLoggedAt, batchDate, entries: batchEntries }
 }
 
 /** Rule 四 / B04: touched codes must appear at most once per snapshot; 0-share rows count. */
@@ -308,9 +319,9 @@ export function evaluateTradeBatchUndo({
     return fail('holdings_sync_conflict', '持股目前正在兩邊不一樣的狀態，請先解決同步衝突再復原')
   }
 
-  const batch = findLatestUndoableBatch(tradeLog)
-  if (!batch) {
-    return fail('no_batch', '目前沒有可以復原的成交批次')
+  const batch = resolveSessionUndoBatch(portfolioId, tradeLog)
+  if (!batch.ok) {
+    return fail(batch.code, batch.reason)
   }
   if (expectedBatchLoggedAt && batch.batchLoggedAt !== readStamp(expectedBatchLoggedAt)) {
     return fail('batch_changed', '最新批次已變動，請重新開啟復原預覽')
@@ -319,21 +330,6 @@ export function evaluateTradeBatchUndo({
   const activeConfirmRecords = filterActiveAuditEntries(auditEntries).filter(
     (record) => record?.action === 'trade.confirm'
   )
-  const undoneStampsInLog = new Set(
-    (Array.isArray(tradeLog) ? tradeLog : [])
-      .filter((row) => isUndoneTradeRow(row) && readStamp(row?.loggedAt))
-      .map((row) => readStamp(row.loggedAt))
-  )
-  const targetEpoch = parseStampEpoch(batch.batchLoggedAt)
-  const hasNewerBatch = activeConfirmRecords.some((record) =>
-    getAppendedEntries(record).some((entry) => {
-      const entryStamp = readStamp(entry?.loggedAt)
-      return parseStampEpoch(entryStamp) > targetEpoch && !undoneStampsInLog.has(entryStamp)
-    })
-  )
-  if (hasNewerBatch) {
-    return fail('newer_batch_exists', '後面已經記過別批成交，不能跳過復原這一批')
-  }
 
   const auditRecord =
     activeConfirmRecords.find(
@@ -531,9 +527,6 @@ export async function persistTradeUndo({
   if (!evaluation.ok) {
     throw createUndoError(evaluation.reason, evaluation.code)
   }
-  if (expectedBatchLoggedAt && evaluation.batchLoggedAt !== readStamp(expectedBatchLoggedAt)) {
-    throw createUndoError('最新批次已變動，請重新開啟復原預覽', 'batch_changed')
-  }
 
   // Synchronous commit block (zero `await` before storage + state updates).
   const parsedNow = now instanceof Date ? now : new Date(now || Date.now())
@@ -553,6 +546,7 @@ export async function persistTradeUndo({
     holdings: nextHoldings,
     tradeLog: nextTradeLog,
   })
+  clearLastSessionTradeBatch(pid)
   requestImmediateHoldingsCloudSave(pid)
   if (isHostSyncedPortfolio(pid)) {
     requestPortfolioListsSync({ immediate: true })

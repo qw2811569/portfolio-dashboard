@@ -28,6 +28,34 @@ import { normalizeTradingDayKey, todayStorageDate } from './datetime.js'
 
 export const TRADE_AUDIT_TIMEOUT_MS = 10_000
 const TRADE_LOG_CLOCK_SKEW_GUARD_MS = 10 * 60 * 1000
+// Memory-only per-portfolio record of the most recent batch applied in this page session.
+// Never persisted to localStorage or synced to the host, so a reload clears it automatically.
+const lastSessionTradeBatchByPortfolio = new Map()
+
+function readTrimmedStamp(value) {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+export function getLastSessionTradeBatch(portfolioId) {
+  const pid = String(portfolioId || '').trim()
+  if (!pid) return null
+  const entry = lastSessionTradeBatchByPortfolio.get(pid)
+  return entry
+    ? {
+        batchLoggedAt: entry.batchLoggedAt,
+        priorBatchLoggedAts: [...entry.priorBatchLoggedAts],
+      }
+    : null
+}
+
+export function clearLastSessionTradeBatch(portfolioId) {
+  if (portfolioId === undefined) {
+    lastSessionTradeBatchByPortfolio.clear()
+    return
+  }
+  const pid = String(portfolioId || '').trim()
+  if (pid) lastSessionTradeBatchByPortfolio.delete(pid)
+}
 
 function resolveMonotonicTradeLogNow(now, tradeLog) {
   if (!(now instanceof Date) || !Number.isFinite(now.getTime())) return now
@@ -666,6 +694,16 @@ export async function persistTradeApply({
     holdings: nextHoldings,
     tradeLog: nextTradeLog,
   })
+  const sessionBatchLoggedAt = readTrimmedStamp(entries[0]?.loggedAt)
+  if (sessionBatchLoggedAt) {
+    const priorBatchLoggedAts = [
+      ...new Set(beforeTradeLog.map((row) => readTrimmedStamp(row?.loggedAt)).filter(Boolean)),
+    ]
+    lastSessionTradeBatchByPortfolio.set(normalizedPortfolioId, {
+      batchLoggedAt: sessionBatchLoggedAt,
+      priorBatchLoggedAts,
+    })
+  }
   requestImmediateHoldingsCloudSave(normalizedPortfolioId)
   if (isHostSyncedPortfolio(normalizedPortfolioId)) {
     requestPortfolioListsSync({ immediate: true })

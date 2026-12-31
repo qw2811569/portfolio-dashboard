@@ -24,8 +24,9 @@ import {
   evaluateTradeBatchUndo,
   fetchTradeAuditForUndo,
   fetchUndoConfirmSnapshot,
-  findLatestUndoableBatch,
   persistTradeUndo,
+  resolveSessionUndoBatch,
+  UNDO_SESSION_ONLY_NOTICE,
 } from '../../lib/tradeUndo.js'
 
 const EMPTY_UNDO_UI = Object.freeze({
@@ -1126,10 +1127,13 @@ export function LogPanel({
     rejectMessage: undoRejectMessage,
   } = undoUi.scope === undoScope ? undoUi : { ...EMPTY_UNDO_UI, scope: undoScope }
 
-  const latestUndoableBatch = useMemo(
-    () => (canShowUndoControl ? findLatestUndoableBatch(tradeLog) : null),
-    [canShowUndoControl, tradeLog]
-  )
+  const sessionUndoResult = canShowUndoControl
+    ? resolveSessionUndoBatch(normalizedPortfolioId, tradeLog)
+    : null
+  const latestUndoableBatch = sessionUndoResult?.ok ? sessionUndoResult : null
+  const hasTradeLogRows = Array.isArray(tradeLog) && tradeLog.length > 0
+  const showUndoUnavailableHint =
+    !latestUndoableBatch && !undoConfirm && !undoCommitting && !undoRejectMessage && hasTradeLogRows
   const [auditPayload, setAuditPayload] = useState({
     entries: [],
     summary: null,
@@ -1564,7 +1568,12 @@ export function LogPanel({
         <ListsSyncNotice portfolioId={normalizedPortfolioId} isListEmpty={items.length === 0} />
 
         {canShowUndoControl &&
-        (latestUndoableBatch || undoCommitting || undoNotice || undoRejectMessage) ? (
+        (latestUndoableBatch ||
+          showUndoUnavailableHint ||
+          undoConfirm ||
+          undoCommitting ||
+          undoNotice ||
+          undoRejectMessage) ? (
           <div className="trade-log-undo-bar" data-testid="trade-log-undo-bar">
             {latestUndoableBatch ? (
               <div className="trade-log-undo-bar-row">
@@ -1582,6 +1591,10 @@ export function LogPanel({
                 >
                   {undoBusy ? '讀取中…' : '復原這一批'}
                 </button>
+              </div>
+            ) : showUndoUnavailableHint ? (
+              <div className="trade-log-undo-meta" data-testid="trade-log-undo-unavailable">
+                {UNDO_SESSION_ONLY_NOTICE}
               </div>
             ) : null}
             {undoNotice ? (

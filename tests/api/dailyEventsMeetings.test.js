@@ -17,7 +17,10 @@ vi.mock('../../src/lib/cronLastSuccess.js', () => ({
   markCronOutcome: vi.fn().mockResolvedValue(undefined),
 }))
 
-import { readDailyEventsSnapshot } from '../../api/_lib/daily-events-store.js'
+import {
+  readDailyEventsSnapshot,
+  writeDailyEventsSnapshot,
+} from '../../api/_lib/daily-events-store.js'
 import { createFinMindMaintenanceError } from '../../api/_lib/finmind-maintenance.js'
 import {
   buildDatesToQueryForCode,
@@ -1725,6 +1728,194 @@ describe('E7 daily 16:10 meeting event persistence', () => {
         { todayKey: '2026-12-30' }
       )
       expect(projected[0].meetingChangeNotice?.title, title).toBe('台積電1/14法說會延後至1/21')
+    }
+  })
+
+  it('PD-89: resolves yearless dates to nearest year across 12/31, 1/1, 1/4, half-year edges, and 2/29', () => {
+    const extractDate = (newsAt, code, title) => {
+      const mentions = extractMeetingMentionsFromNewsRows(
+        [{ date: newsAt, title, link: 'https://example.com/year-test' }],
+        code,
+        { today: new Date(`${newsAt.slice(0, 10)}T16:10:00+08:00`) }
+      )
+      return mentions[0]?.meetingDate ?? null
+    }
+
+    for (const day of ['2026-12-31', '2027-01-01', '2027-01-04']) {
+      expect(
+        extractDate(`${day} 10:00:00`, '2330', '台積電12月29日法說會登場'),
+        `${day} 12/29`
+      ).toBe('2026-12-29')
+      expect(extractDate(`${day} 10:00:00`, '2330', '台積電1月14日法說會登場'), `${day} 1/14`).toBe(
+        '2027-01-14'
+      )
+      expect(extractDate(`${day} 10:00:00`, '2330', '台積電6月30日法說會登場'), `${day} 6/30`).toBe(
+        '2027-06-30'
+      )
+      expect(extractDate(`${day} 10:00:00`, '2330', '台積電7月1日法說會登場'), `${day} 7/1`).toBe(
+        '2027-07-01'
+      )
+    }
+
+    // Half-year boundary both sides
+    expect(extractDate('2026-12-31 10:00:00', '2330', '台積電7月1日法說會登場')).toBe('2027-07-01')
+    expect(extractDate('2026-12-31 10:00:00', '2330', '台積電7月2日法說會登場')).toBe('2026-07-02')
+    expect(extractDate('2027-01-01 10:00:00', '2330', '台積電7月2日法說會登場')).toBe('2027-07-02')
+    expect(extractDate('2027-01-01 10:00:00', '2330', '台積電7月3日法說會登場')).toBe('2026-07-03')
+
+    // Leap day
+    expect(extractDate('2026-02-20 10:00:00', '2330', '台積電2月29日法說會登場')).toBeNull()
+    expect(extractDate('2027-02-20 10:00:00', '2330', '台積電2月29日法說會登場')).toBe('2028-02-29')
+  })
+
+  it('PD-89: keeps primary meeting date intact when headlines contain relative-year secondary dates', () => {
+    const cases = [
+      {
+        newsAt: '2027-01-04 10:00:00',
+        title: '台積電法說會訂於1月8日，去年12月31日董事會通過擴產案',
+        expectedKind: 'conference',
+        expectedDate: '2027-01-08',
+      },
+      {
+        newsAt: '2027-01-04 10:00:00',
+        title: '台積電法說會1/8，去年底12/31外資買超',
+        expectedKind: 'conference',
+        expectedDate: '2027-01-08',
+      },
+      {
+        newsAt: '2027-01-04 10:00:00',
+        title: '台積電法說會訂於1/8，今年1/5先公布營收',
+        expectedKind: 'conference',
+        expectedDate: '2027-01-08',
+      },
+      {
+        newsAt: '2027-05-20 10:00:00',
+        title: '台積電股東常會訂於6月4日，今年5月28日開放領取紀念品',
+        expectedKind: 'shareholder',
+        expectedDate: '2027-06-04',
+      },
+      {
+        newsAt: '2027-05-20 10:00:00',
+        title: '6/15台積電股東會今年 5/28 起開放電子投票',
+        expectedKind: 'shareholder',
+        expectedDate: '2027-06-15',
+      },
+      {
+        newsAt: '2027-05-20 10:00:00',
+        title: '6/15台積電股東會今年 5/28 起可領紀念品',
+        expectedKind: 'shareholder',
+        expectedDate: '2027-06-15',
+      },
+      {
+        newsAt: '2027-05-20 10:00:00',
+        title: '台積電股東會今年 5/28 起開放電子投票，6/15 召開',
+        description: '台積電股東會訂於6月15日召開',
+        expectedKind: 'shareholder',
+        expectedDate: '2027-06-15',
+      },
+    ]
+
+    for (const c of cases) {
+      const mentions = extractMeetingMentionsFromNewsRows(
+        [
+          {
+            date: c.newsAt,
+            title: c.title,
+            ...(c.description ? { description: c.description } : {}),
+            link: 'https://example.com/rel-prefix',
+          },
+        ],
+        '2330',
+        { today: new Date(`${c.newsAt.slice(0, 10)}T16:10:00+08:00`) }
+      )
+      expect(mentions, c.title).toHaveLength(1)
+      expect(mentions[0].kind, c.title).toBe(c.expectedKind)
+      expect(mentions[0].meetingDate, c.title).toBe(c.expectedDate)
+    }
+  })
+
+  it('PD-89: keeps a single unchanged record when re-collecting a matching news article over an existing snapshot', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const runToday = new Date('2026-12-31T16:10:00+08:00')
+    vi.setSystemTime(runToday)
+
+    const existingMention = {
+      code: '2330',
+      kind: 'conference',
+      meetingDate: '2027-01-14',
+      newsAt: '2026-12-24 10:00:00',
+      title: '台積電1月14日法說會登場',
+      link: 'https://example.com/2330-2026-12-24',
+    }
+    await writeDailyEventsSnapshot({
+      generatedAt: '2026-12-24T08:10:00.000Z',
+      stockCodes: ['2330'],
+      meetingNewsCursorByCode: { 2330: '2026-12-24' },
+      meetingMentions: [existingMention],
+      events: projectMeetingsFromMentions([existingMention], { todayKey: '2026-12-24' }),
+      sourceStatus: { 'twse-ex-rights': { status: 'ok', count: 0 } },
+    })
+
+    queryFinMindDataset.mockImplementation(async (dataset, { code, startDate }) => {
+      if (dataset === 'news' && code === '2330' && startDate === '2026-12-24') {
+        return [
+          {
+            date: '2026-12-24 10:00:00',
+            title: '台積電1月14日法說會登場',
+            link: 'https://example.com/2330-2026-12-24',
+          },
+        ]
+      }
+      return []
+    })
+
+    const run = await runDailyEventsJob({
+      stockCodes: ['2330'],
+      today: runToday,
+      dataDir: tempDir,
+      blobToken: '',
+    })
+    expect(run.status).toBe(200)
+
+    const saved = await readDailyEventsSnapshot()
+    expect(saved.meetingParserVersion).toBeUndefined()
+    expect(saved.meetingBackfillPendingDatesByCode).toBeUndefined()
+    expect(saved.stats.finmindCount).toBe(1)
+    expect(saved.stats.finmindCarriedCount).toBe(0)
+    expect(saved.meetingMentions).toHaveLength(1)
+    expect(saved.meetingMentions[0].meetingDate).toBe('2027-01-14')
+    const confEvents = saved.events.filter(
+      (event) => event.source === 'finmind-news' && event.eventType === 'earnings'
+    )
+    expect(confEvents).toHaveLength(1)
+    expect(confEvents[0].date).toBe('2027-01-14')
+  })
+
+  it('PD-89: title meeting date is never overridden by detail dates for 2027-01-04 news', () => {
+    const today = new Date('2027-01-04T16:10:00+08:00')
+    const details = [
+      '上次新聞發布日為 2026/01/08',
+      '最後過戶日為 2026/01/08',
+      '上次法說會新聞稿發布於 2026/01/08',
+      '法說會相關新聞發布時間：2026/01/08 09:00',
+      '公司將於1月8日召開法說會，去年1月8日召開董事會通過擴產案',
+      '鴻海去年1月8日舉行法說會',
+    ]
+    for (const description of details) {
+      const mentions = extractMeetingMentionsFromNewsRows(
+        [
+          {
+            date: '2027-01-04 10:00:00',
+            title: '台積電1月8日法說會登場',
+            description,
+            link: 'https://example.com/title-wins',
+          },
+        ],
+        '2330',
+        { today }
+      )
+      expect(mentions, description).toHaveLength(1)
+      expect(mentions[0].meetingDate, description).toBe('2027-01-08')
     }
   })
 })

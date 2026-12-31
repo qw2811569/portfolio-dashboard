@@ -89,7 +89,7 @@ D5 加的兩個 tab 就是照這條走的：桌機看得到九個，手機主列
 
 **持倉衝突口徑**：QD `selected.status='confirmed'` 的本機持倉，在雲端／本機首次同步尚待本人裁決時仍是可核對的目前本機持倉；主槽可用其成本／股數與完整認證收盤價估值，頁面既有衝突 banner 必須保留，不將它宣稱為已採用／已同步雲端的組合。主畫面 witness 使用本機／雲端相同資料，衝突行為另列案例驗，不以衝突情境代替一般載入驗收。
 
-**同持股雙邊成交衝突橫幅（PD-91，`conflict.kind === 'same-holdings-trades'`）**：當本機與主機持股指紋相同、主機版本已變動、本機仍有未存的成交批次，且同步後的交易日誌同時存在不屬於「記成交當下已知批次清單」的另一台有效成交時，禁止視為無差異而靜默清除未存標記。既有 `HoldingsSyncConflictBanner` 新增此型態：逐筆列出兩台各自記的成交（日期、名稱、買賣、股數，分列「這台記的」與「另一台記的」，`[data-testid="holdings-sync-conflict-trades"]`），文案必含逐字「兩邊持股剛好一樣，但只扣了一次，請對一下持股再改」，並僅提供一顆「我對過了」按鈕（`[data-testid="holdings-sync-ack"]`）；重新整理後仍須保留直到本人按下「我對過了」。禁止自動修改股數，且禁止顯示「採用雲端」「以本機覆寫」「確定存到主機」「改回主機的」。
+**同持股雙邊成交衝突橫幅（PD-91，`conflict.kind === 'same-holdings-trades'`）**：當本機與主機持股指紋相同、主機版本已變動、本機仍有未存的成交批次（`unsavedTradeBatches`），且同步後的交易日誌同時存在不屬於 `baseTradeBatches` 與 `unsavedTradeBatches` 的另一台有效成交時，禁止視為無差異而靜默清除未存標記。既有 `HoldingsSyncConflictBanner` 新增此型態：標題逐字「兩邊持股剛好一樣，但只算了一次」、內文逐字「請對一下持股再改，系統沒有自動改股數。」；逐筆列出兩台各自記的成交（日期、名稱、買賣、股數；股數以 `toLocaleString('en-US')` 加「股」顯示，缺失顯示「股數不明」；分列「這台記的」與「另一台記的」，`[data-testid="holdings-sync-conflict-trades"]`），並僅提供一顆「我對過了」按鈕（`[data-testid="holdings-sync-ack"]`）；重新整理後仍須保留直到本人按下「我對過了」。禁止自動修改股數，且禁止顯示「採用雲端」「以本機覆寫」「確定存到主機」「改回主機的」。
 
 **口徑與分格**（Codex LOCK 複審 R2 M1）：單組合模式顯示 activePortfolioId 所屬的**目前持倉按最近一次完整收盤價估值的未實現損益金額與報酬率**（`displayedTotalPnl`／`displayedRetPct`），不是單日今日損益。總格 `[data-testid="header-portfolio-pnl"]`；金額格前附同屏標籤「帳面累積損益」（`[data-testid="header-portfolio-pnl-label"]`），與今日損益明確區隔；金額格 `header-portfolio-pnl-money`、報酬率格 `header-portfolio-pnl-percent`、截至日 `header-portfolio-pnl-asof`。產品名「持倉看板」降成旁邊的小 caps 標籤（`[data-testid="header-product-name"]`）；「V2」是純裝飾，刪掉。組合名稱、金額、報酬率與截至日必須屬同一展示範圍；切組合讀取中不得把舊組合數字放在新組合名下。
 

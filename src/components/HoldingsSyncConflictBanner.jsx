@@ -17,13 +17,20 @@ function formatHoldingBucket(items, more) {
   return more > 0 ? `${names.join('、')}，還有 ${more} 檔` : names.join('、')
 }
 
+/** @param {number | null | undefined} qty */
+function formatTradeQty(qty) {
+  return typeof qty === 'number' && Number.isFinite(qty)
+    ? `${qty.toLocaleString('en-US')} 股`
+    : '股數不明'
+}
+
 /** @param {Array<{ date?: string, code?: string, name?: string, action?: string, qty?: number | null }>} items @param {number} more */
 function formatTradeBucket(items, more) {
   const rows = items.map((item) => {
     const date = item.date || '日期不明'
     const label = item.name || item.code || '股票'
     const action = normalizeTradeActionLabel(item.action) || '成交'
-    return `${date} ${label} ${action} ${formatQty(item.qty)} 股`
+    return `${date} ${label} ${action} ${formatTradeQty(item.qty)}`
   })
   return more > 0 ? `${rows.join('、')}，還有 ${more} 筆` : rows.join('、')
 }
@@ -163,7 +170,7 @@ export function HoldingsSyncConflictBanner({
         <div>
           <div className="holdings-sync-conflict-title">
             {isSameHoldingsTrades
-              ? '兩邊持股剛好一樣，但只扣了一次'
+              ? '兩邊持股剛好一樣，但只算了一次'
               : isShrink
                 ? shrinkTitle
                 : isMigration
@@ -172,7 +179,7 @@ export function HoldingsSyncConflictBanner({
           </div>
           <div className="holdings-sync-conflict-copy" style={{ color: C.textSec }}>
             {isSameHoldingsTrades
-              ? '兩邊持股剛好一樣，但只扣了一次，請對一下持股再改。系統沒有自動改股數。'
+              ? '請對一下持股再改，系統沒有自動改股數。'
               : isShrink
                 ? '這是主動刪減部位觸發的安全確認，不是另一台同時修改。'
                 : '系統沒有覆寫或自動合併任何一邊。請確認差異後選擇採用雲端或以本機覆寫。'}

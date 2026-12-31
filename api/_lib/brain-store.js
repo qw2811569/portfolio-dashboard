@@ -568,6 +568,32 @@ export async function backupHoldingsBeforeWrite({
   }
 }
 
+function isValidTradeReceiptEntry(entry) {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false
+  if (!Array.isArray(entry.batches) || entry.batches.length === 0) return false
+  if (
+    !entry.batches.every(
+      (b) => typeof b === 'string' && b.trim().length > 0 && b.trim().length <= 40
+    )
+  ) {
+    return false
+  }
+  if (typeof entry.version !== 'string' || entry.version.trim().length === 0) return false
+  if (typeof entry.savedAt !== 'string' || !Number.isFinite(Date.parse(entry.savedAt))) {
+    return false
+  }
+  return true
+}
+
+function isValidTradeReceiptsPayload(payload) {
+  return (
+    Boolean(payload && typeof payload === 'object' && !Array.isArray(payload)) &&
+    payload.schemaVersion === 1 &&
+    Array.isArray(payload.entries) &&
+    payload.entries.every(isValidTradeReceiptEntry)
+  )
+}
+
 export async function readHoldingsTradeReceipts({
   store = portfolioHoldingsStore,
   ...options
@@ -575,7 +601,7 @@ export async function readHoldingsTradeReceipts({
   try {
     const result = await store.readWithVersion(HOLDINGS_TRADE_RECEIPTS_KEY, options)
     if (result == null || result.payload == null) return []
-    if (!Array.isArray(result.payload?.entries)) return null
+    if (!isValidTradeReceiptsPayload(result.payload)) return null
     return result.payload.entries
   } catch {
     return null
@@ -591,7 +617,11 @@ export async function appendHoldingsTradeReceipt({
 } = {}) {
   for (let attempt = 0; attempt < MAX_RECEIPT_CAS_ATTEMPTS; attempt += 1) {
     const current = await store.readWithVersion(HOLDINGS_TRADE_RECEIPTS_KEY, options)
-    if (current != null && current.payload != null && !Array.isArray(current.payload?.entries)) {
+    if (
+      current != null &&
+      current.payload != null &&
+      !isValidTradeReceiptsPayload(current.payload)
+    ) {
       throw new Error('corrupt-trade-receipts-payload')
     }
     const existingEntries = Array.isArray(current?.payload?.entries) ? current.payload.entries : []

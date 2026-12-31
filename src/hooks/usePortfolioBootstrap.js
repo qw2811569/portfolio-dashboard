@@ -17,6 +17,7 @@ import {
   isHoldingsSyncPortfolioCurrent,
   mergeHoldingsTargetOrigin,
   readHoldingsSyncMeta,
+  releaseUnsavedTradeBatches,
   saveVersionedHoldings,
   setConflictCloudHoldings,
   writeHoldingsSyncMeta,
@@ -379,6 +380,7 @@ export function usePortfolioBootstrap({
         const isUntouchedBuiltInList =
           normalizedCloudHoldings.length > 0 &&
           isUnverifiedBuiltInHoldings(pid, liveLocalHoldings, currentSyncMeta)
+        const bootstrapTradeLog = pid === OWNER_PORTFOLIO_ID ? readMeLists().tradeLog : []
         const arbitration = arbitrateHoldingsBootstrap({
           localHoldings: liveLocalHoldings,
           cloudHoldings: normalizedCloudHoldings,
@@ -388,7 +390,7 @@ export function usePortfolioBootstrap({
           localIsSeedFallback: isSeedFallbackHoldings(liveLocalHoldings),
           syncMeta: isUntouchedBuiltInList ? null : currentSyncMeta,
           tradeReceipts: cloudResponse.tradeReceipts,
-          tradeLog: pid === OWNER_PORTFOLIO_ID ? readMeLists().tradeLog : [],
+          tradeLog: bootstrapTradeLog,
           now: new Date().toISOString(),
         })
 
@@ -445,6 +447,9 @@ export function usePortfolioBootstrap({
         } else if (arbitration.nextMeta && !arbitration.nextMeta.conflict) {
           clearConflictCloudHoldings(pid)
         }
+        if (arbitration.releasedTradeBatches?.length) {
+          releaseUnsavedTradeBatches(pid, arbitration.releasedTradeBatches)
+        }
         if (arbitration.shouldWriteMeta && arbitration.nextMeta) {
           writeHoldingsSyncMeta(pid, arbitration.nextMeta)
           applyBootstrapHoldingsSyncMeta(arbitration.nextMeta)
@@ -455,6 +460,7 @@ export function usePortfolioBootstrap({
           await saveVersionedHoldings({
             portfolioId: pid,
             holdings: mergedLocalHoldings,
+            tradeLog: bootstrapTradeLog,
             onMetaChange: applyBootstrapHoldingsSyncMeta,
             fetchImpl: importFetch,
             canCommit: importCurrent,

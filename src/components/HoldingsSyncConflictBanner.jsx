@@ -17,20 +17,14 @@ function formatHoldingBucket(items, more) {
   return more > 0 ? `${names.join('、')}，還有 ${more} 檔` : names.join('、')
 }
 
-/** @param {number | null | undefined} qty */
-function formatTradeQty(qty) {
-  return typeof qty === 'number' && Number.isFinite(qty)
-    ? `${qty.toLocaleString('en-US')} 股`
-    : '股數不明'
-}
-
 /** @param {Array<{ date?: string, code?: string, name?: string, action?: string, qty?: number | null }>} items @param {number} more */
 function formatTradeBucket(items, more) {
   const rows = items.map((item) => {
-    const date = item.date || '日期不明'
-    const label = item.name || item.code || '股票'
-    const action = normalizeTradeActionLabel(item.action) || '成交'
-    return `${date} ${label} ${action} ${formatTradeQty(item.qty)}`
+    const qty =
+      typeof item.qty === 'number' && Number.isFinite(item.qty)
+        ? `${qtyFormatter.format(item.qty)} 股`
+        : '股數不明'
+    return `${item.date || '日期不明'} ${item.name || item.code || '股票'} ${normalizeTradeActionLabel(item.action) || '成交'} ${qty}`
   })
   return more > 0 ? `${rows.join('、')}，還有 ${more} 筆` : rows.join('、')
 }
@@ -72,55 +66,28 @@ export function HoldingsSyncConflictBanner({
       : `這次會把主機的持股從 ${conflict.cloudCount ?? '?'} 檔改成 ${conflict.localCount ?? '?'} 檔，先擋下來等你確認`
   const cloudLabel = isShrink ? '改回主機的' : '採用雲端'
   const localLabel = isShrink ? '確定存到主機' : '以本機覆寫'
+  const cloudAct = { key: 'cloud', label: cloudLabel, action: adoptCloudHoldings }
+  const localAct = { key: 'local', label: localLabel, action: overwriteCloudWithLocal }
   const actions = isSameHoldingsTrades
-    ? [
-        {
-          key: 'ack',
-          label: '我對過了',
-          action: acknowledgeHoldingsConflict,
-        },
-      ]
+    ? [{ key: 'ack', label: '我對過了', action: acknowledgeHoldingsConflict }]
     : isShrink
-      ? [
-          {
-            key: 'local',
-            label: localLabel,
-            action: overwriteCloudWithLocal,
-          },
-          {
-            key: 'cloud',
-            label: cloudLabel,
-            action: adoptCloudHoldings,
-          },
-        ]
-      : [
-          {
-            key: 'cloud',
-            label: cloudLabel,
-            action: adoptCloudHoldings,
-          },
-          {
-            key: 'local',
-            label: localLabel,
-            action: overwriteCloudWithLocal,
-          },
-        ]
+      ? [localAct, cloudAct]
+      : [cloudAct, localAct]
 
   const localTrades = Array.isArray(conflict.localTrades) ? conflict.localTrades : []
   const remoteTrades = Array.isArray(conflict.remoteTrades) ? conflict.remoteTrades : []
-  const tradeLines = []
-  if (isSameHoldingsTrades) {
-    if (localTrades.length > 0) {
-      tradeLines.push(`這台記的：${formatTradeBucket(localTrades, conflict.localTradesMore || 0)}`)
-    }
-    if (remoteTrades.length > 0) {
-      tradeLines.push(
-        `另一台記的：${formatTradeBucket(remoteTrades, conflict.remoteTradesMore || 0)}`
-      )
-    } else {
-      tradeLines.push('另一台記的：明細還沒傳到這台')
-    }
-  }
+  const tradeLines = isSameHoldingsTrades
+    ? [
+        ...(localTrades.length
+          ? [`這台記的：${formatTradeBucket(localTrades, conflict.localTradesMore || 0)}`]
+          : []),
+        remoteTrades.length
+          ? `另一台記的：${formatTradeBucket(remoteTrades, conflict.remoteTradesMore || 0)}`
+          : conflict.remoteTradeBatches?.length
+            ? '另一台記的：明細還沒傳到這台'
+            : '另一台也記了成交，請看交易日誌',
+      ]
+    : []
 
   const diffIncomplete = !isSameHoldingsTrades && conflict.diffIncomplete === true
   const diff =

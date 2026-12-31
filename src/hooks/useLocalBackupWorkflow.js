@@ -51,6 +51,7 @@ import { parseFormattedNumber } from '../lib/numericUtils.js'
 import {
   HOLDINGS_SYNC_SCHEMA_VERSION,
   readHoldingsSyncMeta,
+  releaseUnsavedTradeBatches,
   writeHoldingsSyncMeta,
 } from '../lib/holdingsSync.js'
 import { createTrustedPublicError, publicErrorMessage } from '../lib/safeErrorMessage.js'
@@ -593,6 +594,7 @@ export function useLocalBackupWorkflow({
         phase = 'written'
         if (Array.isArray(plan[ownerHoldingsKey])) {
           const before = readHoldingsSyncMeta(OWNER_PORTFOLIO_ID)
+          releaseUnsavedTradeBatches(OWNER_PORTFOLIO_ID, 'all')
           writeHoldingsSyncMeta(OWNER_PORTFOLIO_ID, {
             schemaVersion: HOLDINGS_SYNC_SCHEMA_VERSION,
             baseVersion: before?.baseVersion ?? null,

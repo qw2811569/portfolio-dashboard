@@ -4,6 +4,7 @@ import { API_ENDPOINTS } from './apiEndpoints.js'
 import {
   getHoldingsCloudSyncStatus,
   readHoldingsSyncMeta,
+  requestHoldingsPostSaveRetry,
   retryHoldingsCloudSave,
 } from './holdingsSync.js'
 import {
@@ -345,15 +346,15 @@ export async function syncMePortfolioListsOnce({
       state.status === 'synced'
     ) {
       const meta = readHoldingsSyncMeta(OWNER_PORTFOLIO_ID)
-      if (
-        meta?.unsavedTradeBatches?.length > 0 &&
-        !meta.conflict &&
-        getHoldingsCloudSyncStatus(OWNER_PORTFOLIO_ID) !== 'saving'
-      ) {
-        try {
-          void retryHoldingsCloudSave(OWNER_PORTFOLIO_ID)
-        } catch {
-          // Keep lists sync isolated from holdings retry errors.
+      if (meta?.unsavedTradeBatches?.length > 0 && !meta.conflict) {
+        if (getHoldingsCloudSyncStatus(OWNER_PORTFOLIO_ID) === 'saving') {
+          requestHoldingsPostSaveRetry(OWNER_PORTFOLIO_ID)
+        } else {
+          try {
+            void retryHoldingsCloudSave(OWNER_PORTFOLIO_ID)
+          } catch {
+            // Keep lists sync isolated from holdings retry errors.
+          }
         }
       }
     }

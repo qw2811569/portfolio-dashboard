@@ -1,7 +1,7 @@
 // @ts-check
 
 import { useState } from 'react'
-import { normalizeTradeActionLabel } from '../lib/tradeBatchTracking.js'
+import { normalizeTradeActionLabel } from '../lib/holdingsSync.js'
 import { C, alpha } from '../theme.js'
 
 const qtyFormatter = new Intl.NumberFormat('en-US')

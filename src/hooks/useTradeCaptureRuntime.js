@@ -1,6 +1,9 @@
 import { captureClientDiagnostic } from '../lib/runtimeLogger.js'
-import { recordUnsavedHoldingsTradeBatch } from '../lib/holdingsSync.js'
-import { collectTradeBatchStamps, readTradeBatchStamp } from '../lib/tradeBatchTracking.js'
+import {
+  collectTradeBatchStamps,
+  readTradeBatchStamp,
+  recordUnsavedHoldingsTradeBatch,
+} from '../lib/holdingsSync.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MEMO_Q, PARSE_PROMPT } from '../constants.js'
 import { API_ENDPOINTS } from '../lib/apiEndpoints.js'

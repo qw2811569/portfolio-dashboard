@@ -249,12 +249,8 @@ it('兩台各賣 500：409 之後停下來跳 same-holdings-trades 衝突，不�
   expect(o.phoneSave).toBe('conflict')
   expect(o.phoneConflict).toMatchObject({
     kind: 'same-holdings-trades',
-    localTrades: [
-      { date: '2026/12/30', code: '2330', name: '台積電', action: '賣出', qty: 500 },
-    ],
-    remoteTrades: [
-      { date: '2026/12/30', code: '2330', name: '台積電', action: '賣出', qty: 500 },
-    ],
+    localTrades: [{ date: '2026/12/30', code: '2330', name: '台積電', action: '賣出', qty: 500 }],
+    remoteTrades: [{ date: '2026/12/30', code: '2330', name: '台積電', action: '賣出', qty: 500 }],
   })
   expect(o.phoneReopen).toBe('conflict')
   expect(o.phone.sync.readHoldingsSyncMeta('me', o.phone.storage)?.conflict?.kind).toBe(
@@ -322,9 +318,9 @@ it('斷線中重新整理：未存成交批次與當時已知清單留在 localS
 
   reloadedPhone.online = true
   expect(await reloadedPhone.save()).toBe('conflict')
-  expect(
-    reloadedPhone.sync.readHoldingsSyncMeta('me', reloadedPhone.storage)?.conflict?.kind
-  ).toBe('same-holdings-trades')
+  expect(reloadedPhone.sync.readHoldingsSyncMeta('me', reloadedPhone.storage)?.conflict?.kind).toBe(
+    'same-holdings-trades'
+  )
 })
 
 it('斷線中連記兩批成交（賣 200 再賣 300）：兩批都留在 localTrades，且不覆蓋第一批前的 knownTradeBatches', async () => {
@@ -583,7 +579,8 @@ it('不誤報 5：舊版紀錄沒有新欄位照舊安靜，且新紀錄與舊�
       schemaVersion: 1,
       baseVersion: raw.baseVersion ?? null,
       baseFingerprint: typeof raw.baseFingerprint === 'string' ? raw.baseFingerprint : null,
-      pendingFingerprint: typeof raw.pendingFingerprint === 'string' ? raw.pendingFingerprint : null,
+      pendingFingerprint:
+        typeof raw.pendingFingerprint === 'string' ? raw.pendingFingerprint : null,
       dirty: raw.dirty === true,
       conflict: validConflict,
     }

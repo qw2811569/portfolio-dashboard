@@ -8,6 +8,7 @@ import { isInvalidQtyLike } from './holdingDisplayMetrics.js'
 import { normalizeHoldingRow } from './holdings.js'
 import {
   fetchCloudHoldingsSnapshot,
+  findUnseenTradeBatchEntries,
   readHoldingsSyncMeta,
   removeUnsavedHoldingsTradeBatch,
   requestImmediateHoldingsCloudSave,
@@ -26,7 +27,6 @@ import {
   TRADE_AUDIT_TIMEOUT_MS,
 } from './tradeApply.js'
 import { filterActiveAuditEntries, removeCachedAuditBatch } from './tradeAuditCache.js'
-import { findUnseenTradeBatchEntries } from './tradeBatchTracking.js'
 
 export const UNDO_AUDIT_READ_ERROR = '讀不到這批的紀錄，先不能復原，等一下再試'
 export const UNDO_CLOUD_CHANGED_ERROR = '持股版本還沒對上，等存檔完成後再試'

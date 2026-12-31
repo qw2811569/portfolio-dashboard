@@ -34,6 +34,7 @@ import {
   requestImmediateHoldingsCloudSave,
   retryHoldingsCloudSave,
   setConflictCloudHoldings,
+  stableHashHoldingsForCloudSync,
   writeHoldingsSyncMeta,
 } from '../../src/lib/holdingsSync.js'
 import { __resetPortfolioRealtimeSyncForTests } from '../../src/lib/portfolioRealtimeSync.js'
@@ -3251,6 +3252,160 @@ describe('hooks/usePortfolioPersistence · post-22:35 closing report refresh', (
         })
       )
     })
+    unmount()
+  })
+})
+
+describe('PD-91 same-holdings-trades acknowledge', () => {
+  beforeEach(() => {
+    __resetHoldingsCloudSyncRuntimeForTests()
+    const storage = createStorageMock()
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: storage,
+      configurable: true,
+      writable: true,
+    })
+    Object.defineProperty(window, 'localStorage', {
+      value: storage,
+      configurable: true,
+      writable: true,
+    })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+    __resetHoldingsCloudSyncRuntimeForTests()
+    localStorage.clear()
+  })
+
+  it('PD-91: acknowledgeHoldingsConflict clears same-holdings-trades cleanly when holdings match host, allowing next edit to save against v2', async () => {
+    const start = [{ code: '2330', name: '台積電', type: '股票', qty: 1500, cost: 900 }]
+    const edited = [{ code: '2330', name: '台積電', type: '股票', qty: 1000, cost: 900 }]
+    const fingerprint = stableHashHoldingsForCloudSync(start)
+    writeHoldingsSyncMeta('me', {
+      schemaVersion: 1,
+      baseVersion: 'v1',
+      baseFingerprint: fingerprint,
+      dirty: true,
+      conflict: {
+        kind: 'same-holdings-trades',
+        cloudVersion: 'v2',
+        cloudFingerprint: fingerprint,
+        detectedAt: '2026-12-30T02:10:00.000Z',
+        localTrades: [
+          { date: '2026/12/30', code: '2330', name: '台積電', action: '賣出', qty: 500 },
+        ],
+        remoteTrades: [
+          { date: '2026/12/30', code: '2330', name: '台積電', action: '賣出', qty: 500 },
+        ],
+      },
+      unsavedTradeBatches: ['2026-12-30T02:00:00.000Z'],
+      knownTradeBatches: [],
+    })
+    const saveBodies = []
+    global.fetch = vi.fn(async (url, init) => {
+      const body = init?.body ? JSON.parse(init.body) : {}
+      if (String(url).includes('/api/brain') && body.action === 'save-holdings') {
+        saveBodies.push(body)
+        return jsonResponse({ ok: true, version: 'v3' })
+      }
+      return jsonResponse({ ok: true })
+    })
+
+    const props = createPersistenceProps({
+      holdings: start,
+      cloudSync: true,
+      cloudSyncStateRef: { current: { enabled: true, syncedAt: 0 } },
+    })
+    const { result, rerender, unmount } = renderHook((p) => usePortfolioPersistence(p), {
+      initialProps: props,
+    })
+
+    let ackResult
+    await act(async () => {
+      ackResult = await result.current.acknowledgeHoldingsConflict()
+    })
+    expect(ackResult).toMatchObject({ status: 'acknowledged', needsSave: false })
+    expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(null)
+    expect(readHoldingsSyncMeta('me')).toMatchObject({
+      baseVersion: 'v2',
+      dirty: false,
+      conflict: null,
+    })
+    expect(saveBodies).toHaveLength(0)
+
+    vi.useFakeTimers()
+    rerender({ ...props, holdings: edited })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CLOUD_SAVE_DEBOUNCE + 50)
+    })
+    expect(saveBodies).toHaveLength(1)
+    expect(saveBodies[0]).toMatchObject({
+      action: 'save-holdings',
+      expectedVersion: 'v2',
+      data: edited,
+    })
+    unmount()
+  })
+
+  it('PD-91: acknowledgeHoldingsConflict clears conflict and immediately saves when local holdings were edited before ack', async () => {
+    const hostRows = [{ code: '2330', name: '台積電', type: '股票', qty: 1500, cost: 900 }]
+    const edited = [{ code: '2330', name: '台積電', type: '股票', qty: 1000, cost: 900 }]
+    const hostFingerprint = stableHashHoldingsForCloudSync(hostRows)
+    writeHoldingsSyncMeta('me', {
+      schemaVersion: 1,
+      baseVersion: 'v1',
+      baseFingerprint: hostFingerprint,
+      dirty: true,
+      conflict: {
+        kind: 'same-holdings-trades',
+        cloudVersion: 'v2',
+        cloudFingerprint: hostFingerprint,
+        detectedAt: '2026-12-30T02:10:00.000Z',
+        localTrades: [
+          { date: '2026/12/30', code: '2330', name: '台積電', action: '賣出', qty: 500 },
+        ],
+        remoteTrades: [
+          { date: '2026/12/30', code: '2330', name: '台積電', action: '賣出', qty: 500 },
+        ],
+      },
+      unsavedTradeBatches: ['2026-12-30T02:00:00.000Z'],
+      knownTradeBatches: [],
+    })
+    const saveBodies = []
+    global.fetch = vi.fn(async (url, init) => {
+      const body = init?.body ? JSON.parse(init.body) : {}
+      if (String(url).includes('/api/brain') && body.action === 'save-holdings') {
+        saveBodies.push(body)
+        return jsonResponse({ ok: true, version: 'v3' })
+      }
+      return jsonResponse({ ok: true })
+    })
+
+    const props = createPersistenceProps({
+      holdings: edited,
+      cloudSync: true,
+      cloudSyncStateRef: { current: { enabled: true, syncedAt: 0 } },
+    })
+    const { result, unmount } = renderHook((p) => usePortfolioPersistence(p), {
+      initialProps: props,
+    })
+
+    let ackResult
+    await act(async () => {
+      ackResult = await result.current.acknowledgeHoldingsConflict()
+    })
+    expect(ackResult).toMatchObject({ status: 'acknowledged', needsSave: true })
+    await waitFor(() => {
+      expect(saveBodies).toHaveLength(1)
+    })
+    expect(saveBodies[0]).toMatchObject({
+      action: 'save-holdings',
+      expectedVersion: 'v2',
+      data: edited,
+    })
+    expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(null)
     unmount()
   })
 })

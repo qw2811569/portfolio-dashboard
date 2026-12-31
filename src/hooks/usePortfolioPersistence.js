@@ -24,6 +24,7 @@ import { readStoredWatchlist } from '../lib/watchlistSync.js'
 import { isSameDailyReportVersion } from '../lib/dailyReportContract.js'
 import { resolveRuntimeDailyReport } from '../lib/dailyReportRuntimeSelection.js'
 import {
+  acknowledgeSameHoldingsConflict,
   adoptCloudHoldingsLocally,
   clearConflictCloudHoldings,
   consumeImmediateHoldingsCloudSave,
@@ -1464,6 +1465,50 @@ export function usePortfolioPersistence({
     setHoldings,
   ])
 
+  const acknowledgeHoldingsConflict = useCallback(async () => {
+    const epoch = captureImportEpoch()
+    if (!isImportEpochCurrent(epoch)) {
+      emitSaved(APP_TOAST_MESSAGES.importPausedActionBlocked, STATUS_MESSAGE_TIMEOUT_MS.NOTICE)
+      return { status: 'superseded' }
+    }
+    const isStillOnPortfolio = isCurrentHoldingsSyncPortfolio()
+    const currentHoldings = isStillOnPortfolio
+      ? ensureArray(latestHoldingsRef.current)
+      : (readStoredHoldingsForSync(activePortfolioId) ?? ensureArray(holdings))
+    const result = acknowledgeSameHoldingsConflict({
+      portfolioId: activePortfolioId,
+      holdings: currentHoldings,
+      onMetaChange: applyHoldingsSyncMeta,
+    })
+    holdingsCloudSyncBaselineRef.current.set(
+      activePortfolioId,
+      stableHashHoldingsForCloudSync(currentHoldings)
+    )
+    if (result.status === 'acknowledged') {
+      if (result.needsSave) {
+        if (isStillOnPortfolio) {
+          scheduleHoldingsCloudSave(currentHoldings, { immediate: true })
+        }
+      } else {
+        publishHoldingsCloudSyncStatus(activePortfolioId, 'saved')
+        if (isStillOnPortfolio) {
+          markCloudSyncCompleted()
+        }
+      }
+    }
+    return result
+  }, [
+    activePortfolioId,
+    applyHoldingsSyncMeta,
+    captureImportEpoch,
+    emitSaved,
+    holdings,
+    isCurrentHoldingsSyncPortfolio,
+    isImportEpochCurrent,
+    markCloudSyncCompleted,
+    scheduleHoldingsCloudSave,
+  ])
+
   useEffect(
     () => () => {
       Object.values(cloudSaveTimersRef.current).forEach(clearTimeout)
@@ -1475,5 +1520,6 @@ export function usePortfolioPersistence({
     persistTargetTransaction,
     adoptCloudHoldings,
     overwriteCloudWithLocal,
+    acknowledgeHoldingsConflict,
   }
 }

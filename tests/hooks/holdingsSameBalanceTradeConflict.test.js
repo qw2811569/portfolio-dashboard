@@ -105,13 +105,19 @@ async function makeDevice(name, existingStorage = null) {
   d.key = d.sync.getHoldingsStorageKey('me')
   d.holdings = () => JSON.parse(d.storage.getItem(d.key) || '[]')
   d.log = () => d.local.readMeLists().tradeLog
-  d.open = ({ syncListsFirst = false, skipListsSyncAfter = false, fetchImpl = d.fetch } = {}) =>
+  d.open = ({
+    syncListsFirst = false,
+    skipListsSyncAfter = false,
+    runAutoSave = false,
+    fetchImpl = d.fetch,
+  } = {}) =>
     d.use(async () => {
       if (syncListsFirst) {
         await d.listsSync.syncMePortfolioListsOnce({ fetchImpl })
       }
       const cloud = await d.sync.fetchCloudHoldingsSnapshot({ fetchImpl })
       const has = d.sync.hasStoredHoldingsKey('me')
+      const tradeLog = d.log()
       const a = d.sync.arbitrateHoldingsBootstrap({
         localHoldings: has ? d.holdings() : [],
         cloudHoldings: cloud.holdings,
@@ -121,7 +127,7 @@ async function makeDevice(name, existingStorage = null) {
         localIsSeedFallback: false,
         syncMeta: d.sync.readHoldingsSyncMeta('me'),
         tradeReceipts: cloud.tradeReceipts,
-        tradeLog: d.log(),
+        tradeLog,
         now: '2026-12-30T02:10:00.000Z',
       })
       if (a.shouldAdoptCloud) {
@@ -131,6 +137,14 @@ async function makeDevice(name, existingStorage = null) {
         d.sync.releaseUnsavedTradeBatches('me', a.releasedTradeBatches)
       }
       if (a.shouldWriteMeta) d.sync.writeHoldingsSyncMeta('me', a.nextMeta)
+      if (runAutoSave && a.canAutoSave) {
+        await d.sync.saveVersionedHoldings({
+          portfolioId: 'me',
+          holdings: d.holdings(),
+          tradeLog,
+          fetchImpl,
+        })
+      }
       if (!skipListsSyncAfter) {
         await d.listsSync.syncMePortfolioListsOnce({ fetchImpl })
       }
@@ -1737,12 +1751,262 @@ it('Fix-4 single-exit matrix：除五個出口外，任何寫入入口都不能�
     unreceived,
   ])
 
+  // Non-release write 6: existing same-holdings-trades reload (unchanged & edited holdings) keeps batch.
+  for (const rows of [START, otherRows]) {
+    seedMeta()
+    dev.sync.writeHoldingsSyncMeta(
+      'me',
+      {
+        schemaVersion: 1,
+        baseVersion: 'v1',
+        baseFingerprint: baseFp,
+        pendingFingerprint: null,
+        dirty: true,
+        conflict: {
+          kind: 'same-holdings-trades',
+          cloudVersion: 'v2',
+          cloudFingerprint: baseFp,
+          detectedAt: '2026-12-30T09:05:00.000Z',
+          localTrades: [],
+          localTradesMore: 0,
+          localTradeBatches: [unreceived],
+          remoteTrades: [],
+          remoteTradesMore: 0,
+          remoteTradeBatches: [],
+        },
+        unsavedTradeBatches: [unreceived],
+      },
+      dev.storage
+    )
+    const a = dev.sync.arbitrateHoldingsBootstrap({
+      localHoldings: rows,
+      cloudHoldings: START,
+      cloudVersion: 'v2',
+      cloudAvailable: true,
+      localKeyExists: true,
+      localIsSeedFallback: false,
+      syncMeta: dev.sync.readHoldingsSyncMeta('me', dev.storage),
+      tradeReceipts: [],
+      tradeLog: [],
+      now: '2026-12-30T09:06:00.000Z',
+    })
+    if (a.shouldWriteMeta && a.nextMeta) {
+      dev.sync.writeHoldingsSyncMeta('me', a.nextMeta, dev.storage)
+    }
+    expect(dev.sync.readHoldingsSyncMeta('me', dev.storage)?.unsavedTradeBatches).toEqual([
+      unreceived,
+    ])
+  }
+
+  // Non-release write 7: M3 same-version day-trade bootstrap keeps batch until auto-save succeeds.
+  seedMeta()
+  const dayTradeBoot = dev.sync.arbitrateHoldingsBootstrap({
+    localHoldings: START,
+    cloudHoldings: START,
+    cloudVersion: 'v1',
+    cloudAvailable: true,
+    localKeyExists: true,
+    localIsSeedFallback: false,
+    syncMeta: dev.sync.readHoldingsSyncMeta('me', dev.storage),
+    tradeReceipts: [],
+    tradeLog: [],
+    now: '2026-12-30T09:06:00.000Z',
+  })
+  expect(dayTradeBoot.decision).toBe('keep-local')
+  expect(dayTradeBoot.canAutoSave).toBe(true)
+  dev.sync.writeHoldingsSyncMeta('me', dayTradeBoot.nextMeta, dev.storage)
+  expect(dev.sync.readHoldingsSyncMeta('me', dev.storage)?.unsavedTradeBatches).toEqual([
+    unreceived,
+  ])
+
+  // Non-release write 8: backup import WITHOUT holdings keeps batch.
+  seedMeta()
+  dev.sync.writeHoldingsSyncMeta(
+    'me',
+    {
+      schemaVersion: 1,
+      baseVersion: 'v1',
+      baseFingerprint: baseFp,
+      pendingFingerprint: null,
+      dirty: false,
+      conflict: null,
+    },
+    dev.storage
+  )
+  expect(dev.sync.readHoldingsSyncMeta('me', dev.storage)?.unsavedTradeBatches).toEqual([
+    unreceived,
+  ])
+
+  // Allowed exit 1: save succeeded removes sent batch only, keeping a mid-flight batch.
+  const newerBatch = '2026-12-30T09:10:00.000Z'
+  seedMeta()
+  await dev.saveWithFetch(async (_url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : {}
+    if (body.action === 'save-holdings') {
+      dev.sync.recordUnsavedHoldingsTradeBatch('me', newerBatch, dev.storage)
+      return { ok: true, status: 200, json: async () => ({ ok: true, version: 'v2' }) }
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ holdings: START, version: 'v1', tradeReceipts: [] }),
+    }
+  })
+  expect(dev.sync.readHoldingsSyncMeta('me', dev.storage)?.unsavedTradeBatches).toEqual([
+    newerBatch,
+  ])
+
+  // Allowed exit 2a: partial & full receipt confirmation on arbitrateHoldingsBootstrap.
+  const receivedBatch = '2026-12-30T08:50:00.000Z'
+  const partialReceipt = [
+    { batches: [receivedBatch], version: 'v2', savedAt: '2026-12-30T08:50:01.000Z' },
+  ]
+  seedMeta()
+  dev.sync.recordUnsavedHoldingsTradeBatch('me', receivedBatch, dev.storage)
+  const partialBoot = dev.sync.arbitrateHoldingsBootstrap({
+    localHoldings: START,
+    cloudHoldings: START,
+    cloudVersion: 'v2',
+    cloudAvailable: true,
+    localKeyExists: true,
+    localIsSeedFallback: false,
+    syncMeta: dev.sync.readHoldingsSyncMeta('me', dev.storage),
+    tradeReceipts: partialReceipt,
+    tradeLog: [],
+    now: '2026-12-30T09:07:00.000Z',
+  })
+  dev.sync.releaseUnsavedTradeBatches('me', partialBoot.releasedTradeBatches, dev.storage)
+  dev.sync.writeHoldingsSyncMeta('me', partialBoot.nextMeta, dev.storage)
+  expect(dev.sync.readHoldingsSyncMeta('me', dev.storage)?.unsavedTradeBatches).toEqual([
+    unreceived,
+  ])
+  const fullBoot = dev.sync.arbitrateHoldingsBootstrap({
+    localHoldings: START,
+    cloudHoldings: START,
+    cloudVersion: 'v3',
+    cloudAvailable: true,
+    localKeyExists: true,
+    localIsSeedFallback: false,
+    syncMeta: dev.sync.readHoldingsSyncMeta('me', dev.storage),
+    tradeReceipts: [
+      ...partialReceipt,
+      { batches: [unreceived], version: 'v3', savedAt: '2026-12-30T09:01:00.000Z' },
+    ],
+    tradeLog: [],
+    now: '2026-12-30T09:08:00.000Z',
+  })
+  dev.sync.releaseUnsavedTradeBatches('me', fullBoot.releasedTradeBatches, dev.storage)
+  dev.sync.writeHoldingsSyncMeta('me', fullBoot.nextMeta, dev.storage)
+  expect(dev.sync.readHoldingsSyncMeta('me', dev.storage)?.unsavedTradeBatches).toBeUndefined()
+
+  // Allowed exit 2b: partial & full receipt confirmation on 409 reconcileHoldingsVersionConflict.
+  seedMeta()
+  dev.sync.recordUnsavedHoldingsTradeBatch('me', receivedBatch, dev.storage)
+  await dev.saveWithFetch(async (_url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : {}
+    if (body.action === 'save-holdings') {
+      return { ok: false, status: 409, json: async () => ({ error: 'conflict' }) }
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ holdings: START, version: 'v2', tradeReceipts: partialReceipt }),
+    }
+  })
+  expect(dev.sync.readHoldingsSyncMeta('me', dev.storage)?.unsavedTradeBatches).toEqual([
+    unreceived,
+  ])
+  await dev.saveWithFetch(async (_url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : {}
+    if (body.action === 'save-holdings') {
+      return { ok: false, status: 409, json: async () => ({ error: 'conflict' }) }
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        holdings: START,
+        version: 'v3',
+        tradeReceipts: [
+          ...partialReceipt,
+          { batches: [unreceived], version: 'v3', savedAt: '2026-12-30T09:01:00.000Z' },
+        ],
+      }),
+    }
+  })
+  expect(dev.sync.readHoldingsSyncMeta('me', dev.storage)?.unsavedTradeBatches).toBeUndefined()
+
+  // Allowed exit 2c: 409 lost-response retry releases confirmed older batch, keeps newer unreceived.
+  dev.storage.setItem(
+    'pf-me-holdings-sync-v1',
+    JSON.stringify({
+      schemaVersion: 1,
+      baseVersion: 'v1',
+      baseFingerprint: baseFp,
+      pendingFingerprint: dev.sync.stableHashHoldingsForCloudSync(otherRows),
+      dirty: true,
+      conflict: null,
+      unsavedTradeBatches: [receivedBatch, unreceived],
+    })
+  )
+  dev.setHoldings(START)
+  await dev.saveWithFetch(async (_url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : {}
+    if (body.action === 'save-holdings') {
+      return { ok: false, status: 409, json: async () => ({ error: 'conflict' }) }
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ holdings: otherRows, version: 'v2', tradeReceipts: partialReceipt }),
+    }
+  })
+  expect(dev.sync.readHoldingsSyncMeta('me', dev.storage)?.unsavedTradeBatches).toEqual([
+    unreceived,
+  ])
+
   // Allowed exit 3: removeUnsavedHoldingsTradeBatch.
   seedMeta()
   dev.sync.removeUnsavedHoldingsTradeBatch('me', unreceived, dev.storage)
   expect(dev.sync.readHoldingsSyncMeta('me', dev.storage)?.unsavedTradeBatches).toBeUndefined()
 
-  // Allowed exit 5: adoptCloudHoldingsLocally.
+  // Allowed exit 4: acknowledgeSameHoldingsConflict removes banner-listed batches only.
+  seedMeta()
+  dev.sync.writeHoldingsSyncMeta(
+    'me',
+    {
+      schemaVersion: 1,
+      baseVersion: 'v1',
+      baseFingerprint: baseFp,
+      pendingFingerprint: null,
+      dirty: true,
+      conflict: {
+        kind: 'same-holdings-trades',
+        cloudVersion: 'v2',
+        cloudFingerprint: baseFp,
+        detectedAt: '2026-12-30T09:05:00.000Z',
+        localTrades: [],
+        localTradesMore: 0,
+        localTradeBatches: [unreceived],
+        remoteTrades: [],
+        remoteTradesMore: 0,
+        remoteTradeBatches: [],
+      },
+      unsavedTradeBatches: [unreceived, newerBatch],
+    },
+    dev.storage
+  )
+  const ack = dev.sync.acknowledgeSameHoldingsConflict({
+    portfolioId: 'me',
+    holdings: START,
+    storage: dev.storage,
+  })
+  expect(ack.needsSave).toBe(true)
+  expect(dev.sync.readHoldingsSyncMeta('me', dev.storage)?.unsavedTradeBatches).toEqual([
+    newerBatch,
+  ])
+
+  // Allowed exit 5a: adoptCloudHoldingsLocally.
   seedMeta()
   await dev.use(() =>
     dev.sync.adoptCloudHoldingsLocally({
@@ -1756,4 +2020,265 @@ it('Fix-4 single-exit matrix：除五個出口外，任何寫入入口都不能�
     })
   )
   expect(dev.sync.readHoldingsSyncMeta('me', dev.storage)?.unsavedTradeBatches).toBeUndefined()
+
+  // Allowed exit 5b: backup import WITH holdings releases all.
+  seedMeta()
+  dev.sync.releaseUnsavedTradeBatches('me', 'all', dev.storage)
+  expect(dev.sync.readHoldingsSyncMeta('me', dev.storage)?.unsavedTradeBatches).toBeUndefined()
+})
+
+it('Fix-5 M3：只有手機離線當沖買又賣光（主機版本未變），重開或網路恢復皆不誤報且寫收據', async () => {
+  const DAY_TRADE_START = [
+    { code: '2330', name: '台積電', type: '股票', qty: 2000, cost: 900, price: 980, alert: '' },
+  ]
+  const freshHost = async () => {
+    if (tempDir) await rm(tempDir, { recursive: true, force: true })
+    tempDir = await mkdtemp(path.join(os.tmpdir(), 'gap-m3-'))
+    vi.stubEnv('STORAGE_LOCAL_DATA_DIR', tempDir)
+    await seedHost(DAY_TRADE_START)
+  }
+  const readReceipts = async () => {
+    const raw = await callHost('/api/brain', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'load-holdings' }),
+    })
+    return (await raw.json()).tradeReceipts || []
+  }
+
+  // Case A: single batch offline (buy 100 2317 + sell 100 2317) -> reopen.
+  await freshHost()
+  const p1 = await makeDevice('當沖同批')
+  expect(await p1.open()).toBe('adopt-cloud')
+  p1.online = false
+  await p1.use(async () => {
+    await p1.trade.persistTradeApply({
+      portfolioId: 'me',
+      holdings: p1.holdings(),
+      tradeLog: p1.log(),
+      trades: [
+        { date: '2026/12/30', code: '2317', name: '鴻海', action: '買進', qty: 100, price: 180 },
+        { date: '2026/12/30', code: '2317', name: '鴻海', action: '賣出', qty: 100, price: 185 },
+      ],
+      tradeDate: '2026/12/30',
+      now: new Date('2026-12-30T03:00:00.000Z'),
+      disclaimerAckedAt: '2026-12-30T03:00:00.000Z',
+    })
+  })
+  const b1 = p1.sync.readHoldingsSyncMeta('me', p1.storage)?.unsavedTradeBatches
+  expect(b1).toHaveLength(1)
+  expect(await p1.save()).toBe('deferred')
+  p1.online = true
+  expect(await p1.open({ runAutoSave: true })).toBe('keep-local')
+  const m1 = p1.sync.readHoldingsSyncMeta('me', p1.storage)
+  expect(m1?.conflict).toBeNull()
+  expect(m1?.dirty).toBe(false)
+  expect(m1?.unsavedTradeBatches).toBeUndefined()
+  const r1 = (await readReceipts()).flatMap((e) => e.batches)
+  expect(r1).toContain(b1[0])
+
+  // Case B: two separate batches offline (buy 100 2317, then sell 100 2317) -> reopen.
+  await freshHost()
+  const p2 = await makeDevice('當沖兩批')
+  expect(await p2.open()).toBe('adopt-cloud')
+  p2.online = false
+  await p2.tradeCode('2317', '鴻海', '買進', 100, 180, '2026-12-30T03:10:00.000Z')
+  await p2.tradeCode('2317', '鴻海', '賣出', 100, 185, '2026-12-30T03:11:00.000Z')
+  const b2 = p2.sync.readHoldingsSyncMeta('me', p2.storage)?.unsavedTradeBatches
+  expect(b2).toHaveLength(2)
+  p2.online = true
+  expect(await p2.open({ runAutoSave: true })).toBe('keep-local')
+  const m2 = p2.sync.readHoldingsSyncMeta('me', p2.storage)
+  expect(m2?.conflict).toBeNull()
+  expect(m2?.dirty).toBe(false)
+  expect(m2?.unsavedTradeBatches).toBeUndefined()
+  const r2 = (await readReceipts()).flatMap((e) => e.batches)
+  expect(r2).toEqual(expect.arrayContaining(b2))
+
+  // Case C: online recovery WITHOUT reopen (lists sync auto-resend) for both single & two batches.
+  for (const mode of ['single-batch', 'two-batches']) {
+    await freshHost()
+    const p3 = await makeDevice(`當沖不重開-${mode}`)
+    expect(await p3.open()).toBe('adopt-cloud')
+    const unregister = p3.sync.registerHoldingsCloudSaveRuntime('me', {
+      isCloudEnabled: () => true,
+      retry: () => p3.saveWithFetch(),
+    })
+    p3.online = false
+    if (mode === 'single-batch') {
+      await p3.use(async () => {
+        await p3.trade.persistTradeApply({
+          portfolioId: 'me',
+          holdings: p3.holdings(),
+          tradeLog: p3.log(),
+          trades: [
+            { date: '2026/12/30', code: '2317', name: '鴻海', action: '買進', qty: 100, price: 180 },
+            { date: '2026/12/30', code: '2317', name: '鴻海', action: '賣出', qty: 100, price: 185 },
+          ],
+          tradeDate: '2026/12/30',
+          now: new Date('2026-12-30T03:20:00.000Z'),
+          disclaimerAckedAt: '2026-12-30T03:20:00.000Z',
+        })
+      })
+    } else {
+      await p3.tradeCode('2317', '鴻海', '買進', 100, 180, '2026-12-30T03:20:00.000Z')
+      await p3.tradeCode('2317', '鴻海', '賣出', 100, 185, '2026-12-30T03:21:00.000Z')
+    }
+    const b3 = p3.sync.readHoldingsSyncMeta('me', p3.storage)?.unsavedTradeBatches
+    expect(b3).toHaveLength(mode === 'single-batch' ? 1 : 2)
+    p3.online = true
+    await p3.syncLists()
+    await new Promise((r) => setTimeout(r, 30))
+    const m3 = p3.sync.readHoldingsSyncMeta('me', p3.storage)
+    expect(m3?.conflict).toBeNull()
+    expect(m3?.dirty).toBe(false)
+    expect(m3?.unsavedTradeBatches).toBeUndefined()
+    const r3 = (await readReceipts()).flatMap((e) => e.batches)
+    expect(r3).toEqual(expect.arrayContaining(b3))
+    unregister()
+  }
+
+  // Guard: when baseVersion is null or host version moved, same holdings still raises conflict.
+  const guardDev = await makeDevice('當沖守門')
+  const baseFp = guardDev.sync.stableHashHoldingsForCloudSync(START)
+  for (const [baseVersion, cloudVersion] of [
+    [null, 'v1'],
+    ['v1', 'v2'],
+  ]) {
+    const a = guardDev.sync.arbitrateHoldingsBootstrap({
+      localHoldings: START,
+      cloudHoldings: START,
+      cloudVersion,
+      cloudAvailable: true,
+      localKeyExists: true,
+      localIsSeedFallback: false,
+      syncMeta: {
+        schemaVersion: 1,
+        baseVersion,
+        baseFingerprint: baseFp,
+        dirty: true,
+        conflict: null,
+        unsavedTradeBatches: ['2026-12-30T03:30:00.000Z'],
+      },
+      tradeReceipts: [],
+      tradeLog: [],
+      now: '2026-12-30T03:31:00.000Z',
+    })
+    expect(a.decision).toBe('conflict')
+    expect(a.nextMeta?.conflict?.kind).toBe('same-holdings-trades')
+  }
+})
+
+it('Fix-5 M1 後半：覆寫等待期間又記新成交，橫幅只列按下去當下的批次，確認後仍保留並帶上新批次', async () => {
+  await seedHost()
+  const pc = await makeDevice('電腦')
+  const phone = await makeDevice('手機')
+  expect(await pc.open()).toBe('adopt-cloud')
+  expect(await phone.open()).toBe('adopt-cloud')
+
+  phone.online = false
+  await phone.sell(300, 980, '2026-12-30T04:00:00.000Z')
+  await phone.sell(200, 980, '2026-12-30T04:01:00.000Z')
+  const b300 = '2026-12-30T04:00:00.000Z'
+  const b200 = '2026-12-30T04:01:00.000Z'
+  const b100 = '2026-12-30T04:02:00.000Z'
+
+  await pc.sell(500, 990, '2026-12-30T04:00:30.000Z')
+  expect(await pc.save()).toBe('saved')
+
+  let releaseLoad
+  const loadDeferred = new Promise((resolve) => {
+    releaseLoad = resolve
+  })
+  const owPromise = phone.use(() =>
+    phone.sync.overwriteCloudHoldingsWithLocal({
+      portfolioId: 'me',
+      holdings: phone.holdings(),
+      tradeLog: [...phone.log()],
+      fetchImpl: async (url, init) => {
+        const body = init?.body ? JSON.parse(init.body) : {}
+        if (body.action === 'load-holdings') return loadDeferred
+        return callHost(url, init)
+      },
+      now: '2026-12-30T04:03:00.000Z',
+    })
+  )
+
+  // Wait until click snapshot is captured, then record a 3rd sell (100 shares -> 1,400) while in flight.
+  await new Promise((r) => setTimeout(r, 10))
+  await phone.sell(100, 980, b100)
+  expect(phone.holdings()[0].qty).toBe(1400)
+
+  const hostRes = await callHost('/api/brain', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'load-holdings' }),
+  })
+  const hostBody = await hostRes.json()
+  releaseLoad({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      holdings: hostBody.holdings,
+      version: hostBody.version,
+      tradeReceipts: [],
+    }),
+  })
+
+  const owResult = await owPromise
+  expect(owResult.status).toBe('conflict')
+  expect(owResult.meta?.conflict?.kind).toBe('same-holdings-trades')
+  expect(owResult.meta?.conflict?.localTradeBatches).toEqual([b300, b200])
+  expect(owResult.meta?.unsavedTradeBatches).toEqual([b300, b200, b100])
+  expect(phone.sync.readHoldingsSyncMeta('me', phone.storage)?.unsavedTradeBatches).toEqual([
+    b300,
+    b200,
+    b100,
+  ])
+
+  const ack = phone.sync.acknowledgeSameHoldingsConflict({
+    portfolioId: 'me',
+    holdings: phone.holdings(),
+    storage: phone.storage,
+  })
+  expect(ack.needsSave).toBe(true)
+  expect(phone.sync.readHoldingsSyncMeta('me', phone.storage)?.unsavedTradeBatches).toEqual([b100])
+
+  phone.online = true
+  const savedAfter = await phone.save()
+  expect(savedAfter).toBe('saved')
+  const finalHost = await (
+    await callHost('/api/brain', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'load-holdings' }),
+    })
+  ).json()
+  expect(finalHost.holdings[0].qty).toBe(1400)
+  expect(finalHost.tradeReceipts.flatMap((e) => e.batches)).toContain(b100)
+})
+
+it('Fix-5 m1：純本機組合記多筆成交不會累積 unsavedTradeBatches', async () => {
+  const dev = await makeDevice('純本機')
+  await dev.use(async () => {
+    dev.storage.setItem(dev.sync.getHoldingsStorageKey('demo'), JSON.stringify(START))
+    for (let i = 0; i < 3; i += 1) {
+      await dev.trade.persistTradeApply({
+        portfolioId: 'demo',
+        holdings: JSON.parse(dev.storage.getItem(dev.sync.getHoldingsStorageKey('demo')) || '[]'),
+        tradeLog: [],
+        trades: [
+          {
+            date: '2026/12/30',
+            code: '2330',
+            name: '台積電',
+            action: '賣出',
+            qty: 100,
+            price: 980,
+          },
+        ],
+        tradeDate: '2026/12/30',
+        now: new Date(`2026-12-30T05:0${i}:00.000Z`),
+        disclaimerAckedAt: `2026-12-30T05:0${i}:00.000Z`,
+      })
+    }
+  })
+  expect(dev.sync.readHoldingsSyncMeta('demo', dev.storage)?.unsavedTradeBatches).toBeUndefined()
 })

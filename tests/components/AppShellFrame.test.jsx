@@ -394,6 +394,42 @@ describe('components/AppShellFrame.jsx', () => {
     expect(tradeList).toHaveTextContent('另一台也記了成交，請看交易日誌')
   })
 
+  it('does not show network error copy when overwrite transitions into same-holdings-trades', async () => {
+    const overwriteSame = vi.fn().mockResolvedValue({
+      status: 'conflict',
+      meta: { conflict: { kind: 'same-holdings-trades', cloudVersion: 'v2' } },
+    })
+    const view = renderReadyAppShellFrame({
+      holdingsSync: {
+        conflict: { kind: 'concurrent', cloudVersion: 'v2' },
+        adoptCloudHoldings: vi.fn(),
+        overwriteCloudWithLocal: overwriteSame,
+      },
+    })
+    fireEvent.click(screen.getByTestId('holdings-sync-local'))
+    await waitFor(() => expect(overwriteSame).toHaveBeenCalledTimes(1))
+    expect(screen.queryByTestId('holdings-sync-conflict-error')).toBeNull()
+
+    view.unmount()
+    const overwriteConcurrent = vi.fn().mockResolvedValue({
+      status: 'conflict',
+      meta: { conflict: { kind: 'concurrent', cloudVersion: 'v3' } },
+    })
+    renderReadyAppShellFrame({
+      holdingsSync: {
+        conflict: { kind: 'concurrent', cloudVersion: 'v2' },
+        adoptCloudHoldings: vi.fn(),
+        overwriteCloudWithLocal: overwriteConcurrent,
+      },
+    })
+    fireEvent.click(screen.getByTestId('holdings-sync-local'))
+    await waitFor(() =>
+      expect(screen.getByTestId('holdings-sync-conflict-error')).toHaveTextContent(
+        '請確認網路後再選一次'
+      )
+    )
+  })
+
   it('suppresses global overlays in canonical capture mode', () => {
     window.history.replaceState({}, '', '/portfolio/me/holdings?capture=canonical')
 

@@ -2821,18 +2821,11 @@ describe('LogPanel PD-90 client-side last-batch trade undo', () => {
     expect(setHoldings).not.toHaveBeenCalled()
     expect(setTradeLog).not.toHaveBeenCalled()
     expect(localStorage.getItem('pf-me-holdings-v2')).toBe(holdingsSnapshot)
+    const expectedRemoteRow = JSON.parse(JSON.stringify(remoteTrade))
+    const expectedLocalRow = JSON.parse(JSON.stringify(tradeLog[0]))
     const syncedLog = JSON.parse(localStorage.getItem(ME_TRADE_LOG_KEY) || '[]')
-    expect(syncedLog).toHaveLength(2)
-    expect(syncedLog.map((row) => row.id)).toEqual(
-      expect.arrayContaining([remoteTrade.id, tradeLog[0].id])
-    )
-    expect(syncedLog.find((row) => row.id === remoteTrade.id)).toMatchObject({
-      code: '2317',
-      qty: 1000,
-      price: 180,
-      loggedAt: '2026-12-20T01:40:00.000Z',
-    })
-    expect(syncedLog.every((row) => !row.undoneAt)).toBe(true)
+    expect(syncedLog).toEqual([expectedRemoteRow, expectedLocalRow])
+    expect(syncedLog.every((row) => !('undoneAt' in row))).toBe(true)
   })
 
   it('Round 13 (M01, m01, m03): shows offline limitation note above confirm actions and blocks confirm when only trade-audit gains an unseen batch while hiding the undo button', async () => {

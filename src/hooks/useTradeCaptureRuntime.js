@@ -1,5 +1,6 @@
 import { captureClientDiagnostic } from '../lib/runtimeLogger.js'
 import { readTradeBatchStamp, recordUnsavedHoldingsTradeBatch } from '../lib/holdingsSync.js'
+import { isHostSyncedPortfolio } from '../lib/portfolioListsLocal.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MEMO_Q, PARSE_PROMPT } from '../constants.js'
 import { API_ENDPOINTS } from '../lib/apiEndpoints.js'
@@ -520,7 +521,7 @@ export function useTradeCaptureRuntime({
           return
         }
         const batchLoggedAt = readTradeBatchStamp(entries[0]?.loggedAt)
-        if (batchLoggedAt) {
+        if (batchLoggedAt && isHostSyncedPortfolio(normalizedPortfolioId)) {
           recordUnsavedHoldingsTradeBatch(normalizedPortfolioId, batchLoggedAt)
         }
         setHoldings(nextHoldings)

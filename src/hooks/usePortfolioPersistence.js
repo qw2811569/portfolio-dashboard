@@ -29,6 +29,7 @@ import {
   clearConflictCloudHoldings,
   consumeHoldingsPostSaveRetry,
   consumeImmediateHoldingsCloudSave,
+  getHoldingsCloudSyncStatus,
   isHoldingsSyncPortfolioCurrent,
   markHoldingsSyncDirty,
   mergeHoldingsTargetOrigin,
@@ -392,7 +393,16 @@ export function usePortfolioPersistence({
           canCommit: () => isImportEpochCurrent(epoch) && saveSeq === holdingsSaveSeqRef.current,
           canAdvanceBase: () => isImportEpochCurrent(epoch),
         })
-        if (!isImportEpochCurrent(epoch) || saveSeq !== holdingsSaveSeqRef.current) return
+        if (!isImportEpochCurrent(epoch)) {
+          if (
+            saveSeq === holdingsSaveSeqRef.current &&
+            getHoldingsCloudSyncStatus(activePortfolioId) === 'saving'
+          ) {
+            publishHoldingsCloudSyncStatus(activePortfolioId, 'failed')
+          }
+          return
+        }
+        if (saveSeq !== holdingsSaveSeqRef.current) return
         if (result?.status === 'saved' || result?.status === 'clean') {
           consumeHoldingsPostSaveRetry(activePortfolioId)
           publishHoldingsCloudSyncStatus(activePortfolioId, 'saved')
@@ -556,6 +566,9 @@ export function usePortfolioPersistence({
       }
       if (baseline === currentHash) {
         savePortfolioData(activePortfolioId, PORTFOLIO_ALIAS_TO_SUFFIX.holdings, holdings)
+        if (syncMeta?.unsavedTradeBatches?.length && !syncMeta.conflict) {
+          scheduleHoldingsCloudSave(holdings)
+        }
         return
       }
     }
@@ -1399,7 +1412,7 @@ export function usePortfolioPersistence({
     const sentHoldings = ensureArray(holdings)
     const sentHash = stableHashHoldingsForCloudSync(sentHoldings)
     const actionSeq = ++holdingsSaveSeqRef.current
-    const tradeLog = Array.isArray(latestTradeLogRef.current) ? latestTradeLogRef.current : []
+    const tradeLog = Array.isArray(latestTradeLogRef.current) ? [...latestTradeLogRef.current] : []
     const result = await overwriteCloudHoldingsWithLocal({
       portfolioId: activePortfolioId,
       holdings: sentHoldings,
@@ -1429,7 +1442,9 @@ export function usePortfolioPersistence({
         savePortfolioData(activePortfolioId, PORTFOLIO_ALIAS_TO_SUFFIX.holdings, mergedLatest)
         if (isStillOnPortfolio) setHoldings(mergedLatest)
       }
-      const hasNewerLocalHoldings = stableHashHoldingsForCloudSync(latestForPortfolio) !== sentHash
+      const hasNewerLocalHoldings =
+        stableHashHoldingsForCloudSync(latestForPortfolio) !== sentHash ||
+        Boolean(readHoldingsSyncMeta(activePortfolioId)?.unsavedTradeBatches?.length)
       if (hasNewerLocalHoldings) {
         markHoldingsSyncDirty(activePortfolioId, mergedLatest)
         if (isStillOnPortfolio) {

@@ -3,6 +3,7 @@
 import { OWNER_PORTFOLIO_ID } from '../constants.js'
 import { API_ENDPOINTS } from './apiEndpoints.js'
 import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
+import { isHostSyncedPortfolio } from './portfolioListsLocal.js'
 import { mergeHoldingsTargetOrigin } from './targetProvenance.js'
 
 export { mergeHoldingsTargetOrigin }
@@ -266,47 +267,67 @@ function resolveMatchingCloudHoldings({
   holdings,
   cloud,
   meta,
+  batchesToCheck,
   tradeLog,
   now,
   storage,
   onMetaChange,
 }) {
-  const curUnsaved = meta?.unsavedTradeBatches || []
-  const unreceived = findUnreceivedBatches(curUnsaved, cloud.tradeReceipts)
-  const confirmed = subtractBatches(curUnsaved, unreceived)
+  const checkedBatches = normalizeBatchList(batchesToCheck ?? meta?.unsavedTradeBatches)
+  const unreceived = findUnreceivedBatches(checkedBatches, cloud.tradeReceipts)
+  const confirmed = subtractBatches(checkedBatches, unreceived)
   if (confirmed.length) releaseUnsavedTradeBatches(portfolioId, confirmed, storage)
   const cloudFp = stableHashHoldingsForCloudSync(cloud.holdings)
   const nextMeta = unreceived.length
-    ? buildSameHoldingsConflictMeta(meta, cloud, cloudFp, unreceived, curUnsaved, tradeLog, now)
+    ? buildSameHoldingsConflictMeta({
+        syncMeta: meta,
+        cloudVersion: cloud.version,
+        cloudFingerprint: cloudFp,
+        unreceivedBatches: unreceived,
+        excludeBatches: checkedBatches,
+        tradeReceipts: cloud.tradeReceipts,
+        tradeLog,
+        now,
+      })
     : createCleanHoldingsSyncMeta(cloud.version, holdings)
   if (!unreceived.length) clearSentHoldingsSinceBase(portfolioId, storage)
   clearConflictCloudHoldings(portfolioId)
   writeHoldingsSyncMeta(portfolioId, nextMeta, storage)
-  onMetaChange?.(nextMeta)
+  const persistedMeta = readHoldingsSyncMeta(portfolioId, storage) || nextMeta
+  onMetaChange?.(persistedMeta)
   return {
     status: unreceived.length ? 'conflict' : 'clean',
-    meta: nextMeta,
+    meta: persistedMeta,
     cloudHoldings: cloud.holdings,
   }
 }
-function buildSameHoldingsConflictMeta(meta, cloud, fp, unrec, excl, log, now) {
-  const ver = toOpaqueVersion(cloud.version)
-  const local = buildTradeSnapshot(unrec, log)
+function buildSameHoldingsConflictMeta({
+  syncMeta,
+  cloudVersion,
+  cloudFingerprint,
+  unreceivedBatches,
+  excludeBatches = unreceivedBatches,
+  tradeReceipts,
+  tradeLog,
+  now,
+}) {
+  const ver = toOpaqueVersion(cloudVersion)
+  const local = buildTradeSnapshot(unreceivedBatches, tradeLog)
   const remoteIds = collectRemoteBatchesSinceBase(
-    cloud.tradeReceipts,
-    meta?.baseVersion ?? null,
-    new Set(normalizeBatchList(excl))
+    tradeReceipts,
+    syncMeta?.baseVersion ?? null,
+    new Set(normalizeBatchList(excludeBatches))
   )
-  const remote = buildTradeSnapshot(remoteIds, log)
+  const remote = buildTradeSnapshot(remoteIds, tradeLog)
   return {
     schemaVersion: HOLDINGS_SYNC_SCHEMA_VERSION,
-    baseVersion: meta?.baseVersion ?? ver,
-    baseFingerprint: meta?.baseFingerprint ?? fp,
+    baseVersion: syncMeta?.baseVersion ?? ver,
+    baseFingerprint: syncMeta?.baseFingerprint ?? cloudFingerprint,
     dirty: true,
     conflict: {
       kind: 'same-holdings-trades',
       cloudVersion: ver,
-      cloudFingerprint: fp,
+      cloudFingerprint,
       detectedAt: String(now || ''),
       localTrades: local.rows,
       localTradesMore: local.more,
@@ -365,7 +386,7 @@ export function normalizeHoldingsSyncMeta(value) {
 }
 export function recordUnsavedHoldingsTradeBatch(portfolioId, input, storage = null) {
   const stamp = readTradeBatchStamp(typeof input === 'string' ? input : input?.batchLoggedAt)
-  if (!portfolioId || !stamp) return null
+  if (!isHostSyncedPortfolio(portfolioId) || !stamp) return null
   const cur = readHoldingsSyncMeta(portfolioId, storage)
   const next = normalizeHoldingsSyncMeta({
     schemaVersion: HOLDINGS_SYNC_SCHEMA_VERSION,
@@ -812,6 +833,22 @@ export function arbitrateHoldingsBootstrap({
     const unreceived = unsaved.length ? findUnreceivedBatches(unsaved, tradeReceipts) : []
     const releasedTradeBatches = subtractBatches(unsaved, unreceived)
     if (unreceived.length) {
+      if (normalizedMeta.baseVersion != null && normalizedVersion === normalizedMeta.baseVersion) {
+        return {
+          decision: 'keep-local',
+          migration: false,
+          shouldAdoptCloud: false,
+          shouldWriteMeta: true,
+          canAutoSave: true,
+          ...(releasedTradeBatches.length ? { releasedTradeBatches } : {}),
+          nextMeta: {
+            ...normalizedMeta,
+            dirty: true,
+            conflict: null,
+            unsavedTradeBatches: unreceived,
+          },
+        }
+      }
       return {
         decision: 'conflict',
         migration: false,
@@ -819,15 +856,16 @@ export function arbitrateHoldingsBootstrap({
         shouldWriteMeta: true,
         canAutoSave: false,
         releasedTradeBatches,
-        nextMeta: buildSameHoldingsConflictMeta(
-          normalizedMeta,
-          { version: normalizedVersion, tradeReceipts },
+        nextMeta: buildSameHoldingsConflictMeta({
+          syncMeta: normalizedMeta,
+          cloudVersion: normalizedVersion,
           cloudFingerprint,
-          unreceived,
-          unsaved,
+          unreceivedBatches: unreceived,
+          excludeBatches: unsaved,
+          tradeReceipts,
           tradeLog,
-          now
-        ),
+          now,
+        }),
       }
     }
     return {
@@ -1337,6 +1375,7 @@ export async function overwriteCloudHoldingsWithLocal(args = {}) {
       holdings: mergedLocal,
       cloud,
       meta: readHoldingsSyncMeta(args.portfolioId, args.storage),
+      batchesToCheck: capturedBatches,
       tradeLog: args.tradeLog || [],
       now: args.now || new Date().toISOString(),
       storage: args.storage,

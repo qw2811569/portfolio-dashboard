@@ -706,7 +706,9 @@ export async function persistTradeApply({
       batchLoggedAt: sessionBatchLoggedAt,
       priorBatchLoggedAts,
     })
-    recordUnsavedHoldingsTradeBatch(normalizedPortfolioId, sessionBatchLoggedAt)
+    if (isHostSyncedPortfolio(normalizedPortfolioId)) {
+      recordUnsavedHoldingsTradeBatch(normalizedPortfolioId, sessionBatchLoggedAt)
+    }
   }
   requestImmediateHoldingsCloudSave(normalizedPortfolioId)
   if (isHostSyncedPortfolio(normalizedPortfolioId)) {

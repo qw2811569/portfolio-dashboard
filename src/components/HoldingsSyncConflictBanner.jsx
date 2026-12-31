@@ -47,7 +47,10 @@ export function HoldingsSyncConflictBanner({
     return Promise.resolve()
       .then(() => action())
       .then((result) => {
-        if (result?.status === 'deferred' || result?.status === 'conflict') {
+        if (
+          result?.status === 'deferred' ||
+          (result?.status === 'conflict' && result?.meta?.conflict?.kind !== 'same-holdings-trades')
+        ) {
           setActionError('同步狀態又有變動，本機持倉仍保留；請確認網路後再選一次。')
         }
       })

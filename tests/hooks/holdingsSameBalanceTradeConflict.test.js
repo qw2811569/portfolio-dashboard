@@ -1880,6 +1880,9 @@ it('Fix-4 single-exit matrix：除五個出口外，任何寫入入口都不能�
   expect(dev.sync.readHoldingsSyncMeta('me', dev.storage)?.unsavedTradeBatches).toEqual([
     unreceived,
   ])
+  // Full receipt confirmation on a clean boot (no active same-holdings-trades banner).
+  seedMeta()
+  dev.sync.recordUnsavedHoldingsTradeBatch('me', receivedBatch, dev.storage)
   const fullBoot = dev.sync.arbitrateHoldingsBootstrap({
     localHoldings: START,
     cloudHoldings: START,
@@ -1937,18 +1940,14 @@ it('Fix-4 single-exit matrix：除五個出口外，任何寫入入口都不能�
   expect(dev.sync.readHoldingsSyncMeta('me', dev.storage)?.unsavedTradeBatches).toBeUndefined()
 
   // Allowed exit 2c: 409 lost-response retry releases confirmed older batch, keeps newer unreceived.
-  dev.storage.setItem(
-    'pf-me-holdings-sync-v1',
-    JSON.stringify({
-      schemaVersion: 1,
-      baseVersion: 'v1',
-      baseFingerprint: baseFp,
-      pendingFingerprint: dev.sync.stableHashHoldingsForCloudSync(otherRows),
-      dirty: true,
-      conflict: null,
-      unsavedTradeBatches: [receivedBatch, unreceived],
-    })
-  )
+  seedMeta()
+  dev.sync.releaseUnsavedTradeBatches('me', 'all', dev.storage)
+  dev.sync.recordUnsavedHoldingsTradeBatch('me', receivedBatch, dev.storage)
+  dev.setHoldings(otherRows)
+  await dev.saveWithFetch(async () => {
+    throw new TypeError('Failed to fetch')
+  })
+  dev.sync.recordUnsavedHoldingsTradeBatch('me', unreceived, dev.storage)
   dev.setHoldings(START)
   await dev.saveWithFetch(async (_url, init) => {
     const body = init?.body ? JSON.parse(init.body) : {}
@@ -2099,9 +2098,13 @@ it('Fix-5 M3：只有手機離線當沖買又賣光（主機版本未變），�
     await freshHost()
     const p3 = await makeDevice(`當沖不重開-${mode}`)
     expect(await p3.open()).toBe('adopt-cloud')
+    let retryPromise = null
     const unregister = p3.sync.registerHoldingsCloudSaveRuntime('me', {
       isCloudEnabled: () => true,
-      retry: () => p3.saveWithFetch(),
+      retry: () => {
+        retryPromise = p3.saveWithFetch()
+        return retryPromise
+      },
     })
     p3.online = false
     if (mode === 'single-batch') {
@@ -2111,8 +2114,22 @@ it('Fix-5 M3：只有手機離線當沖買又賣光（主機版本未變），�
           holdings: p3.holdings(),
           tradeLog: p3.log(),
           trades: [
-            { date: '2026/12/30', code: '2317', name: '鴻海', action: '買進', qty: 100, price: 180 },
-            { date: '2026/12/30', code: '2317', name: '鴻海', action: '賣出', qty: 100, price: 185 },
+            {
+              date: '2026/12/30',
+              code: '2317',
+              name: '鴻海',
+              action: '買進',
+              qty: 100,
+              price: 180,
+            },
+            {
+              date: '2026/12/30',
+              code: '2317',
+              name: '鴻海',
+              action: '賣出',
+              qty: 100,
+              price: 185,
+            },
           ],
           tradeDate: '2026/12/30',
           now: new Date('2026-12-30T03:20:00.000Z'),
@@ -2125,9 +2142,10 @@ it('Fix-5 M3：只有手機離線當沖買又賣光（主機版本未變），�
     }
     const b3 = p3.sync.readHoldingsSyncMeta('me', p3.storage)?.unsavedTradeBatches
     expect(b3).toHaveLength(mode === 'single-batch' ? 1 : 2)
+    expect(await p3.save()).toBe('deferred')
     p3.online = true
     await p3.syncLists()
-    await new Promise((r) => setTimeout(r, 30))
+    await retryPromise
     const m3 = p3.sync.readHoldingsSyncMeta('me', p3.storage)
     expect(m3?.conflict).toBeNull()
     expect(m3?.dirty).toBe(false)

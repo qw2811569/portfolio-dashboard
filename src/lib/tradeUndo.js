@@ -581,9 +581,9 @@ export async function persistTradeUndo({
     tradeLog: nextTradeLog,
   })
   clearLastSessionTradeBatch(pid)
-  removeUnsavedHoldingsTradeBatch(pid, evaluation.batchLoggedAt)
   requestImmediateHoldingsCloudSave(pid)
   if (isHostSyncedPortfolio(pid)) {
+    removeUnsavedHoldingsTradeBatch(pid, evaluation.batchLoggedAt)
     requestPortfolioListsSync({ immediate: true })
   }
   removeCachedAuditBatch(pid, evaluation.batchLoggedAt)

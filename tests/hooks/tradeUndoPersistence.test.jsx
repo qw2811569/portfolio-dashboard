@@ -16,7 +16,7 @@ import {
 import { __resetPortfolioListsSyncForTests } from '../../src/lib/portfolioListsSync.js'
 import { __resetPortfolioRealtimeSyncForTests } from '../../src/lib/portfolioRealtimeSync.js'
 import { pfKey } from '../../src/lib/portfolioUtils.js'
-import { persistTradeApply } from '../../src/lib/tradeApply.js'
+import { clearLastSessionTradeBatch, persistTradeApply } from '../../src/lib/tradeApply.js'
 import { __resetTradeAuditCacheForTests } from '../../src/lib/tradeAuditCache.js'
 import { persistTradeUndo } from '../../src/lib/tradeUndo.js'
 
@@ -88,6 +88,7 @@ describe('tradeUndo with real usePortfolioPersistence + usePortfolioListsSync', 
   beforeEach(() => {
     vi.useFakeTimers()
     installMemoryStorage()
+    clearLastSessionTradeBatch()
     __resetTradeAuditCacheForTests()
     __resetHoldingsCloudSyncRuntimeForTests()
     __resetPortfolioListsSyncForTests()
@@ -99,6 +100,7 @@ describe('tradeUndo with real usePortfolioPersistence + usePortfolioListsSync', 
     vi.useRealTimers()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+    clearLastSessionTradeBatch()
     __resetHoldingsCloudSyncRuntimeForTests()
     __resetPortfolioListsSyncForTests()
     __resetPortfolioRealtimeSyncForTests()

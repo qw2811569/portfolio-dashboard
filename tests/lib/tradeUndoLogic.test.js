@@ -7,6 +7,7 @@ import {
   mergeLists,
 } from '../../src/lib/portfolioListsMerge.js'
 import { persistTradeApply, previewTradeApply } from '../../src/lib/tradeApply.js'
+import * as tradeApplyModule from '../../src/lib/tradeApply.js'
 import {
   __resetTradeAuditCacheForTests,
   getCachedAuditTradeEntries,
@@ -95,6 +96,7 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
   beforeEach(() => {
     mem = installMemoryStorage()
     __resetTradeAuditCacheForTests()
+    tradeApplyModule.clearLastSessionTradeBatch?.()
     vi.restoreAllMocks()
   })
 
@@ -310,25 +312,25 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
       })
     ).toMatchObject({ ok: false, code: 'missing_audit' })
 
-    const newerAudit = [
-      {
-        action: 'trade.confirm',
-        before: { holdings: app.holdings },
-        after: {
-          holdings: app.holdings,
-          appendedTradeLogEntries: [{ loggedAt: '2026-12-20T02:00:00.000Z' }],
-        },
-      },
-      ...clean.audits,
-    ]
+    const unseenTrade = {
+      id: 'unseen-batch-1',
+      date: '2026/12/20',
+      time: '10:00',
+      action: '買進',
+      code: '2317',
+      name: '鴻海',
+      qty: 1000,
+      price: 180,
+      loggedAt: '2026-12-20T02:00:00.000Z',
+    }
     expect(
       evaluateTradeBatchUndo({
         portfolioId: 'me',
         holdings: app.holdings,
-        tradeLog: app.tradeLog,
-        auditEntries: newerAudit,
+        tradeLog: [unseenTrade, ...app.tradeLog],
+        auditEntries: clean.audits,
       })
-    ).toMatchObject({ ok: false, code: 'newer_batch_exists' })
+    ).toMatchObject({ ok: false, code: 'unseen_batch_in_log' })
 
     writeHoldingsSyncMeta('me', {
       ...createCleanHoldingsSyncMeta('v1', app.holdings),
@@ -351,7 +353,7 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
     ).toMatchObject({ ok: false, code: 'holdings_sync_conflict' })
   })
 
-  it('supports undoing batch 2 then batch 1, and applying batch 3 after undo', async () => {
+  it('supports undoing only the latest batch (batch 2), blocks batch 1 after undo, and allows batch 3 after applying', async () => {
     const { audits, fetchImpl } = makeAuditCaptureFetch()
     const h0 = [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950 }]
     const b1 = await applyRealBatch({
@@ -396,18 +398,15 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
     })
     expect(h.map((r) => r.code)).toEqual(['2330'])
 
-    await persistTradeUndo({
-      portfolioId: 'me',
-      holdings: h,
-      tradeLog: log,
-      auditEntries: audits,
-      setHoldings: (v) => (h = v),
-      setTradeLog: (v) => (log = v),
-      now: new Date('2026-12-20T02:10:00.000Z'),
-      fetchImpl,
-    })
-    expect(h).toHaveLength(1)
-    expect(h[0]).toMatchObject({ code: '2330', qty: 1000, cost: 900 })
+    // Round 11: undoing batch 2 cleared session memory; batch 1 cannot be undone.
+    expect(
+      evaluateTradeBatchUndo({
+        portfolioId: 'me',
+        holdings: h,
+        tradeLog: log,
+        auditEntries: audits,
+      })
+    ).toMatchObject({ ok: false, code: 'no_session_batch' })
 
     const b3 = await applyRealBatch({
       holdings: h,
@@ -420,6 +419,20 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
       fetchImpl,
     })
     expect(b3.holdings.map((r) => r.code).sort()).toEqual(['2330', '2454'])
+
+    let h3 = b3.holdings
+    let log3 = b3.tradeLog
+    await persistTradeUndo({
+      portfolioId: 'me',
+      holdings: h3,
+      tradeLog: log3,
+      auditEntries: audits,
+      setHoldings: (v) => (h3 = v),
+      setTradeLog: (v) => (log3 = v),
+      now: new Date('2026-12-20T03:05:00.000Z'),
+      fetchImpl,
+    })
+    expect(h3.map((r) => r.code)).toEqual(['2330'])
   })
 
   it('rejects synchronously if data changed before second click, rolls back on localStorage failure, and reports audit split outcome', async () => {
@@ -678,14 +691,14 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
     expect(undoB).toMatchObject({ applied: true, auditSaved: false })
     expect(audits.some((r) => r.action === 'trade.undo')).toBe(false)
 
-    // Reload: tradeLog still has B marked undoneAt, audit still only has trade.confirm A & B
+    // Round 11: after undoing B (even if trade.undo audit POST failed offline), session memory is cleared so A cannot be undone.
     const evalA = evaluateTradeBatchUndo({
       portfolioId: 'me',
       holdings: h,
       tradeLog: log,
       auditEntries: audits,
     })
-    expect(evalA).toMatchObject({ ok: true, batchLoggedAt: '2026-12-20T01:00:00.000Z' })
+    expect(evalA).toMatchObject({ ok: false, code: 'no_session_batch' })
   })
 
   it('m01: reverts price to before.price when current price still equals after.price (wrong fill), preserves live quote otherwise, and recomputes via normalizeHoldingRow', async () => {
@@ -1055,7 +1068,7 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
       ).toEqual({ ok: false, message: UNDO_AUDIT_READ_ERROR })
     }
 
-    // Newer batch present in tradeLog even though missing from auditEntries -> batch_changed
+    // Unseen batch present in tradeLog even though missing from auditEntries -> unseen_batch_in_log
     const newerTrade = {
       id: 'phone-rebuy',
       date: '2026/12/20',
@@ -1079,8 +1092,9 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
       })
     ).toMatchObject({
       ok: false,
-      code: 'batch_changed',
-      reason: '最新批次已變動，請重新開啟復原預覽',
+      code: 'unseen_batch_in_log',
+      reason:
+        '只能復原這次打開看板後、在這台剛記的那一批。重新整理過，或之後又記了別批，就不能復原。',
     })
   })
 
@@ -1386,6 +1400,8 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
     ]
     expect(mergedLog).toHaveLength(3)
     expect(mergedLog.map((row) => row.loggedAt).sort()).toEqual(expectedBatchStamps)
+    // Round 11: desktop's 01:30 and 01:31 batches were not in phone's log when phone applied 01:32,
+    // so merging them into tradeLog makes them unseen batches and blocks undo.
     const evaluation = evaluateTradeBatchUndo({
       portfolioId: 'me',
       holdings: phoneStep.holdings,
@@ -1393,38 +1409,306 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
       auditEntries: audits,
       holdingsConfirmed: true,
     })
-    expect(evaluation).toMatchObject({ ok: true, batchLoggedAt: '2026-12-20T01:32:00.000Z' })
-
-    let holdingsNow = phoneStep.holdings
-    let tradeLogNow = mergedLog
-    const undoResult = await persistTradeUndo({
-      portfolioId: 'me',
-      holdings: holdingsNow,
-      tradeLog: tradeLogNow,
-      auditEntries: audits,
-      holdingsConfirmed: true,
-      now: new Date('2026-12-20T01:35:00.000Z'),
-      setHoldings: (h) => {
-        holdingsNow = h
-      },
-      setTradeLog: (l) => {
-        tradeLogNow = l
-      },
-      fetchImpl: vi.fn(async () => ({ ok: true, json: async () => ({ saved: true }) })),
+    expect(evaluation).toMatchObject({
+      ok: false,
+      code: 'unseen_batch_in_log',
+      reason:
+        '只能復原這次打開看板後、在這台剛記的那一批。重新整理過，或之後又記了別批，就不能復原。',
     })
-    expect(undoResult.auditSaved).toBe(true)
-    expect(holdingsNow.find((row) => row.code === '2317').qty).toBe(2000)
-    expect(holdingsNow.find((row) => row.code === '2330').qty).toBe(2000)
-    expect(tradeLogNow).toHaveLength(3)
-    expect(tradeLogNow.map((row) => row.loggedAt).sort()).toEqual(expectedBatchStamps)
-    const row0130 = tradeLogNow.find((row) => row.loggedAt === '2026-12-20T01:30:00.000Z')
-    const row0131 = tradeLogNow.find((row) => row.loggedAt === '2026-12-20T01:31:00.000Z')
-    const row0132 = tradeLogNow.find((row) => row.loggedAt === '2026-12-20T01:32:00.000Z')
-    expect(row0130).toBeDefined()
-    expect(row0131).toBeDefined()
-    expect(row0132).toBeDefined()
-    expect(isUndoneTradeRow(row0132)).toBe(true)
-    expect(isUndoneTradeRow(row0130)).toBe(false)
-    expect(isUndoneTradeRow(row0131)).toBe(false)
+  })
+
+  it('Round 11: allows only current-session batch undo; blocks after reload, Round 8 M01 in all orders/stamps/undone, Round 9 legacy records, and isolates portfolios', async () => {
+    const noticeCopy =
+      '只能復原這次打開看板後、在這台剛記的那一批。重新整理過，或之後又記了別批，就不能復原。'
+    const baseHoldings = [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950 }]
+
+    // 1. Apply 1 batch -> undo reverts qty, cost, and realized PnL; reload clears memory -> blocked
+    {
+      tradeApplyModule.clearLastSessionTradeBatch?.()
+      const { audits, fetchImpl } = makeAuditCaptureFetch()
+      const applied = await applyRealBatch({
+        holdings: baseHoldings,
+        tradeLog: [],
+        trades: [
+          {
+            code: '2330',
+            name: '台積電',
+            action: '賣出',
+            qty: 400,
+            price: 1000,
+            date: '2026/12/20',
+          },
+        ],
+        now: new Date('2026-12-20T01:30:00.000Z'),
+        audits,
+        fetchImpl,
+      })
+      expect(applied.res.entries[0].realized).toBe(40000)
+
+      let h = applied.holdings
+      let log = applied.tradeLog
+      await persistTradeUndo({
+        portfolioId: 'me',
+        holdings: h,
+        tradeLog: log,
+        auditEntries: audits,
+        holdingsConfirmed: true,
+        setHoldings: (v) => (h = v),
+        setTradeLog: (v) => (log = v),
+        now: new Date('2026-12-20T01:31:00.000Z'),
+        fetchImpl,
+      })
+      expect(h[0]).toMatchObject({ code: '2330', qty: 1000, cost: 900 })
+      expect(filterActiveTradeLog(log)).toHaveLength(0)
+
+      // Reload simulation: record a batch then clear module memory
+      const applied2 = await applyRealBatch({
+        holdings: baseHoldings,
+        tradeLog: [],
+        trades: [
+          {
+            code: '2330',
+            name: '台積電',
+            action: '買進',
+            qty: 500,
+            price: 1000,
+            date: '2026/12/20',
+          },
+        ],
+        now: new Date('2026-12-20T01:40:00.000Z'),
+        audits,
+        fetchImpl,
+      })
+      tradeApplyModule.clearLastSessionTradeBatch?.()
+      expect(
+        evaluateTradeBatchUndo({
+          portfolioId: 'me',
+          holdings: applied2.holdings,
+          tradeLog: applied2.tradeLog,
+          auditEntries: audits,
+          holdingsConfirmed: true,
+        })
+      ).toMatchObject({ ok: false, code: 'no_session_batch', reason: noticeCopy })
+    }
+
+    // 2. Round 8 M01: desktop buys 2330; phone (30s slower) sells 500 + rebuys 500 at same qty/cost.
+    //    Using separate portfolioId 'me-phone' for phone apply keeps desktop's 'me' session memory authentic.
+    {
+      localStorage.clear()
+      tradeApplyModule.clearLastSessionTradeBatch?.()
+      const { audits, fetchImpl } = makeAuditCaptureFetch()
+      const desktop = await applyRealBatch({
+        portfolioId: 'me',
+        holdings: baseHoldings,
+        tradeLog: [],
+        trades: [
+          {
+            code: '2330',
+            name: '台積電',
+            action: '買進',
+            qty: 1000,
+            price: 1000,
+            date: '2026/12/20',
+          },
+        ],
+        now: new Date('2026-12-20T01:30:00.000Z'),
+        audits,
+        fetchImpl,
+      })
+      const phone = await applyRealBatch({
+        portfolioId: 'me-phone',
+        holdings: desktop.holdings,
+        tradeLog: desktop.tradeLog,
+        trades: [
+          {
+            code: '2330',
+            name: '台積電',
+            action: '賣出',
+            qty: 500,
+            price: 980,
+            date: '2026/12/20',
+          },
+          {
+            code: '2330',
+            name: '台積電',
+            action: '買進',
+            qty: 500,
+            price: 950,
+            date: '2026/12/20',
+          },
+        ],
+        now: new Date('2026-12-20T01:29:50.000Z'),
+        audits,
+        fetchImpl,
+      })
+      expect(phone.holdings[0]).toMatchObject({ qty: 2000, cost: 950 })
+      const phoneRows = phone.res.entries
+      const desktopRows = desktop.res.entries
+      const phoneRowsEarlier = phoneRows.map((row) => ({
+        ...row,
+        loggedAt: '2026-12-20T01:29:50.000Z',
+      }))
+      const phoneRowsUndone = phoneRows.map((row) => ({
+        ...row,
+        undoneAt: '2026-12-20T01:35:00.000Z',
+      }))
+      const normalizedAudits = audits.map((record) => ({ ...record, portfolioId: 'me' }))
+
+      for (const candidateLog of [
+        [...phoneRows, ...desktopRows], // phone newer stamp, before desktop
+        [...desktopRows, ...phoneRows], // phone newer stamp, after desktop
+        [...phoneRowsEarlier, ...desktopRows], // phone earlier stamp, before desktop
+        [...desktopRows, ...phoneRowsEarlier], // phone earlier stamp, after desktop
+        [...phoneRowsUndone, ...desktopRows], // unseen phone batch already marked undone
+      ]) {
+        expect(
+          evaluateTradeBatchUndo({
+            portfolioId: 'me',
+            holdings: phone.holdings,
+            tradeLog: candidateLog,
+            auditEntries: normalizedAudits,
+            holdingsConfirmed: true,
+          })
+        ).toMatchObject({ ok: false, code: 'unseen_batch_in_log', reason: noticeCopy })
+      }
+    }
+
+    // 3. Round 9 M01: old-version trades & audits (no session memory) -> blocked
+    {
+      localStorage.clear()
+      tradeApplyModule.clearLastSessionTradeBatch?.()
+      const legacyTrade = {
+        id: 17977302000000,
+        loggedAt: '2026-12-20T01:30:00.000Z',
+        date: '2026/12/20',
+        time: '',
+        action: '買進',
+        code: '2330',
+        name: '台積電',
+        qty: 1000,
+        price: 1000,
+        qa: [],
+      }
+      const legacyAudit = {
+        ts: '2026-12-20T01:30:00.000Z',
+        portfolioId: 'me',
+        action: 'trade.confirm',
+        disclaimerAckedAt: '2026-12-20T00:00:00.000Z',
+        before: { holdings: baseHoldings, tradeLogCount: 0 },
+        after: {
+          holdings: [{ code: '2330', name: '台積電', qty: 2000, cost: 950, price: 1000 }],
+          tradeLogCount: 1,
+          appendedTradeLogEntries: [legacyTrade],
+        },
+      }
+      expect(
+        evaluateTradeBatchUndo({
+          portfolioId: 'me',
+          holdings: legacyAudit.after.holdings,
+          tradeLog: [legacyTrade],
+          auditEntries: [legacyAudit],
+          holdingsConfirmed: true,
+        })
+      ).toMatchObject({ ok: false, code: 'no_session_batch', reason: noticeCopy })
+    }
+
+    // 4. Two portfolios each record 1 batch -> isolated; undoing 'me' leaves 'demo' undoable
+    {
+      localStorage.clear()
+      tradeApplyModule.clearLastSessionTradeBatch?.()
+      const { audits: meAudits, fetchImpl: meFetch } = makeAuditCaptureFetch()
+      const { audits: demoAudits, fetchImpl: demoFetch } = makeAuditCaptureFetch()
+      const meApplied = await applyRealBatch({
+        portfolioId: 'me',
+        holdings: baseHoldings,
+        tradeLog: [],
+        trades: [
+          {
+            code: '2330',
+            name: '台積電',
+            action: '買進',
+            qty: 1000,
+            price: 1000,
+            date: '2026/12/20',
+          },
+        ],
+        now: new Date('2026-12-20T01:30:00.000Z'),
+        audits: meAudits,
+        fetchImpl: meFetch,
+      })
+      const demoApplied = await applyRealBatch({
+        portfolioId: 'demo',
+        holdings: [{ code: '2317', name: '鴻海', qty: 1000, cost: 180, price: 200 }],
+        tradeLog: [],
+        trades: [
+          { code: '2317', name: '鴻海', action: '買進', qty: 1000, price: 200, date: '2026/12/20' },
+        ],
+        now: new Date('2026-12-20T01:31:00.000Z'),
+        audits: demoAudits,
+        fetchImpl: demoFetch,
+      })
+
+      expect(
+        evaluateTradeBatchUndo({
+          portfolioId: 'me',
+          holdings: meApplied.holdings,
+          tradeLog: meApplied.tradeLog,
+          auditEntries: meAudits,
+          holdingsConfirmed: true,
+        })
+      ).toMatchObject({ ok: true, batchLoggedAt: '2026-12-20T01:30:00.000Z' })
+      expect(
+        evaluateTradeBatchUndo({
+          portfolioId: 'demo',
+          holdings: demoApplied.holdings,
+          tradeLog: demoApplied.tradeLog,
+          auditEntries: demoAudits,
+          holdingsConfirmed: true,
+        })
+      ).toMatchObject({ ok: true, batchLoggedAt: '2026-12-20T01:31:00.000Z' })
+
+      // Passing 'demo' tradeLog with 'me' portfolioId must NOT pick 'demo' batch
+      expect(
+        evaluateTradeBatchUndo({
+          portfolioId: 'me',
+          holdings: demoApplied.holdings,
+          tradeLog: demoApplied.tradeLog,
+          auditEntries: demoAudits,
+          holdingsConfirmed: true,
+        })
+      ).toMatchObject({ ok: false, code: 'unseen_batch_in_log', reason: noticeCopy })
+
+      let meH = meApplied.holdings
+      let meLog = meApplied.tradeLog
+      await persistTradeUndo({
+        portfolioId: 'me',
+        holdings: meH,
+        tradeLog: meLog,
+        auditEntries: meAudits,
+        holdingsConfirmed: true,
+        setHoldings: (v) => (meH = v),
+        setTradeLog: (v) => (meLog = v),
+        now: new Date('2026-12-20T01:35:00.000Z'),
+        fetchImpl: meFetch,
+      })
+      expect(
+        evaluateTradeBatchUndo({
+          portfolioId: 'me',
+          holdings: meH,
+          tradeLog: meLog,
+          auditEntries: meAudits,
+          holdingsConfirmed: true,
+        })
+      ).toMatchObject({ ok: false, code: 'no_session_batch', reason: noticeCopy })
+      expect(
+        evaluateTradeBatchUndo({
+          portfolioId: 'demo',
+          holdings: demoApplied.holdings,
+          tradeLog: demoApplied.tradeLog,
+          auditEntries: demoAudits,
+          holdingsConfirmed: true,
+        })
+      ).toMatchObject({ ok: true, batchLoggedAt: '2026-12-20T01:31:00.000Z' })
+    }
   })
 })

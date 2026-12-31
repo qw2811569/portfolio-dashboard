@@ -2778,9 +2778,7 @@ describe('LogPanel PD-90 client-side last-batch trade undo', () => {
       realized: null,
       loggedAt: '2026-12-20T01:40:00.000Z',
     })
-    const expectedRemoteRow = JSON.parse(JSON.stringify(remoteTrade))
-    const expectedLocalRow = JSON.parse(JSON.stringify(tradeLog[0]))
-    let hostTradeLog = JSON.parse(JSON.stringify(tradeLog))
+    let hostTradeLog = tradeLog
     writeHoldingsSyncMeta('me', createCleanHoldingsSyncMeta('v1', after))
     const holdingsSnapshot = localStorage.getItem('pf-me-holdings-v2')
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
@@ -2792,10 +2790,7 @@ describe('LogPanel PD-90 client-side last-batch trade undo', () => {
           ok: true,
           json: async () => ({
             ok: true,
-            lists: {
-              ...EMPTY_PORTFOLIO_LISTS,
-              tradeLog: JSON.parse(JSON.stringify(hostTradeLog)),
-            },
+            lists: { ...EMPTY_PORTFOLIO_LISTS, tradeLog: hostTradeLog },
           }),
         }
       }
@@ -2820,12 +2815,14 @@ describe('LogPanel PD-90 client-side last-batch trade undo', () => {
     await screen.findByTestId('trade-log-undo-confirm')
 
     // Another device's batch arrives on host lists while preview stays open.
-    hostTradeLog = JSON.parse(JSON.stringify([remoteTrade, ...tradeLog]))
+    hostTradeLog = [remoteTrade, ...tradeLog]
     fireEvent.click(screen.getByTestId('trade-log-undo-confirm-submit'))
     expect(await screen.findByTestId('trade-log-undo-reason')).toHaveTextContent(sessionOnlyNotice)
     expect(setHoldings).not.toHaveBeenCalled()
     expect(setTradeLog).not.toHaveBeenCalled()
     expect(localStorage.getItem('pf-me-holdings-v2')).toBe(holdingsSnapshot)
+    const expectedRemoteRow = JSON.parse(JSON.stringify(remoteTrade))
+    const expectedLocalRow = JSON.parse(JSON.stringify(tradeLog[0]))
     const syncedLog = JSON.parse(localStorage.getItem(ME_TRADE_LOG_KEY) || '[]')
     expect(syncedLog).toEqual([expectedRemoteRow, expectedLocalRow])
     expect(syncedLog.every((row) => !('undoneAt' in row))).toBe(true)

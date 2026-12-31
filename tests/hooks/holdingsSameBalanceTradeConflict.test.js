@@ -127,6 +127,9 @@ async function makeDevice(name, existingStorage = null) {
       if (a.shouldAdoptCloud) {
         d.storage.setItem(d.key, JSON.stringify(cloud.holdings))
       }
+      if (a.releasedTradeBatches?.length) {
+        d.sync.releaseUnsavedTradeBatches('me', a.releasedTradeBatches)
+      }
       if (a.shouldWriteMeta) d.sync.writeHoldingsSyncMeta('me', a.nextMeta)
       if (!skipListsSyncAfter) {
         await d.listsSync.syncMePortfolioListsOnce({ fetchImpl })
@@ -518,7 +521,7 @@ it('不誤報 5：舊版紀錄沒有新欄位照舊安靜，且新紀錄與舊�
     dirty: true,
     conflict: null,
   }
-  phone.sync.writeHoldingsSyncMeta('me', legacyMeta, phone.storage)
+  phone.storage.setItem('pf-me-holdings-sync-v1', JSON.stringify(legacyMeta))
   phone.online = true
 
   await pc.sell(500, 990, '2026-12-30T02:05:00.000Z')
@@ -1362,4 +1365,395 @@ it('Fix-3 receipt-edges：tradeReceipts 為 null、重複版本號取最後一�
   } finally {
     warnSpy.mockRestore()
   }
+})
+
+it('Fix-4 M1：重開遇到 concurrent 保留未存批次，且既有 same-holdings-trades 重開不被改寫成 concurrent', async () => {
+  // Replay A: phone offline sells 500 -> PC sells 300 (1700) -> phone reopens (concurrent) ->
+  // PC sells 200 (1500) -> phone reopens again -> must raise same-holdings-trades.
+  await seedHost()
+  const pc = await makeDevice('電腦')
+  const phone = await makeDevice('手機')
+  expect(await pc.open()).toBe('adopt-cloud')
+  expect(await phone.open()).toBe('adopt-cloud')
+
+  phone.online = false
+  await phone.sell(500, 980, '2026-12-30T02:00:00.000Z')
+  await pc.sell(300, 990, '2026-12-30T02:01:00.000Z')
+  expect(await pc.save()).toBe('saved')
+
+  const phoneReload1 = await makeDevice('手機重開1', phone.storage)
+  expect(await phoneReload1.open()).toBe('conflict')
+  expect(phoneReload1.sync.readHoldingsSyncMeta('me', phoneReload1.storage)?.conflict?.kind).toBe(
+    'concurrent'
+  )
+  expect(
+    phoneReload1.sync.readHoldingsSyncMeta('me', phoneReload1.storage)?.unsavedTradeBatches
+  ).toEqual(['2026-12-30T02:00:00.000Z'])
+
+  await pc.sell(200, 990, '2026-12-30T02:05:00.000Z')
+  expect(await pc.save()).toBe('saved')
+
+  const phoneReload2 = await makeDevice('手機重開2', phone.storage)
+  expect(await phoneReload2.open()).toBe('conflict')
+  expect(phoneReload2.sync.readHoldingsSyncMeta('me', phoneReload2.storage)?.conflict?.kind).toBe(
+    'same-holdings-trades'
+  )
+
+  // Replay B: active same-holdings-trades banner survives reload even after local holdings edited.
+  await resetTempDir('gap-fix4-m1b-')
+  const s = await runSameOrDiff(500)
+  s.phone.setHoldings([{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 980 }])
+  const phoneReload3 = await makeDevice('手機改完重開', s.phone.storage)
+  expect(await phoneReload3.open()).toBe('conflict')
+  expect(phoneReload3.sync.readHoldingsSyncMeta('me', phoneReload3.storage)?.conflict?.kind).toBe(
+    'same-holdings-trades'
+  )
+  expect(
+    phoneReload3.sync.readHoldingsSyncMeta('me', phoneReload3.storage)?.unsavedTradeBatches
+  ).toEqual(['2026-12-30T02:00:00.000Z'])
+})
+
+it('Fix-4 M2：按「以本機覆寫」時兩邊剛好一樣但主機缺收據，要改跳 same-holdings-trades 不清掉未存', async () => {
+  await seedHost()
+  const pc = await makeDevice('電腦')
+  const phone = await makeDevice('手機')
+  expect(await pc.open()).toBe('adopt-cloud')
+  expect(await phone.open()).toBe('adopt-cloud')
+
+  await pc.sell(500, 990, '2026-12-30T02:00:00.000Z')
+  expect(await pc.save()).toBe('saved')
+
+  await phone.sell(300, 980, '2026-12-30T02:01:00.000Z')
+  expect(await phone.save()).toBe('conflict')
+  expect(phone.sync.readHoldingsSyncMeta('me', phone.storage)?.conflict?.kind).toBe('concurrent')
+
+  await phone.sell(200, 982, '2026-12-30T02:02:00.000Z')
+  const overwriteRes = await phone.use(() =>
+    phone.sync.overwriteCloudHoldingsWithLocal({
+      portfolioId: 'me',
+      holdings: phone.holdings(),
+      fetchImpl: phone.fetch,
+      tradeLog: phone.log(),
+    })
+  )
+  expect(overwriteRes.status).toBe('conflict')
+  const meta = phone.sync.readHoldingsSyncMeta('me', phone.storage)
+  expect(meta?.conflict?.kind).toBe('same-holdings-trades')
+  expect(meta?.unsavedTradeBatches).toEqual([
+    '2026-12-30T02:01:00.000Z',
+    '2026-12-30T02:02:00.000Z',
+  ])
+  const host = await (
+    await callHost('/api/brain', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'load-holdings' }),
+    })
+  ).json()
+  expect(host.holdings[0].qty).toBe(1500)
+})
+
+it('Fix-4 m1：另一台明細排除核對前自己的批次、baseVersion null 不列全部、遲到明細會補齊', async () => {
+  // Part A: phone batch #1 lands with dropped response, phone batch #2 collides with PC batch #2.
+  await seedHost()
+  const pc = await makeDevice('電腦')
+  const phone = await makeDevice('手機')
+  expect(await pc.open()).toBe('adopt-cloud')
+  expect(await phone.open()).toBe('adopt-cloud')
+
+  await pc.buy(500, 980, '2026-12-30T01:00:00.000Z')
+  expect(await pc.save()).toBe('saved')
+  expect(await phone.open()).toBe('adopt-cloud')
+
+  // Phone sell #1 lands on host (receipt created) then response drops.
+  await phone.sell(200, 980, '2026-12-30T02:00:00.000Z')
+  let dropped = false
+  await phone.saveWithFetch(async (url, init) => {
+    const res = await callHost(url, init)
+    if (!dropped && String(url).includes('brain')) {
+      dropped = true
+      throw new TypeError('network dropped')
+    }
+    return res
+  })
+
+  // Phone sells #2 (300 -> 2000); PC adopts host (2300) and sells 300 (-> 2000, receipt #3).
+  await phone.sell(300, 985, '2026-12-30T02:02:00.000Z')
+  expect(await pc.open()).toBe('adopt-cloud')
+  expect(pc.holdings()[0].qty).toBe(2300)
+  await pc.sell(300, 990, '2026-12-30T02:05:00.000Z')
+  expect(await pc.save()).toBe('saved')
+  await phone.syncLists()
+
+  expect(await phone.save()).toBe('conflict')
+  const c = phone.sync.readHoldingsSyncMeta('me', phone.storage)?.conflict
+  expect(c?.kind).toBe('same-holdings-trades')
+  // Phone's own batch #1 (02:00) MUST NOT appear in remoteTrades / remoteTradeBatches.
+  expect(c?.remoteTradeBatches || []).not.toContain('2026-12-30T02:00:00.000Z')
+  expect((c?.remoteTrades || []).map((t) => t.loggedAt)).not.toContain('2026-12-30T02:00:00.000Z')
+
+  // Part B: baseVersion: null must not dump full receipt history.
+  await resetTempDir('gap-fix4-m1-nullbase-')
+  await seedHost()
+  const pcB = await makeDevice('電腦B')
+  const phoneB = await makeDevice('手機B')
+  expect(await pcB.open()).toBe('adopt-cloud')
+  await pcB.sell(500, 990, '2026-12-30T02:05:00.000Z')
+  expect(await pcB.save()).toBe('saved')
+  phoneB.setHoldings(START)
+  phoneB.online = false
+  await phoneB.sell(500, 980, '2026-12-30T02:00:00.000Z')
+  expect(phoneB.sync.readHoldingsSyncMeta('me', phoneB.storage)?.baseVersion).toBeNull()
+  const reloadedB = await makeDevice('手機B重開', phoneB.storage)
+  expect(await reloadedB.open({ syncListsFirst: true })).toBe('conflict')
+  expect(
+    reloadedB.sync.readHoldingsSyncMeta('me', reloadedB.storage)?.conflict?.remoteTradeBatches || []
+  ).toEqual([])
+
+  // Part C: partial remoteTrades (1 of 2 arrived) gets refreshed when 2nd arrives on reload.
+  await resetTempDir('gap-fix4-m1-refresh-')
+  const phoneC = await makeDevice('手機C')
+  phoneC.setHoldings(START)
+  phoneC.storage.setItem(
+    'pf-me-holdings-sync-v1',
+    JSON.stringify({
+      schemaVersion: 1,
+      baseVersion: 'v1',
+      baseFingerprint: phoneC.sync.stableHashHoldingsForCloudSync(START),
+      dirty: true,
+      conflict: {
+        kind: 'same-holdings-trades',
+        cloudVersion: 'v2',
+        cloudFingerprint: phoneC.sync.stableHashHoldingsForCloudSync(START),
+        detectedAt: '2026-12-30T02:10:00.000Z',
+        localTrades: [],
+        localTradesMore: 0,
+        localTradeBatches: ['2026-12-30T02:00:00.000Z'],
+        remoteTrades: [
+          {
+            date: '2026/12/30',
+            code: '2330',
+            name: '台積電',
+            action: '賣出',
+            qty: 200,
+            loggedAt: '2026-12-30T02:05:00.000Z',
+          },
+        ],
+        remoteTradesMore: 0,
+        remoteTradeBatches: ['2026-12-30T02:05:00.000Z', '2026-12-30T02:06:00.000Z'],
+      },
+      unsavedTradeBatches: ['2026-12-30T02:00:00.000Z'],
+    })
+  )
+  const fullLog = [
+    {
+      id: 1,
+      date: '2026/12/30',
+      code: '2330',
+      name: '台積電',
+      action: '賣出',
+      qty: 200,
+      loggedAt: '2026-12-30T02:05:00.000Z',
+    },
+    {
+      id: 2,
+      date: '2026/12/30',
+      code: '2330',
+      name: '台積電',
+      action: '賣出',
+      qty: 300,
+      loggedAt: '2026-12-30T02:06:00.000Z',
+    },
+  ]
+  const bootRefresh = phoneC.sync.arbitrateHoldingsBootstrap({
+    localHoldings: START,
+    cloudHoldings: START,
+    cloudVersion: 'v2',
+    cloudAvailable: true,
+    localKeyExists: true,
+    localIsSeedFallback: false,
+    syncMeta: phoneC.sync.readHoldingsSyncMeta('me', phoneC.storage),
+    tradeReceipts: [],
+    tradeLog: fullLog,
+    now: '2026-12-30T02:15:00.000Z',
+  })
+  expect(bootRefresh.decision).toBe('conflict')
+  expect(bootRefresh.shouldWriteMeta).toBe(true)
+  expect(bootRefresh.nextMeta.conflict.remoteTrades).toHaveLength(2)
+})
+
+it('Fix-4 m2（手機端）：只認欄位齊全的收據，缺 version 或 savedAt 視為無效並跳衝突', async () => {
+  await seedHost()
+  const phone = await makeDevice('手機')
+  expect(await phone.open()).toBe('adopt-cloud')
+  await phone.sell(500, 980, '2026-12-30T02:00:00.000Z')
+  let dropped = false
+  await phone.saveWithFetch(async (url, init) => {
+    const res = await callHost(url, init)
+    if (!dropped && String(url).includes('brain')) {
+      dropped = true
+      throw new TypeError('network dropped')
+    }
+    return res
+  })
+
+  const invalidReceiptRes = await phone.saveWithFetch(async (url, init) => {
+    const res = await callHost(url, init)
+    const body = init?.body ? JSON.parse(init.body) : {}
+    if (String(url).includes('brain') && body.action === 'load-holdings') {
+      const json = await res.json()
+      return {
+        ...res,
+        json: async () => ({
+          ...json,
+          tradeReceipts: [{ batches: ['2026-12-30T02:00:00.000Z'] }],
+        }),
+      }
+    }
+    return res
+  })
+  expect(invalidReceiptRes.status).toBe('conflict')
+  expect(phone.sync.readHoldingsSyncMeta('me', phone.storage)?.conflict?.kind).toBe(
+    'same-holdings-trades'
+  )
+})
+
+it('Fix-4 single-exit matrix：除五個出口外，任何寫入入口都不能弄丟未收到的批次', async () => {
+  await seedHost()
+  const unreceived = '2026-12-30T09:00:00.000Z'
+  const dev = await makeDevice('矩陣')
+  const baseFp = dev.sync.stableHashHoldingsForCloudSync(START)
+  const seedMeta = () => {
+    dev.storage.setItem(
+      'pf-me-holdings-sync-v1',
+      JSON.stringify({
+        schemaVersion: 1,
+        baseVersion: 'v1',
+        baseFingerprint: baseFp,
+        pendingFingerprint: null,
+        dirty: true,
+        conflict: null,
+        unsavedTradeBatches: [unreceived],
+      })
+    )
+    dev.setHoldings(START)
+  }
+
+  // Non-release write 1: writeHoldingsSyncMeta omitting unsavedTradeBatches keeps it & forces dirty.
+  seedMeta()
+  dev.sync.writeHoldingsSyncMeta(
+    'me',
+    {
+      schemaVersion: 1,
+      baseVersion: 'v2',
+      baseFingerprint: baseFp,
+      pendingFingerprint: null,
+      dirty: false,
+      conflict: null,
+    },
+    dev.storage
+  )
+  expect(dev.sync.readHoldingsSyncMeta('me', dev.storage)).toMatchObject({
+    dirty: true,
+    unsavedTradeBatches: [unreceived],
+  })
+
+  // Non-release write 2: markHoldingsSyncDirty (edit holdings / price update).
+  seedMeta()
+  dev.sync.markHoldingsSyncDirty(
+    'me',
+    START.map((r) => ({ ...r, price: 1010 })),
+    dev.storage
+  )
+  expect(dev.sync.readHoldingsSyncMeta('me', dev.storage)?.unsavedTradeBatches).toEqual([
+    unreceived,
+  ])
+
+  // Non-release write 3: arbitrateHoldingsBootstrap defer / keep-local / migration / concurrent / same-holdings-trades.
+  const otherRows = [{ ...START[0], qty: 1700 }]
+  const bootCases = [
+    { cloudAvailable: false, cloudHoldings: null, cloudVersion: null },
+    { cloudAvailable: true, cloudHoldings: otherRows, cloudVersion: 'v1' },
+    { cloudAvailable: true, cloudHoldings: otherRows, cloudVersion: 'v2' },
+    { cloudAvailable: true, cloudHoldings: START, cloudVersion: 'v2', tradeReceipts: [] },
+  ]
+  for (const bc of bootCases) {
+    seedMeta()
+    const a = dev.sync.arbitrateHoldingsBootstrap({
+      localHoldings: START,
+      localKeyExists: true,
+      localIsSeedFallback: false,
+      syncMeta: dev.sync.readHoldingsSyncMeta('me', dev.storage),
+      tradeReceipts: bc.tradeReceipts ?? [],
+      tradeLog: [],
+      now: '2026-12-30T09:05:00.000Z',
+      ...bc,
+    })
+    if (a.shouldWriteMeta && a.nextMeta) {
+      dev.sync.writeHoldingsSyncMeta('me', a.nextMeta, dev.storage)
+    }
+    expect(dev.sync.readHoldingsSyncMeta('me', dev.storage)?.unsavedTradeBatches).toEqual([
+      unreceived,
+    ])
+  }
+
+  // Non-release write 4: saveVersionedHoldings 409 (concurrent, shrink, same-holdings-trades).
+  for (const c of [
+    { version: 'v2', holdings: otherRows },
+    { version: 'v1', holdings: otherRows },
+    { version: 'v2', holdings: START },
+  ]) {
+    seedMeta()
+    await dev.saveWithFetch(async (_url, init) => {
+      const body = init?.body ? JSON.parse(init.body) : {}
+      if (body.action === 'save-holdings') {
+        return { ok: false, status: 409, json: async () => ({ error: 'conflict' }) }
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ holdings: c.holdings, version: c.version, tradeReceipts: [] }),
+      }
+    })
+    expect(dev.sync.readHoldingsSyncMeta('me', dev.storage)?.unsavedTradeBatches).toEqual([
+      unreceived,
+    ])
+  }
+
+  // Non-release write 5: overwriteCloudHoldingsWithLocal matching + unreceived -> conflict, kept.
+  seedMeta()
+  const owRes = await dev.use(() =>
+    dev.sync.overwriteCloudHoldingsWithLocal({
+      portfolioId: 'me',
+      holdings: START,
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ holdings: START, version: 'v2', tradeReceipts: [] }),
+      }),
+    })
+  )
+  expect(owRes.status).toBe('conflict')
+  expect(dev.sync.readHoldingsSyncMeta('me', dev.storage)?.unsavedTradeBatches).toEqual([
+    unreceived,
+  ])
+
+  // Allowed exit 3: removeUnsavedHoldingsTradeBatch.
+  seedMeta()
+  dev.sync.removeUnsavedHoldingsTradeBatch('me', unreceived, dev.storage)
+  expect(dev.sync.readHoldingsSyncMeta('me', dev.storage)?.unsavedTradeBatches).toBeUndefined()
+
+  // Allowed exit 5: adoptCloudHoldingsLocally.
+  seedMeta()
+  await dev.use(() =>
+    dev.sync.adoptCloudHoldingsLocally({
+      portfolioId: 'me',
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ holdings: otherRows, version: 'v2', tradeReceipts: [] }),
+      }),
+      persistHoldings: async () => {},
+    })
+  )
+  expect(dev.sync.readHoldingsSyncMeta('me', dev.storage)?.unsavedTradeBatches).toBeUndefined()
 })

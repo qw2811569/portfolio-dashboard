@@ -30,6 +30,7 @@ import {
   __resetHoldingsCloudSyncRuntimeForTests,
   createCleanHoldingsSyncMeta,
   getHoldingsCloudSyncStatus,
+  publishHoldingsCloudSyncStatus,
   readHoldingsSyncMeta,
   requestImmediateHoldingsCloudSave,
   retryHoldingsCloudSave,
@@ -3318,6 +3319,7 @@ describe('PD-91 same-holdings-trades acknowledge', () => {
       cloudSync: true,
       cloudSyncStateRef: { current: { enabled: true, syncedAt: 0 } },
     })
+    publishHoldingsCloudSyncStatus('me', 'blocked')
     const { result, rerender, unmount } = renderHook((p) => usePortfolioPersistence(p), {
       initialProps: props,
     })
@@ -3327,6 +3329,7 @@ describe('PD-91 same-holdings-trades acknowledge', () => {
       ackResult = await result.current.acknowledgeHoldingsConflict()
     })
     expect(ackResult).toMatchObject({ status: 'acknowledged', needsSave: false })
+    expect(getHoldingsCloudSyncStatus('me')).toBe('saved')
     expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(null)
     expect(readHoldingsSyncMeta('me')).toMatchObject({
       baseVersion: 'v2',
@@ -3608,5 +3611,169 @@ describe('PD-91 same-holdings-trades acknowledge', () => {
     )
     __resetPortfolioListsSyncForTests()
     unmount()
+  })
+
+  it('Fix-4 M3: lists sync finishing while save-holdings is in flight queues exactly one post-failure retry without looping', async () => {
+    const startRows = [{ code: '2330', name: '台積電', type: '股票', qty: 2000, cost: 900 }]
+    const localRows = [{ code: '2330', name: '台積電', type: '股票', qty: 1500, cost: 900 }]
+    const localTrade = {
+      id: 1,
+      loggedAt: '2026-12-30T02:00:00.000Z',
+      date: '2026/12/30',
+      action: '賣出',
+      code: '2330',
+      name: '台積電',
+      qty: 500,
+      price: 980,
+    }
+    const remoteTrade = {
+      id: 2,
+      loggedAt: '2026-12-30T02:05:00.000Z',
+      date: '2026/12/30',
+      action: '賣出',
+      code: '2330',
+      name: '台積電',
+      qty: 500,
+      price: 990,
+    }
+    localStorage.setItem('pf-me-holdings-v2', JSON.stringify(localRows))
+    localStorage.setItem('pf-me-log-v2', JSON.stringify([localTrade]))
+    writeHoldingsSyncMeta('me', {
+      schemaVersion: 1,
+      baseVersion: 'v1',
+      baseFingerprint: stableHashHoldingsForCloudSync(startRows),
+      dirty: true,
+      conflict: null,
+      unsavedTradeBatches: [localTrade.loggedAt],
+    })
+
+    const firstSave = deferred()
+    let saveCalls = 0
+    let alwaysFail = false
+    const listsFetch = vi.fn(async (url) => {
+      if (String(url).includes('/api/portfolio-lists')) {
+        return jsonResponse({
+          ok: true,
+          lists: {
+            schemaVersion: 1,
+            watchlist: [],
+            watchlistDeleted: {},
+            tradeLog: [remoteTrade, localTrade],
+            theses: [],
+          },
+        })
+      }
+      throw new Error(`unexpected call inside lists sync: ${url}`)
+    })
+    global.fetch = vi.fn(async (url, init) => {
+      const target = String(url)
+      if (target.includes('/api/portfolio-lists')) return listsFetch(url, init)
+      if (target.includes('/api/brain')) {
+        const body = init?.body ? JSON.parse(init.body) : {}
+        if (body.action === 'save-holdings') {
+          saveCalls += 1
+          if (saveCalls === 1) return firstSave.promise
+          if (alwaysFail) return jsonResponse({ error: 'boom' }, 500)
+          return jsonResponse({ error: 'version mismatch', currentVersion: 'v2' }, 409)
+        }
+        if (body.action === 'load-holdings') {
+          return jsonResponse({
+            holdings: localRows,
+            version: 'v2',
+            tradeReceipts: [
+              {
+                batches: [remoteTrade.loggedAt],
+                version: 'v2',
+                savedAt: '2026-12-30T02:05:01.000Z',
+              },
+            ],
+          })
+        }
+      }
+      return jsonResponse({ ok: true })
+    })
+
+    const { syncMePortfolioListsOnce, __resetPortfolioListsSyncForTests } =
+      await import('../../src/lib/portfolioListsSync.js')
+    __resetPortfolioListsSyncForTests()
+
+    const props = createPersistenceProps({
+      holdings: startRows,
+      cloudSync: true,
+      cloudSyncStateRef: { current: { enabled: true, syncedAt: 0 } },
+    })
+    const { rerender, unmount } = renderHook((p) => usePortfolioPersistence(p), {
+      initialProps: props,
+    })
+
+    // Start slow in-flight save-holdings (status becomes 'saving').
+    await act(async () => {
+      requestImmediateHoldingsCloudSave('me')
+      rerender({ ...props, holdings: localRows })
+    })
+    await waitFor(() => {
+      expect(saveCalls).toBe(1)
+      expect(getHoldingsCloudSyncStatus('me')).toBe('saving')
+    })
+
+    // While save #1 is still pending, network recovers and lists sync succeeds.
+    await act(async () => {
+      await syncMePortfolioListsOnce({ fetchImpl: listsFetch })
+    })
+    expect(saveCalls).toBe(1)
+
+    // Save #1 finally fails -> hook must automatically retry ONCE and raise conflict.
+    await act(async () => {
+      firstSave.resolve(jsonResponse({ error: 'offline' }, 503))
+    })
+    await waitFor(() => {
+      expect(readHoldingsSyncMeta('me')?.conflict?.kind).toBe('same-holdings-trades')
+    })
+    expect(saveCalls).toBe(2)
+
+    // Sub-case: if the queued post-save retry also fails with 500, it must NOT loop.
+    __resetPortfolioListsSyncForTests()
+    unmount()
+    __resetHoldingsCloudSyncRuntimeForTests()
+    localStorage.clear()
+    localStorage.setItem('pf-me-holdings-v2', JSON.stringify(localRows))
+    localStorage.setItem('pf-me-log-v2', JSON.stringify([localTrade]))
+    writeHoldingsSyncMeta('me', {
+      schemaVersion: 1,
+      baseVersion: 'v1',
+      baseFingerprint: stableHashHoldingsForCloudSync(startRows),
+      dirty: true,
+      conflict: null,
+      unsavedTradeBatches: [localTrade.loggedAt],
+    })
+    const firstFail = deferred()
+    saveCalls = 0
+    alwaysFail = true
+    const hook2 = renderHook((p) => usePortfolioPersistence(p), {
+      initialProps: props,
+    })
+    await act(async () => {
+      requestImmediateHoldingsCloudSave('me')
+      hook2.rerender({ ...props, holdings: localRows })
+    })
+    await waitFor(() => expect(saveCalls).toBe(1))
+    await act(async () => {
+      await syncMePortfolioListsOnce({ fetchImpl: listsFetch })
+    })
+    await act(async () => {
+      firstFail.resolve(jsonResponse({ error: 'offline' }, 503))
+      await new Promise((r) => setTimeout(r, 50))
+    })
+    // Wait until retry settles; total must be exactly 2 (never looping).
+    await waitFor(() => {
+      expect(saveCalls).toBe(2)
+      expect(getHoldingsCloudSyncStatus('me')).toBe('failed')
+    })
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50))
+    })
+    expect(saveCalls).toBe(2)
+    __resetPortfolioListsSyncForTests()
+    hook2.unmount()
   })
 })

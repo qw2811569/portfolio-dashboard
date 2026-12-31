@@ -349,7 +349,30 @@ describe('components/AppShellFrame.jsx', () => {
     expect(overwriteCloudWithLocal).not.toHaveBeenCalled()
   })
 
-  it('shows pending-details copy when same-holdings-trades has empty remoteTrades', () => {
+  it('shows pending-details copy when remoteTradeBatches are known but tradeLog has not arrived', () => {
+    renderReadyAppShellFrame({
+      holdingsSync: {
+        conflict: {
+          kind: 'same-holdings-trades',
+          cloudVersion: 'v2',
+          localTrades: [
+            { date: '2026/12/30', code: '2330', name: '台積電', action: '賣出', qty: 500 },
+          ],
+          remoteTrades: [],
+          remoteTradeBatches: ['2026-12-30T02:05:00.000Z'],
+        },
+        adoptCloudHoldings: vi.fn(),
+        overwriteCloudWithLocal: vi.fn(),
+        acknowledgeHoldingsConflict: vi.fn().mockResolvedValue({ status: 'acknowledged' }),
+      },
+    })
+
+    const tradeList = screen.getByTestId('holdings-sync-conflict-trades')
+    expect(tradeList).toHaveTextContent('這台記的：2026/12/30 台積電 賣出 500 股')
+    expect(tradeList).toHaveTextContent('另一台記的：明細還沒傳到這台')
+  })
+
+  it('shows unknown-batches copy when remoteTradeBatches cannot be determined', () => {
     renderReadyAppShellFrame({
       holdingsSync: {
         conflict: {
@@ -368,7 +391,7 @@ describe('components/AppShellFrame.jsx', () => {
 
     const tradeList = screen.getByTestId('holdings-sync-conflict-trades')
     expect(tradeList).toHaveTextContent('這台記的：2026/12/30 台積電 賣出 500 股')
-    expect(tradeList).toHaveTextContent('另一台記的：明細還沒傳到這台')
+    expect(tradeList).toHaveTextContent('另一台也記了成交，請看交易日誌')
   })
 
   it('suppresses global overlays in canonical capture mode', () => {

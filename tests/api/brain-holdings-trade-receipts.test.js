@@ -277,4 +277,53 @@ describe('api/brain holdings trade receipts', () => {
     ).rejects.toMatchObject({ code: 'VERSION_CONFLICT' })
     expect(failAttempts).toBe(3)
   })
+
+  it('Fix-4 m2: rejects structurally invalid receipt files on read and refuses to overwrite them on write', async () => {
+    const seed = await callBrain({ action: 'save-holdings', data: START, expectedVersion: null })
+    expect(seed.statusCode).toBe(200)
+    const receiptPath = path.join(tempDir, 'holdings-trade-receipts.json')
+
+    const badPayloads = [
+      { schemaVersion: 2, entries: [] },
+      { schemaVersion: 1, entries: [{ batches: ['b1'] }] },
+      { schemaVersion: 1, entries: [{ batches: ['b1'], version: 'v1' }] },
+      {
+        schemaVersion: 1,
+        entries: [{ batches: ['b1'], version: 'v1', savedAt: 'not-a-date' }],
+      },
+      {
+        schemaVersion: 1,
+        entries: [{ batches: [], version: 'v1', savedAt: '2026-12-30T02:00:00.000Z' }],
+      },
+      {
+        schemaVersion: 1,
+        entries: [{ batches: ['b1', 123], version: 'v1', savedAt: '2026-12-30T02:00:00.000Z' }],
+      },
+    ]
+
+    for (const bad of badPayloads) {
+      await writeFile(receiptPath, JSON.stringify(bad), 'utf8')
+      const loaded = await callBrain({ action: 'load-holdings' })
+      expect(loaded.statusCode).toBe(200)
+      expect(loaded.payload.holdings).toEqual(START)
+      expect(loaded.payload.version).toBe(seed.payload.version)
+      expect(loaded.payload.tradeReceipts).toBeNull()
+    }
+
+    const corruptRaw = JSON.stringify({ schemaVersion: 1, entries: [{ batches: ['b1'] }] })
+    await writeFile(receiptPath, corruptRaw, 'utf8')
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const saved = await callBrain({
+      action: 'save-holdings',
+      data: AFTER_SELL,
+      expectedVersion: seed.payload.version,
+      tradeBatches: ['2026-12-30T02:00:00.000Z'],
+    })
+    expect(saved.statusCode).toBe(200)
+    expect(warnSpy).toHaveBeenCalled()
+    const logged = warnSpy.mock.calls.flat().map(String).join(' ')
+    expect(logged).not.toContain('2330')
+    expect(logged).not.toContain('1500')
+    expect(await readFile(receiptPath, 'utf8')).toBe(corruptRaw)
+  })
 })

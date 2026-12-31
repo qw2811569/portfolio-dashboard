@@ -115,7 +115,13 @@ export function resolveSessionUndoBatch(portfolioId, tradeLog) {
     return { ok: false, code: 'session_batch_unavailable', reason: UNDO_SESSION_ONLY_NOTICE }
   }
   const batchDate = readStamp(batchEntries[0]?.date || batchEntries[0]?.tradeDate)
-  return { ok: true, batchLoggedAt: sessionBatch.batchLoggedAt, batchDate, entries: batchEntries }
+  return {
+    ok: true,
+    batchLoggedAt: sessionBatch.batchLoggedAt,
+    priorBatchLoggedAts: sessionBatch.priorBatchLoggedAts,
+    batchDate,
+    entries: batchEntries,
+  }
 }
 
 /** Rule 四 / B04: touched codes must appear at most once per snapshot; 0-share rows count. */
@@ -330,6 +336,16 @@ export function evaluateTradeBatchUndo({
   const activeConfirmRecords = filterActiveAuditEntries(auditEntries).filter(
     (record) => record?.action === 'trade.confirm'
   )
+  const knownPrior = new Set(batch.priorBatchLoggedAts)
+  const hasUnseenAuditBatch = activeConfirmRecords.some((record) =>
+    getAppendedEntries(record).some((entry) => {
+      const stamp = readStamp(entry?.loggedAt)
+      return Boolean(stamp) && stamp !== batch.batchLoggedAt && !knownPrior.has(stamp)
+    })
+  )
+  if (hasUnseenAuditBatch) {
+    return fail('unseen_batch_in_audit', UNDO_SESSION_ONLY_NOTICE)
+  }
 
   const auditRecord =
     activeConfirmRecords.find(

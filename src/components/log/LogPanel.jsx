@@ -1133,7 +1133,12 @@ export function LogPanel({
   const latestUndoableBatch = sessionUndoResult?.ok ? sessionUndoResult : null
   const hasTradeLogRows = Array.isArray(tradeLog) && tradeLog.length > 0
   const showUndoUnavailableHint =
-    !latestUndoableBatch && !undoConfirm && !undoCommitting && !undoRejectMessage && hasTradeLogRows
+    !latestUndoableBatch &&
+    !undoConfirm &&
+    !undoCommitting &&
+    !undoNotice &&
+    !undoRejectMessage &&
+    hasTradeLogRows
   const [auditPayload, setAuditPayload] = useState({
     entries: [],
     summary: null,

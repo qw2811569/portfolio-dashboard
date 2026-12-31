@@ -3412,6 +3412,7 @@ describe('LogPanel PD-90 client-side last-batch trade undo', () => {
       '已復原這 1 筆成交。'
     )
     expect(screen.queryByTestId('trade-log-undo-button')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('trade-log-undo-unavailable')).not.toBeInTheDocument()
   })
 
   it('M01 (Round 5): blocks confirm when phone sold out and rebought same qty/cost (host version unchanged, audit dropped offline, host lists has 3 trades) and when lists sync fails', async () => {

@@ -1711,4 +1711,88 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
       ).toMatchObject({ ok: true, batchLoggedAt: '2026-12-20T01:31:00.000Z' })
     }
   })
+
+  it('Round 12: blocks undo with unseen_batch_in_audit when audit contains an unseen batch (earlier or later loggedAt) not yet in tradeLog', async () => {
+    const noticeCopy =
+      '只能復原這次打開看板後、在這台剛記的那一批。重新整理過，或之後又記了別批，就不能復原。'
+    const baseHoldings = [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 1000 }]
+    const { audits, fetchImpl } = makeAuditCaptureFetch()
+    const applied = await applyRealBatch({
+      portfolioId: 'me',
+      holdings: baseHoldings,
+      tradeLog: [],
+      trades: [
+        {
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 1000,
+          price: 1000,
+          date: '2026/12/20',
+        },
+      ],
+      now: new Date('2026-12-20T01:30:00.000Z'),
+      audits,
+      fetchImpl,
+    })
+
+    for (const unseenLoggedAt of ['2026-12-20T01:29:50.000Z', '2026-12-20T01:35:00.000Z']) {
+      const remoteOnlyAudit = {
+        ts: unseenLoggedAt,
+        portfolioId: 'me',
+        action: 'trade.confirm',
+        disclaimerAckedAt: '2026-12-20T01:00:00.000Z',
+        before: { holdings: applied.holdings, tradeLogCount: 1 },
+        after: {
+          holdings: applied.holdings,
+          tradeLogCount: 2,
+          appendedTradeLogEntries: [
+            {
+              id: `remote-audit-${unseenLoggedAt}`,
+              date: '2026/12/20',
+              time: '',
+              action: '買進',
+              code: '2317',
+              name: '鴻海',
+              qty: 1000,
+              price: 180,
+              loggedAt: unseenLoggedAt,
+            },
+          ],
+        },
+      }
+      const holdingsBefore = structuredClone(applied.holdings)
+      const logBefore = structuredClone(applied.tradeLog)
+      const setHoldings = vi.fn()
+      const setTradeLog = vi.fn()
+
+      expect(
+        evaluateTradeBatchUndo({
+          portfolioId: 'me',
+          holdings: applied.holdings,
+          tradeLog: applied.tradeLog,
+          auditEntries: [remoteOnlyAudit, ...audits],
+          holdingsConfirmed: true,
+        })
+      ).toMatchObject({ ok: false, code: 'unseen_batch_in_audit', reason: noticeCopy })
+
+      await expect(
+        persistTradeUndo({
+          portfolioId: 'me',
+          holdings: applied.holdings,
+          tradeLog: applied.tradeLog,
+          auditEntries: [remoteOnlyAudit, ...audits],
+          holdingsConfirmed: true,
+          setHoldings,
+          setTradeLog,
+          fetchImpl: vi.fn(async () => ({ ok: true, json: async () => ({ saved: true }) })),
+        })
+      ).rejects.toMatchObject({ code: 'unseen_batch_in_audit', publicMessage: noticeCopy })
+
+      expect(setHoldings).not.toHaveBeenCalled()
+      expect(setTradeLog).not.toHaveBeenCalled()
+      expect(applied.holdings).toEqual(holdingsBefore)
+      expect(applied.tradeLog).toEqual(logBefore)
+    }
+  })
 })

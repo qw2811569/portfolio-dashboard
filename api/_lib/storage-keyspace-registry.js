@@ -746,7 +746,8 @@ export const STORAGE_KEYSPACES = Object.freeze([
             invokedFrom: [{ fn: 'api/brain.js#handler' }],
             witness: {
               file: 'tests/api/brain-holdings-trade-receipts.test.js',
-              testName: 'appends a receipt on save-holdings with tradeBatches and returns it on load-holdings',
+              testName:
+                'appends a receipt on save-holdings with tradeBatches and returns it on load-holdings',
             },
           },
         },

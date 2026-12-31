@@ -955,7 +955,9 @@ it('Fix-3 M1：電腦日誌先到、持股晚到（三條路徑：409、重開�
       expect(failed.status).toBe('deferred')
       await phone.sell(100, 985, '2026-12-30T02:06:00.000Z')
       expect(await phone.save()).toBe('conflict')
-      expect(phone.sync.readHoldingsSyncMeta('me', phone.storage)?.conflict?.kind).toBe('concurrent')
+      expect(phone.sync.readHoldingsSyncMeta('me', phone.storage)?.conflict?.kind).toBe(
+        'concurrent'
+      )
       const host = await (
         await callHost('/api/brain', {
           method: 'POST',

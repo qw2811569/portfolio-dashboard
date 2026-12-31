@@ -568,7 +568,10 @@ export async function backupHoldingsBeforeWrite({
   }
 }
 
-export async function readHoldingsTradeReceipts({ store = portfolioHoldingsStore, ...options } = {}) {
+export async function readHoldingsTradeReceipts({
+  store = portfolioHoldingsStore,
+  ...options
+} = {}) {
   try {
     const result = await store.readWithVersion(HOLDINGS_TRADE_RECEIPTS_KEY, options)
     if (result == null || result.payload == null) return []

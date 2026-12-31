@@ -449,7 +449,7 @@ it('不誤報 2：兩台都沒有記新成交，只是價格或其他欄位更�
   expect(await phone.open()).toBe('metadata-only')
 })
 
-it('不誤報 3：只有這台記了成交、別台沒有，照舊安靜', async () => {
+it('不誤報 3：只有這台記了成交、別台沒有（即使主機因非成交更新換版本），照舊安靜', async () => {
   await seedHost()
   const pc = await makeDevice('電腦')
   const phone = await makeDevice('手機')
@@ -460,14 +460,40 @@ it('不誤報 3：只有這台記了成交、別台沒有，照舊安靜', async
   await phone.sell(500, 980, '2026-12-30T02:00:00.000Z')
   expect(await phone.save()).toBe('deferred')
 
-  // Even if host bumped version with the same 1500 qty and no other device trade exists, stay quiet.
+  // Normal save when host version did not move.
   phone.online = true
   expect(await phone.save()).toBe('saved')
   expect(phone.sync.readHoldingsSyncMeta('me', phone.storage)?.conflict).toBeNull()
   expect(await phone.open()).toBe('metadata-only')
+
+  // Also verify 409 path: phone records another sell offline while PC bumps host version
+  // to the exact same holdings WITHOUT recording any trade.
+  phone.online = false
+  await phone.sell(200, 985, '2026-12-30T02:02:00.000Z')
+  expect(await phone.save()).toBe('deferred')
+
+  expect(await pc.open()).toBe('adopt-cloud')
+  const pcMetaBefore = pc.sync.readHoldingsSyncMeta('me', pc.storage)
+  const phoneRows = phone.holdings()
+  const bumpRes = await callHost('/api/brain', {
+    method: 'POST',
+    body: JSON.stringify({
+      action: 'save-holdings',
+      data: phoneRows,
+      expectedVersion: pcMetaBefore?.baseVersion,
+    }),
+  })
+  expect(bumpRes.status).toBe(200)
+
+  phone.online = true
+  phone.calls.length = 0
+  expect(await phone.save()).toBe('clean')
+  expect(phone.calls[0]).toBe('brain:409')
+  expect(phone.sync.readHoldingsSyncMeta('me', phone.storage)?.conflict).toBeNull()
+  expect(await phone.open()).toBe('metadata-only')
 })
 
-it('不誤報 4：別台記的成交這台早就收到也算進持股了，再記自己的成交照舊安靜', async () => {
+it('不誤報 4：別台記的成交這台早就收到也算進持股了，再記自己的成交（含 409 回應斷線重送）照舊安靜', async () => {
   await seedHost()
   const pc = await makeDevice('電腦')
   const phone = await makeDevice('手機')
@@ -483,9 +509,33 @@ it('不誤報 4：別台記的成交這台早就收到也算進持股了，再�
   expect(phone.holdings()[0].qty).toBe(1500)
   expect(await phone.use(() => phone.log().length)).toBe(1)
 
-  // Phone now sells 200; PC's trade was already in knownTradeBatches.
+  // Phone sells 200; PC's trade is already captured in knownTradeBatches.
   await phone.sell(200, 980, '2026-12-30T02:05:00.000Z')
-  expect(await phone.save()).toBe('saved')
+  const phoneMeta = phone.sync.readHoldingsSyncMeta('me', phone.storage)
+  expect(phoneMeta?.knownTradeBatches).toHaveLength(1)
+
+  // Drop phone's HTTP response after host persists v3 so retry hits 409 with matchingLocalHoldings.
+  let dropped = false
+  const flakyFetch = async (url, init) => {
+    const res = await callHost(url, init)
+    if (!dropped && String(url).includes('brain')) {
+      dropped = true
+      throw new TypeError('network dropped after write')
+    }
+    return res
+  }
+  const firstAttempt = await phone.use(() =>
+    phone.sync.saveVersionedHoldings({
+      portfolioId: 'me',
+      holdings: phone.holdings(),
+      fetchImpl: flakyFetch,
+    })
+  )
+  expect(firstAttempt.status).toBe('deferred')
+
+  phone.calls.length = 0
+  expect(await phone.save()).toBe('clean')
+  expect(phone.calls[0]).toBe('brain:409')
   expect(phone.sync.readHoldingsSyncMeta('me', phone.storage)?.conflict).toBeNull()
   expect(await phone.open()).toBe('metadata-only')
 })

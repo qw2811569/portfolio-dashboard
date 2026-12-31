@@ -1,6 +1,31 @@
 // @ts-check
 import { tradeDuplicateKey } from './tradeRowCheck.js'
 
+/** @param {unknown} auditEntries @returns {Set<string>} */
+export function collectUndoneBatchLoggedAts(auditEntries) {
+  /** @type {Set<string>} */
+  const undone = new Set()
+  if (!Array.isArray(auditEntries)) return undone
+  for (const r of auditEntries) {
+    if (r?.action !== 'trade.undo') continue
+    const target = String(r?.after?.targetBatchLoggedAt || '').trim()
+    if (target) undone.add(target)
+  }
+  return undone
+}
+
+/** @param {unknown} auditEntries @returns {any[]} */
+export function filterActiveAuditEntries(auditEntries) {
+  if (!Array.isArray(auditEntries)) return []
+  const undone = collectUndoneBatchLoggedAts(auditEntries)
+  return auditEntries.filter((r) => {
+    if (!r || typeof r !== 'object' || r.action === 'trade.undo') return false
+    const appended = r?.after?.appendedTradeLogEntries
+    if (undone.size === 0 || r.action !== 'trade.confirm' || !Array.isArray(appended)) return true
+    return !appended.some((e) => undone.has(String(e?.loggedAt || '').trim()))
+  })
+}
+
 /** @type {Map<string, any[]>} */
 const auditTradesByPortfolio = new Map()
 
@@ -26,9 +51,10 @@ function isReadableAuditTradeEntry(entry) {
 export function recordAuditTradeEntries(portfolioId, auditEntries) {
   const pid = String(portfolioId || '').trim()
   if (!pid || !Array.isArray(auditEntries)) return
+  const activeRecords = filterActiveAuditEntries(auditEntries)
   const seenKeys = new Set()
   const trades = []
-  for (const record of auditEntries) {
+  for (const record of activeRecords) {
     const appended = Array.isArray(record?.after?.appendedTradeLogEntries)
       ? record.after.appendedTradeLogEntries
       : []
@@ -43,10 +69,24 @@ export function recordAuditTradeEntries(portfolioId, auditEntries) {
         action: entry.action ?? '',
         qty: entry.qty,
         price: entry.price,
+        loggedAt: typeof entry.loggedAt === 'string' ? entry.loggedAt.trim() : '',
       })
     }
   }
   auditTradesByPortfolio.set(pid, trades)
+}
+
+/** Evict an undone batch before `/api/trade-audit` refetches (M06). */
+export function removeCachedAuditBatch(portfolioId, batchLoggedAt) {
+  const pid = String(portfolioId || '').trim()
+  const stamp = String(batchLoggedAt || '').trim()
+  const existing = pid && stamp ? auditTradesByPortfolio.get(pid) : null
+  if (Array.isArray(existing) && existing.length > 0) {
+    auditTradesByPortfolio.set(
+      pid,
+      existing.filter((entry) => String(entry?.loggedAt || '').trim() !== stamp)
+    )
+  }
 }
 
 /**

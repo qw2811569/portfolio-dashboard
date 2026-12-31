@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "entry": "src/main.jsx",
   "baseline": {
-    "reachableFiles": 472,
-    "candidates": 279,
-    "jsxCandidates": 79,
+    "reachableFiles": 473,
+    "candidates": 282,
+    "jsxCandidates": 82,
     "createElementCandidates": 200
   },
   "entries": [
@@ -1036,6 +1036,57 @@
       "syntax": "jsx",
       "testId": "trade-log-filter-${key}",
       "identity": "data-testid=trade-log-filter-${key}",
+      "scenarios": [
+        "route.log",
+        "log.empty",
+        "log.populated",
+        "log.search",
+        "log.filter",
+        "log.selected-row"
+      ]
+    },
+    {
+      "fingerprint": "src/components/log/LogPanel.jsx::LogPanel::button::data-testid=trade-log-undo-button",
+      "file": "src/components/log/LogPanel.jsx",
+      "component": "LogPanel",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "trade-log-undo-button",
+      "identity": "data-testid=trade-log-undo-button",
+      "scenarios": [
+        "route.log",
+        "log.empty",
+        "log.populated",
+        "log.search",
+        "log.filter",
+        "log.selected-row"
+      ]
+    },
+    {
+      "fingerprint": "src/components/log/LogPanel.jsx::LogPanel::button::data-testid=trade-log-undo-confirm-cancel",
+      "file": "src/components/log/LogPanel.jsx",
+      "component": "LogPanel",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "trade-log-undo-confirm-cancel",
+      "identity": "data-testid=trade-log-undo-confirm-cancel",
+      "scenarios": [
+        "route.log",
+        "log.empty",
+        "log.populated",
+        "log.search",
+        "log.filter",
+        "log.selected-row"
+      ]
+    },
+    {
+      "fingerprint": "src/components/log/LogPanel.jsx::LogPanel::button::data-testid=trade-log-undo-confirm-submit",
+      "file": "src/components/log/LogPanel.jsx",
+      "component": "LogPanel",
+      "tag": "button",
+      "syntax": "jsx",
+      "testId": "trade-log-undo-confirm-submit",
+      "identity": "data-testid=trade-log-undo-confirm-submit",
       "scenarios": [
         "route.log",
         "log.empty",

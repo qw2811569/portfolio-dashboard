@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { OWNER_PORTFOLIO_ID } from '../../constants.js'
 import { useIsMobile } from '../../hooks/useIsMobile.js'
 import { readCanonicalCaptureStateFromWindow } from '../../hooks/useAppShellUiState.js'
@@ -6,14 +6,44 @@ import { API_ENDPOINTS } from '../../lib/apiEndpoints.js'
 import { getTaipeiClock } from '../../lib/datetime.js'
 import { toNullableNumber } from '../../lib/numericUtils.js'
 import { publicErrorMessage } from '../../lib/safeErrorMessage.js'
-import { recordAuditTradeEntries } from '../../lib/tradeAuditCache.js'
+import {
+  collectUndoneBatchLoggedAts,
+  filterActiveAuditEntries,
+  recordAuditTradeEntries,
+} from '../../lib/tradeAuditCache.js'
 import { tradeDuplicateKey } from '../../lib/tradeRowCheck.js'
 import { ListsSyncNotice, Skeleton, SoftStateMessage } from '../common'
 import {
   getPortfolioListsSyncSnapshot,
   subscribePortfolioListsSync,
 } from '../../lib/portfolioListsSync.js'
+import { isHostSyncedPortfolio, readMeLists } from '../../lib/portfolioListsLocal.js'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
+import { isUndoneTradeRow } from '../../lib/portfolioListsMerge.js'
+import {
+  clearSessionUndoBatchIfMatches,
+  evaluateTradeBatchUndo,
+  fetchTradeAuditForUndo,
+  fetchUndoConfirmSnapshot,
+  persistTradeUndo,
+  resolveSessionUndoBatch,
+  UNDO_OFFLINE_LIMITATION_NOTE,
+  UNDO_SESSION_ONLY_NOTICE,
+} from '../../lib/tradeUndo.js'
+
+const EMPTY_UNDO_UI = Object.freeze({
+  scope: '',
+  confirm: null,
+  busy: false,
+  committing: false,
+  notice: '',
+  rejectMessage: '',
+})
+const isUndoExcludedItem = (item) =>
+  Boolean(
+    item?.isUndone ||
+    (item?.kind === 'audit-event' && String(item?.audit?.action || '').trim() === 'trade.undo')
+  )
 
 const LOG_AUDIT_VISIBLE_LIMIT = 80
 const LOG_AUDIT_REQUEST_LIMIT = LOG_AUDIT_VISIBLE_LIMIT + 1
@@ -301,7 +331,8 @@ function buildTradeAuditVersionKey(tradeLog = []) {
   return (Array.isArray(tradeLog) ? tradeLog : [])
     .map((trade, index) => {
       const id = String(trade?.id || '').trim() || String(index)
-      return `${id}:${buildTradeSignature(trade)}`
+      const undone = isUndoneTradeRow(trade) ? String(trade.undoneAt || '').trim() : ''
+      return `${id}:${buildTradeSignature(trade)}:${undone}`
     })
     .join('~')
 }
@@ -362,6 +393,7 @@ function normalizeLogItem({
   auditIndex = null,
   mergeIndex = 0,
   auditOnly = false,
+  undoneLoggedAts = null,
 }) {
   const safeTrade = trade && typeof trade === 'object' ? trade : {}
   const action = normalizeActionKey(safeTrade.action)
@@ -379,6 +411,10 @@ function normalizeLogItem({
   const time = formatTime(safeTrade.time || '')
   const displayTime = resolveDisplayedTradeTime(safeTrade)
   const memo = resolveMemo(safeTrade)
+  const loggedAt = String(safeTrade.loggedAt || '').trim()
+  const undoneAt = isUndoneTradeRow(safeTrade) ? String(safeTrade.undoneAt || '').trim() : ''
+  const isUndone =
+    isUndoneTradeRow(safeTrade) || Boolean(loggedAt && undoneLoggedAts?.has?.(loggedAt))
   const financing =
     safeTrade.financing === '融資' || safeTrade.financing === '融券' ? safeTrade.financing : ''
   const id =
@@ -398,6 +434,9 @@ function normalizeLogItem({
     realized: normalizeOptionalNumeric(safeTrade.realized),
     realizedCost: normalizeOptionalNumeric(safeTrade.realizedCost),
     realizedNote: String(safeTrade.realizedNote || '').trim(),
+    loggedAt,
+    undoneAt,
+    isUndone,
     financing,
     date,
     dateFull,
@@ -432,9 +471,11 @@ function normalizeAuditEvent(audit = {}, index = 0, mergeIndex = 0, unreadableTr
   const memo =
     unreadableTradeCount > 0
       ? `有 ${unreadableTradeCount} 筆成交內容讀不出來。`
-      : auditAction
-        ? `稽核動作：${auditAction}`
-        : '後台稽核紀錄已接入。'
+      : auditAction === 'trade.undo'
+        ? '已復原最近一批成交。'
+        : auditAction
+          ? `稽核動作：${auditAction}`
+          : '後台稽核紀錄已接入。'
 
   return {
     id: `audit-event-${String(audit?.ts || audit?.sourceFile || 'undated')}-${index}`,
@@ -486,6 +527,8 @@ function isReadableAuditTrade(entry) {
 // source of truth) and the page says how many there are.
 function collectLogItems({ tradeLog = [], auditEntries = [] }) {
   const normalizedTradeLog = Array.isArray(tradeLog) ? tradeLog : []
+  const undoneLoggedAts = collectUndoneBatchLoggedAts(auditEntries)
+  const activeAuditSet = new Set(filterActiveAuditEntries(auditEntries))
   // Entries with a `patchId` are corrections the app inserts itself on start, also
   // on a new device, so on their own they are not a log kept on this device.
   const hasLocalTradeLog = normalizedTradeLog.some((entry) => !entry?.patchId)
@@ -503,6 +546,8 @@ function collectLogItems({ tradeLog = [], auditEntries = [] }) {
       return
     }
 
+    const isUndoneAuditBatch = !activeAuditSet.has(auditEntry)
+
     if (!hasLocalTradeLog) {
       const readableEntries = appendedEntries.filter(isReadableAuditTrade)
       readableEntries.forEach((entry, entryIndex) => {
@@ -519,6 +564,7 @@ function collectLogItems({ tradeLog = [], auditEntries = [] }) {
             auditIndex,
             mergeIndex: items.length,
             auditOnly: true,
+            undoneLoggedAts,
           })
         )
       })
@@ -532,7 +578,9 @@ function collectLogItems({ tradeLog = [], auditEntries = [] }) {
     appendedEntries.forEach((entry) => {
       const matched = takeMatchedTradeLogEntry(tradeLogBuckets, entry || {})
       if (!matched) {
-        unlistedAuditTradeCount += 1
+        if (!isUndoneAuditBatch) {
+          unlistedAuditTradeCount += 1
+        }
         return
       }
       const matchedTradeLogEntry = matched.entry
@@ -552,6 +600,7 @@ function collectLogItems({ tradeLog = [], auditEntries = [] }) {
           index: matched.sourceIndex,
           auditIndex,
           mergeIndex: items.length,
+          undoneLoggedAts,
         })
       )
     })
@@ -565,12 +614,18 @@ function collectLogItems({ tradeLog = [], auditEntries = [] }) {
           source: 'trade-log',
           index: sourceIndex,
           mergeIndex: items.length,
+          undoneLoggedAts,
         })
       )
     })
   }
 
-  return { items: items.sort(compareLogItems), unlistedAuditTradeCount, hasLocalTradeLog }
+  return {
+    items: items.sort(compareLogItems),
+    unlistedAuditTradeCount,
+    hasLocalTradeLog,
+    undoneLoggedAts,
+  }
 }
 
 export function mergeLogItems(input) {
@@ -651,6 +706,7 @@ export function deriveLogCountStats(
   let prevMonthTotal = 0
   let undatedCount = 0
   normalizedItems.forEach((item) => {
+    if (isUndoExcludedItem(item)) return
     // No explicit year → 日期不明 (the `check:log-audit-honesty` AST contract
     // pins this exact guard); then the same strict parse the sort uses, so an
     // impossible calendar date is 日期不明 too — never a rolled-over month.
@@ -843,7 +899,7 @@ function LogRow({ item, active, onSelect, possibleDuplicate = false }) {
   return (
     <button
       type="button"
-      className={`trade-log-row ${active ? 'is-active' : ''}`}
+      className={`trade-log-row ${active ? 'is-active' : ''} ${item.isUndone ? 'is-undone' : ''}`}
       data-testid="trade-log-entry-button"
       data-source={item.dataSource}
       aria-pressed={active}
@@ -860,6 +916,11 @@ function LogRow({ item, active, onSelect, possibleDuplicate = false }) {
           {item.financing ? (
             <span className="trade-log-financing-badge" data-testid="trade-log-financing-badge">
               {item.financing}
+            </span>
+          ) : null}
+          {item.isUndone ? (
+            <span className="trade-log-undone-badge" data-testid="trade-log-undone-badge">
+              已復原
             </span>
           ) : null}
           {possibleDuplicate ? (
@@ -883,7 +944,8 @@ const SALE_COST_NOTE = '沒扣賣出的手續費和交易稅'
 // Entries written before the figure existed have no value. They stay out of the
 // total and are counted, so a missing value never reads as a result of 0.
 function summarizeRealized(items = []) {
-  const sales = items.filter((item) => item.action === 'SELL')
+  const activeItems = items.filter((item) => !item?.isUndone && item?.kind !== 'audit-event')
+  const sales = activeItems.filter((item) => item.action === 'SELL')
   const known = sales.filter((item) => item.realized != null)
   const missingCount = sales.length - known.length
   if (sales.length === 0) {
@@ -933,6 +995,11 @@ function LogDetail({ item }) {
             data-testid="trade-log-detail-financing-badge"
           >
             {item.financing}
+          </span>
+        ) : null}
+        {item.isUndone ? (
+          <span className="trade-log-undone-badge" data-testid="trade-log-detail-undone-badge">
+            已復原
           </span>
         ) : null}
       </div>
@@ -992,13 +1059,37 @@ function LogDetail({ item }) {
   )
 }
 
-export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail' }) {
+export function LogPanel({
+  tradeLog = null,
+  holdings = [],
+  displayHoldings = null,
+  holdingsConfirmed = undefined,
+  portfolioId = '',
+  viewMode = 'retail',
+  setHoldings = null,
+  setTradeLog = null,
+  disclaimerAckedAt = '',
+  flashSaved = null,
+}) {
   const showHoldingsRows = isViewModeEnabled('showHoldingsRows', viewMode)
   const isMobile = useIsMobile()
   const captureState = readCanonicalCaptureStateFromWindow()
   const selectedLogId = String(captureState?.selectedLogId || '').trim()
   const isCanonicalCapture = Boolean(captureState?.captureMode)
   const normalizedPortfolioId = String(portfolioId || '').trim()
+  const liveRef = useRef({
+    normalizedPortfolioId,
+    showHoldingsRows,
+    holdings,
+    displayHoldings,
+    holdingsConfirmed,
+    tradeLog,
+    realizedDegraded: false,
+    mounted: true,
+  })
+  const undoInFlightRef = useRef(false)
+  const undoCommittingRef = useRef(false)
+  const undoRequestSeqRef = useRef(0)
   const listsSync = useSyncExternalStore(
     subscribePortfolioListsSync,
     getPortfolioListsSyncSnapshot,
@@ -1007,6 +1098,49 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
   const isNonOwnerPortfolio =
     Boolean(normalizedPortfolioId) && normalizedPortfolioId !== OWNER_PORTFOLIO_ID
   const shouldFetchAudit = showHoldingsRows && Boolean(normalizedPortfolioId && !isCanonicalCapture)
+  const canShowUndoControl =
+    showHoldingsRows &&
+    typeof setHoldings === 'function' &&
+    typeof setTradeLog === 'function' &&
+    normalizedPortfolioId === OWNER_PORTFOLIO_ID &&
+    !isCanonicalCapture
+  const [auditReloadNonce, setAuditReloadNonce] = useState(0)
+  const undoScope = `${normalizedPortfolioId}:${showHoldingsRows ? '1' : '0'}`
+  const [undoUi, setUndoUi] = useState(EMPTY_UNDO_UI)
+  if (undoUi.scope !== undoScope) {
+    // eslint-disable-next-line codebase-rules/no-setstate-in-render -- PD-90 M03: reset undo UI synchronously on scope change so rapid switch-away-and-back cannot revive stale busy/confirm
+    setUndoUi({ ...EMPTY_UNDO_UI, scope: undoScope })
+  }
+  useEffect(() => {
+    undoRequestSeqRef.current += 1
+    undoInFlightRef.current = false
+    undoCommittingRef.current = false
+    return () => {
+      undoRequestSeqRef.current += 1
+      undoInFlightRef.current = false
+      undoCommittingRef.current = false
+    }
+  }, [undoScope])
+  const {
+    confirm: undoConfirm,
+    busy: undoBusy,
+    committing: undoCommitting,
+    notice: undoNotice,
+    rejectMessage: undoRejectMessage,
+  } = undoUi.scope === undoScope ? undoUi : { ...EMPTY_UNDO_UI, scope: undoScope }
+
+  const sessionUndoResult = canShowUndoControl
+    ? resolveSessionUndoBatch(normalizedPortfolioId, tradeLog)
+    : null
+  const latestUndoableBatch = sessionUndoResult?.ok ? sessionUndoResult : null
+  const hasTradeLogRows = Array.isArray(tradeLog) && tradeLog.length > 0
+  const showUndoUnavailableHint =
+    !latestUndoableBatch &&
+    !undoConfirm &&
+    !undoCommitting &&
+    !undoNotice &&
+    !undoRejectMessage &&
+    hasTradeLogRows
   const [auditPayload, setAuditPayload] = useState({
     entries: [],
     summary: null,
@@ -1029,7 +1163,7 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
   const isOwnerPortfolio = normalizedPortfolioId === OWNER_PORTFOLIO_ID
   const auditRequestKey =
     shouldFetchAudit && normalizedPortfolioId
-      ? `${normalizedPortfolioId}:${auditVersionKey || 'empty'}`
+      ? `${normalizedPortfolioId}:${auditVersionKey || 'empty'}:${auditReloadNonce}`
       : ''
 
   useEffect(() => {
@@ -1121,7 +1255,7 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
       ? auditPayload.status
       : 'loading'
 
-  const { items, unlistedAuditTradeCount, hasLocalTradeLog } = useMemo(
+  const { items, unlistedAuditTradeCount, hasLocalTradeLog, undoneLoggedAts } = useMemo(
     () =>
       collectLogItems({
         tradeLog: Array.isArray(tradeLog) ? tradeLog : [],
@@ -1129,9 +1263,8 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
       }),
     [activeAuditEntries, tradeLog]
   )
-
-  const buyCount = items.filter((item) => item.action === 'BUY').length
-  const sellCount = items.filter((item) => item.action === 'SELL').length
+  const buyCount = items.filter((item) => item.action === 'BUY' && !item.isUndone).length
+  const sellCount = items.filter((item) => item.action === 'SELL' && !item.isUndone).length
   const auditDataDegraded = auditPayloadMatchesPortfolio && auditPayload.degraded
   const auditHasMore = auditPayloadMatchesPortfolio && auditPayload.hasMore
   const {
@@ -1187,9 +1320,28 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
           source: 'trade-log',
           index: idx,
           mergeIndex: idx,
+          undoneLoggedAts,
         })
       )
     : items
+  useEffect(() => {
+    liveRef.current = {
+      normalizedPortfolioId,
+      showHoldingsRows,
+      holdings,
+      displayHoldings,
+      holdingsConfirmed,
+      tradeLog,
+      realizedDegraded,
+      mounted: true,
+    }
+  })
+  useEffect(
+    () => () => {
+      liveRef.current.mounted = false
+    },
+    []
+  )
   const realizedPresentation = realizedDegraded
     ? {
         value: '—',
@@ -1203,7 +1355,7 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
   const duplicateKeyCounts = useMemo(() => {
     const counts = new Map()
     for (const item of items) {
-      if (item.kind === 'audit-event') continue
+      if (item.kind === 'audit-event' || item.isUndone) continue
       const key = tradeDuplicateKey({
         date: item.dateFull,
         code: item.code,
@@ -1226,9 +1378,10 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
     filteredItems.find((item) => item.id === selectedCandidateId) || filteredItems[0] || null
   const shouldShowSkeleton = activeAuditStatus === 'loading' && !items.length && shouldFetchAudit
   const safeAuditErrorMessage = publicErrorMessage(auditPayload.error, '').trim()
+  const activeVisibleCount = items.filter((item) => !isUndoExcludedItem(item)).length
   const logCountSuffix = resolveLogCountSuffix({
-    visibleCount: items.length,
-    summary: activeAuditSummary,
+    visibleCount: activeVisibleCount,
+    summary: activeVisibleCount === items.length ? activeAuditSummary : null,
     degraded: auditDataDegraded,
     hasMore: auditHasMore,
   })
@@ -1242,6 +1395,174 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
     hasPortfolio: Boolean(normalizedPortfolioId),
     isNonOwnerPortfolio,
   })
+
+  const undoPreview = undoConfirm?.preview || null
+  const undoPreviewRealized = useMemo(() => {
+    if (!undoConfirm || undoCommitting) return null
+    if (realizedDegraded) return { degraded: true, beforeRealized: null, afterRealized: null }
+    const sourceItems = useOwnerLocalTradeLog
+      ? (Array.isArray(tradeLog) ? tradeLog : []).map((entry, idx) =>
+          normalizeLogItem({
+            trade: entry,
+            source: 'trade-log',
+            index: idx,
+            mergeIndex: idx,
+            undoneLoggedAts: undoConfirm.undoneLoggedAts,
+          })
+        )
+      : items
+    return {
+      degraded: false,
+      beforeRealized: summarizeRealized(sourceItems),
+      afterRealized: summarizeRealized(
+        sourceItems.filter((item) => item.loggedAt !== undoConfirm.batchLoggedAt)
+      ),
+    }
+  }, [undoConfirm, undoCommitting, realizedDegraded, useOwnerLocalTradeLog, tradeLog, items])
+
+  const setUndo = (patch = {}, scope = undoScope) =>
+    setUndoUi({ ...EMPTY_UNDO_UI, scope, ...patch })
+  const liveFor = (pid) => {
+    const live = liveRef.current
+    return live.mounted && live.normalizedPortfolioId === pid && live.showHoldingsRows ? live : null
+  }
+
+  const handleCancelUndo = () => {
+    if (undoCommittingRef.current) return
+    undoRequestSeqRef.current += 1
+    undoInFlightRef.current = false
+    setUndo()
+  }
+
+  const handleOpenUndoConfirm = async () => {
+    if (!canShowUndoControl || !latestUndoableBatch || undoBusy || undoInFlightRef.current) return
+    const targetPid = normalizedPortfolioId
+    const targetScope = undoScope
+    const targetBatchLoggedAt = latestUndoableBatch.batchLoggedAt
+    const requestSeq = ++undoRequestSeqRef.current
+    setUndo({ busy: true }, targetScope)
+    const auditResult = await fetchTradeAuditForUndo({ portfolioId: targetPid })
+    if (undoRequestSeqRef.current !== requestSeq) return
+    const live = liveFor(targetPid)
+    if (!live) return
+    if (!auditResult.ok) return setUndo({ rejectMessage: auditResult.message }, targetScope)
+    const evaluation = evaluateTradeBatchUndo({
+      portfolioId: targetPid,
+      holdings: live.holdings,
+      holdingsConfirmed: live.holdingsConfirmed,
+      tradeLog: live.tradeLog,
+      auditEntries: auditResult.entries,
+    })
+    if (!evaluation.ok) {
+      if (evaluation.code === 'unseen_batch_in_audit') {
+        clearSessionUndoBatchIfMatches(targetPid, targetBatchLoggedAt)
+      }
+      return setUndo({ rejectMessage: evaluation.reason }, targetScope)
+    }
+    const displayNames = new Map(
+      (Array.isArray(live.displayHoldings) ? live.displayHoldings : []).map((row) => [
+        String(row?.code || '')
+          .trim()
+          .toUpperCase(),
+        row?.name,
+      ])
+    )
+    const changes = evaluation.changes.map((change) => {
+      const displayName = displayNames.get(
+        String(change.code || '')
+          .trim()
+          .toUpperCase()
+      )
+      return displayName ? { ...change, name: String(displayName) } : change
+    })
+    setUndo(
+      {
+        confirm: {
+          portfolioId: targetPid,
+          batchLoggedAt: evaluation.batchLoggedAt,
+          undoneLoggedAts: collectUndoneBatchLoggedAts(auditResult.entries),
+          preview: {
+            batchTradeCount: evaluation.entries.length,
+            batchDate: evaluation.batchDate,
+            changes,
+          },
+        },
+      },
+      targetScope
+    )
+  }
+
+  const handleExecuteUndo = () => {
+    if (!undoConfirm || undoBusy || undoInFlightRef.current) return
+    const boundConfirm = undoConfirm
+    const targetPid = boundConfirm.portfolioId
+    const targetScope = undoScope
+    const requestSeq = ++undoRequestSeqRef.current
+    undoInFlightRef.current = true
+    setUndo({ confirm: boundConfirm, busy: true }, targetScope)
+
+    // M01: fetch audit and host holdings snapshot in parallel; zero `await` between arrival and
+    // synchronous commit inside persistTradeUndo.
+    fetchUndoConfirmSnapshot({ portfolioId: targetPid }).then((snapshot) => {
+      if (undoRequestSeqRef.current !== requestSeq) return
+      const live = liveFor(targetPid)
+      if (!live) {
+        undoInFlightRef.current = false
+        return
+      }
+      if (!snapshot.ok) {
+        undoInFlightRef.current = false
+        setUndo({ rejectMessage: snapshot.message }, targetScope)
+        return
+      }
+      const finishUndo = (patch, noticeMessage) => {
+        if (undoRequestSeqRef.current !== requestSeq) return
+        undoInFlightRef.current = false
+        undoCommittingRef.current = false
+        if (!liveRef.current.mounted || liveRef.current.normalizedPortfolioId !== targetPid) return
+        setUndo(patch, targetScope)
+        if (noticeMessage) {
+          flashSaved?.(noticeMessage)
+          setAuditReloadNonce((nonce) => nonce + 1)
+        }
+      }
+      // Lock Cancel synchronously before persistTradeUndo commits local holdings and tradeLog.
+      // Read the freshly synced localStorage tradeLog (not stale component props) with zero await.
+      const syncedTradeLog = isHostSyncedPortfolio(targetPid)
+        ? readMeLists().tradeLog
+        : live.tradeLog
+      undoCommittingRef.current = true
+      setUndo({ confirm: boundConfirm, busy: true, committing: true }, targetScope)
+      persistTradeUndo({
+        portfolioId: targetPid,
+        holdings: live.holdings,
+        holdingsConfirmed: live.holdingsConfirmed,
+        tradeLog: syncedTradeLog,
+        auditEntries: snapshot.auditEntries,
+        cloudHoldingsVersion: snapshot.cloudHoldingsVersion,
+        expectedBatchLoggedAt: boundConfirm.batchLoggedAt,
+        setHoldings,
+        setTradeLog,
+        disclaimerAckedAt,
+      }).then(
+        (result) => {
+          const auditSuffix = result.auditSaved
+            ? ''
+            : result.auditTimedOut
+              ? '（稽核紀錄尚未收到伺服器確認）'
+              : '（稽核紀錄未寫入）'
+          const noticeMessage = `已復原這 ${result.undoneCount} 筆成交${auditSuffix}。`
+          finishUndo({ notice: noticeMessage }, noticeMessage)
+        },
+        (error) => {
+          if (undoRequestSeqRef.current === requestSeq && error?.code === 'unseen_batch_in_audit') {
+            clearSessionUndoBatchIfMatches(targetPid, boundConfirm.batchLoggedAt)
+          }
+          finishUndo({ rejectMessage: publicErrorMessage(error, '目前無法復原這一批。') })
+        }
+      )
+    })
+  }
 
   if (shouldShowSkeleton) {
     return <LogPanelSkeleton isMobile={isMobile} />
@@ -1263,6 +1584,133 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
         </header>
 
         <ListsSyncNotice portfolioId={normalizedPortfolioId} isListEmpty={items.length === 0} />
+
+        {canShowUndoControl &&
+        (latestUndoableBatch ||
+          showUndoUnavailableHint ||
+          undoConfirm ||
+          undoCommitting ||
+          undoNotice ||
+          undoRejectMessage) ? (
+          <div className="trade-log-undo-bar" data-testid="trade-log-undo-bar">
+            {latestUndoableBatch ? (
+              <div className="trade-log-undo-bar-row">
+                <span className="trade-log-undo-meta">
+                  {`最新一批：${latestUndoableBatch.entries.length} 筆${
+                    latestUndoableBatch.batchDate ? `（${latestUndoableBatch.batchDate}）` : ''
+                  }`}
+                </span>
+                <button
+                  type="button"
+                  className="trade-log-undo-btn"
+                  data-testid="trade-log-undo-button"
+                  disabled={undoBusy}
+                  onClick={() => void handleOpenUndoConfirm()}
+                >
+                  {undoBusy ? '讀取中…' : '復原這一批'}
+                </button>
+              </div>
+            ) : showUndoUnavailableHint ? (
+              <div className="trade-log-undo-meta" data-testid="trade-log-undo-unavailable">
+                {UNDO_SESSION_ONLY_NOTICE}
+              </div>
+            ) : null}
+            {undoNotice ? (
+              <div
+                className="trade-log-undo-notice"
+                data-testid="trade-log-undo-notice"
+                role="status"
+              >
+                {undoNotice}
+              </div>
+            ) : null}
+            {undoRejectMessage && !undoConfirm ? (
+              <div
+                className="trade-log-undo-reason"
+                data-testid="trade-log-undo-reason"
+                role="alert"
+              >
+                {undoRejectMessage}
+              </div>
+            ) : null}
+            {undoPreview ? (
+              <div
+                className="trade-log-undo-confirm"
+                data-testid="trade-log-undo-confirm"
+                role="dialog"
+                aria-label="確認復原這一批成交"
+              >
+                <div className="trade-log-undo-confirm-title">
+                  {`確認復原這 ${undoPreview.batchTradeCount} 筆成交${
+                    undoPreview.batchDate ? `（${undoPreview.batchDate}）` : ''
+                  }`}
+                </div>
+                {undoCommitting ? (
+                  <div
+                    className="trade-log-undo-committing"
+                    data-testid="trade-log-undo-committing"
+                  >
+                    已寫入，正在等稽核紀錄確認
+                  </div>
+                ) : (
+                  <>
+                    {undoPreview.changes.length > 0 ? (
+                      <div className="trade-log-undo-changes" data-testid="trade-log-undo-changes">
+                        {undoPreview.changes.map((change) => (
+                          <div key={change.code} className="trade-log-undo-change-row">
+                            <span className="trade-log-undo-change-code">{`${change.code} ${change.name}`}</span>
+                            <span className="trade-log-undo-change-val">{`股數 ${formatQty(change.beforeQty)} → ${formatQty(change.afterQty)}`}</span>
+                            <span className="trade-log-undo-change-val">
+                              {`成本 ${change.beforeCost == null ? '—' : formatPriceWithCurrency(change.beforeCost)} → ${change.afterCost == null ? '—' : formatPriceWithCurrency(change.afterCost)}`}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                    <div className="trade-log-undo-pnl" data-testid="trade-log-undo-pnl">
+                      {!undoPreviewRealized || undoPreviewRealized.degraded
+                        ? '已實現損益：—'
+                        : `已實現損益：${undoPreviewRealized.beforeRealized.value} → ${undoPreviewRealized.afterRealized.value}`}
+                    </div>
+                    {undoPreviewRealized &&
+                    !undoPreviewRealized.degraded &&
+                    undoPreviewRealized.beforeRealized.sub?.includes('沒有紀錄') ? (
+                      <div
+                        className="trade-log-undo-reason"
+                        data-testid="trade-log-undo-missing-pnl"
+                      >
+                        {undoPreviewRealized.beforeRealized.sub}
+                      </div>
+                    ) : null}
+                    <div className="trade-log-undo-meta" data-testid="trade-log-undo-offline-note">
+                      {UNDO_OFFLINE_LIMITATION_NOTE}
+                    </div>
+                  </>
+                )}
+                <div className="trade-log-undo-confirm-actions">
+                  <button
+                    type="button"
+                    className="trade-log-undo-confirm-btn"
+                    data-testid="trade-log-undo-confirm-submit"
+                    disabled={undoBusy}
+                    onClick={handleExecuteUndo}
+                  >
+                    {undoBusy ? '復原中…' : '確認復原這一批'}
+                  </button>
+                  <button
+                    type="button"
+                    className="trade-log-undo-cancel-btn"
+                    data-testid="trade-log-undo-confirm-cancel"
+                    disabled={undoCommitting}
+                    onClick={handleCancelUndo}
+                  >
+                    取消
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
 
         <div className="trade-log-stat-grid" aria-label="交易日誌統計">
           <StatCell
@@ -1384,7 +1832,7 @@ export function LogPanel({ tradeLog = null, portfolioId = '', viewMode = 'retail
                   {filteredItems.length > 0 ? (
                     filteredItems.map((item) => {
                       const dupKey =
-                        item.kind === 'audit-event'
+                        item.kind === 'audit-event' || item.isUndone
                           ? ''
                           : tradeDuplicateKey({
                               date: item.dateFull,

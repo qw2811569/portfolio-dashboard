@@ -93,17 +93,15 @@ export function usePortfolioListsSync({
         clearTimeout(debounceTimerRef.current)
         debounceTimerRef.current = null
       }
-      const run = () => {
-        void syncMePortfolioListsOnce({
+      const run = () =>
+        syncMePortfolioListsOnce({
           fetchImpl,
           getActivePortfolioId: () => activePortfolioIdRef.current,
           isPaused: isBackupImportPaused,
           applyMergedLists,
         })
-      }
       if (immediate) {
-        run()
-        return
+        return run()
       }
       setPortfolioListsSyncState({
         pendingCount: computeMeListsPendingCount(),
@@ -112,8 +110,9 @@ export function usePortfolioListsSync({
       })
       debounceTimerRef.current = setTimeout(() => {
         debounceTimerRef.current = null
-        run()
+        void run()
       }, LISTS_SYNC_DEBOUNCE_MS)
+      return null
     },
     [activePortfolioIdRef, applyMergedLists, fetchImpl, isBackupImportPaused, isOwnerActive]
   )
@@ -144,16 +143,18 @@ export function usePortfolioListsSync({
     })
 
     // Sync immediately on open / entering `me` (covers B-T8: pre-existing localStorage edits).
-    triggerSync({ immediate: true })
+    void triggerSync({ immediate: true })
 
     const unsubscribeLocal = subscribeMeLocalListsChanged(({ immediate }) => {
-      triggerSync({ immediate })
+      void triggerSync({ immediate })
     })
 
-    const handleOnline = () => triggerSync({ immediate: true })
+    const handleOnline = () => {
+      void triggerSync({ immediate: true })
+    }
     const handleResume = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-      triggerSync({ immediate: true })
+      void triggerSync({ immediate: true })
     }
 
     if (typeof window !== 'undefined') {

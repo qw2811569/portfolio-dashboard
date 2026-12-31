@@ -42,7 +42,7 @@ let pendingResyncAfterReview = false
 let lastDiscardedSyncOptions = null
 /** @type {Set<() => void>} */
 const listeners = new Set()
-/** @type {((options?: { immediate?: boolean }) => void) | null} */
+/** @type {((options?: { immediate?: boolean }) => Promise<any> | null) | null} */
 let registeredSyncTrigger = null
 /** @type {Promise<any> | null} */
 let inFlightSync = null
@@ -103,16 +103,17 @@ export function isBackupImportReviewOpen() {
   return backupImportReviewOpen
 }
 
-/** @param {((options?: { immediate?: boolean }) => void) | null} fn */
+/** @param {((options?: { immediate?: boolean }) => Promise<any> | null) | null} fn */
 export function registerPortfolioListsSyncTrigger(fn) {
   registeredSyncTrigger = typeof fn === 'function' ? fn : null
 }
 
-/** @param {{ immediate?: boolean }} [options] */
+/**
+ * @param {{ immediate?: boolean }} [options]
+ * @returns {Promise<any> | null}
+ */
 export function requestPortfolioListsSync(options = { immediate: true }) {
-  if (registeredSyncTrigger) {
-    registeredSyncTrigger(options)
-  }
+  return registeredSyncTrigger ? registeredSyncTrigger(options) : null
 }
 
 /**

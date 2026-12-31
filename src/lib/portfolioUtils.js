@@ -17,6 +17,7 @@ import {
   TRADE_BACKFILL_PATCHES,
   VIEW_MODE_KEY,
 } from '../constants.js'
+import { INIT_HOLDINGS } from '../seedData.js'
 import {
   INIT_ANALYSIS_HISTORY_DEMOINSIDER,
   INIT_DAILY_REPORT_DEMOINSIDER,
@@ -28,6 +29,7 @@ import { getPersistedMarketQuotes } from './market.js'
 import { normalizeTradingDayKey, todayStorageDate } from './datetime.js'
 import { toNullableNumber } from './numericUtils.js'
 import { normalizeTradeAction } from './tradeParseUtils.js'
+import { filterActiveTradeLog } from './portfolioListsMerge.js'
 import { normalizeWatchlist } from './watchlistUtils.js'
 import { broadcastWatchlistSync } from './watchlistSync.js'
 import {
@@ -124,6 +126,10 @@ export function isSeedFallbackHoldings(rows) {
   if (rows?.[SEED_FALLBACK_FLAG] === true) return true
   if (!Array.isArray(rows) || rows.length === 0) return false
   return rows.every((row) => row?.[SEED_FALLBACK_FLAG] === true)
+}
+
+export function isSeedFallbackReference(value) {
+  return value === INIT_HOLDINGS || isSeedFallbackHoldings(value)
 }
 
 let cachedBuiltInHoldingsFingerprint = null
@@ -683,7 +689,7 @@ function recoverHoldingCostFromTradeLog(holding, tradeLog) {
     return null
   }
 
-  const relevant = (Array.isArray(tradeLog) ? tradeLog : []).filter(
+  const relevant = filterActiveTradeLog(tradeLog).filter(
     (entry) => normalizeStoredHoldingCode(entry) === code
   )
   if (relevant.length === 0) return null

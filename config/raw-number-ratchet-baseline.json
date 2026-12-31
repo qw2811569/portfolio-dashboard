@@ -318,7 +318,7 @@
     },
     {
       "file": "src/components/log/LogPanel.jsx",
-      "sourceHash": "542884bd06232f8777fe7fa817a8c7457b7c81308d877e62ccf4b99b51993021"
+      "sourceHash": "e2d7d890569f95e70a5f50ee811631dc8e18f6e78c9a37e51cc5783ac27362a5"
     },
     {
       "file": "src/components/log/index.js",
@@ -890,7 +890,7 @@
     },
     {
       "file": "src/hooks/usePortfolioListsSync.js",
-      "sourceHash": "e7ee4c9c661325643d1d5c14ef9a3dd4bfdc3cb22c6bbb972129b376ce7254c5"
+      "sourceHash": "53546cbc021a060758ef95f3a198465962cf47452880a7a92c4f0b9e64da5f15"
     },
     {
       "file": "src/hooks/usePortfolioManagement.js",
@@ -898,11 +898,11 @@
     },
     {
       "file": "src/hooks/usePortfolioPanelsContextComposer.js",
-      "sourceHash": "0ac82aef0b76decf699f9608551ae9d644f55f13e353871190f87ced09f9d55a"
+      "sourceHash": "6847b699438101e7a34e3a753f7c3114e0e0a2f74289d57396a8c9d6bbc4bdb7"
     },
     {
       "file": "src/hooks/usePortfolioPersistence.js",
-      "sourceHash": "da97f49d152b5fffb60c3991b1eb250fac57a551dd1fbd53aaf3e6cd3439b369"
+      "sourceHash": "ea12ed596232e1829b3634b8fbbdd286ccba9ea6b228d6fc28d63816c022a9c0"
     },
     {
       "file": "src/hooks/usePortfolioReadingsRuntime.js",
@@ -1234,7 +1234,7 @@
     },
     {
       "file": "src/lib/dashboardMetricMeaning.js",
-      "sourceHash": "1e2b033f8dc57d8f13f2d1201ea49ab6dcace5bbeabd6eb95cc2655ec74146ca"
+      "sourceHash": "c134ea5a10ff9b40e214e0f431e3e0abdcff2e1b5b7271687a7722859eb6f9d7"
     },
     {
       "file": "src/lib/dashboardWeeklyHitRate.js",
@@ -1414,7 +1414,7 @@
     },
     {
       "file": "src/lib/exRightsNote.js",
-      "sourceHash": "a630af618fd696f2cead44194c78a672d0428d38cf81e60918f646636f9a0cad"
+      "sourceHash": "af65a8694e4cd15f192680dd7c3cd2d6cc537d68c79bba8321ae27ea77d6e12c"
     },
     {
       "file": "src/lib/financialMagnitude.js",
@@ -1662,15 +1662,15 @@
     },
     {
       "file": "src/lib/portfolioListsMerge.js",
-      "sourceHash": "1a17c5591bb3e3e8d32364ef5de4df72469ee50a894b5271812e2fb2f5d75714"
+      "sourceHash": "4e2fc1a413c0aa5bf8bcf9ee73a32e63d7b0a295a9d0f585cf4aa17f617da848"
     },
     {
       "file": "src/lib/portfolioListsSync.js",
-      "sourceHash": "b27300752bd0910689bd5300169d870fc25bc0922470a83ac5a5e5bf489a9c96"
+      "sourceHash": "9ab9edc852e318822b1fd2665fbd8ebe88997a7533749dd5da258085272dd6a0"
     },
     {
       "file": "src/lib/portfolioMetrics.js",
-      "sourceHash": "f45ca477b53b61ace77c1c6e7c6987d17756a05cf2a3ea031815228f052cfb88"
+      "sourceHash": "7c0b2c11ec6a32613cd730357bcb41896072727b51b810f4d1bee64ecb796634"
     },
     {
       "file": "src/lib/portfolioReadings.js",
@@ -1682,7 +1682,7 @@
     },
     {
       "file": "src/lib/portfolioUtils.js",
-      "sourceHash": "eb130cae99f10b77782041f0ad9948f3ce824c0fac6e1b2d01179c3090d39860"
+      "sourceHash": "2525d44b0aa74e4b28729fe7b6d86478c232884240f55c55c5564ed2545462cc"
     },
     {
       "file": "src/lib/priceDeviation.js",
@@ -1838,11 +1838,11 @@
     },
     {
       "file": "src/lib/tradeApply.js",
-      "sourceHash": "81cbbee8e1fe496aebd60d367f827bd3499fc36265d85d3aa69dbc363b80dcc1"
+      "sourceHash": "e4a97890a521d0969fcd187be87364ce3c1caceecf1e6bcfc2f7fe56564719f8"
     },
     {
       "file": "src/lib/tradeAuditCache.js",
-      "sourceHash": "24313f54e1470d17150a2649151b3c38432a58eeb57f5b41aaaa4ddc2f4a19f0"
+      "sourceHash": "d94085aa7e31b3e84f831bd8a8be2120a23cffcd1dfecebe589ac5dc75709401"
     },
     {
       "file": "src/lib/tradeCompliance.js",
@@ -1858,7 +1858,7 @@
     },
     {
       "file": "src/lib/tradeParseUtils.js",
-      "sourceHash": "ad68df4421a7154fd8c7d68fe60729c0840b8488199dd0d7a919c2779db7e583"
+      "sourceHash": "bcdc4dea65e51b34dd8b026593b65dfcabb15143b3afbbb327374f569a82e74d"
     },
     {
       "file": "src/lib/tradeParser.js",
@@ -1866,7 +1866,7 @@
     },
     {
       "file": "src/lib/tradeRowCheck.js",
-      "sourceHash": "c8516fc0acc0440a08d52bf9ae8703047f7f2db7e106148353807746e48252e1"
+      "sourceHash": "fb35f78dc213882e180b5c34b2e868084d68460d9c11805eadd18c6550452759"
     },
     {
       "file": "src/lib/tradeTableHeader.js",
@@ -1875,6 +1875,10 @@
     {
       "file": "src/lib/tradeTextLine.js",
       "sourceHash": "124c60b98ede7053b390d466c2a6a1a79deef845d5542f7cfc8dc40b40651b81"
+    },
+    {
+      "file": "src/lib/tradeUndo.js",
+      "sourceHash": "2024bd332a71f2221ad4711e06487708e254bbf861987a7d3cb6c13e7d7d415f"
     },
     {
       "file": "src/lib/twse-holidays.js",

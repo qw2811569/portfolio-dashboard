@@ -159,6 +159,16 @@ export const thesisKey = (row) => {
 export const tradeKey = (row) =>
   [row?.id, row?.date, row?.time, row?.action, row?.code, row?.qty, row?.price].map(text).join('|')
 
+/** @param {any} row @returns {boolean} */
+export const isUndoneTradeRow = (row) => {
+  if (!row || typeof row !== 'object' || typeof row.undoneAt !== 'string') return false
+  const parsed = new Date(row.undoneAt)
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString() === row.undoneAt
+}
+/** Exclude only undone rows; keep null/corrupt rows so validators still flag them. */
+export const filterActiveTradeLog = (tradeLog) =>
+  Array.isArray(tradeLog) ? tradeLog.filter((entry) => !isUndoneTradeRow(entry)) : []
+
 /**
  * Version ordering for two rows sharing the same identity key:
  * newer updatedAt -> longer canonical JSON -> lexicographically larger canonical JSON.
@@ -170,6 +180,10 @@ export function compareVersions(a, b) {
   const [x, y] = [canonical(a), canonical(b)]
   return timeOf(a?.updatedAt) - timeOf(b?.updatedAt) || x.length - y.length || ascending(x, y)
 }
+
+/** Trade version order: undone rows always beat non-undone rows regardless of clock skew. */
+export const compareTradeVersions = (a, b) =>
+  (isUndoneTradeRow(a) ? 1 : 0) - (isUndoneTradeRow(b) ? 1 : 0) || compareVersions(a, b)
 
 /**
  * Parse a trade date string into `[year, month, day]` for descending sort (B7).
@@ -247,20 +261,21 @@ export function compareTradeLogDesc(x, y) {
  * @param {unknown} b
  * @param {(row: any) => string} keyOf
  * @param {boolean} [repeat]
+ * @param {(x: any, y: any) => number} [versionComparator]
  * @returns {any[]}
  */
-function mergeRows(a, b, keyOf, repeat = false) {
+function mergeRows(a, b, keyOf, repeat = false, versionComparator = compareVersions) {
   const kept = new Map()
   for (const side of [a, b]) {
     const seen = new Map()
     const rows = (Array.isArray(side) ? side : []).filter((row) => isPlainObject(row))
-    for (const row of [...rows].sort((x, y) => compareVersions(y, x))) {
+    for (const row of [...rows].sort((x, y) => versionComparator(y, x))) {
       const key = keyOf(row)
       const nth = repeat ? (seen.get(key) ?? 0) : 0
       seen.set(key, nth + 1)
       const slot = `${key}#${nth}`
       const current = kept.get(slot)
-      if (!current || compareVersions(row, current) > 0) {
+      if (!current || versionComparator(row, current) > 0) {
         kept.set(slot, row)
       }
     }
@@ -313,7 +328,9 @@ export function mergeLists(
     watchlistDeleted: Object.fromEntries(
       Object.entries(deleted).sort(([x], [y]) => ascending(x, y))
     ),
-    tradeLog: mergeRows(a?.tradeLog, b?.tradeLog, tradeKey, true).sort(compareTradeLogDesc),
+    tradeLog: mergeRows(a?.tradeLog, b?.tradeLog, tradeKey, true, compareTradeVersions).sort(
+      compareTradeLogDesc
+    ),
     theses: mergeRows(a?.theses, b?.theses, thesisKey).sort((x, y) => compareVersions(y, x)),
   }
 }
@@ -408,7 +425,8 @@ function buildRowFingerprints(rows, keyOf, repeat = false) {
   const out = {}
   const seen = new Map()
   const list = (Array.isArray(rows) ? rows : []).filter((row) => isPlainObject(row))
-  for (const row of [...list].sort((x, y) => compareVersions(y, x))) {
+  const versionComparator = keyOf === tradeKey ? compareTradeVersions : compareVersions
+  for (const row of [...list].sort((x, y) => versionComparator(y, x))) {
     const key = keyOf(row)
     const nth = repeat ? (seen.get(key) ?? 0) : 0
     seen.set(key, nth + 1)

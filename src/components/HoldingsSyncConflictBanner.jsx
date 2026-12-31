@@ -17,14 +17,17 @@ function formatHoldingBucket(items, more) {
   return more > 0 ? `${names.join('、')}，還有 ${more} 檔` : names.join('、')
 }
 
+/** @param {number | null | undefined} qty */
+function formatTradeQty(qty) {
+  return typeof qty === 'number' && Number.isFinite(qty)
+    ? `${qty.toLocaleString('en-US')} 股`
+    : '股數不明'
+}
+
 /** @param {Array<{ date?: string, code?: string, name?: string, action?: string, qty?: number | null }>} items @param {number} more */
 function formatTradeBucket(items, more) {
   const rows = items.map((item) => {
-    const qty =
-      typeof item.qty === 'number' && Number.isFinite(item.qty)
-        ? `${item.qty.toLocaleString('en-US')} 股`
-        : '股數不明'
-    return `${item.date || '日期不明'} ${item.name || item.code || '股票'} ${normalizeTradeActionLabel(item.action) || '成交'} ${qty}`
+    return `${item.date || '日期不明'} ${item.name || item.code || '股票'} ${normalizeTradeActionLabel(item.action) || '成交'} ${formatTradeQty(item.qty)}`
   })
   return more > 0 ? `${rows.join('、')}，還有 ${more} 筆` : rows.join('、')
 }

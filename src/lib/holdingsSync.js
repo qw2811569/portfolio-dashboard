@@ -234,13 +234,16 @@ function buildTradeSnapshot(batchIds, tradeLog) {
     batches: [...ids],
   }
 }
+/** @param {unknown} value */
+function isNonBlankString(value) {
+  return typeof value === 'string' && value.trim() !== ''
+}
 const isValidReceiptEntry = (e) =>
   isRecord(e) &&
   Array.isArray(e.batches) &&
   e.batches.length > 0 &&
-  e.batches.every((b) => typeof b === 'string' && b.trim() && b.trim().length <= 40) &&
-  typeof e.version === 'string' &&
-  e.version.trim() !== '' &&
+  e.batches.every((b) => isNonBlankString(b) && b.trim().length <= 40) &&
+  isNonBlankString(e.version) &&
   typeof e.savedAt === 'string' &&
   Number.isFinite(Date.parse(e.savedAt))
 const findUnreceivedBatches = (unsaved, receipts) => {

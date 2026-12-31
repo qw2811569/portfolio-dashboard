@@ -22,12 +22,7 @@ import {
   writeHoldingsSyncMeta,
 } from '../lib/holdingsSync.js'
 import { isSeedFallbackHoldings, isUnverifiedBuiltInHoldings } from '../lib/portfolioUtils.js'
-import {
-  capturePageOpenTradeBatches,
-  isHostSyncedPortfolio,
-  readMeLists,
-  recordHoldingsAlignedWithHost,
-} from '../lib/portfolioListsLocal.js'
+import { isHostSyncedPortfolio, readMeLists } from '../lib/portfolioListsLocal.js'
 import { syncMePortfolioListsOnce } from '../lib/portfolioListsSync.js'
 import { captureClientDiagnostic } from '../lib/runtimeLogger.js'
 import { keepCalendarEvents } from '../lib/calendarEventMerge.js'
@@ -218,10 +213,6 @@ export function usePortfolioBootstrap({
         { pid }
       )
       if (cancelled || !snapshot) return
-      capturePageOpenTradeBatches(
-        pid,
-        isHostSyncedPortfolio(pid) ? readMeLists().tradeLog : snapshot.tradeLog
-      )
 
       updateBootstrapState(setBootstrapState, runId, 'hydrate-shell', getNow() - startedAt)
       setPortfolios(registry.portfolios)
@@ -406,6 +397,7 @@ export function usePortfolioBootstrap({
             fetchImpl: importFetch,
             getActivePortfolioId: () => bootRuntimeRef.current?.activePortfolioId ?? pid,
             isPaused: () => !importCurrent(),
+            reconcileHoldings: false,
           })
           if (cancelled || !canApplyField('holdings')) return null
           if (
@@ -453,12 +445,6 @@ export function usePortfolioBootstrap({
           clearConflictCloudHoldings(pid)
           savePortfolioData(pid, 'holdings-v2', adoptedCloudHoldings)
           writeHoldingsSyncMeta(pid, arbitration.nextMeta)
-          recordHoldingsAlignedWithHost(
-            pid,
-            isHostSyncedPortfolio(pid) ? readMeLists().tradeLog : [],
-            null,
-            { adoptedCloud: true }
-          )
           applyBootstrapHoldingsSyncMeta(arbitration.nextMeta)
           if (isStillActivePortfolio(pid)) {
             snapshot.holdings = adoptedCloudHoldings
@@ -504,21 +490,21 @@ export function usePortfolioBootstrap({
         ) {
           applyBootstrapHoldingsSyncMeta(arbitration.nextMeta)
         }
-        if (
-          arbitration.decision === 'metadata-only' ||
-          arbitration.quadrant === 'unchanged-clean'
-        ) {
-          recordHoldingsAlignedWithHost(
-            pid,
-            isHostSyncedPortfolio(pid) ? readMeLists().tradeLog : []
-          )
-        }
         if (arbitration.canAutoSave) {
           await saveVersionedHoldings({
             portfolioId: pid,
             holdings: mergedLocalHoldings,
             onMetaChange: applyBootstrapHoldingsSyncMeta,
             fetchImpl: importFetch,
+            syncLists: isHostSyncedPortfolio(pid)
+              ? ({ fetchImpl: listsFetch }) =>
+                  syncMePortfolioListsOnce({
+                    fetchImpl: listsFetch,
+                    getActivePortfolioId: () => bootRuntimeRef.current?.activePortfolioId ?? pid,
+                    isPaused: () => !importCurrent(),
+                    reconcileHoldings: false,
+                  })
+              : null,
             canCommit: importCurrent,
           })
         }

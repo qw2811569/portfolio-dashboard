@@ -43,6 +43,7 @@ import {
   getPortfolioFieldStorageKey,
   subscribePortfolioRealtimeSync,
 } from '../lib/portfolioRealtimeSync.js'
+import { syncMePortfolioListsOnce } from '../lib/portfolioListsSync.js'
 import {
   getEncryptedPortfolioFieldKey,
   migratePortfolioField,
@@ -385,6 +386,16 @@ export function usePortfolioPersistence({
           holdings: data,
           onMetaChange: applyHoldingsSyncMeta,
           fetchImpl: createImportEpochFetch(backupImportPause, epoch),
+          syncLists:
+            activePortfolioId === OWNER_PORTFOLIO_ID
+              ? ({ fetchImpl: listsFetch }) =>
+                  syncMePortfolioListsOnce({
+                    fetchImpl: listsFetch,
+                    getActivePortfolioId: () => activePortfolioIdRef.current,
+                    isPaused: () => !isImportEpochCurrent(epoch),
+                    reconcileHoldings: false,
+                  })
+              : null,
           canCommit: () => isImportEpochCurrent(epoch) && saveSeq === holdingsSaveSeqRef.current,
           canAdvanceBase: () => isImportEpochCurrent(epoch),
         })
@@ -1387,6 +1398,16 @@ export function usePortfolioPersistence({
       holdings: sentHoldings,
       onMetaChange: applyHoldingsSyncMeta,
       fetchImpl: createImportEpochFetch(backupImportPause, epoch),
+      syncLists:
+        activePortfolioId === OWNER_PORTFOLIO_ID
+          ? ({ fetchImpl: listsFetch }) =>
+              syncMePortfolioListsOnce({
+                fetchImpl: listsFetch,
+                getActivePortfolioId: () => activePortfolioIdRef.current,
+                isPaused: () => !isImportEpochCurrent(epoch),
+                reconcileHoldings: false,
+              })
+          : null,
       canCommit: () => isImportEpochCurrent(epoch),
     })
     if (!isImportEpochCurrent(epoch)) {
@@ -1424,6 +1445,16 @@ export function usePortfolioPersistence({
           holdings: mergedLatest,
           onMetaChange: applyHoldingsSyncMeta,
           fetchImpl: createImportEpochFetch(backupImportPause, epoch),
+          syncLists:
+            activePortfolioId === OWNER_PORTFOLIO_ID
+              ? ({ fetchImpl: listsFetch }) =>
+                  syncMePortfolioListsOnce({
+                    fetchImpl: listsFetch,
+                    getActivePortfolioId: () => activePortfolioIdRef.current,
+                    isPaused: () => !isImportEpochCurrent(epoch),
+                    reconcileHoldings: false,
+                  })
+              : null,
           canCommit: () => isImportEpochCurrent(epoch) && resendSeq === holdingsSaveSeqRef.current,
         }).then((resendResult) => {
           if (!isImportEpochCurrent(epoch) || resendSeq !== holdingsSaveSeqRef.current) return

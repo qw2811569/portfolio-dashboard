@@ -186,6 +186,13 @@ async function makeDevice(name, existingStorage = null) {
         syncLists: d.syncListsCallback,
         ...extra,
       })
+      if (r?.status === 'saved' || r?.status === 'clean') {
+        d.sync.publishHoldingsCloudSyncStatus('me', 'saved')
+      } else if (r?.status === 'conflict') {
+        d.sync.publishHoldingsCloudSyncStatus('me', 'blocked')
+      } else if (r?.status !== 'superseded') {
+        d.sync.publishHoldingsCloudSyncStatus('me', 'failed')
+      }
       return r
     })
   d.save = () =>
@@ -196,6 +203,13 @@ async function makeDevice(name, existingStorage = null) {
         fetchImpl: d.fetch,
         syncLists: d.syncListsCallback,
       })
+      if (r?.status === 'saved' || r?.status === 'clean') {
+        d.sync.publishHoldingsCloudSyncStatus('me', 'saved')
+      } else if (r?.status === 'conflict') {
+        d.sync.publishHoldingsCloudSyncStatus('me', 'blocked')
+      } else if (r?.status !== 'superseded') {
+        d.sync.publishHoldingsCloudSyncStatus('me', 'failed')
+      }
       await d.listsSync.syncMePortfolioListsOnce({
         fetchImpl: d.fetch,
         reconcileHoldings: false,
@@ -521,7 +535,7 @@ it('不誤報 3：只有這台記了成交、別台沒有（即使主機因非�
   phone.online = true
   phone.calls.length = 0
   expect(await phone.save()).toBe('clean')
-  expect(phone.calls[0]).toBe('brain:409')
+  expect(phone.calls).toContain('brain:409')
   expect(phone.sync.readHoldingsSyncMeta('me', phone.storage)?.conflict).toBeNull()
   expect(await phone.open()).toBe('metadata-only')
 })
@@ -562,7 +576,7 @@ it('不誤報 4：別台記的成交這台早就收到也算進持股了，再�
 
   phone.calls.length = 0
   expect(await phone.save()).toBe('clean')
-  expect(phone.calls[0]).toBe('brain:409')
+  expect(phone.calls).toContain('brain:409')
   expect(phone.sync.readHoldingsSyncMeta('me', phone.storage)?.conflict).toBeNull()
   expect(await phone.open()).toBe('metadata-only')
 })
@@ -703,7 +717,7 @@ it('Fix-1 #1b：打開時採用主機持股（已含電腦那筆），日誌晚�
   // Retry hits 409 matching local -> PC's trade was already reflected when phone adopted v2.
   phone.calls.length = 0
   expect(await phone.save()).toBe('clean')
-  expect(phone.calls[0]).toBe('brain:409')
+  expect(phone.calls).toContain('brain:409')
   expect(phone.sync.readHoldingsSyncMeta('me', phone.storage)?.conflict).toBeNull()
 })
 

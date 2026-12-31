@@ -370,8 +370,28 @@ export function usePortfolioPersistence({
       if (!isImportEpochCurrent(epoch)) return
       clearTimeout(cloudSaveTimersRef.current['save-holdings'])
       const saveSeq = ++holdingsSaveSeqRef.current
+      const settleFailedSave = () => {
+        publishHoldingsCloudSyncStatus(activePortfolioId, 'failed')
+        const nextEpoch = captureImportEpoch()
+        if (!isImportEpochCurrent(nextEpoch)) return
+        const shouldRetry = consumeHoldingsPostSaveRetry(activePortfolioId)
+        const latestMeta = readHoldingsSyncMeta(activePortfolioId)
+        if (
+          shouldRetry &&
+          latestMeta?.unsavedTradeBatches?.length > 0 &&
+          !latestMeta.conflict &&
+          cloudSyncStateRef.current.enabled &&
+          Array.isArray(latestHoldingsRef.current)
+        ) {
+          scheduleHoldingsCloudSave(latestHoldingsRef.current, { immediate: true })
+        }
+      }
       const runSave = async () => {
-        if (!isImportEpochCurrent(epoch) || saveSeq !== holdingsSaveSeqRef.current) return
+        if (saveSeq !== holdingsSaveSeqRef.current) return
+        if (!isImportEpochCurrent(epoch)) {
+          if (getHoldingsCloudSyncStatus(activePortfolioId) === 'saving') settleFailedSave()
+          return
+        }
         // #1527 F6: finish the captured portfolio's save, but project its metadata and
         // receipt only while that portfolio is on screen (including a return to it).
         // The owner changes identity synchronously when navigation begins, before
@@ -394,16 +414,11 @@ export function usePortfolioPersistence({
           canCommit: () => isImportEpochCurrent(epoch) && saveSeq === holdingsSaveSeqRef.current,
           canAdvanceBase: () => isImportEpochCurrent(epoch),
         })
+        if (saveSeq !== holdingsSaveSeqRef.current) return
         if (!isImportEpochCurrent(epoch)) {
-          if (
-            saveSeq === holdingsSaveSeqRef.current &&
-            getHoldingsCloudSyncStatus(activePortfolioId) === 'saving'
-          ) {
-            publishHoldingsCloudSyncStatus(activePortfolioId, 'failed')
-          }
+          if (getHoldingsCloudSyncStatus(activePortfolioId) === 'saving') settleFailedSave()
           return
         }
-        if (saveSeq !== holdingsSaveSeqRef.current) return
         if (result?.status === 'saved' || result?.status === 'clean') {
           consumeHoldingsPostSaveRetry(activePortfolioId)
           publishHoldingsCloudSyncStatus(activePortfolioId, 'saved')
@@ -412,18 +427,7 @@ export function usePortfolioPersistence({
           consumeHoldingsPostSaveRetry(activePortfolioId)
           publishHoldingsCloudSyncStatus(activePortfolioId, 'blocked')
         } else if (result?.status !== 'superseded') {
-          publishHoldingsCloudSyncStatus(activePortfolioId, 'failed')
-          const shouldRetry = consumeHoldingsPostSaveRetry(activePortfolioId)
-          const latestMeta = readHoldingsSyncMeta(activePortfolioId)
-          if (
-            shouldRetry &&
-            latestMeta?.unsavedTradeBatches?.length > 0 &&
-            !latestMeta.conflict &&
-            cloudSyncStateRef.current.enabled &&
-            Array.isArray(latestHoldingsRef.current)
-          ) {
-            scheduleHoldingsCloudSave(latestHoldingsRef.current, { immediate: true })
-          }
+          settleFailedSave()
         }
       }
       if (immediate) {

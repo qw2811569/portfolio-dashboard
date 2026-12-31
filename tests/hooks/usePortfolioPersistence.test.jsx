@@ -4256,8 +4256,10 @@ describe('PD-91 same-holdings-trades acknowledge', () => {
 
       const slowSave = deferred()
       let saveCalls = 0
-      const listsFetch = vi.fn(async () =>
-        jsonResponse({
+      let holdLists = ordering === 'lists-after-settle'
+      const listsFetch = vi.fn(async () => {
+        if (holdLists) return jsonResponse({ error: 'offline' }, 503)
+        return jsonResponse({
           ok: true,
           lists: {
             schemaVersion: 1,
@@ -4267,7 +4269,7 @@ describe('PD-91 same-holdings-trades acknowledge', () => {
             theses: [],
           },
         })
-      )
+      })
       global.fetch = vi.fn(async (url, init) => {
         const target = String(url)
         if (target.includes('/api/portfolio-lists')) return listsFetch(url, init)
@@ -4373,6 +4375,7 @@ describe('PD-91 same-holdings-trades acknowledge', () => {
             await Promise.resolve()
           })
           expect(getHoldingsCloudSyncStatus('me')).toBe('failed')
+          holdLists = false
           await act(async () => {
             await syncMePortfolioListsOnce({ fetchImpl: listsFetch })
           })
@@ -4406,6 +4409,7 @@ describe('PD-91 same-holdings-trades acknowledge', () => {
               expect(getHoldingsCloudSyncStatus('me')).toBe('failed')
             })
           }
+          holdLists = false
           await act(async () => {
             await syncMePortfolioListsOnce({ fetchImpl: listsFetch })
           })

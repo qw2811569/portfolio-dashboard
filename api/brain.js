@@ -11,12 +11,14 @@ import {
   LEGACY_EVENTS_KEY,
   LEGACY_HOLDINGS_KEY,
   STRATEGY_BRAIN_KEY,
+  appendHoldingsTradeReceipt,
   backupHoldingsBeforeWrite,
   backupPersistentStateBeforeWrite,
   hasHoldingsBackupForPortfolio,
   isHoldingsRemoteAuthorityMisconfigured,
   readBrainObjectWithMeta,
   readBrainWithMeta,
+  readHoldingsTradeReceipts,
   writeBrain,
   writeBrainObject,
   writePortfolioHoldingsIfVersion,
@@ -38,6 +40,24 @@ const EMPTY_BRAIN = {
 }
 
 const SEED_FALLBACK_FLAG = '__seedFallback'
+
+const MAX_TRADE_BATCH_ITEMS = 200
+const MAX_TRADE_BATCH_LENGTH = 40
+
+function sanitizeTradeBatches(raw) {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_TRADE_BATCH_ITEMS) return null
+  const seen = new Set()
+  const out = []
+  for (const item of raw) {
+    if (typeof item !== 'string') return null
+    const trimmed = item.trim()
+    if (!trimmed || trimmed.length > MAX_TRADE_BATCH_LENGTH) return null
+    if (seen.has(trimmed)) continue
+    seen.add(trimmed)
+    out.push(trimmed)
+  }
+  return out.length > 0 ? out : null
+}
 
 function getHoldingsPayload(data) {
   if (Array.isArray(data)) return data
@@ -294,10 +314,21 @@ export async function mapHoldingsReadAction() {
     }
   }
 
-  return mapHoldingsMetaReadResult({
+  const mapped = mapHoldingsMetaReadResult({
     payload: result?.payload,
     meta: result?.meta,
   })
+  if (mapped.status === 200) {
+    const tradeReceipts = mapped.body.degraded ? null : await readHoldingsTradeReceipts()
+    return {
+      ...mapped,
+      body: {
+        ...mapped.body,
+        tradeReceipts,
+      },
+    }
+  }
+  return mapped
 }
 
 async function mapHistoryReadAction() {
@@ -734,6 +765,21 @@ async function handler(req, res) {
         const version = toOpaqueHoldingsVersion(writeResult?.versionToken)
         if (version == null) {
           throw new Error('save-holdings CAS write did not return a version')
+        }
+        const tradeBatches = sanitizeTradeBatches(req.body?.tradeBatches)
+        if (tradeBatches) {
+          try {
+            await appendHoldingsTradeReceipt({
+              batches: tradeBatches,
+              version,
+              savedAt: new Date().toISOString(),
+            })
+          } catch (receiptError) {
+            console.warn(
+              '[api/brain] trade receipt write failed:',
+              receiptError?.code || receiptError?.message || 'unknown-error'
+            )
+          }
         }
         return res.status(200).json({ ok: true, version })
       }

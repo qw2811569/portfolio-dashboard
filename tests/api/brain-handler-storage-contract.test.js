@@ -1042,7 +1042,7 @@ describe('api/brain persistent-state write guards', () => {
     const res = await callPost({ action: 'load-holdings' })
 
     expect(res.statusCode).toBe(200)
-    expect(res.payload).toEqual({ holdings: [], version: null })
+    expect(res.payload).toEqual({ holdings: [], version: null, tradeReceipts: [] })
   })
 
   it('M07: checks owner me backups on load-holdings even when request names another portfolioId or omits it', async () => {

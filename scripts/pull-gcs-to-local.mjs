@@ -239,6 +239,7 @@ async function makeRoutes(stores) {
   hybrid(
     'portfolio_holdings',
     'holdings.json',
+    'holdings-trade-receipts.json',
     'holdings-backup/**.json',
     'persistent-state-backup/holdings/**.json'
   )

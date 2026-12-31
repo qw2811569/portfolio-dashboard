@@ -147,18 +147,19 @@ async function makeDevice(name, existingStorage = null) {
       return a.decision
     })
   d.syncLists = () => d.use(() => d.listsSync.syncMePortfolioListsOnce({ fetchImpl: d.fetch }))
-  d.sell = (qty, price, at) =>
+  d.sellCode = (code, name, qty, price, at) =>
     d.use(async () => {
       await d.trade.persistTradeApply({
         portfolioId: 'me',
         holdings: d.holdings(),
         tradeLog: d.log(),
-        trades: [{ date: '2026/12/30', code: '2330', name: '台積電', action: '賣出', qty, price }],
+        trades: [{ date: '2026/12/30', code, name, action: '賣出', qty, price }],
         tradeDate: '2026/12/30',
         now: new Date(at),
         disclaimerAckedAt: at,
       })
     })
+  d.sell = (qty, price, at) => d.sellCode('2330', '台積電', qty, price, at)
   d.save = () =>
     d.use(async () => {
       const r = await d.sync.saveVersionedHoldings({
@@ -762,4 +763,125 @@ it('Fix-1 #1d：打開時先斷線（尚未對齊持股），後來只同步到�
   expect(
     offlinePhone.sync.readHoldingsSyncMeta('me', offlinePhone.storage)?.conflict?.kind
   ).toBe('same-holdings-trades')
+})
+
+const TWO_STOCK_START = [
+  { code: '2330', name: '台積電', qty: 2000, cost: 900, price: 980 },
+  { code: '2317', name: '鴻海', qty: 2000, cost: 180, price: 195 },
+]
+
+it('Fix-1 #2a：斷線連記兩批（賣甲 500、賣乙 100），電腦也賣甲 500 存好；手機連回來不可當成回應斷線蓋過去', async () => {
+  await seedHost(TWO_STOCK_START)
+  const pc = await makeDevice('電腦')
+  const phone = await makeDevice('手機')
+  expect(await pc.open()).toBe('adopt-cloud')
+  expect(await phone.open()).toBe('adopt-cloud')
+
+  // Phone offline sells 2330 500 (deferred save records pendingFingerprint), then sells 2317 100.
+  phone.online = false
+  await phone.sellCode('2330', '台積電', 500, 980, '2026-12-30T02:00:00.000Z')
+  expect(await phone.save()).toBe('deferred')
+  await phone.sellCode('2317', '鴻海', 100, 195, '2026-12-30T02:01:00.000Z')
+  expect(await phone.save()).toBe('deferred')
+
+  // PC sells 2330 500 and saves (v2 matches phone's first deferred pendingFingerprint).
+  await pc.sellCode('2330', '台積電', 500, 990, '2026-12-30T02:05:00.000Z')
+  expect(await pc.save()).toBe('saved')
+
+  // Phone reconnects -> must raise concurrent conflict, NOT auto-retry and overwrite host.
+  phone.online = true
+  phone.calls.length = 0
+  expect(await phone.save()).toBe('conflict')
+  expect(phone.sync.readHoldingsSyncMeta('me', phone.storage)?.conflict?.kind).toBe('concurrent')
+  const host = await (
+    await callHost('/api/brain', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'load-holdings' }),
+    })
+  ).json()
+  expect(host.holdings.find((r) => r.code === '2330')?.qty).toBe(1500)
+  expect(host.holdings.find((r) => r.code === '2317')?.qty).toBe(2000)
+})
+
+it('Fix-1 #2b：走回應斷線檢查時日誌同步失敗（503），必須留著未存不自動重送', async () => {
+  await seedHost(TWO_STOCK_START)
+  const pc = await makeDevice('電腦')
+  const phone = await makeDevice('手機')
+  expect(await pc.open()).toBe('adopt-cloud')
+  expect(await phone.open()).toBe('adopt-cloud')
+
+  phone.online = false
+  await phone.sellCode('2330', '台積電', 500, 980, '2026-12-30T02:00:00.000Z')
+  expect(await phone.save()).toBe('deferred')
+  await phone.sellCode('2317', '鴻海', 100, 195, '2026-12-30T02:01:00.000Z')
+  expect(await phone.save()).toBe('deferred')
+
+  await pc.sellCode('2330', '台積電', 500, 990, '2026-12-30T02:05:00.000Z')
+  expect(await pc.save()).toBe('saved')
+
+  phone.online = true
+  const listsDownFetch = async (url, init) => {
+    if (String(url).includes('portfolio-lists')) {
+      return { ok: false, status: 503, json: async () => ({ error: 'unavailable' }) }
+    }
+    return callHost(url, init)
+  }
+  const result = await phone.use(() =>
+    phone.sync.saveVersionedHoldings({
+      portfolioId: 'me',
+      holdings: phone.holdings(),
+      fetchImpl: listsDownFetch,
+    })
+  )
+  expect(result.status).toBe('deferred')
+  expect(phone.sync.readHoldingsSyncMeta('me', phone.storage)?.dirty).toBe(true)
+  expect(phone.sync.readHoldingsSyncMeta('me', phone.storage)?.conflict).toBeNull()
+  const host = await (
+    await callHost('/api/brain', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'load-holdings' }),
+    })
+  ).json()
+  expect(host.holdings.find((r) => r.code === '2330')?.qty).toBe(1500)
+  expect(host.holdings.find((r) => r.code === '2317')?.qty).toBe(2000)
+})
+
+it('Fix-1 #2c：真的回應斷掉（沒有別台成交），仍會自動重送成功', async () => {
+  await seedHost(TWO_STOCK_START)
+  const phone = await makeDevice('手機')
+  expect(await phone.open()).toBe('adopt-cloud')
+
+  // First sell lands on host (v2) then HTTP response drops before client reads it.
+  await phone.sellCode('2330', '台積電', 500, 980, '2026-12-30T02:00:00.000Z')
+  let dropped = false
+  const flakyFetch = async (url, init) => {
+    const res = await callHost(url, init)
+    if (!dropped && String(url).includes('brain')) {
+      dropped = true
+      throw new TypeError('network dropped after write')
+    }
+    return res
+  }
+  const first = await phone.use(() =>
+    phone.sync.saveVersionedHoldings({
+      portfolioId: 'me',
+      holdings: phone.holdings(),
+      fetchImpl: flakyFetch,
+    })
+  )
+  expect(first.status).toBe('deferred')
+
+  // Second sell hits 409 matching 1st save; lists sync confirms no remote trade -> auto-retries.
+  await phone.sellCode('2317', '鴻海', 100, 195, '2026-12-30T02:01:00.000Z')
+  phone.calls.length = 0
+  expect(await phone.save()).toBe('saved')
+  expect(phone.sync.readHoldingsSyncMeta('me', phone.storage)?.conflict).toBeNull()
+  const host = await (
+    await callHost('/api/brain', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'load-holdings' }),
+    })
+  ).json()
+  expect(host.holdings.find((r) => r.code === '2330')?.qty).toBe(1500)
+  expect(host.holdings.find((r) => r.code === '2317')?.qty).toBe(1900)
 })

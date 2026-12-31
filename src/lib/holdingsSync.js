@@ -1225,6 +1225,38 @@ function clearSentHoldingsSinceBase(portfolioId, storage) {
   sentHoldingsForDevice(storage).delete(String(portfolioId || '').trim())
 }
 
+/**
+ * Shared helper for `reconcileHoldingsVersionConflict`: checks whether `tradeLog` contains any
+ * active remote trade batch outside `syncMeta.knownTradeBatches`. Syncs owner portfolio lists
+ * when no remote trade is already visible locally, failing closed (`deferred`) on sync failure.
+ * @param {{
+ *   portfolioId: string,
+ *   syncMeta: Record<string, any>,
+ *   fetchImpl?: typeof fetch,
+ *   storage?: Storage | null,
+ *   canCommit: () => boolean,
+ * }} args
+ */
+async function checkRemoteTradeConflictForSync({
+  portfolioId,
+  syncMeta,
+  fetchImpl,
+  storage,
+  canCommit,
+}) {
+  let detected = findSameHoldingsTradeConflictEntries(
+    readStoredTradeLogForSync(portfolioId, storage),
+    syncMeta
+  )
+  if (!detected.hasConflict && isHostSyncedPortfolio(portfolioId)) {
+    const listsSync = await syncPortfolioListsForConflictCheck({ fetchImpl, storage })
+    if (!canCommit()) return { status: 'superseded', detected }
+    if (!listsSync.ok) return { status: 'deferred', detected }
+    detected = findSameHoldingsTradeConflictEntries(listsSync.tradeLog, syncMeta)
+  }
+  return { status: detected.hasConflict ? 'conflict' : 'clean', detected }
+}
+
 /** @param {Record<string, any>} args */
 async function reconcileHoldingsVersionConflict({
   portfolioId,
@@ -1261,31 +1293,30 @@ async function reconcileHoldingsVersionConflict({
         ? storedLocal
         : null
   const sameVersion = toOpaqueVersion(cloud.version) === toOpaqueVersion(expectedVersion)
+  const latestMeta = readHoldingsSyncMeta(portfolioId, storage)
+  const effectiveMeta = hasUnsavedTradeBatches(latestMeta) ? latestMeta : previousMeta
   if (matchingLocalHoldings) {
     if (previousMeta?.conflict?.kind === 'same-holdings-trades') {
       return { status: 'conflict', meta: previousMeta, cloudHoldings: cloud.holdings }
     }
-    const latestMeta = readHoldingsSyncMeta(portfolioId, storage)
-    const effectiveMeta = hasUnsavedTradeBatches(latestMeta) ? latestMeta : previousMeta
     if (!sameVersion && hasUnsavedTradeBatches(effectiveMeta)) {
-      let detected = findSameHoldingsTradeConflictEntries(
-        readStoredTradeLogForSync(portfolioId, storage),
-        effectiveMeta
-      )
-      if (!detected.hasConflict && isHostSyncedPortfolio(portfolioId)) {
-        const listsSync = await syncPortfolioListsForConflictCheck({ fetchImpl, storage })
-        if (!canCommit()) return supersededResult(portfolioId, storage)
-        if (!listsSync.ok) return { status: 'deferred', meta: previousMeta }
-        detected = findSameHoldingsTradeConflictEntries(listsSync.tradeLog, effectiveMeta)
-      }
-      if (detected.hasConflict) {
+      const remoteCheck = await checkRemoteTradeConflictForSync({
+        portfolioId,
+        syncMeta: effectiveMeta,
+        fetchImpl,
+        storage,
+        canCommit,
+      })
+      if (remoteCheck.status === 'superseded') return supersededResult(portfolioId, storage)
+      if (remoteCheck.status === 'deferred') return { status: 'deferred', meta: previousMeta }
+      if (remoteCheck.status === 'conflict') {
         const conflictMeta = createConflictMeta({
           syncMeta: effectiveMeta,
           cloudVersion: cloud.version,
           cloudFingerprint,
           kind: 'same-holdings-trades',
           now,
-          ...detected,
+          ...remoteCheck.detected,
         })
         clearConflictCloudHoldings(portfolioId)
         writeHoldingsSyncMeta(portfolioId, conflictMeta, storage)
@@ -1304,6 +1335,7 @@ async function reconcileHoldingsVersionConflict({
   }
   // If a prior save from this device landed on the host before its HTTP response dropped or while
   // newer quick saves raced ahead, adopt the host version and retry up to MAX_LOST_RESPONSE_RETRIES.
+  // Before trusting a matching prior fingerprint, confirm host lists have no unreflected remote trade.
   const retryCount = toNullableNumber(lostResponseRetryCount) ?? 0
   const sentFingerprints = sentHoldingsForDevice(storage).get(portfolioId)?.fingerprints
   if (
@@ -1312,20 +1344,35 @@ async function reconcileHoldingsVersionConflict({
       sentFingerprints?.has(cloudFingerprint)) &&
     retryCount < MAX_LOST_RESPONSE_RETRIES
   ) {
-    return saveVersionedHoldings({
-      portfolioId,
-      holdings,
-      fetchImpl,
-      storage,
-      confirmOverwrite,
-      confirmEmpty,
-      expectedVersionOverride: cloud.version,
-      now,
-      onMetaChange,
-      canCommit,
-      canAdvanceBase,
-      _lostResponseRetryCount: retryCount + 1,
-    })
+    let allowLostResponseRetry = true
+    if (hasUnsavedTradeBatches(effectiveMeta)) {
+      const remoteCheck = await checkRemoteTradeConflictForSync({
+        portfolioId,
+        syncMeta: effectiveMeta,
+        fetchImpl,
+        storage,
+        canCommit,
+      })
+      if (remoteCheck.status === 'superseded') return supersededResult(portfolioId, storage)
+      if (remoteCheck.status === 'deferred') return { status: 'deferred', meta: previousMeta }
+      if (remoteCheck.status === 'conflict') allowLostResponseRetry = false
+    }
+    if (allowLostResponseRetry) {
+      return saveVersionedHoldings({
+        portfolioId,
+        holdings,
+        fetchImpl,
+        storage,
+        confirmOverwrite,
+        confirmEmpty,
+        expectedVersionOverride: cloud.version,
+        now,
+        onMetaChange,
+        canCommit,
+        canAdvanceBase,
+        _lostResponseRetryCount: retryCount + 1,
+      })
+    }
   }
   // After this device legitimately emptied the host, api/brain.js still blocks the next buy
   // with 409 unless confirmEmpty is set. Retry once silently when version and empty base match.

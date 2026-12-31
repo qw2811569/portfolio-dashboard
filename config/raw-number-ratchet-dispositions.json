@@ -60094,7 +60094,7 @@
       ]
     },
     {
-      "eventId": "ec9f282318996c62d6f32395a0a3266274eafe8eb81f77558196637957012cfd",
+      "eventId": "4d515a0ac473e74bcfa150e09b576d3c886c0fed015fddbe834b9f1c9c288464",
       "censusId": "02a556233a8cdd4a9e3081b3e27178628d613d5e87b6baff919edb52e37afa89",
       "action": "revalidate",
       "priorEvent": "016dd2f47d2798059238a616b111d5e28a88582996d277ba9cfef65141d4fc26",
@@ -60109,7 +60109,7 @@
           },
           {
             "file": "docs/audits/raw-number-pd91-20261231-evidence.json",
-            "hash": "7a2df285d76be31fae7ff31a60d54d6a33b525bb37e4e86e7341fd323148573b"
+            "hash": "236819d7c723c97c0916104241b1033dc9be8a290b0ebab9d190022b09601984"
           },
           {
             "file": "docs/audits/raw-number-wave4-20261231-evidence.json",
@@ -60237,7 +60237,7 @@
           },
           {
             "file": "src/lib/holdingsSync.js",
-            "hash": "a13f617c58bc2f76c2c21ba845dfd6459283d49def3d2e904537bd1f464d95d6"
+            "hash": "d8b1357ef1175b09f2433ecdd406d4b6e59d7ace424575b64c03ef4cd0734937"
           },
           {
             "file": "src/lib/instrumentTypes.js",
@@ -60446,7 +60446,7 @@
       "cross_model_review": {
         "reviewerModel": "gpt-6.3-astra",
         "implementerModel": "gemini",
-        "subjectManifestHash": "c57b5fcba9501808de336ef16445552dc2286c95d1e229f2e55eda50f7fe3a34",
+        "subjectManifestHash": "07bef52d1cac56c8d2d20b928c60551ed18b103b14928f5910ee912063b2e6ea",
         "verdict": "ACCEPT",
         "evidenceRef": "docs/audits/raw-number-pd91-20261231-review.md"
       },
@@ -60468,7 +60468,7 @@
       ]
     },
     {
-      "eventId": "3525d4af57135f156677856830880129d55cf34b68ee2c197d6b854d018a4f3b",
+      "eventId": "fb72c54f788300be05f4a0b904a8408148a5878a1da0ffc75dcb895b9f362c2e",
       "censusId": "1b66463c49b8b41d13f8f9fdcf79aba08c41abe604a38ff3befe03d7c36b1d85",
       "action": "revalidate",
       "priorEvent": "8c3bb6ae9d1f4f16d9740fceb17fb432eb47798d827177c537e9d4f696c6658e",
@@ -60507,7 +60507,7 @@
           },
           {
             "file": "docs/audits/raw-number-pd91-20261231-evidence.json",
-            "hash": "7a2df285d76be31fae7ff31a60d54d6a33b525bb37e4e86e7341fd323148573b"
+            "hash": "236819d7c723c97c0916104241b1033dc9be8a290b0ebab9d190022b09601984"
           },
           {
             "file": "docs/audits/raw-number-wave4-20261231-count-helper-review.md",
@@ -61167,7 +61167,7 @@
           },
           {
             "file": "src/lib/holdingsSync.js",
-            "hash": "a13f617c58bc2f76c2c21ba845dfd6459283d49def3d2e904537bd1f464d95d6"
+            "hash": "d8b1357ef1175b09f2433ecdd406d4b6e59d7ace424575b64c03ef4cd0734937"
           },
           {
             "file": "src/lib/insiderCopy.js",
@@ -61645,7 +61645,7 @@
       "cross_model_review": {
         "reviewerModel": "gpt-6.3-astra",
         "implementerModel": "gemini",
-        "subjectManifestHash": "924d52b6c065ba748e0025218200b059e0a6f8bd58ace6f3e19e8aca3f4652f4",
+        "subjectManifestHash": "8c439ba6a8d8362c27ba3de0fc559b36fc51de4171aee39c6fe0e48882915d7e",
         "verdict": "ACCEPT",
         "evidenceRef": "docs/audits/raw-number-pd91-20261231-review.md"
       },
@@ -61667,7 +61667,7 @@
       ]
     },
     {
-      "eventId": "e3301c5e6924443169ae0ff0dce819ab967b7f28c99f7f51b2daa3357485f727",
+      "eventId": "351d34aaf3d1bbeb3775cf2ddbb2af9418fdd26fbd7083a085f63faa4f1ab32a",
       "censusId": "20aac5563353628b933d61d87a67892b140e1030354950b63cd6deb319511c1a",
       "action": "revalidate",
       "priorEvent": "6b2fe233d3abef5db9f990c7cb06ac180e295001cd74b33e2c4dbce8385d165d",
@@ -61682,7 +61682,7 @@
           },
           {
             "file": "docs/audits/raw-number-pd91-20261231-evidence.json",
-            "hash": "7a2df285d76be31fae7ff31a60d54d6a33b525bb37e4e86e7341fd323148573b"
+            "hash": "236819d7c723c97c0916104241b1033dc9be8a290b0ebab9d190022b09601984"
           },
           {
             "file": "docs/audits/raw-number-wave3-20261224-evidence.json",
@@ -61982,7 +61982,7 @@
           },
           {
             "file": "src/lib/holdingsSync.js",
-            "hash": "a13f617c58bc2f76c2c21ba845dfd6459283d49def3d2e904537bd1f464d95d6"
+            "hash": "d8b1357ef1175b09f2433ecdd406d4b6e59d7ace424575b64c03ef4cd0734937"
           },
           {
             "file": "src/lib/insiderCopy.js",
@@ -62324,7 +62324,7 @@
       "cross_model_review": {
         "reviewerModel": "gpt-6.3-astra",
         "implementerModel": "gemini",
-        "subjectManifestHash": "5042fda45cdc5ff9f9816d8b8e4ab85f31a527d0709c122965a009f9413e3248",
+        "subjectManifestHash": "8e8cad1f5bc027cd0a11f8c3e3ebdfa51f9a1bc9210b370f313f6b4d9c16143d",
         "verdict": "ACCEPT",
         "evidenceRef": "docs/audits/raw-number-pd91-20261231-review.md"
       },
@@ -62346,7 +62346,7 @@
       ]
     },
     {
-      "eventId": "b1c5a0b67244f0a13155b502b18924c88894806db7ab1b78c6a3e59e3efd44c5",
+      "eventId": "7213a23dd6534dd100b451c8a816c3f85b9b3c7e97c3eda01b828c5e17fd0e41",
       "censusId": "214d5a469d243a91748f59358528025bc7b1a68c6fb219a34a943180762481c8",
       "action": "revalidate",
       "priorEvent": "ebbbeb1ab3648c3c9d2b48a318b624353e6748c853055265554632419fa12348",
@@ -62385,7 +62385,7 @@
           },
           {
             "file": "docs/audits/raw-number-pd91-20261231-evidence.json",
-            "hash": "7a2df285d76be31fae7ff31a60d54d6a33b525bb37e4e86e7341fd323148573b"
+            "hash": "236819d7c723c97c0916104241b1033dc9be8a290b0ebab9d190022b09601984"
           },
           {
             "file": "docs/audits/raw-number-wave4-20261231-count-helper-review.md",
@@ -63045,7 +63045,7 @@
           },
           {
             "file": "src/lib/holdingsSync.js",
-            "hash": "a13f617c58bc2f76c2c21ba845dfd6459283d49def3d2e904537bd1f464d95d6"
+            "hash": "d8b1357ef1175b09f2433ecdd406d4b6e59d7ace424575b64c03ef4cd0734937"
           },
           {
             "file": "src/lib/insiderCopy.js",
@@ -63523,7 +63523,7 @@
       "cross_model_review": {
         "reviewerModel": "gpt-6.3-astra",
         "implementerModel": "gemini",
-        "subjectManifestHash": "3a025fcec3d0a4e009dbf0f68509cd4059982787a004f6ef5e93eb5ce2351e3f",
+        "subjectManifestHash": "5fe1cdec7424e668e3ffbb11a79fee79515b6375a1add7a1c3532d2c6da2c559",
         "verdict": "ACCEPT",
         "evidenceRef": "docs/audits/raw-number-pd91-20261231-review.md"
       },
@@ -63545,7 +63545,7 @@
       ]
     },
     {
-      "eventId": "b255ef6acb5dabc45ddbde315c244a1d5beca813460699c2e9e1b22cec46facf",
+      "eventId": "2b109239835fb0e9c8883fd7d2dd98ab34e4d81fa39d9d29878fd5acf4cd2b51",
       "censusId": "21f99653bc721d9950b2af0b6ed3601fbead962769302d7d478ebd736a045c6f",
       "action": "revalidate",
       "priorEvent": "07c8f747f2df786a0ec0d71fe5aa0fc25b1e6d45ab9f9f3caf1aabd6d541be3b",
@@ -63560,7 +63560,7 @@
           },
           {
             "file": "docs/audits/raw-number-pd91-20261231-evidence.json",
-            "hash": "7a2df285d76be31fae7ff31a60d54d6a33b525bb37e4e86e7341fd323148573b"
+            "hash": "236819d7c723c97c0916104241b1033dc9be8a290b0ebab9d190022b09601984"
           },
           {
             "file": "docs/audits/raw-number-wave3-20261224-evidence.json",
@@ -63852,7 +63852,7 @@
           },
           {
             "file": "src/lib/holdingsSync.js",
-            "hash": "a13f617c58bc2f76c2c21ba845dfd6459283d49def3d2e904537bd1f464d95d6"
+            "hash": "d8b1357ef1175b09f2433ecdd406d4b6e59d7ace424575b64c03ef4cd0734937"
           },
           {
             "file": "src/lib/insiderCopy.js",
@@ -64192,7 +64192,7 @@
       "cross_model_review": {
         "reviewerModel": "gpt-6.3-astra",
         "implementerModel": "gemini",
-        "subjectManifestHash": "996eba68e20246ee2d342b1dda2bccb84ef9ff06ffb822542cbee756ac812819",
+        "subjectManifestHash": "13e3e2fd7b004945a7d26b3836ae4ce27c2872455aa959fbb0078c7447792641",
         "verdict": "ACCEPT",
         "evidenceRef": "docs/audits/raw-number-pd91-20261231-review.md"
       },
@@ -64228,7 +64228,7 @@
       ]
     },
     {
-      "eventId": "bb15d693383d164c343176302c8c9d5f9df2e59ee03d58a53e7ec793c03d4b6e",
+      "eventId": "ee68cf6c25652b377d8e071cf5486d62dd42d0153813215eafee683537021a3d",
       "censusId": "3e116ee8f17908d538224f179544f5eeb8ffdc2e62e9e7f38995d561790c42c4",
       "action": "revalidate",
       "priorEvent": "db2f4f1163f9474cfe5a541854f22eb0f4c088e145c2a13a6a0dfa7bfda186e1",
@@ -64267,7 +64267,7 @@
           },
           {
             "file": "docs/audits/raw-number-pd91-20261231-evidence.json",
-            "hash": "7a2df285d76be31fae7ff31a60d54d6a33b525bb37e4e86e7341fd323148573b"
+            "hash": "236819d7c723c97c0916104241b1033dc9be8a290b0ebab9d190022b09601984"
           },
           {
             "file": "docs/audits/raw-number-wave4-20261231-count-helper-review.md",
@@ -64927,7 +64927,7 @@
           },
           {
             "file": "src/lib/holdingsSync.js",
-            "hash": "a13f617c58bc2f76c2c21ba845dfd6459283d49def3d2e904537bd1f464d95d6"
+            "hash": "d8b1357ef1175b09f2433ecdd406d4b6e59d7ace424575b64c03ef4cd0734937"
           },
           {
             "file": "src/lib/insiderCopy.js",
@@ -65405,7 +65405,7 @@
       "cross_model_review": {
         "reviewerModel": "gpt-6.3-astra",
         "implementerModel": "gemini",
-        "subjectManifestHash": "fc9265e3cae5d103c932a057a1114eec943ea974567c6d8b6bb1f06379bb76a0",
+        "subjectManifestHash": "a89ce2bceeeaf5a001bcf896fb1c27891df66a184f2ae0c52b230861cf089c0e",
         "verdict": "ACCEPT",
         "evidenceRef": "docs/audits/raw-number-pd91-20261231-review.md"
       },
@@ -65427,7 +65427,7 @@
       ]
     },
     {
-      "eventId": "d02c585ff40a133ea1e45cb036cc03e04930166d17c140238a15be6b3aa14082",
+      "eventId": "dbcbf7a983c23647eebde7e8a7717e7bf7d90e7f3754bbedca6d31e1f8f3d2b1",
       "censusId": "59d0f04ed1121dd50fa2107e834f91bf136007826db844678af50db8ee89968d",
       "action": "revalidate",
       "priorEvent": "5405fc15a081268b8daba157392ff29ec350027ebfa384e7c512a78bd77004d9",
@@ -65442,7 +65442,7 @@
           },
           {
             "file": "docs/audits/raw-number-pd91-20261231-evidence.json",
-            "hash": "7a2df285d76be31fae7ff31a60d54d6a33b525bb37e4e86e7341fd323148573b"
+            "hash": "236819d7c723c97c0916104241b1033dc9be8a290b0ebab9d190022b09601984"
           },
           {
             "file": "docs/audits/raw-number-wave3-20261224-evidence.json",
@@ -65742,7 +65742,7 @@
           },
           {
             "file": "src/lib/holdingsSync.js",
-            "hash": "a13f617c58bc2f76c2c21ba845dfd6459283d49def3d2e904537bd1f464d95d6"
+            "hash": "d8b1357ef1175b09f2433ecdd406d4b6e59d7ace424575b64c03ef4cd0734937"
           },
           {
             "file": "src/lib/insiderCopy.js",
@@ -66084,7 +66084,7 @@
       "cross_model_review": {
         "reviewerModel": "gpt-6.3-astra",
         "implementerModel": "gemini",
-        "subjectManifestHash": "f12b7d40d9a4ae617eed12d510cf8fd7f156f711c740fd96ea9d1abc55bdd673",
+        "subjectManifestHash": "64ff7918e98f93db0584f89015705254115bf460977e57c6865080b3f8011cf1",
         "verdict": "ACCEPT",
         "evidenceRef": "docs/audits/raw-number-pd91-20261231-review.md"
       },
@@ -66106,7 +66106,7 @@
       ]
     },
     {
-      "eventId": "9a5854bc122e50a070eaa467e96d6dac9583f34634b81fd219070dfb55500170",
+      "eventId": "af8d206afd02bfe1caa8c4e6f1b382906313c32dbf3bd8d940ef1bdf2612a077",
       "censusId": "763781b666f111f5504a98b6e3a7bf7bbbf89ffa39418cb464cee4f8b97cf56b",
       "action": "revalidate",
       "priorEvent": "89f2cc95619839ae9d291ce344cb6b6a3b6a9899d59427c8cf99c186a4005667",
@@ -66145,7 +66145,7 @@
           },
           {
             "file": "docs/audits/raw-number-pd91-20261231-evidence.json",
-            "hash": "7a2df285d76be31fae7ff31a60d54d6a33b525bb37e4e86e7341fd323148573b"
+            "hash": "236819d7c723c97c0916104241b1033dc9be8a290b0ebab9d190022b09601984"
           },
           {
             "file": "docs/audits/raw-number-wave4-20261231-count-helper-review.md",
@@ -66449,7 +66449,7 @@
           },
           {
             "file": "src/lib/holdingsSync.js",
-            "hash": "a13f617c58bc2f76c2c21ba845dfd6459283d49def3d2e904537bd1f464d95d6"
+            "hash": "d8b1357ef1175b09f2433ecdd406d4b6e59d7ace424575b64c03ef4cd0734937"
           },
           {
             "file": "src/lib/index.js",
@@ -66858,7 +66858,7 @@
       "cross_model_review": {
         "reviewerModel": "gpt-6.3-astra",
         "implementerModel": "gemini",
-        "subjectManifestHash": "301075447eb75637242af8f287b98782388dac9de2d417d947b889b53a1643c7",
+        "subjectManifestHash": "87c3c78664c83bd49dd3c0fbc77dbc235ced46fdf7600be1a7dda46206180128",
         "verdict": "ACCEPT",
         "evidenceRef": "docs/audits/raw-number-pd91-20261231-review.md"
       },
@@ -66880,7 +66880,7 @@
       ]
     },
     {
-      "eventId": "1b28a3f00865a664f4afd3fd68930548a33a068c845b619fdb64c8dad328b570",
+      "eventId": "8b02450c02c7e09bca78a9b848c6aea42c966e8a61448e23b5a3429244500346",
       "censusId": "7cc151a4d15af4dda096feb07a4042092feb1f23e4060b3340088b22ef32a3d6",
       "action": "revalidate",
       "priorEvent": "ebdbb964d922c9922caae292d10615f4fbc520745e87290e8eee6b344d5db780",
@@ -66895,7 +66895,7 @@
           },
           {
             "file": "docs/audits/raw-number-pd91-20261231-evidence.json",
-            "hash": "7a2df285d76be31fae7ff31a60d54d6a33b525bb37e4e86e7341fd323148573b"
+            "hash": "236819d7c723c97c0916104241b1033dc9be8a290b0ebab9d190022b09601984"
           },
           {
             "file": "docs/audits/raw-number-wave3-20261224-evidence.json",
@@ -67187,7 +67187,7 @@
           },
           {
             "file": "src/lib/holdingsSync.js",
-            "hash": "a13f617c58bc2f76c2c21ba845dfd6459283d49def3d2e904537bd1f464d95d6"
+            "hash": "d8b1357ef1175b09f2433ecdd406d4b6e59d7ace424575b64c03ef4cd0734937"
           },
           {
             "file": "src/lib/insiderCopy.js",
@@ -67527,7 +67527,7 @@
       "cross_model_review": {
         "reviewerModel": "gpt-6.3-astra",
         "implementerModel": "gemini",
-        "subjectManifestHash": "16c9edc51a3c855be7fdaaefa80ec413b1b65c386f184342c85804928cab0c86",
+        "subjectManifestHash": "878dc896c2ac994f7ced552b230316f3f30a9c07bf18ea4a41f8643f9ab1a976",
         "verdict": "ACCEPT",
         "evidenceRef": "docs/audits/raw-number-pd91-20261231-review.md"
       },
@@ -67563,7 +67563,7 @@
       ]
     },
     {
-      "eventId": "a0069542e4536387eb96ab78a0c9928004fed4931df66a89e02bb70642682bb9",
+      "eventId": "256ac062d81a71074c630ab77a08705215825c46f85028d8f96569a6761eeac1",
       "censusId": "814288d092166269fc7b0e6fa80e91daa387d96e7d5dfa56cffd396400556193",
       "action": "revalidate",
       "priorEvent": "f10d0c34bd9dc0f0bde0c33c04d9eb0c2618c9b0cc18842be934857029af928b",
@@ -67578,7 +67578,7 @@
           },
           {
             "file": "docs/audits/raw-number-pd91-20261231-evidence.json",
-            "hash": "7a2df285d76be31fae7ff31a60d54d6a33b525bb37e4e86e7341fd323148573b"
+            "hash": "236819d7c723c97c0916104241b1033dc9be8a290b0ebab9d190022b09601984"
           },
           {
             "file": "docs/audits/raw-number-wave3-20261224-evidence.json",
@@ -67698,7 +67698,7 @@
           },
           {
             "file": "src/lib/holdingsSync.js",
-            "hash": "a13f617c58bc2f76c2c21ba845dfd6459283d49def3d2e904537bd1f464d95d6"
+            "hash": "d8b1357ef1175b09f2433ecdd406d4b6e59d7ace424575b64c03ef4cd0734937"
           },
           {
             "file": "src/lib/instrumentTypes.js",
@@ -67890,7 +67890,7 @@
       "cross_model_review": {
         "reviewerModel": "gpt-6.3-astra",
         "implementerModel": "gemini",
-        "subjectManifestHash": "d461ca61f8b273bd29854ce140830da4aa2593a3f65949aeba04a05d0371c347",
+        "subjectManifestHash": "a340c3a76a2b793a5bd6973eb3de69c9f8578791bcdda006bdb9fa96d8526a0f",
         "verdict": "ACCEPT",
         "evidenceRef": "docs/audits/raw-number-pd91-20261231-review.md"
       },
@@ -67926,7 +67926,7 @@
       ]
     },
     {
-      "eventId": "e1765fea308c3b0891045834d3a8a3cffa3cfec6577f38a9152bea496b7a3f7a",
+      "eventId": "95571f1505b2e693898ef60e5ad0b952b232cddb65eaae25fd39ca5e021bc252",
       "censusId": "a621f6c1e4560e4f0934f3c2d909494f8158885bd28ee3af6c54db83597691af",
       "action": "revalidate",
       "priorEvent": "ebe916e41fedd029b7865b3582ada17098ccaabcd6cdc059650f16743bc7c023",
@@ -67941,7 +67941,7 @@
           },
           {
             "file": "docs/audits/raw-number-pd91-20261231-evidence.json",
-            "hash": "7a2df285d76be31fae7ff31a60d54d6a33b525bb37e4e86e7341fd323148573b"
+            "hash": "236819d7c723c97c0916104241b1033dc9be8a290b0ebab9d190022b09601984"
           },
           {
             "file": "docs/audits/raw-number-wave3-20261224-evidence.json",
@@ -68143,7 +68143,7 @@
       "cross_model_review": {
         "reviewerModel": "gpt-6.3-astra",
         "implementerModel": "gemini",
-        "subjectManifestHash": "9121bbc17ae92d3afaaa4d4d93679654cd0070b4f647d7077f6f286275dce6ac",
+        "subjectManifestHash": "c7b56d60a518ad5fda10f420b70a2034283c8393eb6759ccfc45d9b0283565f3",
         "verdict": "ACCEPT",
         "evidenceRef": "docs/audits/raw-number-pd91-20261231-review.md"
       },
@@ -68165,7 +68165,7 @@
       ]
     },
     {
-      "eventId": "809753f6f078bed8033255f57c708bd88948eaf2cfe38ed77d36ef9cb070920f",
+      "eventId": "9968d2b49fa70500a5e75a236595076ce9f0943998048f3483b4e02f6967d6b8",
       "censusId": "a6e5fea7cf107e420c5d1672c6a334b01c35c5bc0a2c133586a4e71959ce5acd",
       "action": "revalidate",
       "priorEvent": "664bd0f85efda86cc1856af8681b10aa79435105952345204bf0746e32d253f5",
@@ -68180,7 +68180,7 @@
           },
           {
             "file": "docs/audits/raw-number-pd91-20261231-evidence.json",
-            "hash": "7a2df285d76be31fae7ff31a60d54d6a33b525bb37e4e86e7341fd323148573b"
+            "hash": "236819d7c723c97c0916104241b1033dc9be8a290b0ebab9d190022b09601984"
           },
           {
             "file": "docs/audits/raw-number-wave3-20261224-evidence.json",
@@ -68480,7 +68480,7 @@
           },
           {
             "file": "src/lib/holdingsSync.js",
-            "hash": "a13f617c58bc2f76c2c21ba845dfd6459283d49def3d2e904537bd1f464d95d6"
+            "hash": "d8b1357ef1175b09f2433ecdd406d4b6e59d7ace424575b64c03ef4cd0734937"
           },
           {
             "file": "src/lib/insiderCopy.js",
@@ -68822,7 +68822,7 @@
       "cross_model_review": {
         "reviewerModel": "gpt-6.3-astra",
         "implementerModel": "gemini",
-        "subjectManifestHash": "86784d06e421f2492b03514f0f52ba73958938afe90f9317728709608c1bd5e2",
+        "subjectManifestHash": "1293c5924cbc9c2858c380e2b24e047c672a60694f52f5ebdfd235e52ae3207e",
         "verdict": "ACCEPT",
         "evidenceRef": "docs/audits/raw-number-pd91-20261231-review.md"
       },
@@ -68844,7 +68844,7 @@
       ]
     },
     {
-      "eventId": "9259cca30c46ced72b5e1390c19b54e89639050e40c1658efbc04bcde5918bc8",
+      "eventId": "81dfcd5ba4e9f0c5adaeedc1bb3ce919594f89a9206df3488a9c166a21e810c3",
       "censusId": "b12ac40ba29970f089dff21ddb236c467bdebc182292319f5b28dd3d7d71d3a3",
       "action": "revalidate",
       "priorEvent": "3adc2c252dea4c1c1b59d1536032840728e604af6912045347543617dfaaefe0",
@@ -68859,7 +68859,7 @@
           },
           {
             "file": "docs/audits/raw-number-pd91-20261231-evidence.json",
-            "hash": "7a2df285d76be31fae7ff31a60d54d6a33b525bb37e4e86e7341fd323148573b"
+            "hash": "236819d7c723c97c0916104241b1033dc9be8a290b0ebab9d190022b09601984"
           },
           {
             "file": "docs/audits/raw-number-wave3-20261224-evidence.json",
@@ -69139,7 +69139,7 @@
           },
           {
             "file": "src/lib/holdingsSync.js",
-            "hash": "a13f617c58bc2f76c2c21ba845dfd6459283d49def3d2e904537bd1f464d95d6"
+            "hash": "d8b1357ef1175b09f2433ecdd406d4b6e59d7ace424575b64c03ef4cd0734937"
           },
           {
             "file": "src/lib/instrumentTypes.js",
@@ -69361,7 +69361,7 @@
       "cross_model_review": {
         "reviewerModel": "gpt-6.3-astra",
         "implementerModel": "gemini",
-        "subjectManifestHash": "fa2ba7e6fa8b81a5fa6d64eadc6cd623974771d38a89fe43e70245014dc61be7",
+        "subjectManifestHash": "ed9b7e5647944f27cba7ca4250243258048dfa2e59db083dcf2fc91db55bdbf8",
         "verdict": "ACCEPT",
         "evidenceRef": "docs/audits/raw-number-pd91-20261231-review.md"
       },
@@ -69383,7 +69383,7 @@
       ]
     },
     {
-      "eventId": "097b9b1483b72d4825a280926d0bfbcb6d445ac9bbf820ca96c39e84da50f32c",
+      "eventId": "7d9b8639d359864da3203d19cd1517f0f283717e633e5ac91896d7a9d05ed9c2",
       "censusId": "c4a59bb17cd7eb5b0bb1da3449021eaf88c8dae13c1485e6191e6860f79c0287",
       "action": "revalidate",
       "priorEvent": "49939552e67f4957acdfa270d0d9679fb56e66cda9824428b7789a10667c2447",
@@ -69398,7 +69398,7 @@
           },
           {
             "file": "docs/audits/raw-number-pd91-20261231-evidence.json",
-            "hash": "7a2df285d76be31fae7ff31a60d54d6a33b525bb37e4e86e7341fd323148573b"
+            "hash": "236819d7c723c97c0916104241b1033dc9be8a290b0ebab9d190022b09601984"
           },
           {
             "file": "docs/audits/raw-number-wave3-20261224-evidence.json",
@@ -69698,7 +69698,7 @@
           },
           {
             "file": "src/lib/holdingsSync.js",
-            "hash": "a13f617c58bc2f76c2c21ba845dfd6459283d49def3d2e904537bd1f464d95d6"
+            "hash": "d8b1357ef1175b09f2433ecdd406d4b6e59d7ace424575b64c03ef4cd0734937"
           },
           {
             "file": "src/lib/insiderCopy.js",
@@ -70040,7 +70040,7 @@
       "cross_model_review": {
         "reviewerModel": "gpt-6.3-astra",
         "implementerModel": "gemini",
-        "subjectManifestHash": "7c0a9a394571e394c1a027a47b9a262cd63761a09f1e91163cc5c598f1a9bdad",
+        "subjectManifestHash": "77122d665adf13ee1d49d8ff2adc1a7c66199be654326d13dafd1ff41dc588f5",
         "verdict": "ACCEPT",
         "evidenceRef": "docs/audits/raw-number-pd91-20261231-review.md"
       },
@@ -70062,7 +70062,7 @@
       ]
     },
     {
-      "eventId": "02aabc748410cbd432d77018cd832012be5539cbe7bbb831b38569551058160c",
+      "eventId": "248a389808b8e84bcf514604e0b1370e706ef9f9ac2d422f5986cc7caa19d7b4",
       "censusId": "cd6e5b0c314c6f237fba063af014f1c64ba11d33e32a2570c915cf7d9c12a1e0",
       "action": "revalidate",
       "priorEvent": "f47f8729e8816ed666231580d2f51beee9826d8f5c54745479e8086eb28621b1",
@@ -70077,7 +70077,7 @@
           },
           {
             "file": "docs/audits/raw-number-pd91-20261231-evidence.json",
-            "hash": "7a2df285d76be31fae7ff31a60d54d6a33b525bb37e4e86e7341fd323148573b"
+            "hash": "236819d7c723c97c0916104241b1033dc9be8a290b0ebab9d190022b09601984"
           },
           {
             "file": "docs/audits/raw-number-wave3-20261224-evidence.json",
@@ -70377,7 +70377,7 @@
           },
           {
             "file": "src/lib/holdingsSync.js",
-            "hash": "a13f617c58bc2f76c2c21ba845dfd6459283d49def3d2e904537bd1f464d95d6"
+            "hash": "d8b1357ef1175b09f2433ecdd406d4b6e59d7ace424575b64c03ef4cd0734937"
           },
           {
             "file": "src/lib/insiderCopy.js",
@@ -70719,7 +70719,7 @@
       "cross_model_review": {
         "reviewerModel": "gpt-6.3-astra",
         "implementerModel": "gemini",
-        "subjectManifestHash": "0b3eea0b037f9435d0adb1b3111e405534bf56a0731cdd1f0c69eed10b54cf42",
+        "subjectManifestHash": "9891c7046f028c9c3e45f65d73100018956f12f20141e3bf1da95b7d5804e679",
         "verdict": "ACCEPT",
         "evidenceRef": "docs/audits/raw-number-pd91-20261231-review.md"
       },
@@ -70741,7 +70741,7 @@
       ]
     },
     {
-      "eventId": "d89461c987978fd32cc93f057ac1805eb4abbc6bcab4a5df6eebc2cd666ed495",
+      "eventId": "cb00a24ac18cecd02b2c16bafa00658ad5d3b113d6a3d21d27c1de81d621f3b7",
       "censusId": "d179232d3a4563257d7b17ae49ec9ad46d4a27a2974b6a5488db71f169aa3550",
       "action": "revalidate",
       "priorEvent": "d1c0391c16a0f19ee949b7e000dc5a7529d3a02dc8d61adf21b0a4f2c40f1127",
@@ -70756,7 +70756,7 @@
           },
           {
             "file": "docs/audits/raw-number-pd91-20261231-evidence.json",
-            "hash": "7a2df285d76be31fae7ff31a60d54d6a33b525bb37e4e86e7341fd323148573b"
+            "hash": "236819d7c723c97c0916104241b1033dc9be8a290b0ebab9d190022b09601984"
           },
           {
             "file": "docs/audits/raw-number-wave3-20261224-evidence.json",
@@ -71056,7 +71056,7 @@
           },
           {
             "file": "src/lib/holdingsSync.js",
-            "hash": "a13f617c58bc2f76c2c21ba845dfd6459283d49def3d2e904537bd1f464d95d6"
+            "hash": "d8b1357ef1175b09f2433ecdd406d4b6e59d7ace424575b64c03ef4cd0734937"
           },
           {
             "file": "src/lib/insiderCopy.js",
@@ -71398,7 +71398,7 @@
       "cross_model_review": {
         "reviewerModel": "gpt-6.3-astra",
         "implementerModel": "gemini",
-        "subjectManifestHash": "b67f3a008a5dd4024a8a9add2ab5c9b38b565e5e5beaf17ddc0a8f13919294d4",
+        "subjectManifestHash": "500645cf841d3f241efd16eedee72f40185c947e182965c54c1ca3090a693191",
         "verdict": "ACCEPT",
         "evidenceRef": "docs/audits/raw-number-pd91-20261231-review.md"
       },
@@ -71420,7 +71420,7 @@
       ]
     },
     {
-      "eventId": "b8f4806348588beee75a83572087d961c0f3d6b931abd91458b6dce171e89931",
+      "eventId": "de658f309ac51a7022eeb5df46404c4772f9abad0285d4b3c777374603099046",
       "censusId": "d97c8933453220c38319ba14a1a70c5baeb719c1cf766c34a6c5f09269a4ddc9",
       "action": "revalidate",
       "priorEvent": "c25c54fe666bc28404a8719cb93b7561a958a74dafd235cf10f3d6a6de4d4603",
@@ -71435,7 +71435,7 @@
           },
           {
             "file": "docs/audits/raw-number-pd91-20261231-evidence.json",
-            "hash": "7a2df285d76be31fae7ff31a60d54d6a33b525bb37e4e86e7341fd323148573b"
+            "hash": "236819d7c723c97c0916104241b1033dc9be8a290b0ebab9d190022b09601984"
           },
           {
             "file": "docs/audits/raw-number-wave4-20261231-evidence.json",
@@ -71563,7 +71563,7 @@
           },
           {
             "file": "src/lib/holdingsSync.js",
-            "hash": "a13f617c58bc2f76c2c21ba845dfd6459283d49def3d2e904537bd1f464d95d6"
+            "hash": "d8b1357ef1175b09f2433ecdd406d4b6e59d7ace424575b64c03ef4cd0734937"
           },
           {
             "file": "src/lib/instrumentTypes.js",
@@ -71772,7 +71772,7 @@
       "cross_model_review": {
         "reviewerModel": "gpt-6.3-astra",
         "implementerModel": "gemini",
-        "subjectManifestHash": "e69314fc3735a657c05f7e315c196d4a5aaeb7f13edcfbbef00020a386788bf4",
+        "subjectManifestHash": "c307c3a6983a52665291672422b9be8ff7be8b3f3ca07e95fc9483c28ef69e73",
         "verdict": "ACCEPT",
         "evidenceRef": "docs/audits/raw-number-pd91-20261231-review.md"
       },
@@ -71794,7 +71794,7 @@
       ]
     },
     {
-      "eventId": "70198e661a86cf782d829a5a867fcf6800a22d711eee0e747aad0bc570a202cc",
+      "eventId": "09e86fd528cb51d18767b46c67552a79f63f1924a45ee7a8bf894b74b4a56853",
       "censusId": "e070fa88cb6d47ff9e9c61ebb7e2411a2f01d6af251be7077fdf6ac40fbc1852",
       "action": "revalidate",
       "priorEvent": "85ecf13160a22f729b9f2a7f9542a6f2d433c81b8c5c029dd8930f2f449066b9",
@@ -71833,7 +71833,7 @@
           },
           {
             "file": "docs/audits/raw-number-pd91-20261231-evidence.json",
-            "hash": "7a2df285d76be31fae7ff31a60d54d6a33b525bb37e4e86e7341fd323148573b"
+            "hash": "236819d7c723c97c0916104241b1033dc9be8a290b0ebab9d190022b09601984"
           },
           {
             "file": "docs/audits/raw-number-wave4-20261231-count-helper-review.md",
@@ -72425,7 +72425,7 @@
           },
           {
             "file": "src/lib/holdingsSync.js",
-            "hash": "a13f617c58bc2f76c2c21ba845dfd6459283d49def3d2e904537bd1f464d95d6"
+            "hash": "d8b1357ef1175b09f2433ecdd406d4b6e59d7ace424575b64c03ef4cd0734937"
           },
           {
             "file": "src/lib/insiderCopy.js",
@@ -72826,7 +72826,7 @@
       "cross_model_review": {
         "reviewerModel": "gpt-6.3-astra",
         "implementerModel": "gemini",
-        "subjectManifestHash": "0391d4226edd78c6409931c6dbeaab272653a16d7e3590ac2975a2052b324c93",
+        "subjectManifestHash": "0abb86d2d7162ea7cf08bc9e7161d89dd8b21edb75b90134b0497b8553c944b2",
         "verdict": "ACCEPT",
         "evidenceRef": "docs/audits/raw-number-pd91-20261231-review.md"
       },
@@ -72848,7 +72848,7 @@
       ]
     },
     {
-      "eventId": "fa85fca1b90ef74c1c7caf36b0f2690a22325ff20eb8ee14bd00e307b5f8ca90",
+      "eventId": "2e289d54e4a1eea39a57d88e90d8af9ee30a5a3e0ec475469a1034367c8a8455",
       "censusId": "e0aa1a9b5f850ee492d61a94453369e37b0728919339f2a9aba6e745c39fd2f0",
       "action": "revalidate",
       "priorEvent": "b74090adaee8d649f2e72027dfd163380f4ef504845fe7c2a07ed1f754409d75",
@@ -72887,7 +72887,7 @@
           },
           {
             "file": "docs/audits/raw-number-pd91-20261231-evidence.json",
-            "hash": "7a2df285d76be31fae7ff31a60d54d6a33b525bb37e4e86e7341fd323148573b"
+            "hash": "236819d7c723c97c0916104241b1033dc9be8a290b0ebab9d190022b09601984"
           },
           {
             "file": "docs/audits/raw-number-wave4-20261231-count-helper-review.md",
@@ -73547,7 +73547,7 @@
           },
           {
             "file": "src/lib/holdingsSync.js",
-            "hash": "a13f617c58bc2f76c2c21ba845dfd6459283d49def3d2e904537bd1f464d95d6"
+            "hash": "d8b1357ef1175b09f2433ecdd406d4b6e59d7ace424575b64c03ef4cd0734937"
           },
           {
             "file": "src/lib/insiderCopy.js",
@@ -74025,7 +74025,7 @@
       "cross_model_review": {
         "reviewerModel": "gpt-6.3-astra",
         "implementerModel": "gemini",
-        "subjectManifestHash": "6c20a8e53fa849ec01e255cb7ab72eb1f14602e7707240e034d3c8d3e8bda3a3",
+        "subjectManifestHash": "1bc34b097de74dd142d89c1d2f3be3e9b4a2817f8a0c6f8aadd1f84059e614de",
         "verdict": "ACCEPT",
         "evidenceRef": "docs/audits/raw-number-pd91-20261231-review.md"
       },
@@ -74047,7 +74047,7 @@
       ]
     },
     {
-      "eventId": "8fcaebe5940bf98a72c2db72b32c109e022379d21f4b59ed7f9e575d644b1120",
+      "eventId": "59bf61bec83d08bdbf7f7efcc970f2045ec5778b32a6572472b5af9e714c5ad9",
       "censusId": "e28afc103a2bd2925b7a7735b7bfd4d54c09f01ff45a8ba8245c6fb8c163fd70",
       "action": "revalidate",
       "priorEvent": "945461c250c09f19b160dcf1d04a5a9e2a7aabacd343e36eed22c8a31fd2fe94",
@@ -74086,7 +74086,7 @@
           },
           {
             "file": "docs/audits/raw-number-pd91-20261231-evidence.json",
-            "hash": "7a2df285d76be31fae7ff31a60d54d6a33b525bb37e4e86e7341fd323148573b"
+            "hash": "236819d7c723c97c0916104241b1033dc9be8a290b0ebab9d190022b09601984"
           },
           {
             "file": "docs/audits/raw-number-wave4-20261231-count-helper-review.md",
@@ -74678,7 +74678,7 @@
           },
           {
             "file": "src/lib/holdingsSync.js",
-            "hash": "a13f617c58bc2f76c2c21ba845dfd6459283d49def3d2e904537bd1f464d95d6"
+            "hash": "d8b1357ef1175b09f2433ecdd406d4b6e59d7ace424575b64c03ef4cd0734937"
           },
           {
             "file": "src/lib/insiderCopy.js",
@@ -75079,7 +75079,7 @@
       "cross_model_review": {
         "reviewerModel": "gpt-6.3-astra",
         "implementerModel": "gemini",
-        "subjectManifestHash": "e47986884230f044c50f8705c12d4f8dfa7908c4341f1661427c73ed10a73bc3",
+        "subjectManifestHash": "810f729bdd1febd56999d78f5742bfb6ad2f3ce679ee371b1ff2b0b539bf543e",
         "verdict": "ACCEPT",
         "evidenceRef": "docs/audits/raw-number-pd91-20261231-review.md"
       },
@@ -75101,7 +75101,7 @@
       ]
     },
     {
-      "eventId": "7c3232bb7372a540db8e579e14210605e0399e24f09bd0086a6ec8874a69f204",
+      "eventId": "9b611e2e46a2e6450a1a8ddf44c750d9b84538bcceea64d847770890c14b0520",
       "censusId": "f9147154cbc38b7a9f42c8b169ea860c97ea4a9cd0b50c1559b81ffa6e5202a3",
       "action": "revalidate",
       "priorEvent": "2bc274326156725a71c93020995d7ea3e23b73035a4a8e1ea86f281074c843cf",
@@ -75140,7 +75140,7 @@
           },
           {
             "file": "docs/audits/raw-number-pd91-20261231-evidence.json",
-            "hash": "7a2df285d76be31fae7ff31a60d54d6a33b525bb37e4e86e7341fd323148573b"
+            "hash": "236819d7c723c97c0916104241b1033dc9be8a290b0ebab9d190022b09601984"
           },
           {
             "file": "docs/audits/raw-number-wave4-20261231-count-helper-review.md",
@@ -75800,7 +75800,7 @@
           },
           {
             "file": "src/lib/holdingsSync.js",
-            "hash": "a13f617c58bc2f76c2c21ba845dfd6459283d49def3d2e904537bd1f464d95d6"
+            "hash": "d8b1357ef1175b09f2433ecdd406d4b6e59d7ace424575b64c03ef4cd0734937"
           },
           {
             "file": "src/lib/insiderCopy.js",
@@ -76278,7 +76278,7 @@
       "cross_model_review": {
         "reviewerModel": "gpt-6.3-astra",
         "implementerModel": "gemini",
-        "subjectManifestHash": "873f8902fab9a867f24d7545229fba7dc933539710486aa053f93b9b850f5542",
+        "subjectManifestHash": "c3930e392bee12350c7160287687c24c3f9f1ab50dd51952d0534a75c8b576ef",
         "verdict": "ACCEPT",
         "evidenceRef": "docs/audits/raw-number-pd91-20261231-review.md"
       },
@@ -76300,7 +76300,7 @@
       ]
     },
     {
-      "eventId": "4284ceecc83cb8ddd7bdf7194abcf450d17b3970d4f7fe9577438217238abc80",
+      "eventId": "390e9eac04859eba146ede4dc609e6401403ce275512865c6c0d1c2e9c9ad542",
       "censusId": "fac5ffada93c1a6964f0105cc491ea58b203f234792c62049860ac5b79dd34a1",
       "action": "revalidate",
       "priorEvent": "104785c1fc6e35d0136dd9d461d13b82cbccb3515e25ae333199ea0a95405632",
@@ -76315,7 +76315,7 @@
           },
           {
             "file": "docs/audits/raw-number-pd91-20261231-evidence.json",
-            "hash": "7a2df285d76be31fae7ff31a60d54d6a33b525bb37e4e86e7341fd323148573b"
+            "hash": "236819d7c723c97c0916104241b1033dc9be8a290b0ebab9d190022b09601984"
           },
           {
             "file": "docs/audits/raw-number-wave3-20261224-evidence.json",
@@ -76499,7 +76499,7 @@
           "tests/lib/managedNumberConversions.test.js"
         ],
         "resolutionHash": "0593def730ba55832362129dd23a4e465fe126d28b86031717ae1cb18dde6d35",
-        "oracleHash": "f468996396c034cbaff80d0ee6ee753f64733996219cbf46a59baa47ffc02406"
+        "oracleHash": "8fc1c73111ae685f39eb88d81629a93713feaddc3c419676cdb0132319beffe3"
       },
       "targetRefs": [
         {
@@ -76517,7 +76517,7 @@
       "cross_model_review": {
         "reviewerModel": "gpt-6.3-astra",
         "implementerModel": "gemini",
-        "subjectManifestHash": "f40fd0fd3a41b3d98fe79ddffad2ef38381829c87c1b8a3866501211940345ed",
+        "subjectManifestHash": "715181b12bb119de24e16eda7a0406d8d86c6f9d02750574cf357d1071a1f90a",
         "verdict": "ACCEPT",
         "evidenceRef": "docs/audits/raw-number-pd91-20261231-review.md"
       },

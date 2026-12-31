@@ -3520,9 +3520,8 @@ describe('PD-91 same-holdings-trades acknowledge', () => {
       return jsonResponse({ ok: true })
     })
 
-    const { syncMePortfolioListsOnce, __resetPortfolioListsSyncForTests } = await import(
-      '../../src/lib/portfolioListsSync.js'
-    )
+    const { syncMePortfolioListsOnce, __resetPortfolioListsSyncForTests } =
+      await import('../../src/lib/portfolioListsSync.js')
     __resetPortfolioListsSyncForTests()
 
     const props = createPersistenceProps({

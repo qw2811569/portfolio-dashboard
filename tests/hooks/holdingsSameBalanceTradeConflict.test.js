@@ -616,7 +616,10 @@ it('不誤報 5：舊版紀錄沒有新欄位照舊安靜，且新紀錄與舊�
   })
   const repoRoot = process.cwd()
   const rewrittenSource = legacySourceRaw
-    .replace("'../constants.js'", `'${pathToFileURL(path.join(repoRoot, 'src/constants.js')).href}'`)
+    .replace(
+      "'../constants.js'",
+      `'${pathToFileURL(path.join(repoRoot, 'src/constants.js')).href}'`
+    )
     .replace(
       "'./apiEndpoints.js'",
       `'${pathToFileURL(path.join(repoRoot, 'src/lib/apiEndpoints.js')).href}'`
@@ -984,7 +987,11 @@ it('Fix-2 M2a：斷線恢復後只同步日誌（不手動呼叫 save），會�
             holdings: phone.holdings(),
             fetchImpl: async (url, init) => {
               const body = init?.body ? JSON.parse(init.body) : {}
-              if (trackingRecovery && String(url).includes('brain') && body.action === 'save-holdings') {
+              if (
+                trackingRecovery &&
+                String(url).includes('brain') &&
+                body.action === 'save-holdings'
+              ) {
                 recoverySaveCalls += 1
               }
               return callHost(url, init)
@@ -1033,7 +1040,11 @@ it('Fix-2 M2b：409 檢查日誌遇 503 回 deferred，日誌恢復同步後（�
             holdings: phone.holdings(),
             fetchImpl: async (url, init) => {
               const body = init?.body ? JSON.parse(init.body) : {}
-              if (trackingRecovery && String(url).includes('brain') && body.action === 'save-holdings') {
+              if (
+                trackingRecovery &&
+                String(url).includes('brain') &&
+                body.action === 'save-holdings'
+              ) {
                 recoverySaveCalls += 1
               }
               return callHost(url, init)

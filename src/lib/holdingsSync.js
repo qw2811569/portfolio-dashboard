@@ -997,7 +997,9 @@ function createConflictMeta({
       ...(normalizedLocalBatches.length > 0 ? { localTradeBatches: normalizedLocalBatches } : {}),
       ...(normalizedRemoteTrades.length > 0 ? { remoteTrades: normalizedRemoteTrades } : {}),
       ...(safeRemoteTradesMore > 0 ? { remoteTradesMore: safeRemoteTradesMore } : {}),
-      ...(normalizedRemoteBatches.length > 0 ? { remoteTradeBatches: normalizedRemoteBatches } : {}),
+      ...(normalizedRemoteBatches.length > 0
+        ? { remoteTradeBatches: normalizedRemoteBatches }
+        : {}),
     },
     ...(baseTradeBatches !== null ? { baseTradeBatches } : {}),
     ...(hasUnsavedTradeBatches(syncMeta)
@@ -1828,11 +1830,15 @@ export async function overwriteCloudHoldingsWithLocal(args = {}) {
       (Array.isArray(cloud.holdings) && cloud.holdings.length === 0),
   })
   if (result?.status === 'saved' || result?.status === 'clean') {
-    const nextMeta = createCleanHoldingsSyncMeta(result.meta?.baseVersion ?? cloud.version, mergedLocal, {
-      baseTradeBatches: collectTradeBatchStamps(
-        readStoredTradeLogForSync(args.portfolioId, args.storage)
-      ),
-    })
+    const nextMeta = createCleanHoldingsSyncMeta(
+      result.meta?.baseVersion ?? cloud.version,
+      mergedLocal,
+      {
+        baseTradeBatches: collectTradeBatchStamps(
+          readStoredTradeLogForSync(args.portfolioId, args.storage)
+        ),
+      }
+    )
     writeHoldingsSyncMeta(args.portfolioId, nextMeta, args.storage)
     args.onMetaChange?.(nextMeta)
     return mergedLocal === args.holdings

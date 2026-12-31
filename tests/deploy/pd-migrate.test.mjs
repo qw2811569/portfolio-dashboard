@@ -3313,8 +3313,8 @@ try:
 except mod.MigrateError as exc:
     assert "禁止窗" in str(exc), str(exc)
 
-# Sat 14:15 TPE -> allowed
-mod.utc_now = lambda: datetime(2026, 12, 12, 6, 15, 0, tzinfo=timezone.utc)
+# Sat 14:10 TPE -> allowed: past the :02-:08 guard and more than budget_sec (1200s) before :32
+mod.utc_now = lambda: datetime(2026, 12, 12, 6, 10, 0, tzinfo=timezone.utc)
 assert mod.check_blackout_window(cfg, Path(${JSON.stringify(relV1)}), ${JSON.stringify(SHA_V1)})["allowed"] is True
 
 # Mon 10:00 TPE -> cmd_reload and cmd_drill_switch MUST abort with 0 launchctl calls

@@ -8,7 +8,6 @@ import { isInvalidQtyLike } from './holdingDisplayMetrics.js'
 import { normalizeHoldingRow } from './holdings.js'
 import {
   fetchCloudHoldingsSnapshot,
-  findUnseenTradeBatchEntries,
   readHoldingsSyncMeta,
   removeUnsavedHoldingsTradeBatch,
   requestImmediateHoldingsCloudSave,
@@ -116,21 +115,17 @@ export function resolveSessionUndoBatch(portfolioId, tradeLog) {
   if (!sessionBatch) {
     return { ok: false, code: 'no_session_batch', reason: UNDO_SESSION_ONLY_NOTICE }
   }
-  const unseenEntries = findUnseenTradeBatchEntries(tradeLog, {
-    ownBatchStamps: [sessionBatch.batchLoggedAt],
-    knownBatchStamps: sessionBatch.priorBatchLoggedAts,
-    activeOnly: false,
-  })
-  if (unseenEntries.length > 0) {
-    return { ok: false, code: 'unseen_batch_in_log', reason: UNDO_SESSION_ONLY_NOTICE }
-  }
+  const knownPrior = new Set(sessionBatch.priorBatchLoggedAts)
   const batchEntries = []
 
   for (const row of Array.isArray(tradeLog) ? tradeLog : []) {
     if (!row || typeof row !== 'object') continue
     const stamp = readStamp(row.loggedAt)
-    if (stamp === sessionBatch.batchLoggedAt && !isUndoneTradeRow(row)) {
-      batchEntries.push(row)
+    if (!stamp) continue
+    if (stamp === sessionBatch.batchLoggedAt) {
+      if (!isUndoneTradeRow(row)) batchEntries.push(row)
+    } else if (!knownPrior.has(stamp)) {
+      return { ok: false, code: 'unseen_batch_in_log', reason: UNDO_SESSION_ONLY_NOTICE }
     }
   }
 

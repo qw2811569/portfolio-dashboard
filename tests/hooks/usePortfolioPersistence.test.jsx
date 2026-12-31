@@ -3296,6 +3296,7 @@ describe('PD-91 same-holdings-trades acknowledge', () => {
         localTrades: [
           { date: '2026/12/30', code: '2330', name: '台積電', action: '賣出', qty: 500 },
         ],
+        localTradeBatches: ['2026-12-30T02:00:00.000Z'],
         remoteTrades: [
           { date: '2026/12/30', code: '2330', name: '台積電', action: '賣出', qty: 500 },
         ],
@@ -3365,6 +3366,7 @@ describe('PD-91 same-holdings-trades acknowledge', () => {
         localTrades: [
           { date: '2026/12/30', code: '2330', name: '台積電', action: '賣出', qty: 500 },
         ],
+        localTradeBatches: ['2026-12-30T02:00:00.000Z'],
         remoteTrades: [
           { date: '2026/12/30', code: '2330', name: '台積電', action: '賣出', qty: 500 },
         ],

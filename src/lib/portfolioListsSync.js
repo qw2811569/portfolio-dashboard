@@ -4,7 +4,6 @@ import { API_ENDPOINTS } from './apiEndpoints.js'
 import {
   getHoldingsCloudSyncStatus,
   readHoldingsSyncMeta,
-  reconcileBaseTradeBatchesAfterListsSync,
   retryHoldingsCloudSave,
 } from './holdingsSync.js'
 import {
@@ -144,7 +143,6 @@ export async function syncMePortfolioListsOnce({
   isPaused = () => false,
   applyMergedLists = () => {},
   timeoutMs = PORTFOLIO_LISTS_SYNC_TIMEOUT_MS,
-  reconcileHoldings = true,
   _remainingRetryAllowed = true,
 } = {}) {
   if (getActivePortfolioId() !== OWNER_PORTFOLIO_ID) {
@@ -170,7 +168,6 @@ export async function syncMePortfolioListsOnce({
     return inFlightSync
   }
 
-  let shouldTriggerHoldingsResend = false
   const run = async () => {
     const outgoingLists = readMeLists()
     const first = !hasMeHostSyncRecord()
@@ -252,8 +249,6 @@ export async function syncMePortfolioListsOnce({
         return { ok: true, discarded: 'backup-import-paused' }
       }
 
-      // Snapshot local tradeLog before merging so Rule 6 can seed legacy meta safely.
-      const preSyncTradeLog = readMeLists().tradeLog
       // Test #9: merge host reply into CURRENT localStorage (NOT the pre-flight snapshot).
       const mergedResult = mergeAndSaveMeLists(hostLists, { notify: false })
       if (!mergedResult.written) {
@@ -266,17 +261,6 @@ export async function syncMePortfolioListsOnce({
         })
         return { ok: false, error: 'local-storage-write-failed' }
       }
-      // Rule 3: verify host holdings version before adding unfamiliar remote batches to baseTradeBatches.
-      await reconcileBaseTradeBatchesAfterListsSync({
-        portfolioId: OWNER_PORTFOLIO_ID,
-        tradeLog: mergedResult.lists.tradeLog,
-        preSyncTradeLog,
-        fetchImpl,
-        canCommit: () =>
-          getActivePortfolioId() === OWNER_PORTFOLIO_ID &&
-          !isPaused() &&
-          !isBackupImportReviewOpen(),
-      })
 
       const hostRecordWritten = writeMeHostSyncRecord(hostLists)
       if (!hostRecordWritten) {
@@ -310,18 +294,6 @@ export async function syncMePortfolioListsOnce({
       })
 
       applyMergedLists(mergedResult.lists)
-      if (reconcileHoldings !== false) {
-        const postSyncMeta = readHoldingsSyncMeta(OWNER_PORTFOLIO_ID)
-        if (
-          postSyncMeta &&
-          !postSyncMeta.conflict &&
-          Array.isArray(postSyncMeta.unsavedTradeBatches) &&
-          postSyncMeta.unsavedTradeBatches.length > 0 &&
-          getHoldingsCloudSyncStatus(OWNER_PORTFOLIO_ID) !== 'saving'
-        ) {
-          shouldTriggerHoldingsResend = true
-        }
-      }
       if (remainingPending > 0) {
         pendingRemainingRetry = true
       }
@@ -346,19 +318,9 @@ export async function syncMePortfolioListsOnce({
     const shouldRetryForUserEdit = pendingUserRequestedSync
     const shouldRetryForRemaining =
       !shouldRetryForUserEdit && pendingRemainingRetry && _remainingRetryAllowed
-    const triggerHoldingsResend = shouldTriggerHoldingsResend
     pendingUserRequestedSync = false
     pendingRemainingRetry = false
     inFlightSync = null
-
-    if (
-      triggerHoldingsResend &&
-      getActivePortfolioId() === OWNER_PORTFOLIO_ID &&
-      !isPaused() &&
-      !isBackupImportReviewOpen()
-    ) {
-      retryHoldingsCloudSave(OWNER_PORTFOLIO_ID)
-    }
 
     if (
       (shouldRetryForUserEdit || shouldRetryForRemaining) &&
@@ -372,9 +334,28 @@ export async function syncMePortfolioListsOnce({
         isPaused,
         applyMergedLists,
         timeoutMs,
-        reconcileHoldings,
         _remainingRetryAllowed: shouldRetryForUserEdit,
       })
+      return
+    }
+    if (
+      getActivePortfolioId() === OWNER_PORTFOLIO_ID &&
+      !isPaused() &&
+      !isBackupImportReviewOpen() &&
+      state.status === 'synced'
+    ) {
+      const meta = readHoldingsSyncMeta(OWNER_PORTFOLIO_ID)
+      if (
+        meta?.unsavedTradeBatches?.length > 0 &&
+        !meta.conflict &&
+        getHoldingsCloudSyncStatus(OWNER_PORTFOLIO_ID) !== 'saving'
+      ) {
+        try {
+          void retryHoldingsCloudSave(OWNER_PORTFOLIO_ID)
+        } catch {
+          // Keep lists sync isolated from holdings retry errors.
+        }
+      }
     }
   })
 

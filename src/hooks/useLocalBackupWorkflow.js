@@ -50,7 +50,6 @@ import { normalizeHoldings } from '../lib/holdings.js'
 import { parseFormattedNumber } from '../lib/numericUtils.js'
 import {
   HOLDINGS_SYNC_SCHEMA_VERSION,
-  collectTradeBatchStamps,
   readHoldingsSyncMeta,
   writeHoldingsSyncMeta,
 } from '../lib/holdingsSync.js'
@@ -600,16 +599,7 @@ export function useLocalBackupWorkflow({
             baseFingerprint: before?.baseFingerprint ?? '[]',
             dirty: true,
             conflict: before?.conflict ?? null,
-            baseTradeBatches: collectTradeBatchStamps(readMeLists().tradeLog),
           })
-        } else {
-          const before = readHoldingsSyncMeta(OWNER_PORTFOLIO_ID)
-          if (before) {
-            writeHoldingsSyncMeta(OWNER_PORTFOLIO_ID, {
-              ...before,
-              baseTradeBatches: collectTradeBatchStamps(readMeLists().tradeLog),
-            })
-          }
         }
 
         const registry = await ensurePortfolioRegistry()

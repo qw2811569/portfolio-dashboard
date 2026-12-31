@@ -3,8 +3,6 @@ import { API_ENDPOINTS } from './apiEndpoints.js'
 import { isInvalidQtyLike } from './holdingDisplayMetrics.js'
 import { applyTradeEntryToHoldings } from './holdings.js'
 import {
-  collectTradeBatchStamps,
-  readTradeBatchStamp,
   recordUnsavedHoldingsTradeBatch,
   requestImmediateHoldingsCloudSave,
 } from './holdingsSync.js'
@@ -36,6 +34,10 @@ const TRADE_LOG_CLOCK_SKEW_GUARD_MS = 10 * 60 * 1000
 // Memory-only per-portfolio record of the most recent batch applied in this page session.
 // Never persisted to localStorage or synced to the host, so a reload clears it automatically.
 const lastSessionTradeBatchByPortfolio = new Map()
+
+function readTrimmedStamp(value) {
+  return typeof value === 'string' ? value.trim() : ''
+}
 
 export function getLastSessionTradeBatch(portfolioId) {
   const pid = String(portfolioId || '').trim()
@@ -695,18 +697,16 @@ export async function persistTradeApply({
     holdings: nextHoldings,
     tradeLog: nextTradeLog,
   })
-  const sessionBatchLoggedAt = readTradeBatchStamp(entries[0]?.loggedAt)
+  const sessionBatchLoggedAt = readTrimmedStamp(entries[0]?.loggedAt)
   if (sessionBatchLoggedAt) {
-    const priorBatchLoggedAts = collectTradeBatchStamps(beforeTradeLog)
+    const priorBatchLoggedAts = [
+      ...new Set(beforeTradeLog.map((row) => readTrimmedStamp(row?.loggedAt)).filter(Boolean)),
+    ]
     lastSessionTradeBatchByPortfolio.set(normalizedPortfolioId, {
       batchLoggedAt: sessionBatchLoggedAt,
       priorBatchLoggedAts,
     })
-    recordUnsavedHoldingsTradeBatch(normalizedPortfolioId, {
-      batchLoggedAt: sessionBatchLoggedAt,
-      priorBatchLoggedAts,
-      holdings: nextHoldings,
-    })
+    recordUnsavedHoldingsTradeBatch(normalizedPortfolioId, sessionBatchLoggedAt)
   }
   requestImmediateHoldingsCloudSave(normalizedPortfolioId)
   if (isHostSyncedPortfolio(normalizedPortfolioId)) {

@@ -314,7 +314,7 @@ it('bootstrap 路徑：兩台都重開（先同步日誌或先比對持股），
     ).toMatchObject({
       kind: 'same-holdings-trades',
       localTrades: [{ code: '2330', action: '賣出', qty: 500 }],
-      ...(syncListsFirst ? { remoteTrades: [{ code: '2330', action: '賣出', qty: 500 }] } : {}),
+      remoteTrades: [],
     })
   }
 })
@@ -368,8 +368,8 @@ it('斷線中連記兩批成交（賣 200 再賣 300）：兩批都留在 localT
   expect(conflict?.kind).toBe('same-holdings-trades')
   expect(conflict?.localTrades).toHaveLength(2)
   expect(conflict?.localTrades.map((t) => t.qty).sort((a, b) => a - b)).toEqual([200, 300])
-  expect(conflict?.remoteTrades).toHaveLength(1)
-  expect(conflict?.remoteTrades[0].qty).toBe(500)
+  // Seeded host version has no receipt entry, so remoteTrades stays [] per spec (no guessing).
+  expect(conflict?.remoteTrades).toEqual([])
 })
 
 it('按「我對過了」：先確認再改持股會順利存成 v3；先改持股再確認會回 needsSave 並用 CAS 保護', async () => {
@@ -597,7 +597,7 @@ it('Fix-1 #1a：分頁一直開著，focus 只拉了別台日誌（持股仍停�
   expect(conflict).toMatchObject({
     kind: 'same-holdings-trades',
     localTrades: [{ date: '2026/12/30', code: '2330', name: '台積電', action: '賣出', qty: 500 }],
-    remoteTrades: [{ date: '2026/12/30', code: '2330', name: '台積電', action: '賣出', qty: 500 }],
+    remoteTrades: [],
   })
 })
 

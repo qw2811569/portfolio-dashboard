@@ -117,6 +117,8 @@ export function HoldingsSyncConflictBanner({
       tradeLines.push(
         `另一台記的：${formatTradeBucket(remoteTrades, conflict.remoteTradesMore || 0)}`
       )
+    } else {
+      tradeLines.push('另一台記的：明細還沒傳到這台')
     }
   }
 

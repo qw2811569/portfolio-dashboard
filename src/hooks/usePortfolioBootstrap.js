@@ -22,9 +22,8 @@ import {
   writeHoldingsSyncMeta,
 } from '../lib/holdingsSync.js'
 import { isSeedFallbackHoldings, isUnverifiedBuiltInHoldings } from '../lib/portfolioUtils.js'
-import { isHostSyncedPortfolio, readMeLists } from '../lib/portfolioListsLocal.js'
-import { syncMePortfolioListsOnce } from '../lib/portfolioListsSync.js'
 import { captureClientDiagnostic } from '../lib/runtimeLogger.js'
+import { readMeLists } from '../lib/portfolioListsLocal.js'
 import { keepCalendarEvents } from '../lib/calendarEventMerge.js'
 import { createImportEpochFetch } from './useBackupImportPause.js'
 
@@ -380,7 +379,7 @@ export function usePortfolioBootstrap({
         const isUntouchedBuiltInList =
           normalizedCloudHoldings.length > 0 &&
           isUnverifiedBuiltInHoldings(pid, liveLocalHoldings, currentSyncMeta)
-        let arbitration = arbitrateHoldingsBootstrap({
+        const arbitration = arbitrateHoldingsBootstrap({
           localHoldings: liveLocalHoldings,
           cloudHoldings: normalizedCloudHoldings,
           cloudVersion: cloudResponse.version,
@@ -388,38 +387,10 @@ export function usePortfolioBootstrap({
           localKeyExists: !isUntouchedBuiltInList && hasStoredHoldingsKey(pid),
           localIsSeedFallback: isSeedFallbackHoldings(liveLocalHoldings),
           syncMeta: isUntouchedBuiltInList ? null : currentSyncMeta,
-          tradeLog: isHostSyncedPortfolio(pid) ? readMeLists().tradeLog : [],
-          tradeLogSynced: false,
+          tradeReceipts: cloudResponse.tradeReceipts,
+          tradeLog: pid === OWNER_PORTFOLIO_ID ? readMeLists().tradeLog : [],
           now: new Date().toISOString(),
         })
-        if (arbitration.needsListsSync && isHostSyncedPortfolio(pid)) {
-          const listsSync = await syncMePortfolioListsOnce({
-            fetchImpl: importFetch,
-            getActivePortfolioId: () => bootRuntimeRef.current?.activePortfolioId ?? pid,
-            isPaused: () => !importCurrent(),
-            reconcileHoldings: false,
-          })
-          if (cancelled || !canApplyField('holdings')) return null
-          if (
-            listsSync?.ok === true &&
-            !listsSync.discarded &&
-            !listsSync.skipped &&
-            Array.isArray(listsSync.lists?.tradeLog)
-          ) {
-            arbitration = arbitrateHoldingsBootstrap({
-              localHoldings: liveLocalHoldings,
-              cloudHoldings: normalizedCloudHoldings,
-              cloudVersion: cloudResponse.version,
-              cloudAvailable,
-              localKeyExists: !isUntouchedBuiltInList && hasStoredHoldingsKey(pid),
-              localIsSeedFallback: isSeedFallbackHoldings(liveLocalHoldings),
-              syncMeta: isUntouchedBuiltInList ? null : currentSyncMeta,
-              tradeLog: listsSync.lists.tradeLog,
-              tradeLogSynced: true,
-              now: new Date().toISOString(),
-            })
-          }
-        }
 
         // F6/design §6: on the first (no-meta) arbitration, back up local rows before any adopt/conflict
         // so migration can never make pre-migration local edits unrecoverable.
@@ -465,29 +436,19 @@ export function usePortfolioBootstrap({
           }
         }
         acceptField('holdings', cloudRows, false, cloudResponse.version)
-        if (
-          arbitration.decision === 'conflict' &&
-          arbitration.nextMeta?.conflict &&
-          arbitration.nextMeta.conflict.kind !== 'same-holdings-trades'
-        ) {
+        if (arbitration.decision === 'conflict' && arbitration.nextMeta?.conflict) {
           setConflictCloudHoldings(pid, {
             cloudVersion: cloudResponse.version,
             cloudFingerprint: arbitration.nextMeta.conflict.cloudFingerprint,
             holdings: normalizedCloudHoldings,
           })
-        } else if (
-          arbitration.nextMeta?.conflict?.kind === 'same-holdings-trades' ||
-          (arbitration.nextMeta && !arbitration.nextMeta.conflict)
-        ) {
+        } else if (arbitration.nextMeta && !arbitration.nextMeta.conflict) {
           clearConflictCloudHoldings(pid)
         }
         if (arbitration.shouldWriteMeta && arbitration.nextMeta) {
           writeHoldingsSyncMeta(pid, arbitration.nextMeta)
           applyBootstrapHoldingsSyncMeta(arbitration.nextMeta)
-        } else if (
-          arbitration.decision === 'conflict' &&
-          arbitration.nextMeta?.conflict?.kind === 'same-holdings-trades'
-        ) {
+        } else if (arbitration.decision === 'conflict' && arbitration.nextMeta) {
           applyBootstrapHoldingsSyncMeta(arbitration.nextMeta)
         }
         if (arbitration.canAutoSave) {
@@ -496,15 +457,6 @@ export function usePortfolioBootstrap({
             holdings: mergedLocalHoldings,
             onMetaChange: applyBootstrapHoldingsSyncMeta,
             fetchImpl: importFetch,
-            syncLists: isHostSyncedPortfolio(pid)
-              ? ({ fetchImpl: listsFetch }) =>
-                  syncMePortfolioListsOnce({
-                    fetchImpl: listsFetch,
-                    getActivePortfolioId: () => bootRuntimeRef.current?.activePortfolioId ?? pid,
-                    isPaused: () => !importCurrent(),
-                    reconcileHoldings: false,
-                  })
-              : null,
             canCommit: importCurrent,
           })
         }

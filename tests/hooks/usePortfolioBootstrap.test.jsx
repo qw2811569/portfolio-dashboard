@@ -1994,12 +1994,12 @@ describe('fresh browser holdings adoption (real arbitrateHoldingsBootstrap)', ()
       expect(props.setCloudSync).toHaveBeenCalledWith(true)
     })
 
-    expect(listsCalls.length).toBeGreaterThanOrEqual(1)
+    expect(listsCalls).toHaveLength(0)
     expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(
       expect.objectContaining({
         kind: 'same-holdings-trades',
         localTrades: [expect.objectContaining({ code: '2330', qty: 500, action: '賣出' })],
-        remoteTrades: [expect.objectContaining({ code: '2330', qty: 500, action: '賣出' })],
+        remoteTrades: [],
       })
     )
     expect(readHoldingsSyncMeta(OWNER_PORTFOLIO_ID)?.conflict?.kind).toBe('same-holdings-trades')

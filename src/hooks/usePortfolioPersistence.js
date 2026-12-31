@@ -43,7 +43,6 @@ import {
   getPortfolioFieldStorageKey,
   subscribePortfolioRealtimeSync,
 } from '../lib/portfolioRealtimeSync.js'
-import { syncMePortfolioListsOnce } from '../lib/portfolioListsSync.js'
 import {
   getEncryptedPortfolioFieldKey,
   migratePortfolioField,
@@ -349,6 +348,8 @@ export function usePortfolioPersistence({
 
   const latestHoldingsRef = useRef(holdings)
   latestHoldingsRef.current = holdings
+  const latestTradeLogRef = useRef(tradeLog)
+  latestTradeLogRef.current = tradeLog
   const holdingsSaveSeqRef = useRef(0)
 
   const scheduleHoldingsCloudSave = useCallback(
@@ -384,18 +385,9 @@ export function usePortfolioPersistence({
         const result = await saveVersionedHoldings({
           portfolioId: activePortfolioId,
           holdings: data,
+          tradeLog: Array.isArray(latestTradeLogRef.current) ? latestTradeLogRef.current : [],
           onMetaChange: applyHoldingsSyncMeta,
           fetchImpl: createImportEpochFetch(backupImportPause, epoch),
-          syncLists:
-            activePortfolioId === OWNER_PORTFOLIO_ID
-              ? ({ fetchImpl: listsFetch }) =>
-                  syncMePortfolioListsOnce({
-                    fetchImpl: listsFetch,
-                    getActivePortfolioId: () => activePortfolioIdRef.current,
-                    isPaused: () => !isImportEpochCurrent(epoch),
-                    reconcileHoldings: false,
-                  })
-              : null,
           canCommit: () => isImportEpochCurrent(epoch) && saveSeq === holdingsSaveSeqRef.current,
           canAdvanceBase: () => isImportEpochCurrent(epoch),
         })
@@ -1398,16 +1390,6 @@ export function usePortfolioPersistence({
       holdings: sentHoldings,
       onMetaChange: applyHoldingsSyncMeta,
       fetchImpl: createImportEpochFetch(backupImportPause, epoch),
-      syncLists:
-        activePortfolioId === OWNER_PORTFOLIO_ID
-          ? ({ fetchImpl: listsFetch }) =>
-              syncMePortfolioListsOnce({
-                fetchImpl: listsFetch,
-                getActivePortfolioId: () => activePortfolioIdRef.current,
-                isPaused: () => !isImportEpochCurrent(epoch),
-                reconcileHoldings: false,
-              })
-          : null,
       canCommit: () => isImportEpochCurrent(epoch),
     })
     if (!isImportEpochCurrent(epoch)) {
@@ -1445,16 +1427,6 @@ export function usePortfolioPersistence({
           holdings: mergedLatest,
           onMetaChange: applyHoldingsSyncMeta,
           fetchImpl: createImportEpochFetch(backupImportPause, epoch),
-          syncLists:
-            activePortfolioId === OWNER_PORTFOLIO_ID
-              ? ({ fetchImpl: listsFetch }) =>
-                  syncMePortfolioListsOnce({
-                    fetchImpl: listsFetch,
-                    getActivePortfolioId: () => activePortfolioIdRef.current,
-                    isPaused: () => !isImportEpochCurrent(epoch),
-                    reconcileHoldings: false,
-                  })
-              : null,
           canCommit: () => isImportEpochCurrent(epoch) && resendSeq === holdingsSaveSeqRef.current,
         }).then((resendResult) => {
           if (!isImportEpochCurrent(epoch) || resendSeq !== holdingsSaveSeqRef.current) return
@@ -1497,47 +1469,21 @@ export function usePortfolioPersistence({
   ])
 
   const acknowledgeHoldingsConflict = useCallback(async () => {
-    const epoch = captureImportEpoch()
-    if (!isImportEpochCurrent(epoch)) {
-      emitSaved(APP_TOAST_MESSAGES.importPausedActionBlocked, STATUS_MESSAGE_TIMEOUT_MS.NOTICE)
-      return { status: 'superseded' }
-    }
-    const isStillOnPortfolio = isCurrentHoldingsSyncPortfolio()
-    const currentHoldings = isStillOnPortfolio
-      ? ensureArray(latestHoldingsRef.current)
-      : (readStoredHoldingsForSync(activePortfolioId) ?? ensureArray(holdings))
     const result = acknowledgeSameHoldingsConflict({
       portfolioId: activePortfolioId,
-      holdings: currentHoldings,
-      onMetaChange: applyHoldingsSyncMeta,
+      holdings: latestHoldingsRef.current,
     })
-    holdingsCloudSyncBaselineRef.current.set(
-      activePortfolioId,
-      stableHashHoldingsForCloudSync(currentHoldings)
-    )
-    if (result.status === 'acknowledged') {
-      if (result.needsSave) {
-        if (isStillOnPortfolio) {
-          scheduleHoldingsCloudSave(currentHoldings, { immediate: true })
-        }
-      } else {
-        publishHoldingsCloudSyncStatus(activePortfolioId, 'saved')
-        if (isStillOnPortfolio) {
-          markCloudSyncCompleted()
-        }
-      }
+    if (result.status !== 'acknowledged') return result
+    if (isCurrentHoldingsSyncPortfolio()) setHoldingsSyncConflict(null)
+    if (result.needsSave && Array.isArray(latestHoldingsRef.current)) {
+      scheduleHoldingsCloudSave(latestHoldingsRef.current, { immediate: true })
     }
     return result
   }, [
     activePortfolioId,
-    applyHoldingsSyncMeta,
-    captureImportEpoch,
-    emitSaved,
-    holdings,
     isCurrentHoldingsSyncPortfolio,
-    isImportEpochCurrent,
-    markCloudSyncCompleted,
     scheduleHoldingsCloudSave,
+    setHoldingsSyncConflict,
   ])
 
   useEffect(

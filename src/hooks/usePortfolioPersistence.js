@@ -17,8 +17,8 @@ import { APP_TOAST_MESSAGES } from '../lib/appMessages.js'
 import { getTaipeiClock, normalizeTradingDayKey } from '../lib/datetime.js'
 import { resolveLastTradingDayKey } from '../lib/market.js'
 import { createDataError, normalizeDataError } from '../lib/dataError.js'
-import { INIT_HOLDINGS, STOCK_META } from '../seedData.js'
-import { isSeedFallbackHoldings } from '../lib/portfolioUtils.js'
+import { STOCK_META } from '../seedData.js'
+import { isSeedFallbackReference } from '../lib/portfolioUtils.js'
 import { normalizeWatchlist } from '../lib/watchlistUtils.js'
 import { readStoredWatchlist } from '../lib/watchlistSync.js'
 import { isSameDailyReportVersion } from '../lib/dailyReportContract.js'
@@ -153,10 +153,6 @@ function buildHistorySyncStatus(status = 'idle', message = '') {
 
 function identityDailyReportEntry(value) {
   return value
-}
-
-function isSeedFallbackReference(value) {
-  return value === INIT_HOLDINGS || isSeedFallbackHoldings(value)
 }
 
 export { stableHashHoldingsForCloudSync } from '../lib/holdingsSync.js'

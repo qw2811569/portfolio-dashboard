@@ -18,6 +18,7 @@ import {
   sortTradeDraftsChronologically,
 } from './tradeParseUtils.js'
 import { AMOUNT_ISSUE } from './tradeTextLine.js'
+import { filterActiveTradeLog, isUndoneTradeRow } from './portfolioListsMerge.js'
 
 const MAX_PRICE_GAP = 0.25
 const PRICE_COMPARABLE_DAYS = 30
@@ -161,7 +162,20 @@ export function buildTradeKnowledge({
     heldQty,
     invalidQtyCodes,
     loggedTradeKeys: new Set(
-      [...(tradeLog ?? []), ...(auditTrades ?? [])].map(tradeDuplicateKey).filter(Boolean)
+      (() => {
+        const undoneStamps = new Set(
+          (Array.isArray(tradeLog) ? tradeLog : [])
+            .filter(isUndoneTradeRow)
+            .map((e) => text(e?.loggedAt))
+            .filter(Boolean)
+        )
+        const activeAudit = (auditTrades ?? []).filter(
+          (e) => !text(e?.loggedAt) || !undoneStamps.has(text(e?.loggedAt))
+        )
+        return [...filterActiveTradeLog(tradeLog), ...activeAudit]
+          .map(tradeDuplicateKey)
+          .filter(Boolean)
+      })()
     ),
     officialNames,
     aggregateOnly: Boolean(aggregateOnly),

@@ -5,6 +5,7 @@ import { isEtfCode, getInstrumentTypeKey, isWarrantCode } from './instrumentType
 import { resolveLastTradingDayKey } from './market.js'
 import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
 import { isViewModeEnabled } from './viewModeContract.js'
+import { filterActiveTradeLog } from './portfolioListsMerge.js'
 
 const MISSING_COPY = '除權息資料還沒收到，累積損益可能少算股息。'
 const NULL_START_COPY = '不知道從哪天算起，除權息沒有標。'
@@ -172,7 +173,7 @@ export function buildExRightsViewModel({
   }
   const tradesByCode = new Map()
   const invalidTradeCodes = new Set()
-  for (const entry of Array.isArray(tradeLog) ? tradeLog : []) {
+  for (const entry of filterActiveTradeLog(tradeLog)) {
     const code = String(entry?.code || '').trim()
     const action = String(entry?.action || '').trim()
     if (!code || (action !== '買進' && action !== '賣出')) continue

@@ -7851,3 +7851,143 @@ textarea {
   font-size: 12px;
   line-height: 1.5;
 }
+
+/* Trade undo controls and undone row badge (PD-90). */
+.trade-log-row.is-undone {
+  opacity: 0.62;
+}
+
+.trade-log-undone-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0;
+  white-space: nowrap;
+  background: rgba(107, 118, 114, 0.14);
+  color: var(--iron, #6b7672);
+}
+
+.trade-log-undo-bar {
+  display: grid;
+  gap: 10px;
+  margin-top: 20px;
+  padding: 14px 16px;
+  border: 1px solid rgba(11, 18, 14, 0.1);
+  border-radius: 10px;
+  background: var(--surface, #f2ede5);
+}
+
+.trade-log-undo-bar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.trade-log-undo-meta {
+  color: var(--ink-soft, #2a312e);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.trade-log-undo-btn,
+.trade-log-undo-confirm-btn,
+.trade-log-undo-cancel-btn {
+  min-height: 44px;
+  padding: 8px 16px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.trade-log-undo-btn {
+  border: 1px solid rgba(11, 18, 14, 0.18);
+  background: transparent;
+  color: var(--ink, #0b120e);
+}
+
+.trade-log-undo-btn:disabled,
+.trade-log-undo-confirm-btn:disabled,
+.trade-log-undo-cancel-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.trade-log-undo-reason {
+  color: var(--iron, #6b7672);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.trade-log-undo-notice {
+  color: var(--ink, #0b120e);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.trade-log-undo-confirm {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid rgba(11, 18, 14, 0.14);
+  border-radius: 8px;
+  background: var(--raised, #ffffff);
+}
+
+.trade-log-undo-confirm-title {
+  color: var(--ink, #0b120e);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.trade-log-undo-changes {
+  display: grid;
+  gap: 6px;
+}
+
+.trade-log-undo-change-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  color: var(--ink-soft, #2a312e);
+}
+
+.trade-log-undo-change-code {
+  font-weight: 600;
+  color: var(--ink, #0b120e);
+}
+
+.trade-log-undo-pnl {
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  color: var(--ink, #0b120e);
+  line-height: 1.5;
+}
+
+.trade-log-undo-confirm-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.trade-log-undo-confirm-btn {
+  border: 1px solid var(--cta, #ec662d);
+  background: var(--cta, #ec662d);
+  color: #ffffff;
+}
+
+.trade-log-undo-cancel-btn {
+  border: 1px solid rgba(11, 18, 14, 0.18);
+  background: transparent;
+  color: var(--ink, #0b120e);
+}

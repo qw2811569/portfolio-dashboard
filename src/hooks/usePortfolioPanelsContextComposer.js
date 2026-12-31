@@ -930,6 +930,10 @@ export function usePortfolioPanelsContextComposer({
       log: {
         portfolioId: activePortfolioId,
         tradeLog,
+        holdings: rawHoldings,
+        displayHoldings: safeHoldings,
+        holdingsConfirmed: dashboardMetricRead.status === 'confirmed',
+        disclaimerAckedAt: tradeCapture?.tradeDisclaimer?.ackedAt || '',
         viewMode: renderViewMode,
       },
       news: {
@@ -979,6 +983,7 @@ export function usePortfolioPanelsContextComposer({
       filterType,
       filteredEvents,
       safeHoldings,
+      rawHoldings,
       dayQuoteHoldings,
       holdingsQuoteDay,
       holdingsQuoteDayIsFallback,
@@ -1185,6 +1190,11 @@ export function usePortfolioPanelsContextComposer({
         upsertFundamentalsEntry: tradeCapture.upsertFundamentalsEntry,
         createDefaultFundamentalDraft: tradeCapture.createDefaultFundamentalDraft,
         toSlashDate: todayInTaipei,
+      },
+      log: {
+        setHoldings: tradeCapture.setHoldings || null,
+        setTradeLog: tradeCapture.setTradeLog || null,
+        flashSaved: tradeCapture.flashSaved || null,
       },
       news: {
         setReviewForm,

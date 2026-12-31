@@ -5,7 +5,12 @@ import { applyTradeEntryToHoldings } from './holdings.js'
 import { requestImmediateHoldingsCloudSave } from './holdingsSync.js'
 import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
 import { isHostSyncedPortfolio, readMeLists } from './portfolioListsLocal.js'
-import { EMPTY_PORTFOLIO_LISTS, mergeLists } from './portfolioListsMerge.js'
+import {
+  EMPTY_PORTFOLIO_LISTS,
+  filterActiveTradeLog,
+  mergeLists,
+  timeOf,
+} from './portfolioListsMerge.js'
 import { requestPortfolioListsSync } from './portfolioListsSync.js'
 import { pfKey, SEED_FALLBACK_FLAG } from './portfolioUtils.js'
 import {
@@ -22,6 +27,52 @@ import {
 import { normalizeTradingDayKey, todayStorageDate } from './datetime.js'
 
 export const TRADE_AUDIT_TIMEOUT_MS = 10_000
+const TRADE_LOG_CLOCK_SKEW_GUARD_MS = 10 * 60 * 1000
+// Memory-only per-portfolio record of the most recent batch applied in this page session.
+// Never persisted to localStorage or synced to the host, so a reload clears it automatically.
+const lastSessionTradeBatchByPortfolio = new Map()
+
+function readTrimmedStamp(value) {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+export function getLastSessionTradeBatch(portfolioId) {
+  const pid = String(portfolioId || '').trim()
+  if (!pid) return null
+  const entry = lastSessionTradeBatchByPortfolio.get(pid)
+  return entry
+    ? {
+        batchLoggedAt: entry.batchLoggedAt,
+        priorBatchLoggedAts: [...entry.priorBatchLoggedAts],
+      }
+    : null
+}
+
+export function clearLastSessionTradeBatch(portfolioId) {
+  if (portfolioId === undefined) {
+    lastSessionTradeBatchByPortfolio.clear()
+    return
+  }
+  const pid = String(portfolioId || '').trim()
+  if (pid) lastSessionTradeBatchByPortfolio.delete(pid)
+}
+
+function resolveMonotonicTradeLogNow(now, tradeLog) {
+  if (!(now instanceof Date) || !Number.isFinite(now.getTime())) return now
+  const nowEpoch = now.getTime()
+  let latestEpoch = -Infinity
+  for (const row of Array.isArray(tradeLog) ? tradeLog : []) {
+    const epoch = timeOf(row?.loggedAt)
+    if (epoch > 0 && epoch > latestEpoch) {
+      latestEpoch = epoch
+    }
+  }
+  const skewMs = latestEpoch - nowEpoch
+  if (skewMs >= 0 && skewMs <= TRADE_LOG_CLOCK_SKEW_GUARD_MS) {
+    return new Date(latestEpoch + 1)
+  }
+  return now
+}
 
 function normalizeCodeKey(code) {
   return String(code || '')
@@ -352,7 +403,7 @@ function restoreLocalStorageValue(storage, key, previousValue) {
   storage.setItem(key, previousValue)
 }
 
-function stripSeedFallbackFlag(rows) {
+export function stripSeedFallbackFlag(rows) {
   return (Array.isArray(rows) ? rows : []).map((row) => {
     if (!row || typeof row !== 'object' || !(SEED_FALLBACK_FLAG in row)) return row
     const next = { ...row }
@@ -361,7 +412,7 @@ function stripSeedFallbackFlag(rows) {
   })
 }
 
-function persistTradeApplyStorage({ portfolioId, holdings, tradeLog }) {
+export function persistTradeApplyStorage({ portfolioId, holdings, tradeLog }) {
   if (typeof window === 'undefined' || !window.localStorage) return tradeLog
 
   const storage = window.localStorage
@@ -442,7 +493,7 @@ export const LATE_BACKFILL_TRADE_NOTE = '這筆比日誌裡最近一筆早，損
  * @returns {string}
  */
 export function detectLateBackfillTradeNote({ trades = [], tradeLog = [] } = {}) {
-  const latestLoggedDay = (Array.isArray(tradeLog) ? tradeLog : [])
+  const latestLoggedDay = filterActiveTradeLog(tradeLog)
     .map((entry) => normalizeTradingDayKey(entry?.date))
     .filter(Boolean)
     .sort()
@@ -625,14 +676,15 @@ export async function persistTradeApply({
   const normalizedNote = String(tradeNote || '').trim()
   const memoQuestions = normalizedNote ? ['交易備註'] : []
   const memoAnswers = normalizedNote ? [normalizedNote] : []
+  const beforeTradeLog = Array.isArray(tradeLog) ? tradeLog : []
+  const entryNow = resolveMonotonicTradeLogNow(now, beforeTradeLog)
   const entries = buildTradeLogEntries({
     parsed,
     tradeDate,
     memoQuestions,
     memoAnswers,
-    now,
+    now: entryNow,
   })
-  const beforeTradeLog = Array.isArray(tradeLog) ? tradeLog : []
   const nextTradeLog = [...entries, ...beforeTradeLog]
 
   const nextHoldings = stripSeedFallbackFlag(preview.after)
@@ -642,6 +694,16 @@ export async function persistTradeApply({
     holdings: nextHoldings,
     tradeLog: nextTradeLog,
   })
+  const sessionBatchLoggedAt = readTrimmedStamp(entries[0]?.loggedAt)
+  if (sessionBatchLoggedAt) {
+    const priorBatchLoggedAts = [
+      ...new Set(beforeTradeLog.map((row) => readTrimmedStamp(row?.loggedAt)).filter(Boolean)),
+    ]
+    lastSessionTradeBatchByPortfolio.set(normalizedPortfolioId, {
+      batchLoggedAt: sessionBatchLoggedAt,
+      priorBatchLoggedAts,
+    })
+  }
   requestImmediateHoldingsCloudSave(normalizedPortfolioId)
   if (isHostSyncedPortfolio(normalizedPortfolioId)) {
     requestPortfolioListsSync({ immediate: true })
@@ -649,56 +711,29 @@ export async function persistTradeApply({
   setHoldings?.(nextHoldings)
   setTradeLog?.(persistedTradeLog)
 
-  let auditSaved = false
-  let auditTimedOut = false
-  let auditResponse = null
-  if (typeof fetch === 'function') {
-    const controller = typeof AbortController === 'function' ? new AbortController() : null
-    let timeoutId = null
-    try {
-      const fetchPromise = fetch(API_ENDPOINTS.TRADE_AUDIT, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        ...(controller ? { signal: controller.signal } : {}),
-        body: JSON.stringify({
-          portfolioId: normalizedPortfolioId,
-          action: 'trade.confirm',
-          appliedAt,
-          disclaimerAckedAt: normalizedDisclaimerAckedAt,
-          before: {
-            holdings: Array.isArray(holdings) ? holdings : [],
-            tradeLogCount: beforeTradeLog.length,
-          },
-          after: {
-            holdings: nextHoldings,
-            tradeLogCount: nextTradeLog.length,
-            appendedTradeLogEntries: entries,
-            targetPriceUpdates: [],
-            // B-NEW-001: surface the note in the audit payload too so
-            // the trade-audit log can be reviewed for unexpected/blank
-            // note discipline issues.
-            memoAnswers,
-          },
-        }),
-      })
-      const timeoutPromise = new Promise((_, reject) => {
-        timeoutId = setTimeout(() => {
-          auditTimedOut = true
-          controller?.abort()
-          reject(new Error('trade audit timeout'))
-        }, auditTimeoutMs)
-      })
-      auditResponse = await Promise.race([fetchPromise, timeoutPromise])
-      auditSaved = auditResponse?.ok === true
-    } catch {
-      // Local holdings + trade log are already durably applied. Report the
-      // split outcome below so callers never label the whole apply as failed or
-      // invite a duplicate batch resubmission.
-      auditSaved = false
-    } finally {
-      if (timeoutId != null) clearTimeout(timeoutId)
-    }
-  }
+  const { auditSaved, auditTimedOut, auditResponse } = await postTradeAudit(
+    {
+      portfolioId: normalizedPortfolioId,
+      action: 'trade.confirm',
+      appliedAt,
+      disclaimerAckedAt: normalizedDisclaimerAckedAt,
+      before: {
+        holdings: Array.isArray(holdings) ? holdings : [],
+        tradeLogCount: beforeTradeLog.length,
+      },
+      after: {
+        holdings: nextHoldings,
+        tradeLogCount: nextTradeLog.length,
+        appendedTradeLogEntries: entries,
+        targetPriceUpdates: [],
+        // B-NEW-001: surface the note in the audit payload too so
+        // the trade-audit log can be reviewed for unexpected/blank
+        // note discipline issues.
+        memoAnswers,
+      },
+    },
+    { fetchImpl: typeof fetch === 'function' ? fetch : null, timeoutMs: auditTimeoutMs }
+  )
 
   return {
     ...preview,
@@ -711,4 +746,39 @@ export async function persistTradeApply({
     auditTimedOut,
     retryable: auditResponse ? auditResponse.status >= 500 : true,
   }
+}
+
+export async function postTradeAudit(
+  body,
+  { fetchImpl = globalThis.fetch, timeoutMs = TRADE_AUDIT_TIMEOUT_MS } = {}
+) {
+  let auditSaved = false
+  let auditTimedOut = false
+  let auditResponse = null
+  if (typeof fetchImpl === 'function') {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null
+    let timeoutId = null
+    try {
+      const fetchPromise = fetchImpl(API_ENDPOINTS.TRADE_AUDIT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        ...(controller ? { signal: controller.signal } : {}),
+        body: JSON.stringify(body),
+      })
+      const timeoutPromise = new Promise((_, reject) => {
+        timeoutId = setTimeout(() => {
+          auditTimedOut = true
+          controller?.abort()
+          reject(new Error('trade audit timeout'))
+        }, timeoutMs)
+      })
+      auditResponse = await Promise.race([fetchPromise, timeoutPromise])
+      auditSaved = auditResponse?.ok === true
+    } catch {
+      auditSaved = false
+    } finally {
+      if (timeoutId != null) clearTimeout(timeoutId)
+    }
+  }
+  return { auditSaved, auditTimedOut, auditResponse }
 }

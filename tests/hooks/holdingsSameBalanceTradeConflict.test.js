@@ -2300,3 +2300,33 @@ it('Fix-5 m1：純本機組合記多筆成交不會累積 unsavedTradeBatches', 
   })
   expect(dev.sync.readHoldingsSyncMeta('demo', dev.storage)?.unsavedTradeBatches).toBeUndefined()
 })
+
+it('Fix-8 m1：版本回到原本且同時有已收與未收批次，不可當成單機抵銷，要跳 same-holdings-trades', async () => {
+  const dev = await makeDevice('版本繞回混合')
+  const baseFp = dev.sync.stableHashHoldingsForCloudSync(START)
+  const bReceived = '2026-12-30T06:00:00.000Z'
+  const bUnreceived = '2026-12-30T06:05:00.000Z'
+  const a = dev.sync.arbitrateHoldingsBootstrap({
+    localHoldings: START,
+    cloudHoldings: START,
+    cloudVersion: 'v1',
+    cloudAvailable: true,
+    localKeyExists: true,
+    localIsSeedFallback: false,
+    syncMeta: {
+      schemaVersion: 1,
+      baseVersion: 'v1',
+      baseFingerprint: baseFp,
+      dirty: true,
+      conflict: null,
+      unsavedTradeBatches: [bReceived, bUnreceived],
+    },
+    tradeReceipts: [{ batches: [bReceived], version: 'v1', savedAt: '2026-12-30T06:00:01.000Z' }],
+    tradeLog: [],
+    now: '2026-12-30T06:06:00.000Z',
+  })
+  expect(a.decision).toBe('conflict')
+  expect(a.releasedTradeBatches).toEqual([bReceived])
+  expect(a.nextMeta?.conflict?.kind).toBe('same-holdings-trades')
+  expect(a.nextMeta?.unsavedTradeBatches).toEqual([bUnreceived])
+})

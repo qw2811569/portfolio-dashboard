@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import {
   buildDailyHoldingDossierContext,
   buildFinMindChipContext,
@@ -150,8 +150,9 @@ describe('dossierUtils - buildHoldingDossiers', () => {
     }
   }
   describe('freshness derivation', () => {
+    const TAIPEI_OFFSET_MS = 8 * 60 * 60 * 1000
     function daysAgoSlashDate(days) {
-      const d = new Date(Date.now() - days * 24 * 60 * 60 * 1000)
+      const d = new Date(Date.now() + TAIPEI_OFFSET_MS - days * 24 * 60 * 60 * 1000)
       return `${d.getUTCFullYear()}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${String(d.getUTCDate()).padStart(2, '0')}`
     }
 
@@ -189,6 +190,44 @@ describe('dossierUtils - buildHoldingDossiers', () => {
         },
       })
       expect(dossiers[0].freshness.targets).toBe('stale')
+    })
+
+    it('preserves 7/8/90/91 day freshness boundaries at Taipei 02:00', () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      try {
+        vi.setSystemTime(new Date('2026-12-31T02:00:00+08:00'))
+        const check = (days) =>
+          buildHoldingDossiers({
+            holdings: [mockHoldings[0]],
+            targets: { 2330: { reports: [attestedReport('元大', 700, daysAgoSlashDate(days))] } },
+          })[0].freshness.targets
+
+        expect(check(7)).toBe('fresh')
+        expect(check(8)).toBe('aging')
+        expect(check(90)).toBe('aging')
+        expect(check(91)).toBe('stale')
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('preserves 7/8/90/91 day freshness boundaries at Taipei 14:00', () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      try {
+        vi.setSystemTime(new Date('2026-12-31T14:00:00+08:00'))
+        const check = (days) =>
+          buildHoldingDossiers({
+            holdings: [mockHoldings[0]],
+            targets: { 2330: { reports: [attestedReport('元大', 700, daysAgoSlashDate(days))] } },
+          })[0].freshness.targets
+
+        expect(check(7)).toBe('fresh')
+        expect(check(8)).toBe('aging')
+        expect(check(90)).toBe('aging')
+        expect(check(91)).toBe('stale')
+      } finally {
+        vi.useRealTimers()
+      }
     })
 
     it('classifies very old reports as stale', () => {

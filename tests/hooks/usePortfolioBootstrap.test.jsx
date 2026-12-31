@@ -1897,4 +1897,250 @@ describe('fresh browser holdings adoption (real arbitrateHoldingsBootstrap)', ()
       holdingsSync.clearConflictCloudHoldings(OWNER_PORTFOLIO_ID)
     }
   })
+
+  it('PD-91: syncs portfolio-lists on boot when same holdings + changed version + unsaved trade batch, raising same-holdings-trades conflict', async () => {
+    const localRows = [{ code: '2330', name: '台積電', qty: 1500, cost: 900, type: '股票' }]
+    const localTrade = {
+      id: 1,
+      loggedAt: '2026-12-30T02:00:00.000Z',
+      date: '2026/12/30',
+      action: '賣出',
+      code: '2330',
+      name: '台積電',
+      qty: 500,
+      price: 980,
+    }
+    const remoteTrade = {
+      id: 2,
+      loggedAt: '2026-12-30T02:05:00.000Z',
+      date: '2026/12/30',
+      action: '賣出',
+      code: '2330',
+      name: '台積電',
+      qty: 500,
+      price: 990,
+    }
+    localStorage.setItem('pf-me-holdings-v2', JSON.stringify(localRows))
+    localStorage.setItem('pf-me-log-v2', JSON.stringify([localTrade]))
+    writeHoldingsSyncMeta(OWNER_PORTFOLIO_ID, {
+      schemaVersion: 1,
+      baseVersion: 'v1',
+      baseFingerprint: holdingsSync.stableHashHoldingsForCloudSync([
+        { code: '2330', name: '台積電', qty: 2000, cost: 900, type: '股票' },
+      ]),
+      dirty: true,
+      conflict: null,
+      unsavedTradeBatches: [localTrade.loggedAt],
+    })
+
+    const listsCalls = []
+    global.fetch = vi.fn(async (url, init) => {
+      const target = String(url)
+      if (target.includes('/api/portfolio-lists')) {
+        listsCalls.push(target)
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            lists: {
+              schemaVersion: 1,
+              watchlist: [],
+              watchlistDeleted: {},
+              tradeLog: [remoteTrade, localTrade],
+              theses: [],
+            },
+          }),
+        }
+      }
+      if (target.includes('/api/brain')) {
+        const body = init?.body ? JSON.parse(init.body) : {}
+        if (body.action === 'load-holdings') {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              holdings: localRows,
+              version: 'v2',
+              tradeReceipts: [
+                {
+                  batches: [remoteTrade.loggedAt],
+                  version: 'v2',
+                  savedAt: '2026-12-30T02:05:01.000Z',
+                },
+              ],
+            }),
+          }
+        }
+        return { ok: true, status: 200, json: async () => ({ events: [], history: [] }) }
+      }
+      return { ok: true, status: 200, json: async () => ({ reports: [] }) }
+    })
+
+    const props = createBootstrapProps({
+      loadPortfolioSnapshot: vi.fn().mockResolvedValue({
+        holdings: localRows,
+        analysisHistory: [],
+        researchHistory: [],
+        newsEvents: [],
+        strategyBrain: null,
+        dailyReport: null,
+      }),
+      getCurrentHoldings: vi.fn(() => localRows),
+    })
+
+    renderHook(() => usePortfolioBootstrap(props))
+    await waitFor(() => {
+      expect(props.setCloudSync).toHaveBeenCalledWith(true)
+    })
+
+    expect(listsCalls).toHaveLength(0)
+    expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        kind: 'same-holdings-trades',
+        localTrades: [expect.objectContaining({ code: '2330', qty: 500, action: '賣出' })],
+        remoteTrades: [],
+      })
+    )
+    expect(readHoldingsSyncMeta(OWNER_PORTFOLIO_ID)?.conflict?.kind).toBe('same-holdings-trades')
+  })
+
+  it('PD-91: stays quietly clean on boot when lists sync succeeds with no remote trades', async () => {
+    const localRows = [{ code: '2330', name: '台積電', qty: 1500, cost: 900, type: '股票' }]
+    const localTrade = {
+      id: 1,
+      loggedAt: '2026-12-30T02:00:00.000Z',
+      date: '2026/12/30',
+      action: '賣出',
+      code: '2330',
+      name: '台積電',
+      qty: 500,
+      price: 980,
+    }
+    localStorage.setItem('pf-me-holdings-v2', JSON.stringify(localRows))
+    localStorage.setItem('pf-me-log-v2', JSON.stringify([localTrade]))
+    writeHoldingsSyncMeta(OWNER_PORTFOLIO_ID, {
+      schemaVersion: 1,
+      baseVersion: 'v1',
+      baseFingerprint: holdingsSync.stableHashHoldingsForCloudSync([
+        { code: '2330', name: '台積電', qty: 2000, cost: 900, type: '股票' },
+      ]),
+      dirty: true,
+      conflict: null,
+      unsavedTradeBatches: [localTrade.loggedAt],
+    })
+
+    global.fetch = vi.fn(async (url, init) => {
+      const target = String(url)
+      if (target.includes('/api/portfolio-lists')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            lists: {
+              schemaVersion: 1,
+              watchlist: [],
+              watchlistDeleted: {},
+              tradeLog: [localTrade],
+              theses: [],
+            },
+          }),
+        }
+      }
+      if (target.includes('/api/brain')) {
+        const body = init?.body ? JSON.parse(init.body) : {}
+        if (body.action === 'load-holdings') {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              holdings: localRows,
+              version: 'v2',
+              tradeReceipts: [
+                {
+                  batches: [localTrade.loggedAt],
+                  version: 'v2',
+                  savedAt: '2026-12-30T02:00:01.000Z',
+                },
+              ],
+            }),
+          }
+        }
+        return { ok: true, status: 200, json: async () => ({ events: [], history: [] }) }
+      }
+      return { ok: true, status: 200, json: async () => ({ reports: [] }) }
+    })
+
+    const props = createBootstrapProps({
+      loadPortfolioSnapshot: vi.fn().mockResolvedValue({
+        holdings: localRows,
+        analysisHistory: [],
+        researchHistory: [],
+        newsEvents: [],
+        strategyBrain: null,
+        dailyReport: null,
+      }),
+      getCurrentHoldings: vi.fn(() => localRows),
+    })
+
+    renderHook(() => usePortfolioBootstrap(props))
+    await waitFor(() => {
+      expect(props.setCloudSync).toHaveBeenCalledWith(true)
+    })
+
+    expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(null)
+    expect(readHoldingsSyncMeta(OWNER_PORTFOLIO_ID)).toMatchObject({
+      baseVersion: 'v2',
+      dirty: false,
+      conflict: null,
+    })
+  })
+
+  it('PD-91: projects existing same-holdings-trades conflict on reload without clearing it', async () => {
+    const localRows = [{ code: '2330', name: '台積電', qty: 1500, cost: 900, type: '股票' }]
+    const fingerprint = holdingsSync.stableHashHoldingsForCloudSync(localRows)
+    localStorage.setItem('pf-me-holdings-v2', JSON.stringify(localRows))
+    writeHoldingsSyncMeta(OWNER_PORTFOLIO_ID, {
+      schemaVersion: 1,
+      baseVersion: 'v1',
+      baseFingerprint: fingerprint,
+      dirty: true,
+      conflict: {
+        kind: 'same-holdings-trades',
+        cloudVersion: 'v2',
+        cloudFingerprint: fingerprint,
+        detectedAt: '2026-12-30T02:10:00.000Z',
+        localTrades: [
+          { date: '2026/12/30', code: '2330', name: '台積電', action: '賣出', qty: 500 },
+        ],
+        remoteTrades: [
+          { date: '2026/12/30', code: '2330', name: '台積電', action: '賣出', qty: 500 },
+        ],
+      },
+      unsavedTradeBatches: ['2026-12-30T02:00:00.000Z'],
+    })
+    setupBrainFetch({ holdings: localRows, version: 'v2' })
+    const props = createBootstrapProps({
+      loadPortfolioSnapshot: vi.fn().mockResolvedValue({
+        holdings: localRows,
+        analysisHistory: [],
+        researchHistory: [],
+        newsEvents: [],
+        strategyBrain: null,
+        dailyReport: null,
+      }),
+      getCurrentHoldings: vi.fn(() => localRows),
+    })
+
+    renderHook(() => usePortfolioBootstrap(props))
+    await waitFor(() => {
+      expect(props.setCloudSync).toHaveBeenCalledWith(true)
+    })
+
+    expect(props.setHoldingsSyncConflict).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: 'same-holdings-trades' })
+    )
+    expect(readHoldingsSyncMeta(OWNER_PORTFOLIO_ID)?.conflict?.kind).toBe('same-holdings-trades')
+  })
 })

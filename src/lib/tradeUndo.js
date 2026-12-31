@@ -9,6 +9,7 @@ import { normalizeHoldingRow } from './holdings.js'
 import {
   fetchCloudHoldingsSnapshot,
   readHoldingsSyncMeta,
+  removeUnsavedHoldingsTradeBatch,
   requestImmediateHoldingsCloudSave,
 } from './holdingsSync.js'
 import { parseFormattedNumber } from './numericUtils.js'
@@ -582,6 +583,7 @@ export async function persistTradeUndo({
   clearLastSessionTradeBatch(pid)
   requestImmediateHoldingsCloudSave(pid)
   if (isHostSyncedPortfolio(pid)) {
+    removeUnsavedHoldingsTradeBatch(pid, evaluation.batchLoggedAt)
     requestPortfolioListsSync({ immediate: true })
   }
   removeCachedAuditBatch(pid, evaluation.batchLoggedAt)

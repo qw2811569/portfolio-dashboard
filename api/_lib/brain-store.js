@@ -12,6 +12,9 @@ import { parseRetentionDays } from './retention-days.js'
 export const STRATEGY_BRAIN_KEY = 'strategy-brain.json'
 export const LEGACY_EVENTS_KEY = 'events.json'
 export const LEGACY_HOLDINGS_KEY = 'holdings.json'
+export const HOLDINGS_TRADE_RECEIPTS_KEY = 'holdings-trade-receipts.json'
+export const MAX_HOLDINGS_TRADE_RECEIPT_ENTRIES = 500
+const MAX_RECEIPT_CAS_ATTEMPTS = 3
 export const HOLDINGS_BACKUP_PREFIX = 'holdings-backup/'
 export const PERSISTENT_STATE_BACKUP_PREFIX = 'persistent-state-backup/'
 export const DEFAULT_HOLDINGS_BACKUP_RETENTION_DAYS = 3650
@@ -563,4 +566,83 @@ export async function backupHoldingsBeforeWrite({
     remoteErrors,
     remoteResults,
   }
+}
+
+function isValidTradeReceiptEntry(entry) {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false
+  if (!Array.isArray(entry.batches) || entry.batches.length === 0) return false
+  if (
+    !entry.batches.every(
+      (b) => typeof b === 'string' && b.trim().length > 0 && b.trim().length <= 40
+    )
+  ) {
+    return false
+  }
+  if (typeof entry.version !== 'string' || entry.version.trim().length === 0) return false
+  if (typeof entry.savedAt !== 'string' || !Number.isFinite(Date.parse(entry.savedAt))) {
+    return false
+  }
+  return true
+}
+
+function isValidTradeReceiptsPayload(payload) {
+  return (
+    Boolean(payload && typeof payload === 'object' && !Array.isArray(payload)) &&
+    payload.schemaVersion === 1 &&
+    Array.isArray(payload.entries) &&
+    payload.entries.every(isValidTradeReceiptEntry)
+  )
+}
+
+export async function readHoldingsTradeReceipts({
+  store = portfolioHoldingsStore,
+  ...options
+} = {}) {
+  try {
+    const result = await store.readWithVersion(HOLDINGS_TRADE_RECEIPTS_KEY, options)
+    if (result == null || result.payload == null) return []
+    if (!isValidTradeReceiptsPayload(result.payload)) return null
+    return result.payload.entries
+  } catch {
+    return null
+  }
+}
+
+export async function appendHoldingsTradeReceipt({
+  batches,
+  version,
+  savedAt = new Date().toISOString(),
+  store = portfolioHoldingsStore,
+  ...options
+} = {}) {
+  for (let attempt = 0; attempt < MAX_RECEIPT_CAS_ATTEMPTS; attempt += 1) {
+    const current = await store.readWithVersion(HOLDINGS_TRADE_RECEIPTS_KEY, options)
+    if (
+      current != null &&
+      current.payload != null &&
+      !isValidTradeReceiptsPayload(current.payload)
+    ) {
+      throw new Error('corrupt-trade-receipts-payload')
+    }
+    const existingEntries = Array.isArray(current?.payload?.entries) ? current.payload.entries : []
+    const nextEntries = [...existingEntries, { batches, version, savedAt }].slice(
+      -MAX_HOLDINGS_TRADE_RECEIPT_ENTRIES
+    )
+    const expectedVersionToken = current?.versionToken ?? null
+    try {
+      await store.writeIfVersion(
+        HOLDINGS_TRADE_RECEIPTS_KEY,
+        { schemaVersion: 1, entries: nextEntries },
+        expectedVersionToken,
+        options
+      )
+      return { ok: true, count: nextEntries.length }
+    } catch (error) {
+      if (error?.code === 'VERSION_CONFLICT' && attempt < MAX_RECEIPT_CAS_ATTEMPTS - 1) {
+        continue
+      }
+      throw error
+    }
+  }
+  throw new Error('trade-receipt-cas-exhausted')
 }

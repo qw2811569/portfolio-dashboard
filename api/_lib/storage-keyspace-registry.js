@@ -734,6 +734,24 @@ export const STORAGE_KEYSPACES = Object.freeze([
         },
       },
       lww('holdings-backup', ['api/_lib/brain-store.js#backupHoldingsBeforeWrite']),
+      {
+        role: 'trade-receipts',
+        contract: 'cas',
+        writers: ['api/_lib/brain-store.js#appendHoldingsTradeReceipt'],
+        runtimeGuard: {
+          status: 'pending',
+          guardPresent: {
+            guard: 'api/brain.js#assertHoldingsRemoteAuthorityConfigured',
+            checks: 'isHoldingsRemoteAuthorityMisconfigured',
+            invokedFrom: [{ fn: 'api/brain.js#handler' }],
+            witness: {
+              file: 'tests/api/brain-holdings-trade-receipts.test.js',
+              testName:
+                'appends a receipt on save-holdings with tradeBatches and returns it on load-holdings',
+            },
+          },
+        },
+      },
       // brain-store.js:150-151 dispatches by key: LEGACY_HOLDINGS_KEY would plain-write the
       // CAS object. Only caller api/brain.js:639 passes LEGACY_EVENTS_KEY.
       lww('legacy-key-plain-write', ['api/_lib/brain-store.js#writeBrainObject'], {

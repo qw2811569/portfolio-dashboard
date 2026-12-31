@@ -240,7 +240,7 @@ const isValidReceiptEntry = (e) =>
   e.batches.length > 0 &&
   e.batches.every((b) => typeof b === 'string' && b.trim() && b.trim().length <= 40) &&
   typeof e.version === 'string' &&
-  Boolean(e.version.trim()) &&
+  e.version.trim() !== '' &&
   typeof e.savedAt === 'string' &&
   Number.isFinite(Date.parse(e.savedAt))
 const findUnreceivedBatches = (unsaved, receipts) => {

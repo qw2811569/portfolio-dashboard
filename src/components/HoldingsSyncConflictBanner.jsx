@@ -22,7 +22,7 @@ function formatTradeBucket(items, more) {
   const rows = items.map((item) => {
     const qty =
       typeof item.qty === 'number' && Number.isFinite(item.qty)
-        ? `${qtyFormatter.format(item.qty)} 股`
+        ? `${item.qty.toLocaleString('en-US')} 股`
         : '股數不明'
     return `${item.date || '日期不明'} ${item.name || item.code || '股票'} ${normalizeTradeActionLabel(item.action) || '成交'} ${qty}`
   })

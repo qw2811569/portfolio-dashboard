@@ -241,6 +241,23 @@ describe('api/brain storage read contract', () => {
     })
   })
 
+  it('POST load-holdings still returns 200 with tradeReceipts null when reading receipts throws', async () => {
+    store.readBrainObjectWithMeta.mockResolvedValue({
+      payload: [{ code: '2330', qty: 1 }],
+      meta: goodMeta({ remoteGeneration: 7000000000000001n }),
+    })
+    store.readHoldingsTradeReceipts.mockRejectedValueOnce(new Error('receipt read failed'))
+
+    const res = await callPost({ action: 'load-holdings' })
+
+    expect(res.statusCode).toBe(200)
+    expect(res.payload).toEqual({
+      holdings: [{ code: '2330', qty: 1 }],
+      version: '7000000000000001',
+      tradeReceipts: null,
+    })
+  })
+
   it.each(READ_ACTIONS)('$name degraded without cache fails closed', async (testCase) => {
     testCase.setup({ payload: null, meta: degradedMeta() })
 

@@ -9,6 +9,7 @@ import { normalizeHoldingRow } from './holdings.js'
 import {
   fetchCloudHoldingsSnapshot,
   readHoldingsSyncMeta,
+  removeUnsavedHoldingsTradeBatch,
   requestImmediateHoldingsCloudSave,
 } from './holdingsSync.js'
 import { parseFormattedNumber } from './numericUtils.js'
@@ -25,6 +26,7 @@ import {
   TRADE_AUDIT_TIMEOUT_MS,
 } from './tradeApply.js'
 import { filterActiveAuditEntries, removeCachedAuditBatch } from './tradeAuditCache.js'
+import { findUnseenTradeBatchEntries } from './tradeBatchTracking.js'
 
 export const UNDO_AUDIT_READ_ERROR = '讀不到這批的紀錄，先不能復原，等一下再試'
 export const UNDO_CLOUD_CHANGED_ERROR = '持股版本還沒對上，等存檔完成後再試'
@@ -114,17 +116,21 @@ export function resolveSessionUndoBatch(portfolioId, tradeLog) {
   if (!sessionBatch) {
     return { ok: false, code: 'no_session_batch', reason: UNDO_SESSION_ONLY_NOTICE }
   }
-  const knownPrior = new Set(sessionBatch.priorBatchLoggedAts)
+  const unseenEntries = findUnseenTradeBatchEntries(tradeLog, {
+    ownBatchStamps: [sessionBatch.batchLoggedAt],
+    knownBatchStamps: sessionBatch.priorBatchLoggedAts,
+    activeOnly: false,
+  })
+  if (unseenEntries.length > 0) {
+    return { ok: false, code: 'unseen_batch_in_log', reason: UNDO_SESSION_ONLY_NOTICE }
+  }
   const batchEntries = []
 
   for (const row of Array.isArray(tradeLog) ? tradeLog : []) {
     if (!row || typeof row !== 'object') continue
     const stamp = readStamp(row.loggedAt)
-    if (!stamp) continue
-    if (stamp === sessionBatch.batchLoggedAt) {
-      if (!isUndoneTradeRow(row)) batchEntries.push(row)
-    } else if (!knownPrior.has(stamp)) {
-      return { ok: false, code: 'unseen_batch_in_log', reason: UNDO_SESSION_ONLY_NOTICE }
+    if (stamp === sessionBatch.batchLoggedAt && !isUndoneTradeRow(row)) {
+      batchEntries.push(row)
     }
   }
 
@@ -580,6 +586,7 @@ export async function persistTradeUndo({
     tradeLog: nextTradeLog,
   })
   clearLastSessionTradeBatch(pid)
+  removeUnsavedHoldingsTradeBatch(pid, evaluation.batchLoggedAt)
   requestImmediateHoldingsCloudSave(pid)
   if (isHostSyncedPortfolio(pid)) {
     requestPortfolioListsSync({ immediate: true })

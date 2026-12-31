@@ -1,4 +1,6 @@
 import { captureClientDiagnostic } from '../lib/runtimeLogger.js'
+import { recordUnsavedHoldingsTradeBatch } from '../lib/holdingsSync.js'
+import { collectTradeBatchStamps, readTradeBatchStamp } from '../lib/tradeBatchTracking.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MEMO_Q, PARSE_PROMPT } from '../constants.js'
 import { API_ENDPOINTS } from '../lib/apiEndpoints.js'
@@ -517,6 +519,14 @@ export function useTradeCaptureRuntime({
         if (!canLand()) {
           flashSaved(APP_TOAST_MESSAGES.tradeSubmitImportSuperseded, 6000)
           return
+        }
+        const batchLoggedAt = readTradeBatchStamp(entries[0]?.loggedAt)
+        if (batchLoggedAt) {
+          recordUnsavedHoldingsTradeBatch(normalizedPortfolioId, {
+            batchLoggedAt,
+            priorBatchLoggedAts: collectTradeBatchStamps(Array.isArray(tradeLog) ? tradeLog : []),
+            holdings: nextHoldings,
+          })
         }
         setHoldings(nextHoldings)
 

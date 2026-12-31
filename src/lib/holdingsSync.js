@@ -836,7 +836,11 @@ export function arbitrateHoldingsBootstrap({
     const unreceived = unsaved.length ? findUnreceivedBatches(unsaved, tradeReceipts) : []
     const releasedTradeBatches = subtractBatches(unsaved, unreceived)
     if (unreceived.length) {
-      if (normalizedMeta.baseVersion != null && normalizedVersion === normalizedMeta.baseVersion) {
+      if (
+        normalizedMeta.baseVersion != null &&
+        normalizedVersion === normalizedMeta.baseVersion &&
+        releasedTradeBatches.length === 0
+      ) {
         return {
           decision: 'keep-local',
           migration: false,

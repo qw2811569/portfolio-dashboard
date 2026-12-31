@@ -366,8 +366,9 @@ export function usePortfolioPersistence({
         return
       }
 
-      clearTimeout(cloudSaveTimersRef.current['save-holdings'])
       const epoch = captureImportEpoch()
+      if (!isImportEpochCurrent(epoch)) return
+      clearTimeout(cloudSaveTimersRef.current['save-holdings'])
       const saveSeq = ++holdingsSaveSeqRef.current
       const runSave = async () => {
         if (!isImportEpochCurrent(epoch) || saveSeq !== holdingsSaveSeqRef.current) return
@@ -566,9 +567,6 @@ export function usePortfolioPersistence({
       }
       if (baseline === currentHash) {
         savePortfolioData(activePortfolioId, PORTFOLIO_ALIAS_TO_SUFFIX.holdings, holdings)
-        if (syncMeta?.unsavedTradeBatches?.length && !syncMeta.conflict) {
-          scheduleHoldingsCloudSave(holdings)
-        }
         return
       }
     }

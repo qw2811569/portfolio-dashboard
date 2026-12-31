@@ -739,4 +739,45 @@ describe('lib/holdingsSync.js dynamic conflict banner diff (C-fix-16 major)', ()
       expect.objectContaining({ baseVersion: 'v2', dirty: false, conflict: null })
     )
   })
+
+  it('Fix-10 bug 1: returns migration conflict when syncMeta has null base and no unsaved trade batches', async () => {
+    const storage = createMemoryStorage()
+    const localHoldings = [{ code: '2330', name: '台積電', qty: 2000, cost: 900 }]
+    const cloudHoldings = [{ code: '2330', name: '台積電', qty: 1000, cost: 900 }]
+    writeHoldingsSyncMeta(
+      'me',
+      {
+        schemaVersion: 1,
+        baseVersion: null,
+        baseFingerprint: null,
+        pendingFingerprint: null,
+        dirty: false,
+        conflict: null,
+      },
+      storage
+    )
+
+    const fetchImpl = vi.fn(async (_url, init = {}) => {
+      const body = JSON.parse(init.body)
+      if (body.action === 'load-holdings') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ holdings: cloudHoldings, version: 'v1', tradeReceipts: [] }),
+        }
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) }
+    })
+
+    const result = await saveVersionedHoldings({
+      portfolioId: 'me',
+      holdings: localHoldings,
+      fetchImpl,
+      storage,
+    })
+
+    expect(result.status).toBe('conflict')
+    expect(result.meta?.conflict?.kind).toBe('migration')
+    expect(readHoldingsSyncMeta('me', storage)?.conflict?.kind).toBe('migration')
+  })
 })

@@ -2,6 +2,12 @@
 import { OWNER_PORTFOLIO_ID } from '../constants.js'
 import { API_ENDPOINTS } from './apiEndpoints.js'
 import {
+  getHoldingsCloudSyncStatus,
+  readHoldingsSyncMeta,
+  requestHoldingsPostSaveRetry,
+  retryHoldingsCloudSave,
+} from './holdingsSync.js'
+import {
   computeMeListsPendingCount,
   hasMeHostSyncRecord,
   mergeAndSaveMeLists,
@@ -331,6 +337,26 @@ export async function syncMePortfolioListsOnce({
         timeoutMs,
         _remainingRetryAllowed: shouldRetryForUserEdit,
       })
+      return
+    }
+    if (
+      getActivePortfolioId() === OWNER_PORTFOLIO_ID &&
+      !isPaused() &&
+      !isBackupImportReviewOpen() &&
+      state.status === 'synced'
+    ) {
+      const meta = readHoldingsSyncMeta(OWNER_PORTFOLIO_ID)
+      if (meta?.unsavedTradeBatches?.length > 0 && !meta.conflict) {
+        if (getHoldingsCloudSyncStatus(OWNER_PORTFOLIO_ID) === 'saving') {
+          requestHoldingsPostSaveRetry(OWNER_PORTFOLIO_ID)
+        } else {
+          try {
+            void retryHoldingsCloudSave(OWNER_PORTFOLIO_ID)
+          } catch {
+            // Keep lists sync isolated from holdings retry errors.
+          }
+        }
+      }
     }
   })
 

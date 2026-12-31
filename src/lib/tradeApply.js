@@ -2,7 +2,10 @@ import { PORTFOLIO_ALIAS_TO_SUFFIX } from '../constants.js'
 import { API_ENDPOINTS } from './apiEndpoints.js'
 import { isInvalidQtyLike } from './holdingDisplayMetrics.js'
 import { applyTradeEntryToHoldings } from './holdings.js'
-import { requestImmediateHoldingsCloudSave } from './holdingsSync.js'
+import {
+  recordUnsavedHoldingsTradeBatch,
+  requestImmediateHoldingsCloudSave,
+} from './holdingsSync.js'
 import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
 import { isHostSyncedPortfolio, readMeLists } from './portfolioListsLocal.js'
 import {
@@ -703,6 +706,9 @@ export async function persistTradeApply({
       batchLoggedAt: sessionBatchLoggedAt,
       priorBatchLoggedAts,
     })
+    if (isHostSyncedPortfolio(normalizedPortfolioId)) {
+      recordUnsavedHoldingsTradeBatch(normalizedPortfolioId, sessionBatchLoggedAt)
+    }
   }
   requestImmediateHoldingsCloudSave(normalizedPortfolioId)
   if (isHostSyncedPortfolio(normalizedPortfolioId)) {

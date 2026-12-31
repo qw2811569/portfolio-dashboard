@@ -303,6 +303,133 @@ describe('components/AppShellFrame.jsx', () => {
     expect(screen.getByText('這次會把持股清空，先擋下來等你確認')).toBeInTheDocument()
   })
 
+  it('renders same-holdings-trades banner with both devices trades and only one acknowledge button', async () => {
+    const adoptCloudHoldings = vi.fn()
+    const overwriteCloudWithLocal = vi.fn()
+    const acknowledgeHoldingsConflict = vi.fn().mockResolvedValue({ status: 'acknowledged' })
+
+    renderReadyAppShellFrame({
+      holdingsSync: {
+        conflict: {
+          kind: 'same-holdings-trades',
+          cloudVersion: 'v2',
+          localTrades: [
+            { date: '2026/12/30', code: '2330', name: '台積電', action: '賣出', qty: 1500 },
+          ],
+          remoteTrades: [
+            { date: '2026/12/30', code: '2317', name: '鴻海', action: '買進', qty: null },
+          ],
+        },
+        adoptCloudHoldings,
+        overwriteCloudWithLocal,
+        acknowledgeHoldingsConflict,
+      },
+    })
+
+    const banner = screen.getByTestId('holdings-sync-conflict')
+    expect(banner).toHaveTextContent('兩邊持股剛好一樣，但只算了一次')
+    expect(banner).toHaveTextContent('請對一下持股再改，系統沒有自動改股數。')
+    expect(banner.textContent).not.toContain('只扣了一次')
+    const tradeList = screen.getByTestId('holdings-sync-conflict-trades')
+    expect(tradeList).toHaveTextContent('這台記的：2026/12/30 台積電 賣出 1,500 股')
+    expect(tradeList).toHaveTextContent('另一台記的：2026/12/30 鴻海 買進 股數不明')
+    expect(screen.queryByTestId('holdings-sync-conflict-diff')).toBeNull()
+    expect(screen.queryByTestId('holdings-sync-conflict-incomplete')).toBeNull()
+
+    const ackButton = screen.getByTestId('holdings-sync-ack')
+    expect(ackButton).toHaveTextContent('我對過了')
+    expect(screen.queryByRole('button', { name: '採用雲端' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '以本機覆寫' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '確定存到主機' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '改回主機的' })).toBeNull()
+
+    fireEvent.click(ackButton)
+    await waitFor(() => expect(acknowledgeHoldingsConflict).toHaveBeenCalledTimes(1))
+    expect(adoptCloudHoldings).not.toHaveBeenCalled()
+    expect(overwriteCloudWithLocal).not.toHaveBeenCalled()
+  })
+
+  it('shows pending-details copy when remoteTradeBatches are known but tradeLog has not arrived', () => {
+    renderReadyAppShellFrame({
+      holdingsSync: {
+        conflict: {
+          kind: 'same-holdings-trades',
+          cloudVersion: 'v2',
+          localTrades: [
+            { date: '2026/12/30', code: '2330', name: '台積電', action: '賣出', qty: 500 },
+          ],
+          remoteTrades: [],
+          remoteTradeBatches: ['2026-12-30T02:05:00.000Z'],
+        },
+        adoptCloudHoldings: vi.fn(),
+        overwriteCloudWithLocal: vi.fn(),
+        acknowledgeHoldingsConflict: vi.fn().mockResolvedValue({ status: 'acknowledged' }),
+      },
+    })
+
+    const tradeList = screen.getByTestId('holdings-sync-conflict-trades')
+    expect(tradeList).toHaveTextContent('這台記的：2026/12/30 台積電 賣出 500 股')
+    expect(tradeList).toHaveTextContent('另一台記的：明細還沒傳到這台')
+  })
+
+  it('shows unknown-batches copy when remoteTradeBatches cannot be determined', () => {
+    renderReadyAppShellFrame({
+      holdingsSync: {
+        conflict: {
+          kind: 'same-holdings-trades',
+          cloudVersion: 'v2',
+          localTrades: [
+            { date: '2026/12/30', code: '2330', name: '台積電', action: '賣出', qty: 500 },
+          ],
+          remoteTrades: [],
+        },
+        adoptCloudHoldings: vi.fn(),
+        overwriteCloudWithLocal: vi.fn(),
+        acknowledgeHoldingsConflict: vi.fn().mockResolvedValue({ status: 'acknowledged' }),
+      },
+    })
+
+    const tradeList = screen.getByTestId('holdings-sync-conflict-trades')
+    expect(tradeList).toHaveTextContent('這台記的：2026/12/30 台積電 賣出 500 股')
+    expect(tradeList).toHaveTextContent('另一台也記了成交，請看交易日誌')
+  })
+
+  it('does not show network error copy when overwrite transitions into same-holdings-trades', async () => {
+    const overwriteSame = vi.fn().mockResolvedValue({
+      status: 'conflict',
+      meta: { conflict: { kind: 'same-holdings-trades', cloudVersion: 'v2' } },
+    })
+    const view = renderReadyAppShellFrame({
+      holdingsSync: {
+        conflict: { kind: 'concurrent', cloudVersion: 'v2' },
+        adoptCloudHoldings: vi.fn(),
+        overwriteCloudWithLocal: overwriteSame,
+      },
+    })
+    fireEvent.click(screen.getByTestId('holdings-sync-local'))
+    await waitFor(() => expect(overwriteSame).toHaveBeenCalledTimes(1))
+    expect(screen.queryByTestId('holdings-sync-conflict-error')).toBeNull()
+
+    view.unmount()
+    const overwriteConcurrent = vi.fn().mockResolvedValue({
+      status: 'conflict',
+      meta: { conflict: { kind: 'concurrent', cloudVersion: 'v3' } },
+    })
+    renderReadyAppShellFrame({
+      holdingsSync: {
+        conflict: { kind: 'concurrent', cloudVersion: 'v2' },
+        adoptCloudHoldings: vi.fn(),
+        overwriteCloudWithLocal: overwriteConcurrent,
+      },
+    })
+    fireEvent.click(screen.getByTestId('holdings-sync-local'))
+    await waitFor(() =>
+      expect(screen.getByTestId('holdings-sync-conflict-error')).toHaveTextContent(
+        '請確認網路後再選一次'
+      )
+    )
+  })
+
   it('suppresses global overlays in canonical capture mode', () => {
     window.history.replaceState({}, '', '/portfolio/me/holdings?capture=canonical')
 

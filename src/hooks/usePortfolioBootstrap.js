@@ -17,12 +17,14 @@ import {
   isHoldingsSyncPortfolioCurrent,
   mergeHoldingsTargetOrigin,
   readHoldingsSyncMeta,
+  releaseUnsavedTradeBatches,
   saveVersionedHoldings,
   setConflictCloudHoldings,
   writeHoldingsSyncMeta,
 } from '../lib/holdingsSync.js'
 import { isSeedFallbackHoldings, isUnverifiedBuiltInHoldings } from '../lib/portfolioUtils.js'
 import { captureClientDiagnostic } from '../lib/runtimeLogger.js'
+import { readMeLists } from '../lib/portfolioListsLocal.js'
 import { keepCalendarEvents } from '../lib/calendarEventMerge.js'
 import { createImportEpochFetch } from './useBackupImportPause.js'
 
@@ -378,6 +380,7 @@ export function usePortfolioBootstrap({
         const isUntouchedBuiltInList =
           normalizedCloudHoldings.length > 0 &&
           isUnverifiedBuiltInHoldings(pid, liveLocalHoldings, currentSyncMeta)
+        const bootstrapTradeLog = pid === OWNER_PORTFOLIO_ID ? readMeLists().tradeLog : []
         const arbitration = arbitrateHoldingsBootstrap({
           localHoldings: liveLocalHoldings,
           cloudHoldings: normalizedCloudHoldings,
@@ -386,6 +389,8 @@ export function usePortfolioBootstrap({
           localKeyExists: !isUntouchedBuiltInList && hasStoredHoldingsKey(pid),
           localIsSeedFallback: isSeedFallbackHoldings(liveLocalHoldings),
           syncMeta: isUntouchedBuiltInList ? null : currentSyncMeta,
+          tradeReceipts: cloudResponse.tradeReceipts,
+          tradeLog: bootstrapTradeLog,
           now: new Date().toISOString(),
         })
 
@@ -442,14 +447,20 @@ export function usePortfolioBootstrap({
         } else if (arbitration.nextMeta && !arbitration.nextMeta.conflict) {
           clearConflictCloudHoldings(pid)
         }
+        if (arbitration.releasedTradeBatches?.length) {
+          releaseUnsavedTradeBatches(pid, arbitration.releasedTradeBatches)
+        }
         if (arbitration.shouldWriteMeta && arbitration.nextMeta) {
           writeHoldingsSyncMeta(pid, arbitration.nextMeta)
+          applyBootstrapHoldingsSyncMeta(arbitration.nextMeta)
+        } else if (arbitration.decision === 'conflict' && arbitration.nextMeta) {
           applyBootstrapHoldingsSyncMeta(arbitration.nextMeta)
         }
         if (arbitration.canAutoSave) {
           await saveVersionedHoldings({
             portfolioId: pid,
             holdings: mergedLocalHoldings,
+            tradeLog: bootstrapTradeLog,
             onMetaChange: applyBootstrapHoldingsSyncMeta,
             fetchImpl: importFetch,
             canCommit: importCurrent,

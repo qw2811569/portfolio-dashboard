@@ -11,6 +11,8 @@ const store = vi.hoisted(() => ({
   isHoldingsRemoteAuthorityMisconfigured: vi.fn(() => false),
   readBrainObjectWithMeta: vi.fn(),
   readBrainWithMeta: vi.fn(),
+  readHoldingsTradeReceipts: vi.fn(async () => []),
+  appendHoldingsTradeReceipt: vi.fn(async () => ({ ok: true })),
   readPortfolioHoldingsWithVersion: vi.fn(),
   readRecentAnalysisHistoryWithMeta: vi.fn(),
   saveAnalysisHistoryReport: vi.fn(),
@@ -36,6 +38,8 @@ vi.mock('../../api/_lib/brain-store.js', () => ({
   isHoldingsRemoteAuthorityMisconfigured: store.isHoldingsRemoteAuthorityMisconfigured,
   readBrainObjectWithMeta: store.readBrainObjectWithMeta,
   readBrainWithMeta: store.readBrainWithMeta,
+  readHoldingsTradeReceipts: store.readHoldingsTradeReceipts,
+  appendHoldingsTradeReceipt: store.appendHoldingsTradeReceipt,
   readPortfolioHoldingsWithVersion: store.readPortfolioHoldingsWithVersion,
   writeBrain: store.writeBrain,
   writeBrainObject: store.writeBrainObject,
@@ -159,6 +163,8 @@ describe('api/brain storage read contract', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     store.isHoldingsRemoteAuthorityMisconfigured.mockReturnValue(false)
+    store.readHoldingsTradeReceipts.mockResolvedValue([])
+    store.appendHoldingsTradeReceipt.mockResolvedValue({ ok: true })
     store.backupHoldingsBeforeWrite.mockResolvedValue({ ok: true })
     store.writeBrainObject.mockResolvedValue({ ok: true })
     store.writePortfolioHoldingsIfVersion.mockResolvedValue({ versionToken: '8' })
@@ -177,7 +183,10 @@ describe('api/brain storage read contract', () => {
       const expectedPayload = {
         [testCase.field]: testCase.empty,
       }
-      if (testCase.field === 'holdings') expectedPayload.version = null
+      if (testCase.field === 'holdings') {
+        expectedPayload.version = null
+        expectedPayload.tradeReceipts = []
+      }
       expect(res.payload).toEqual(expectedPayload)
       for (const field of ['brain', 'history', 'events', 'holdings']) {
         if (field !== testCase.field) expect(res.payload).not.toHaveProperty(field)
@@ -228,6 +237,24 @@ describe('api/brain storage read contract', () => {
     expect(res.payload).toEqual({
       holdings: [{ code: '2330', qty: 1 }],
       version: '7000000000000001',
+      tradeReceipts: [],
+    })
+  })
+
+  it('POST load-holdings still returns 200 with tradeReceipts null when reading receipts throws', async () => {
+    store.readBrainObjectWithMeta.mockResolvedValue({
+      payload: [{ code: '2330', qty: 1 }],
+      meta: goodMeta({ remoteGeneration: 7000000000000001n }),
+    })
+    store.readHoldingsTradeReceipts.mockRejectedValueOnce(new Error('receipt read failed'))
+
+    const res = await callPost({ action: 'load-holdings' })
+
+    expect(res.statusCode).toBe(200)
+    expect(res.payload).toEqual({
+      holdings: [{ code: '2330', qty: 1 }],
+      version: '7000000000000001',
+      tradeReceipts: null,
     })
   })
 
@@ -384,6 +411,8 @@ describe('api/brain save-holdings guard', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     store.isHoldingsRemoteAuthorityMisconfigured.mockReturnValue(false)
+    store.readHoldingsTradeReceipts.mockResolvedValue([])
+    store.appendHoldingsTradeReceipt.mockResolvedValue({ ok: true })
     store.backupHoldingsBeforeWrite.mockResolvedValue({ ok: true })
     store.writeBrainObject.mockResolvedValue({ ok: true })
     store.writePortfolioHoldingsIfVersion.mockResolvedValue({ versionToken: '8' })
@@ -1030,7 +1059,7 @@ describe('api/brain persistent-state write guards', () => {
     const res = await callPost({ action: 'load-holdings' })
 
     expect(res.statusCode).toBe(200)
-    expect(res.payload).toEqual({ holdings: [], version: null })
+    expect(res.payload).toEqual({ holdings: [], version: null, tradeReceipts: [] })
   })
 
   it('M07: checks owner me backups on load-holdings even when request names another portfolioId or omits it', async () => {

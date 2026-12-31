@@ -608,7 +608,7 @@ describe('api/_lib/brain-store.js', () => {
         loadRes
       )
       expect(loadRes.statusCode).toBe(200)
-      expect(loadRes.payload).toEqual({ holdings: [], version: null })
+      expect(loadRes.payload).toEqual({ holdings: [], version: null, tradeReceipts: [] })
 
       // Step 3: retry save-holdings succeeds.
       const saveRes = createMockRes()

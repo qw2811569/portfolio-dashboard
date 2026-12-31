@@ -902,7 +902,7 @@
     },
     {
       "file": "src/hooks/usePortfolioPersistence.js",
-      "sourceHash": "8cb1ca16ebda6b2a0985d6387b2e3576754da76ff1e5baf3c5bc91cb9d288220"
+      "sourceHash": "38c1811a04890303b08b91ac2b4495e440bbf7c9a45c500098f4fa9363e43a68"
     },
     {
       "file": "src/hooks/usePortfolioReadingsRuntime.js",
@@ -1502,7 +1502,7 @@
     },
     {
       "file": "src/lib/holdingsSync.js",
-      "sourceHash": "a13f617c58bc2f76c2c21ba845dfd6459283d49def3d2e904537bd1f464d95d6"
+      "sourceHash": "d8b1357ef1175b09f2433ecdd406d4b6e59d7ace424575b64c03ef4cd0734937"
     },
     {
       "file": "src/lib/index.js",

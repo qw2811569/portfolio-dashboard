@@ -14,6 +14,7 @@ import YAML from 'yaml'
 
 import { parseArgs } from '../../scripts/build-pd-release.mjs'
 import { parseArgs as parsePdCdArgs } from '../../deploy/cd/pd-cd.mjs'
+import { schedule } from '../../scripts/cron/schedule.mjs'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const contract = JSON.parse(fs.readFileSync(path.join(repoRoot, 'deploy/cd.json'), 'utf8'))
@@ -33,6 +34,31 @@ const render = (/** @type {string[]} */ argv) =>
   argv.map((arg) => arg.replace(/\{(\w+)\}/g, (_, key) => PLACEHOLDERS[key] ?? `{${key}}`))
 // deploy/cd/pd-cd.mjs is packaged into every release and checked directly on disk.
 const DEPLOYED_CD_SCRIPT = 'deploy/cd/pd-cd.mjs'
+
+const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
+const WEEK = 7 * 1440
+const minuteOfDay = (/** @type {string} */ time) => {
+  const [hour, minute] = time.split(':').map(Number)
+  return hour * 60 + minute
+}
+const minuteOfWeek = (/** @type {string} */ day, /** @type {string} */ time) =>
+  DAYS.indexOf(day) * 1440 + minuteOfDay(time)
+/**
+ * Minutes from `minute` to the next blackout window, 0 when inside one. Same rule as
+ * cd-puller's evaluate_blackout: end <= start means the window ends on the next day.
+ */
+const minutesToWindow = (/** @type {number} */ minute) =>
+  Math.min(
+    ...contract.blackout_windows.flatMap((/** @type {any} */ win) => {
+      const start = minuteOfDay(win.start)
+      const length = (minuteOfDay(win.end) - start + 1440) % 1440
+      return win.weekdays.map((/** @type {string} */ day) => {
+        const since = (minute - DAYS.indexOf(day) * 1440 - start + 2 * WEEK) % WEEK
+        return since < length ? 0 : WEEK - since
+      })
+    })
+  )
+const inWindow = (/** @type {number} */ minute) => minutesToWindow(minute) === 0
 
 /**
  * Check names of jobs in workflows that run on push to main. Job `if:`
@@ -143,24 +169,73 @@ describe('deploy/cd.json', () => {
     }
   })
 
-  it('deploys the scripts it runs and gates the contract and release tooling', () => {
+  it('deploys the scripts it runs and stops only for changes a person must act on', () => {
     expect(component.path_filters).toContain(DEPLOYED_CD_SCRIPT)
-    for (const gate of [
-      'deploy/cd.json',
-      'deploy/cd/pd-cd.mjs',
+    // Every extra entry holds back a whole deploy, so the list is exact (deploy/cd/README.md §1).
+    expect([...contract.manual_gate_paths].sort()).toEqual([
       'config/launchd/**',
-      'scripts/build-pd-release.mjs',
-      'scripts/release/**',
-    ]) {
-      expect(contract.manual_gate_paths).toContain(gate)
-    }
+      'deploy/cd.json',
+      'deploy/cd/manual/**',
+      'deploy/cd/pd-cd.mjs',
+      'scripts/cron/schedule.mjs',
+    ])
+    for (const file of ['deploy/cd.json', 'deploy/cd/pd-cd.mjs', 'scripts/cron/schedule.mjs'])
+      expect(fs.existsSync(path.join(repoRoot, file))).toBe(true)
   })
 
-  it('keeps the budget short enough to always find a start slot', () => {
-    // cd-puller's hourly blackouts (:02–:08, :32–:38) leave 24-minute gaps and a
-    // deploy starts only when the next window is more than budget_sec away. The
-    // start slot (24 min - budget) must outlast the 15-minute launchd interval,
-    // or some start offsets never deploy (deploy/cd/README.md §2).
-    expect(24 * 60 - component.budget_sec).toBeGreaterThan(15 * 60)
+  it('blocks only market hours and the evening chain, for as long as a slow disk needs', () => {
+    expect(
+      contract.blackout_windows.map(({ reason, ...win }) => {
+        expect(reason).toBeTruthy()
+        return win
+      })
+    ).toEqual([
+      { kind: 'weekly', weekdays: DAYS.slice(0, 5), start: '08:15', end: '13:45' },
+      { kind: 'weekly', weekdays: DAYS, start: '21:55', end: '00:20' },
+    ])
+    expect(component.budget_sec).toBe(1200)
+    expect(component.keep_releases).toBe(10)
+  })
+
+  it('reads a window that crosses midnight the way cd-puller does', () => {
+    for (const [day, time] of [
+      ['mon', '08:15'],
+      ['fri', '13:44'],
+      ['wed', '21:55'],
+      ['sun', '00:19'],
+      ['mon', '00:10'],
+    ])
+      expect(inWindow(minuteOfWeek(day, time)), `${day} ${time}`).toBe(true)
+    for (const [day, time] of [
+      ['mon', '13:45'],
+      ['tue', '16:10'],
+      ['wed', '21:54'],
+      ['sat', '10:00'],
+      ['mon', '00:20'],
+    ])
+      expect(inWindow(minuteOfWeek(day, time)), `${day} ${time}`).toBe(false)
+  })
+
+  it('covers every evening job in the schedule', () => {
+    // The chain reads its own output, so a swap between two of its jobs would mix versions.
+    const chain = schedule.filter(({ time }) => time >= '22:00')
+    expect(chain.map(({ job }) => job)).toContain('holdings-price-index')
+    for (const { job, time, limitMinutes } of chain)
+      for (const minute of [0, limitMinutes])
+        expect(inWindow(minuteOfWeek('thu', time) + minute), `${job} +${minute}`).toBe(true)
+  })
+
+  it('leaves a start slot of at least one hour every day', () => {
+    // A deploy starts only when the next window is more than budget_sec away.
+    for (const day of DAYS) {
+      let run = 0
+      let longest = 0
+      for (let m = 0; m < 1440; m += 1) {
+        const free = minutesToWindow(minuteOfWeek(day, '00:00') + m) * 60 > component.budget_sec
+        run = free ? run + 1 : 0
+        longest = Math.max(longest, run)
+      }
+      expect(longest, day).toBeGreaterThanOrEqual(60)
+    }
   })
 })

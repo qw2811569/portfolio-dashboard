@@ -641,7 +641,7 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
     ).toMatchObject({ ok: true })
   })
 
-  it('M02: allows undoing batch A after batch B was undone locally with trade.undo audit POST failing offline', async () => {
+  it('M02: clears session batch after undoing batch B even when trade.undo audit POST fails offline, blocking batch A', async () => {
     const { audits, fetchImpl } = makeAuditCaptureFetch()
     const h0 = [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950 }]
     const batchA = await applyRealBatch({
@@ -986,7 +986,7 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
       })
     ).rejects.toMatchObject({
       code: 'cloud_holdings_changed',
-      publicMessage: '持股版本還沒對上，等存檔完成或重新整理後再試',
+      publicMessage: '持股版本還沒對上，等存檔完成後再試',
       applied: false,
     })
     expect(setHoldings).not.toHaveBeenCalled()
@@ -1009,7 +1009,7 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
     ).toMatchObject({ ok: true })
   })
 
-  it('M01 (Round 5): syncs host lists in parallel during confirm, fails closed when sync fails/unregistered/discarded, and blocks batch_changed when tradeLog gains a newer batch missing from audit', async () => {
+  it('M01 (Round 5): syncs host lists in parallel during confirm, fails closed when sync fails/unregistered/discarded, and blocks unseen_batch_in_log when tradeLog gains an unseen batch missing from audit', async () => {
     const { audits, fetchImpl } = makeAuditCaptureFetch()
     const applied = await applyRealBatch({
       holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 800, price: 1000 }],
@@ -1340,7 +1340,7 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
     })
   })
 
-  it('Round 8 (M02): accurate clocks with delayed desktop tradeLog merge still allows undoing latest phone batch', async () => {
+  it('Round 8 (M02): delayed desktop tradeLog merge after phone batch introduces unseen desktop batches and blocks undo', async () => {
     const baseHoldings = [
       { code: '2330', name: '台積電', qty: 1000, cost: 900, price: 1000 },
       { code: '2317', name: '鴻海', qty: 1000, cost: 180, price: 200 },

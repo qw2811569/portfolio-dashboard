@@ -27,9 +27,26 @@ import {
 import { filterActiveAuditEntries, removeCachedAuditBatch } from './tradeAuditCache.js'
 
 export const UNDO_AUDIT_READ_ERROR = '讀不到這批的紀錄，先不能復原，等一下再試'
-export const UNDO_CLOUD_CHANGED_ERROR = '持股版本還沒對上，等存檔完成或重新整理後再試'
+export const UNDO_CLOUD_CHANGED_ERROR = '持股版本還沒對上，等存檔完成後再試'
 export const UNDO_SESSION_ONLY_NOTICE =
   '只能復原這次打開看板後、在這台剛記的那一批。重新整理過，或之後又記了別批，就不能復原。'
+export const UNDO_OFFLINE_LIMITATION_NOTE =
+  '如果你在另一台斷線時也記過成交，先讓那台連上網、同步完，再復原。'
+
+/**
+ * Clear the in-memory session undo record for `portfolioId` only if it still matches `batchLoggedAt`.
+ * Used by the UI when a permanent rejection (`unseen_batch_in_audit`) proves this batch can never
+ * become undoable again, so the undo button is hidden without wiping any newer batch.
+ *
+ * @param {string} portfolioId
+ * @param {string} batchLoggedAt
+ */
+export function clearSessionUndoBatchIfMatches(portfolioId, batchLoggedAt) {
+  const current = getLastSessionTradeBatch(portfolioId)
+  if (current && current.batchLoggedAt === batchLoggedAt) {
+    clearLastSessionTradeBatch(portfolioId)
+  }
+}
 
 function normalizeCodeKey(value) {
   return String(value ?? '')

@@ -21,11 +21,13 @@ import { isHostSyncedPortfolio, readMeLists } from '../../lib/portfolioListsLoca
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
 import { isUndoneTradeRow } from '../../lib/portfolioListsMerge.js'
 import {
+  clearSessionUndoBatchIfMatches,
   evaluateTradeBatchUndo,
   fetchTradeAuditForUndo,
   fetchUndoConfirmSnapshot,
   persistTradeUndo,
   resolveSessionUndoBatch,
+  UNDO_OFFLINE_LIMITATION_NOTE,
   UNDO_SESSION_ONLY_NOTICE,
 } from '../../lib/tradeUndo.js'
 
@@ -1436,6 +1438,7 @@ export function LogPanel({
     if (!canShowUndoControl || !latestUndoableBatch || undoBusy || undoInFlightRef.current) return
     const targetPid = normalizedPortfolioId
     const targetScope = undoScope
+    const targetBatchLoggedAt = latestUndoableBatch.batchLoggedAt
     const requestSeq = ++undoRequestSeqRef.current
     setUndo({ busy: true }, targetScope)
     const auditResult = await fetchTradeAuditForUndo({ portfolioId: targetPid })
@@ -1450,7 +1453,12 @@ export function LogPanel({
       tradeLog: live.tradeLog,
       auditEntries: auditResult.entries,
     })
-    if (!evaluation.ok) return setUndo({ rejectMessage: evaluation.reason }, targetScope)
+    if (!evaluation.ok) {
+      if (evaluation.code === 'unseen_batch_in_audit') {
+        clearSessionUndoBatchIfMatches(targetPid, targetBatchLoggedAt)
+      }
+      return setUndo({ rejectMessage: evaluation.reason }, targetScope)
+    }
     const displayNames = new Map(
       (Array.isArray(live.displayHoldings) ? live.displayHoldings : []).map((row) => [
         String(row?.code || '')
@@ -1546,7 +1554,12 @@ export function LogPanel({
           const noticeMessage = `已復原這 ${result.undoneCount} 筆成交${auditSuffix}。`
           finishUndo({ notice: noticeMessage }, noticeMessage)
         },
-        (error) => finishUndo({ rejectMessage: publicErrorMessage(error, '目前無法復原這一批。') })
+        (error) => {
+          if (undoRequestSeqRef.current === requestSeq && error?.code === 'unseen_batch_in_audit') {
+            clearSessionUndoBatchIfMatches(targetPid, boundConfirm.batchLoggedAt)
+          }
+          finishUndo({ rejectMessage: publicErrorMessage(error, '目前無法復原這一批。') })
+        }
       )
     })
   }
@@ -1669,6 +1682,9 @@ export function LogPanel({
                         {undoPreviewRealized.beforeRealized.sub}
                       </div>
                     ) : null}
+                    <div className="trade-log-undo-meta" data-testid="trade-log-undo-offline-note">
+                      {UNDO_OFFLINE_LIMITATION_NOTE}
+                    </div>
                   </>
                 )}
                 <div className="trade-log-undo-confirm-actions">

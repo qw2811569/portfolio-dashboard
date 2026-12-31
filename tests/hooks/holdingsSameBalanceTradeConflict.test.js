@@ -97,8 +97,9 @@ async function makeDevice(name, existingStorage = null) {
   d.key = d.sync.getHoldingsStorageKey('me')
   d.holdings = () => JSON.parse(d.storage.getItem(d.key) || '[]')
   d.log = () => d.local.readMeLists().tradeLog
-  d.open = ({ syncListsFirst = false } = {}) =>
+  d.open = ({ syncListsFirst = false, skipListsSyncAfter = false } = {}) =>
     d.use(async () => {
+      d.local.capturePageOpenTradeBatches?.('me', d.log(), d.storage)
       if (syncListsFirst) {
         await d.listsSync.syncMePortfolioListsOnce({ fetchImpl: d.fetch })
       }
@@ -133,11 +134,19 @@ async function makeDevice(name, existingStorage = null) {
           })
         }
       }
-      if (a.shouldAdoptCloud) d.storage.setItem(d.key, JSON.stringify(cloud.holdings))
+      if (a.shouldAdoptCloud) {
+        d.storage.setItem(d.key, JSON.stringify(cloud.holdings))
+        d.local.recordHoldingsAlignedWithHost?.('me', d.log(), d.storage, { adoptedCloud: true })
+      } else if (a.decision === 'metadata-only' || a.quadrant === 'unchanged-clean') {
+        d.local.recordHoldingsAlignedWithHost?.('me', d.log(), d.storage)
+      }
       if (a.shouldWriteMeta) d.sync.writeHoldingsSyncMeta('me', a.nextMeta)
-      await d.listsSync.syncMePortfolioListsOnce({ fetchImpl: d.fetch })
+      if (!skipListsSyncAfter) {
+        await d.listsSync.syncMePortfolioListsOnce({ fetchImpl: d.fetch })
+      }
       return a.decision
     })
+  d.syncLists = () => d.use(() => d.listsSync.syncMePortfolioListsOnce({ fetchImpl: d.fetch }))
   d.sell = (qty, price, at) =>
     d.use(async () => {
       await d.trade.persistTradeApply({
@@ -603,4 +612,154 @@ it('不誤報 5：舊版紀錄沒有新欄位照舊安靜，且新紀錄與舊�
     dirty: true,
     conflict: null,
   })
+})
+
+it('Fix-1 #1a：分頁一直開著，focus 只拉了別台日誌（持股仍停在舊的 2,000），再賣 500 必須跳衝突', async () => {
+  await seedHost()
+  const pc = await makeDevice('電腦')
+  const phone = await makeDevice('手機')
+  expect(await pc.open()).toBe('adopt-cloud')
+  expect(await phone.open()).toBe('adopt-cloud')
+
+  // PC sells 500 and saves both holdings (v2, 1500) and tradeLog.
+  await pc.sell(500, 990, '2026-12-30T02:00:00.000Z')
+  expect(await pc.save()).toBe('saved')
+
+  // Phone tab stays open (no reload), focus event pulls ONLY tradeLog — holdings remain 2000 (v1).
+  await phone.syncLists()
+  expect(await phone.use(() => phone.log().length)).toBe(1)
+  expect(phone.holdings()[0].qty).toBe(2000)
+
+  // Phone sells 500 (now 1500, matching host v2) -> must NOT treat PC's trade as already reflected.
+  await phone.sell(500, 980, '2026-12-30T02:05:00.000Z')
+  expect(await phone.save()).toBe('conflict')
+  const conflict = phone.sync.readHoldingsSyncMeta('me', phone.storage)?.conflict
+  expect(conflict).toMatchObject({
+    kind: 'same-holdings-trades',
+    localTrades: [{ date: '2026/12/30', code: '2330', name: '台積電', action: '賣出', qty: 500 }],
+    remoteTrades: [{ date: '2026/12/30', code: '2330', name: '台積電', action: '賣出', qty: 500 }],
+  })
+})
+
+it('Fix-1 #1b：打開時採用主機持股（已含電腦那筆），日誌晚一點才到；再賣 500 回應斷線重送照舊安靜', async () => {
+  await seedHost()
+  const pc = await makeDevice('電腦')
+  const phone = await makeDevice('手機')
+  expect(await pc.open()).toBe('adopt-cloud')
+  await pc.sell(500, 990, '2026-12-30T02:00:00.000Z')
+  expect(await pc.save()).toBe('saved')
+
+  // Phone opens and adopts v2 (1500), but tradeLog arrives AFTER adopt-cloud.
+  expect(await phone.open({ skipListsSyncAfter: true })).toBe('adopt-cloud')
+  expect(phone.holdings()[0].qty).toBe(1500)
+  await phone.syncLists()
+  expect(await phone.use(() => phone.log().length)).toBe(1)
+
+  // Phone sells 500 (1000); first save lands on host (v3) with dropped HTTP response.
+  await phone.sell(500, 980, '2026-12-30T02:05:00.000Z')
+  let dropped = false
+  const flakyFetch = async (url, init) => {
+    const res = await callHost(url, init)
+    if (!dropped && String(url).includes('brain')) {
+      dropped = true
+      throw new TypeError('network dropped after write')
+    }
+    return res
+  }
+  const firstAttempt = await phone.use(() =>
+    phone.sync.saveVersionedHoldings({
+      portfolioId: 'me',
+      holdings: phone.holdings(),
+      fetchImpl: flakyFetch,
+    })
+  )
+  expect(firstAttempt.status).toBe('deferred')
+
+  // Retry hits 409 matching local -> PC's trade was already reflected when phone adopted v2.
+  phone.calls.length = 0
+  expect(await phone.save()).toBe('clean')
+  expect(phone.calls[0]).toBe('brain:409')
+  expect(phone.sync.readHoldingsSyncMeta('me', phone.storage)?.conflict).toBeNull()
+})
+
+it('Fix-1 #1c：同一個分頁連續記三批且中間都存成功，已算進持股的清單跟著變多，全程安靜', async () => {
+  await seedHost()
+  const phone = await makeDevice('手機')
+  expect(await phone.open()).toBe('adopt-cloud')
+  expect(await phone.use(() => phone.sync.getHoldingsReflectedTradeBatches('me'))).toEqual([])
+
+  await phone.sell(200, 980, '2026-12-30T02:00:00.000Z')
+  expect(await phone.save()).toBe('saved')
+  expect(await phone.use(() => phone.sync.getHoldingsReflectedTradeBatches('me'))).toEqual([
+    '2026-12-30T02:00:00.000Z',
+  ])
+
+  await phone.sell(200, 982, '2026-12-30T02:01:00.000Z')
+  expect(await phone.save()).toBe('saved')
+  expect(await phone.use(() => phone.sync.getHoldingsReflectedTradeBatches('me'))).toEqual([
+    '2026-12-30T02:00:00.000Z',
+    '2026-12-30T02:01:00.000Z',
+  ])
+
+  await phone.sell(200, 985, '2026-12-30T02:02:00.000Z')
+  let dropped = false
+  const flakyFetch = async (url, init) => {
+    const res = await callHost(url, init)
+    if (!dropped && String(url).includes('brain')) {
+      dropped = true
+      throw new TypeError('network dropped after write')
+    }
+    return res
+  }
+  const attempt = await phone.use(() =>
+    phone.sync.saveVersionedHoldings({
+      portfolioId: 'me',
+      holdings: phone.holdings(),
+      fetchImpl: flakyFetch,
+    })
+  )
+  expect(attempt.status).toBe('deferred')
+  expect(await phone.save()).toBe('clean')
+  expect(phone.sync.readHoldingsSyncMeta('me', phone.storage)?.conflict).toBeNull()
+  expect(await phone.use(() => phone.sync.getHoldingsReflectedTradeBatches('me'))).toEqual([
+    '2026-12-30T02:00:00.000Z',
+    '2026-12-30T02:01:00.000Z',
+    '2026-12-30T02:02:00.000Z',
+  ])
+})
+
+it('Fix-1 #1d：打開時先斷線（尚未對齊持股），後來只同步到日誌（含電腦賣 500），手機再賣 500 必須用打開當下的清單並跳衝突', async () => {
+  await seedHost()
+  const pc = await makeDevice('電腦')
+  const phone = await makeDevice('手機')
+  expect(await pc.open()).toBe('adopt-cloud')
+  expect(await phone.open()).toBe('adopt-cloud')
+
+  // Phone reloads while offline (has baseVersion v1 and empty local tradeLog).
+  const offlinePhone = await makeDevice('手機離線重開', phone.storage)
+  offlinePhone.online = false
+  await offlinePhone.use(async () => {
+    offlinePhone.local.capturePageOpenTradeBatches('me', offlinePhone.log(), offlinePhone.storage)
+    await expect(offlinePhone.sync.fetchCloudHoldingsSnapshot({ fetchImpl: offlinePhone.fetch })).rejects.toThrow()
+  })
+
+  // PC sells 500 and saves (v2, 1500).
+  await pc.sell(500, 990, '2026-12-30T02:00:00.000Z')
+  expect(await pc.save()).toBe('saved')
+
+  // Phone regains lists sync ONLY (holdings still unaligned at v1, 2000).
+  offlinePhone.online = true
+  await offlinePhone.syncLists()
+  expect(await offlinePhone.use(() => offlinePhone.log().length)).toBe(1)
+  expect(offlinePhone.holdings()[0].qty).toBe(2000)
+
+  // Phone sells 500 -> knownTradeBatches must be page-open [] (NOT [PC's trade]).
+  await offlinePhone.sell(500, 980, '2026-12-30T02:05:00.000Z')
+  expect(
+    offlinePhone.sync.readHoldingsSyncMeta('me', offlinePhone.storage)?.knownTradeBatches
+  ).toEqual([])
+  expect(await offlinePhone.save()).toBe('conflict')
+  expect(
+    offlinePhone.sync.readHoldingsSyncMeta('me', offlinePhone.storage)?.conflict?.kind
+  ).toBe('same-holdings-trades')
 })

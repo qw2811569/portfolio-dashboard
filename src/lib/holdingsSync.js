@@ -3,10 +3,27 @@
 import { OWNER_PORTFOLIO_ID } from '../constants.js'
 import { API_ENDPOINTS } from './apiEndpoints.js'
 import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
-import { isHostSyncedPortfolio, ME_TRADE_LOG_KEY } from './portfolioListsLocal.js'
+import {
+  __resetReflectedTradeBatchesForTests,
+  addHoldingsReflectedTradeBatches,
+  capturePageOpenTradeBatches,
+  getHoldingsReflectedTradeBatches,
+  isHostSyncedPortfolio,
+  ME_TRADE_LOG_KEY,
+  recordHoldingsAlignedWithHost,
+  setHoldingsReflectedTradeBatches,
+} from './portfolioListsLocal.js'
 import { EMPTY_PORTFOLIO_LISTS, isUndoneTradeRow, mergeLists } from './portfolioListsMerge.js'
 import { syncMePortfolioListsOnce } from './portfolioListsSync.js'
 import { mergeHoldingsTargetOrigin } from './targetProvenance.js'
+
+export {
+  addHoldingsReflectedTradeBatches,
+  capturePageOpenTradeBatches,
+  getHoldingsReflectedTradeBatches,
+  recordHoldingsAlignedWithHost,
+  setHoldingsReflectedTradeBatches,
+}
 
 /** @param {unknown} value @returns {string} */
 export function readTradeBatchStamp(value) {
@@ -759,9 +776,12 @@ export function recordUnsavedHoldingsTradeBatch(
   const unsavedTradeBatches = alreadyHasUnsaved
     ? collectUniqueTradeBatchStamps([...current.unsavedTradeBatches, stamp])
     : [stamp]
+  const reflectedBatches = alreadyHasUnsaved
+    ? null
+    : getHoldingsReflectedTradeBatches(portfolioId, storage)
   const knownTradeBatches = alreadyHasUnsaved
     ? collectUniqueTradeBatchStamps(current.knownTradeBatches)
-    : collectUniqueTradeBatchStamps(priorBatchLoggedAts)
+    : (reflectedBatches ?? collectUniqueTradeBatchStamps(priorBatchLoggedAts))
   const nextConflict = current?.conflict
     ? Array.isArray(holdings)
       ? refreshConflictWithLocalHoldings(portfolioId, current.conflict, holdings)
@@ -853,6 +873,11 @@ export function acknowledgeSameHoldingsConflict({
     : createCleanHoldingsSyncMeta(ackedVersion, currentHoldings || [])
   clearConflictCloudHoldings(portfolioId)
   writeHoldingsSyncMeta(portfolioId, nextMeta, storage)
+  setHoldingsReflectedTradeBatches(
+    portfolioId,
+    readStoredTradeLogForSync(portfolioId, storage),
+    storage
+  )
   onMetaChange?.(nextMeta)
   return { status: 'acknowledged', meta: nextMeta, needsSave: hasLocalChanges }
 }
@@ -1271,6 +1296,9 @@ async function reconcileHoldingsVersionConflict({
     const cleanMeta = createCleanHoldingsSyncMeta(cloud.version, matchingLocalHoldings)
     clearConflictCloudHoldings(portfolioId)
     writeHoldingsSyncMeta(portfolioId, cleanMeta, storage)
+    if (hasUnsavedTradeBatches(effectiveMeta)) {
+      addHoldingsReflectedTradeBatches(portfolioId, effectiveMeta.unsavedTradeBatches, storage)
+    }
     onMetaChange?.(cleanMeta)
     return { status: 'clean', meta: cleanMeta, cloudHoldings: cloud.holdings }
   }
@@ -1419,6 +1447,7 @@ export async function saveVersionedHoldings({
   if (!canCommit()) return supersededResult(portfolioId, storage)
   meta = meta || markHoldingsSyncDirty(portfolioId, holdings, storage)
   const priorPendingFingerprint = meta?.pendingFingerprint ?? null
+  const sentUnsavedBatches = hasUnsavedTradeBatches(meta) ? [...meta.unsavedTradeBatches] : []
   const dirtyMeta = {
     ...meta,
     dirty: true,
@@ -1507,6 +1536,9 @@ export async function saveVersionedHoldings({
       !current.conflict &&
       toOpaqueVersion(current.baseVersion) === expectedVersion
     ) {
+      if (sentUnsavedBatches.length > 0) {
+        addHoldingsReflectedTradeBatches(portfolioId, sentUnsavedBatches, storage)
+      }
       writeHoldingsSyncMeta(
         portfolioId,
         {
@@ -1522,6 +1554,9 @@ export async function saveVersionedHoldings({
   const cleanMeta = createCleanHoldingsSyncMeta(toOpaqueVersion(body.version), holdings)
   clearConflictCloudHoldings(portfolioId)
   writeHoldingsSyncMeta(portfolioId, cleanMeta, storage)
+  if (sentUnsavedBatches.length > 0) {
+    addHoldingsReflectedTradeBatches(portfolioId, sentUnsavedBatches, storage)
+  }
   onMetaChange?.(cleanMeta)
   return { status: 'saved', meta: cleanMeta }
 }
@@ -1547,6 +1582,11 @@ export async function overwriteCloudHoldingsWithLocal(args = {}) {
   ) {
     const cleanMeta = createCleanHoldingsSyncMeta(cloud.version, mergedLocal)
     writeHoldingsSyncMeta(args.portfolioId, cleanMeta, args.storage)
+    setHoldingsReflectedTradeBatches(
+      args.portfolioId,
+      readStoredTradeLogForSync(args.portfolioId, args.storage),
+      args.storage
+    )
     args.onMetaChange?.(cleanMeta)
     return mergedLocal === args.holdings
       ? { status: 'clean', meta: cleanMeta }
@@ -1560,6 +1600,13 @@ export async function overwriteCloudHoldingsWithLocal(args = {}) {
       (Array.isArray(mergedLocal) && mergedLocal.length === 0) ||
       (Array.isArray(cloud.holdings) && cloud.holdings.length === 0),
   })
+  if (result?.status === 'saved' || result?.status === 'clean') {
+    setHoldingsReflectedTradeBatches(
+      args.portfolioId,
+      readStoredTradeLogForSync(args.portfolioId, args.storage),
+      args.storage
+    )
+  }
   return mergedLocal === args.holdings ? result : { ...result, holdings: mergedLocal }
 }
 
@@ -1602,6 +1649,11 @@ export async function adoptCloudHoldingsLocally({
   const cleanMeta = createCleanHoldingsSyncMeta(cloud.version, merged)
   clearSentHoldingsSinceBase(portfolioId, storage)
   writeHoldingsSyncMeta(portfolioId, cleanMeta, storage)
+  setHoldingsReflectedTradeBatches(
+    portfolioId,
+    readStoredTradeLogForSync(portfolioId, storage),
+    storage
+  )
   onMetaChange?.(cleanMeta)
   return { status: 'adopted', meta: cleanMeta, holdings: merged }
 }
@@ -1706,5 +1758,6 @@ export function __resetHoldingsCloudSyncRuntimeForTests() {
   cloudSaveRuntimes.clear()
   conflictCloudHoldingsCache.clear()
   sentHoldingsSinceBase = new WeakMap()
+  __resetReflectedTradeBatchesForTests()
   notifyCloudSyncStatusListeners()
 }

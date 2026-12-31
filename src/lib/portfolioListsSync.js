@@ -2,10 +2,13 @@
 import { OWNER_PORTFOLIO_ID } from '../constants.js'
 import { API_ENDPOINTS } from './apiEndpoints.js'
 import {
+  __resetReflectedTradeBatchesForTests,
+  capturePageOpenTradeBatches,
   computeMeListsPendingCount,
   hasMeHostSyncRecord,
   mergeAndSaveMeLists,
   readMeLists,
+  recordListsSyncCompletedForHoldings,
   subscribeMeLocalListsChanged,
   writeMeHostSyncRecord,
 } from './portfolioListsLocal.js'
@@ -244,6 +247,8 @@ export async function syncMePortfolioListsOnce({
         return { ok: true, discarded: 'backup-import-paused' }
       }
 
+      // Capture page-open local trade batches before the first host merge can add remote rows.
+      capturePageOpenTradeBatches(OWNER_PORTFOLIO_ID, readMeLists().tradeLog)
       // Test #9: merge host reply into CURRENT localStorage (NOT the pre-flight snapshot).
       const mergedResult = mergeAndSaveMeLists(hostLists, { notify: false })
       if (!mergedResult.written) {
@@ -256,6 +261,7 @@ export async function syncMePortfolioListsOnce({
         })
         return { ok: false, error: 'local-storage-write-failed' }
       }
+      recordListsSyncCompletedForHoldings(OWNER_PORTFOLIO_ID, mergedResult.lists.tradeLog)
 
       const hostRecordWritten = writeMeHostSyncRecord(hostLists)
       if (!hostRecordWritten) {
@@ -354,4 +360,5 @@ export function __resetPortfolioListsSyncForTests() {
   inFlightSync = null
   pendingUserRequestedSync = false
   pendingRemainingRetry = false
+  __resetReflectedTradeBatchesForTests()
 }

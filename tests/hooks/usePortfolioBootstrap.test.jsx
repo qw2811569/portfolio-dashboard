@@ -1921,7 +1921,7 @@ describe('fresh browser holdings adoption (real arbitrateHoldingsBootstrap)', ()
       price: 990,
     }
     localStorage.setItem('pf-me-holdings-v2', JSON.stringify(localRows))
-    localStorage.setItem('pf-me-trade-log-v1', JSON.stringify([localTrade]))
+    localStorage.setItem('pf-me-log-v2', JSON.stringify([localTrade]))
     writeHoldingsSyncMeta(OWNER_PORTFOLIO_ID, {
       schemaVersion: 1,
       baseVersion: 'v1',
@@ -1931,7 +1931,7 @@ describe('fresh browser holdings adoption (real arbitrateHoldingsBootstrap)', ()
       dirty: true,
       conflict: null,
       unsavedTradeBatches: [localTrade.loggedAt],
-      knownTradeBatches: [],
+      baseTradeBatches: [],
     })
 
     const listsCalls = []
@@ -2009,7 +2009,7 @@ describe('fresh browser holdings adoption (real arbitrateHoldingsBootstrap)', ()
       price: 980,
     }
     localStorage.setItem('pf-me-holdings-v2', JSON.stringify(localRows))
-    localStorage.setItem('pf-me-trade-log-v1', JSON.stringify([localTrade]))
+    localStorage.setItem('pf-me-log-v2', JSON.stringify([localTrade]))
     writeHoldingsSyncMeta(OWNER_PORTFOLIO_ID, {
       schemaVersion: 1,
       baseVersion: 'v1',
@@ -2019,7 +2019,7 @@ describe('fresh browser holdings adoption (real arbitrateHoldingsBootstrap)', ()
       dirty: true,
       conflict: null,
       unsavedTradeBatches: [localTrade.loggedAt],
-      knownTradeBatches: [],
+      baseTradeBatches: [],
     })
 
     global.fetch = vi.fn(async (url, init) => {
@@ -2101,7 +2101,7 @@ describe('fresh browser holdings adoption (real arbitrateHoldingsBootstrap)', ()
         ],
       },
       unsavedTradeBatches: ['2026-12-30T02:00:00.000Z'],
-      knownTradeBatches: [],
+      baseTradeBatches: [],
     })
     setupBrainFetch({ holdings: localRows, version: 'v2' })
     const props = createBootstrapProps({

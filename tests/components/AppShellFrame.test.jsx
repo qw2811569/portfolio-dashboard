@@ -314,10 +314,10 @@ describe('components/AppShellFrame.jsx', () => {
           kind: 'same-holdings-trades',
           cloudVersion: 'v2',
           localTrades: [
-            { date: '2026/12/30', code: '2330', name: '台積電', action: '賣出', qty: 500 },
+            { date: '2026/12/30', code: '2330', name: '台積電', action: '賣出', qty: 1500 },
           ],
           remoteTrades: [
-            { date: '2026/12/30', code: '2330', name: '台積電', action: '賣出', qty: 500 },
+            { date: '2026/12/30', code: '2317', name: '鴻海', action: '買進', qty: null },
           ],
         },
         adoptCloudHoldings,
@@ -326,12 +326,13 @@ describe('components/AppShellFrame.jsx', () => {
       },
     })
 
-    expect(screen.getByTestId('holdings-sync-conflict')).toHaveTextContent(
-      '兩邊持股剛好一樣，但只扣了一次，請對一下持股再改'
-    )
+    const banner = screen.getByTestId('holdings-sync-conflict')
+    expect(banner).toHaveTextContent('兩邊持股剛好一樣，但只算了一次')
+    expect(banner).toHaveTextContent('請對一下持股再改，系統沒有自動改股數。')
+    expect(banner.textContent).not.toContain('只扣了一次')
     const tradeList = screen.getByTestId('holdings-sync-conflict-trades')
-    expect(tradeList).toHaveTextContent('這台記的：2026/12/30 台積電 賣出 500 股')
-    expect(tradeList).toHaveTextContent('另一台記的：2026/12/30 台積電 賣出 500 股')
+    expect(tradeList).toHaveTextContent('這台記的：2026/12/30 台積電 賣出 1,500 股')
+    expect(tradeList).toHaveTextContent('另一台記的：2026/12/30 鴻海 買進 股數不明')
     expect(screen.queryByTestId('holdings-sync-conflict-diff')).toBeNull()
     expect(screen.queryByTestId('holdings-sync-conflict-incomplete')).toBeNull()
 

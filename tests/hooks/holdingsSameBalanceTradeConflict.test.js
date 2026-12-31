@@ -741,7 +741,9 @@ it('Fix-1 #1d：打開時先斷線（尚未對齊持股），後來只同步到�
   offlinePhone.online = false
   await offlinePhone.use(async () => {
     offlinePhone.local.capturePageOpenTradeBatches('me', offlinePhone.log(), offlinePhone.storage)
-    await expect(offlinePhone.sync.fetchCloudHoldingsSnapshot({ fetchImpl: offlinePhone.fetch })).rejects.toThrow()
+    await expect(
+      offlinePhone.sync.fetchCloudHoldingsSnapshot({ fetchImpl: offlinePhone.fetch })
+    ).rejects.toThrow()
   })
 
   // PC sells 500 and saves (v2, 1500).
@@ -760,9 +762,9 @@ it('Fix-1 #1d：打開時先斷線（尚未對齊持股），後來只同步到�
     offlinePhone.sync.readHoldingsSyncMeta('me', offlinePhone.storage)?.knownTradeBatches
   ).toEqual([])
   expect(await offlinePhone.save()).toBe('conflict')
-  expect(
-    offlinePhone.sync.readHoldingsSyncMeta('me', offlinePhone.storage)?.conflict?.kind
-  ).toBe('same-holdings-trades')
+  expect(offlinePhone.sync.readHoldingsSyncMeta('me', offlinePhone.storage)?.conflict?.kind).toBe(
+    'same-holdings-trades'
+  )
 })
 
 const TWO_STOCK_START = [

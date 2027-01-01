@@ -43,14 +43,8 @@ async function withLocalRoot(dataRoot, fn) {
   }
 }
 
-async function createSeededRoot({ withFreshPreviousDayIndex = false } = {}) {
-  const ctx = createIsolatedDataRoot('pd-s4-orphan-')
-  tempBases.push(ctx.base)
-  writeJsonInRoot(ctx.dataRoot, 'holdings.json', [
-    { code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950 },
-    { code: '2317', name: '鴻海', qty: 2000, cost: 150, price: 180 },
-  ])
-  await withLocalRoot(ctx.dataRoot, async () => {
+async function seedClosePrice(dataRoot) {
+  await withLocalRoot(dataRoot, async () => {
     const stamp = `${FIXED_DAY}T13:30:00+08:00`
     await writeClosePrices(FIXED_DAY, {
       date: FIXED_DAY,
@@ -83,7 +77,24 @@ async function createSeededRoot({ withFreshPreviousDayIndex = false } = {}) {
         },
       },
     })
-    if (withFreshPreviousDayIndex) {
+  })
+}
+
+async function createSeededRoot({
+  withFreshPreviousDayIndex = false,
+  includeClosePrice = true,
+} = {}) {
+  const ctx = createIsolatedDataRoot('pd-s4-adopt-')
+  tempBases.push(ctx.base)
+  writeJsonInRoot(ctx.dataRoot, 'holdings.json', [
+    { code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950 },
+    { code: '2317', name: '鴻海', qty: 2000, cost: 150, price: 180 },
+  ])
+  if (includeClosePrice) {
+    await seedClosePrice(ctx.dataRoot)
+  }
+  if (withFreshPreviousDayIndex) {
+    await withLocalRoot(ctx.dataRoot, async () => {
       await saveAnalysisHistoryReport(
         {
           id: 1798525800000,
@@ -97,8 +108,8 @@ async function createSeededRoot({ withFreshPreviousDayIndex = false } = {}) {
         },
         { now: new Date('2026-12-30T20:00:00+08:00') }
       )
-    }
-  })
+    })
+  }
   return ctx
 }
 
@@ -115,8 +126,8 @@ afterEach(() => {
   }
 })
 
-describe('PD-101 S4: analysis-history SIGKILL between record write and index update', () => {
-  it('reclaims same-day same-scope orphan on rerun (fresh index) while keeping other reports untouched and matching baseline', async () => {
+describe('PD-101 S4: scheduled rerun adopts unindexed analysis-history report without deleting files', () => {
+  it('SIGKILL after writing report (fresh index) then rerun adopts existing file into index without creating a second file', async () => {
     const baseline = await createSeededRoot({ withFreshPreviousDayIndex: true })
     const writeLogFile = path.join(baseline.base, 'writes.jsonl')
     const baselineRun = await runCronChild({
@@ -130,11 +141,9 @@ describe('PD-101 S4: analysis-history SIGKILL between record write and index upd
       entry.rel.startsWith('analysis-history__2026__12__30-')
     )
     expect(recordWrite).toBeTruthy()
-    const baselineTree = snapshotDataTree(baseline.dataRoot, {
-      normalizeAnalysisHistoryKeys: true,
-    })
+    const baselineTree = snapshotDataTree(baseline.dataRoot)
 
-    // SIGKILL immediately after writing the 2026/12/30 report file, BEFORE analysis-history-index.json updates.
+    // SIGKILL immediately after writing 2026/12/30 report file, BEFORE analysis-history-index.json updates.
     const killed = await createSeededRoot({ withFreshPreviousDayIndex: true })
     const run1 = await runCronChild({
       job: 'generate-daily-analysis',
@@ -147,11 +156,11 @@ describe('PD-101 S4: analysis-history SIGKILL between record write and index upd
 
     const filesAfterKill = listReportFilesForDay(killed.dataRoot)
     expect(filesAfterKill).toHaveLength(1)
-    const orphanFileName = filesAfterKill[0]
-    // Index still has only 2026/12/29 because SIGKILL happened before index update.
+    const firstFileName = filesAfterKill[0]
+    const firstReport = readJsonInRoot(killed.dataRoot, firstFileName)
     expect(readJsonInRoot(killed.dataRoot, 'analysis-history-index.json').reports).toHaveLength(1)
 
-    // Rerun 1 minute later creates a new id and must reclaim the unindexed orphan.
+    // Rerun 1 minute later must adopt the exact first file into index (no second file created, none deleted).
     const run2 = await runCronChild({
       job: 'generate-daily-analysis',
       dataRoot: killed.dataRoot,
@@ -160,13 +169,12 @@ describe('PD-101 S4: analysis-history SIGKILL between record write and index upd
     expect(run2.code).toBe(0)
 
     const filesAfterRerun = listReportFilesForDay(killed.dataRoot)
-    expect(filesAfterRerun).toHaveLength(1)
-    expect(filesAfterRerun[0]).not.toBe(orphanFileName)
-    expect(
-      snapshotDataTree(killed.dataRoot, { normalizeAnalysisHistoryKeys: true })
-    ).toEqual(baselineTree)
+    expect(filesAfterRerun).toEqual([firstFileName])
+    const indexAfterRerun = readJsonInRoot(killed.dataRoot, 'analysis-history-index.json')
+    expect(indexAfterRerun.reports.map((item) => item.id)).toEqual([firstReport.id, 1798525800000])
+    expect(snapshotDataTree(killed.dataRoot)).toEqual(baselineTree)
 
-    // Even after index cache TTL expires (>6h later), readRecentAnalysisHistory sees only 1 report for 2026/12/30.
+    // Even after 6h index TTL expires, readRecentAnalysisHistory sees only 1 report for 2026/12/30.
     const historyAfterExpiry = await withLocalRoot(killed.dataRoot, () =>
       readRecentAnalysisHistory({ now: new Date('2026-12-31T08:00:00+08:00') })
     )
@@ -174,7 +182,7 @@ describe('PD-101 S4: analysis-history SIGKILL between record write and index upd
     expect(historyAfterExpiry.filter((item) => item.date === '2026/12/29')).toHaveLength(1)
   }, 30_000)
 
-  it('heals missing analysis-history-index.json on rerun when SIGKILL happened with no prior index', async () => {
+  it('SIGKILL after writing report with no prior index then rerun adopts file into index and matches baseline', async () => {
     const baseline = await createSeededRoot({ withFreshPreviousDayIndex: false })
     const writeLogFile = path.join(baseline.base, 'writes.jsonl')
     expect(
@@ -190,9 +198,7 @@ describe('PD-101 S4: analysis-history SIGKILL between record write and index upd
     const recordWrite = readWriteLog(writeLogFile).find((entry) =>
       entry.rel.startsWith('analysis-history__2026__12__30-')
     )
-    const baselineTree = snapshotDataTree(baseline.dataRoot, {
-      normalizeAnalysisHistoryKeys: true,
-    })
+    const baselineTree = snapshotDataTree(baseline.dataRoot)
 
     const killed = await createSeededRoot({ withFreshPreviousDayIndex: false })
     const run1 = await runCronChild({
@@ -202,7 +208,8 @@ describe('PD-101 S4: analysis-history SIGKILL between record write and index upd
       killAfterWrite: recordWrite.writeCount,
     })
     expect(run1.signal).toBe('SIGKILL')
-    expect(listReportFilesForDay(killed.dataRoot)).toHaveLength(1)
+    const [firstFileName] = listReportFilesForDay(killed.dataRoot)
+    const firstReport = readJsonInRoot(killed.dataRoot, firstFileName)
 
     const run2 = await runCronChild({
       job: 'generate-daily-analysis',
@@ -210,21 +217,47 @@ describe('PD-101 S4: analysis-history SIGKILL between record write and index upd
       nowIso: FIXED_NOW_RUN2,
     })
     expect(run2.code).toBe(0)
-    expect(listReportFilesForDay(killed.dataRoot)).toHaveLength(1)
-    expect(readJsonInRoot(killed.dataRoot, 'analysis-history-index.json').reports).toHaveLength(1)
+    expect(listReportFilesForDay(killed.dataRoot)).toEqual([firstFileName])
     expect(
-      snapshotDataTree(killed.dataRoot, { normalizeAnalysisHistoryKeys: true })
-    ).toEqual(baselineTree)
+      readJsonInRoot(killed.dataRoot, 'analysis-history-index.json').reports.map((item) => item.id)
+    ).toEqual([firstReport.id])
+    expect(snapshotDataTree(killed.dataRoot)).toEqual(baselineTree)
   }, 30_000)
 
-  it('never deletes other-stage, other-portfolio, or other-format reports on same day during orphan cleanup', async () => {
+  it('never deletes other-stage, other-portfolio, other-format, or older unindexed reports during scheduled rerun', async () => {
+    // Produce a genuine fixed-closing report first so the unindexed files have real shape.
+    const producer = await createSeededRoot({ withFreshPreviousDayIndex: false })
+    expect(
+      (
+        await runCronChild({
+          job: 'generate-daily-analysis',
+          dataRoot: producer.dataRoot,
+          nowIso: FIXED_NOW_RUN1,
+        })
+      ).code
+    ).toBe(0)
+    const [producedFile] = listReportFilesForDay(producer.dataRoot)
+    const realFixedReport = readJsonInRoot(producer.dataRoot, producedFile)
+
     const scenario = await createSeededRoot({ withFreshPreviousDayIndex: true })
+    const olderSameScope = {
+      ...realFixedReport,
+      id: 1798611000004,
+      generatedAt: '2026-12-30T14:10:00.000Z',
+    }
+    const newerSameScope = {
+      ...realFixedReport,
+      id: 1798611000005,
+      generatedAt: '2026-12-30T14:15:00.000Z',
+    }
+
     await withLocalRoot(scenario.dataRoot, async () => {
       await writeAnalysisHistoryRecord({
         id: 1798611000001,
         date: '2026/12/30',
         analysisStage: 't1-confirmed',
         reportFormat: 'fixed-closing',
+        generatedAt: '2026-12-30T14:55:00.000Z',
         headline: 't1 report',
       })
       await writeAnalysisHistoryRecord({
@@ -233,21 +266,18 @@ describe('PD-101 S4: analysis-history SIGKILL between record write and index upd
         portfolioId: 'p2',
         analysisStage: 't0-preliminary',
         reportFormat: 'fixed-closing',
+        generatedAt: '2026-12-30T14:15:00.000Z',
         headline: 'p2 report',
       })
       await writeAnalysisHistoryRecord({
         id: 1798611000003,
         date: '2026/12/30',
         analysisStage: 't0-preliminary',
+        generatedAt: '2026-12-30T14:15:00.000Z',
         headline: 'legacy ai report',
       })
-      await writeAnalysisHistoryRecord({
-        id: 1798611000004,
-        date: '2026/12/30',
-        analysisStage: 't0-preliminary',
-        reportFormat: 'fixed-closing',
-        headline: 'same-scope orphan',
-      })
+      await writeAnalysisHistoryRecord(olderSameScope)
+      await writeAnalysisHistoryRecord(newerSameScope)
     })
 
     const run = await runCronChild({
@@ -257,11 +287,64 @@ describe('PD-101 S4: analysis-history SIGKILL between record write and index upd
     })
     expect(run.code).toBe(0)
 
+    // Adopts the newest matching report (1798611000005), creates NO new file, deletes NOTHING.
     const remaining = listReportFilesForDay(scenario.dataRoot)
-    expect(remaining).toContain('analysis-history__2026__12__30-1798611000001.json')
-    expect(remaining).toContain('analysis-history__2026__12__30-1798611000002.json')
-    expect(remaining).toContain('analysis-history__2026__12__30-1798611000003.json')
-    expect(remaining).not.toContain('analysis-history__2026__12__30-1798611000004.json')
-    expect(remaining).toHaveLength(4)
+    expect(remaining).toEqual([
+      'analysis-history__2026__12__30-1798611000001.json',
+      'analysis-history__2026__12__30-1798611000002.json',
+      'analysis-history__2026__12__30-1798611000003.json',
+      'analysis-history__2026__12__30-1798611000004.json',
+      'analysis-history__2026__12__30-1798611000005.json',
+    ])
+    expect(
+      readJsonInRoot(scenario.dataRoot, 'analysis-history-index.json').reports.map((item) => item.id)
+    ).toEqual([1798611000005, 1798525800000])
+  }, 30_000)
+
+  it('[原本就對、不能弄壞] same-day twice and source-fail then recover keep single report file and matching index', async () => {
+    const baseline = await createSeededRoot({ withFreshPreviousDayIndex: true })
+    expect(
+      (
+        await runCronChild({
+          job: 'generate-daily-analysis',
+          dataRoot: baseline.dataRoot,
+          nowIso: FIXED_NOW_RUN1,
+        })
+      ).code
+    ).toBe(0)
+    const baselineTree = snapshotDataTree(baseline.dataRoot)
+
+    const second = await runCronChild({
+      job: 'generate-daily-analysis',
+      dataRoot: baseline.dataRoot,
+      nowIso: FIXED_NOW_RUN2,
+    })
+    expect(second.code).toBe(0)
+    expect(second.stdout).toContain('already done')
+    expect(snapshotDataTree(baseline.dataRoot)).toEqual(baselineTree)
+
+    const scenario = await createSeededRoot({
+      withFreshPreviousDayIndex: true,
+      includeClosePrice: false,
+    })
+    const failed = await runCronChild({
+      job: 'generate-daily-analysis',
+      dataRoot: scenario.dataRoot,
+      nowIso: FIXED_NOW_RUN1,
+    })
+    expect(failed.code).toBe(3)
+    expect(listReportFilesForDay(scenario.dataRoot)).toEqual([])
+
+    await seedClosePrice(scenario.dataRoot)
+    const recovered = await runCronChild({
+      job: 'generate-daily-analysis',
+      dataRoot: scenario.dataRoot,
+      nowIso: FIXED_NOW_RUN2,
+    })
+    expect(recovered.code).toBe(0)
+    expect(listReportFilesForDay(scenario.dataRoot)).toHaveLength(1)
+    expect(snapshotDataTree(scenario.dataRoot, { normalizeAnalysisHistoryKeys: true })).toEqual(
+      snapshotDataTree(baseline.dataRoot, { normalizeAnalysisHistoryKeys: true })
+    )
   }, 30_000)
 })

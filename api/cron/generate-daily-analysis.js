@@ -11,7 +11,7 @@ import { loadLocalEnvIfPresent } from '../_lib/local-env.js'
 import { getPortfolioPolicy, signAuthClaim } from '../_lib/portfolio-policy.js'
 import { resolveInternalApiOrigin } from '../_lib/signed-url.js'
 import {
-  ensureAnalysisHistoryReportIndexed,
+  adoptUnindexedAnalysisHistoryReport,
   readRecentAnalysisHistory,
   saveAnalysisHistoryReport,
 } from '../_lib/analysis-history.js'
@@ -92,6 +92,7 @@ import { loadSharedResearchPacket, selectSharedResearchRecords } from '../_lib/s
 import { loadFixedMarketNoteData } from '../_lib/fixed-market-note-data.js'
 import { compareDailyReportsByCanonicalPriority } from '../../src/lib/dailyReportContract.js'
 import {
+  FIXED_DAILY_REPORT_FORMAT,
   buildFixedClosingReport,
   compareFixedClosingReports,
   evaluateFixedClosingCoverage,
@@ -1968,7 +1969,24 @@ export async function generateFixedDailyAnalysisForPortfolio(
   }
 
   const loadedAny = /** @type {any} */ (loaded)
-  const existing = findBestTodayReport(history, dateSlash)
+  let effectiveHistory = history
+  if (saveReport === saveAnalysisHistoryReport) {
+    const targetStage = coverage.isConfirmed ? 't1-confirmed' : 't0-preliminary'
+    const adoption = await adoptUnindexedAnalysisHistoryReport(
+      {
+        date: dateSlash,
+        portfolioId,
+        analysisStage: targetStage,
+        reportFormat: FIXED_DAILY_REPORT_FORMAT,
+      },
+      { now, logger }
+    )
+    if (adoption.adopted) {
+      effectiveHistory =
+        adoption.reports.length > 0 ? adoption.reports : [adoption.adopted, ...history]
+    }
+  }
+  const existing = findBestTodayReport(effectiveHistory, dateSlash)
   const reportId = existing && isFixedFormatDailyReport(existing) ? existing.id : now.getTime()
   const candidate = buildFixedClosingReport({
     dataDate: todayMarketDate,
@@ -2006,9 +2024,6 @@ export async function generateFixedDailyAnalysisForPortfolio(
   if (existing) {
     const comparison = compareFixedClosingReports(existing, candidate)
     if (comparison === 'same') {
-      if (saveReport === saveAnalysisHistoryReport) {
-        await ensureAnalysisHistoryReportIndexed(existing, { now, logger })
-      }
       return {
         portfolioId,
         status: 'skipped',
@@ -2017,9 +2032,6 @@ export async function generateFixedDailyAnalysisForPortfolio(
       }
     }
     if (comparison === 'regressed' || comparison === 'tie') {
-      if (saveReport === saveAnalysisHistoryReport) {
-        await ensureAnalysisHistoryReportIndexed(existing, { now, logger })
-      }
       return {
         portfolioId,
         status: 'skipped',

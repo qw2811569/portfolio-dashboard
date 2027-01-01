@@ -6,14 +6,16 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  adoptUnindexedAnalysisHistoryReport,
   deleteAnalysisHistoryReportsByDate,
   deleteStoredAnalysisHistoryReport,
   deleteSupersededAnalysisHistoryReports,
-  ensureAnalysisHistoryReportIndexed,
   normalizeHistoryReports,
   readNormalizedAnalysisHistoryIndex,
   readRecentAnalysisHistory,
   readRecentAnalysisHistoryWithMeta,
+  restoreAnalysisHistoryIndexRecord,
+  restoreAnalysisHistoryIndexRecords,
   saveAnalysisHistoryReport,
 } from '../../../api/_lib/analysis-history.js'
 import {
@@ -204,21 +206,21 @@ describe('api/_lib/analysis-history.js', () => {
     })
   })
 
-  it('PD-101 S4: reclaims unindexed same-date same-portfolio same-stage same-format orphan on save without deleting other reports', async () => {
+  it('PD-101 S4: adoptUnindexedAnalysisHistoryReport restores newest matching unindexed report without deleting any files and ignores other scopes', async () => {
     const options = buildRemoteSafeOptions()
     const previousDay = buildReport({
       id: 4001,
       date: '2026/06/04',
       analysisStage: 't0-preliminary',
       reportFormat: 'fixed-closing',
-      aiInsight: 'previous day report',
+      generatedAt: '2026-06-04T14:35:00.000Z',
     })
     const sameDayT1 = buildReport({
       id: 4002,
       date: '2026/06/05',
       analysisStage: 't1-confirmed',
       reportFormat: 'fixed-closing',
-      aiInsight: 'same day t1 report',
+      generatedAt: '2026-06-05T14:55:00.000Z',
     })
     const sameDayOtherPortfolio = buildReport({
       id: 4003,
@@ -226,81 +228,144 @@ describe('api/_lib/analysis-history.js', () => {
       portfolioId: 'p2',
       analysisStage: 't0-preliminary',
       reportFormat: 'fixed-closing',
-      aiInsight: 'other portfolio report',
+      generatedAt: '2026-06-05T14:40:00.000Z',
     })
     const sameDayOtherFormat = buildReport({
       id: 4004,
       date: '2026/06/05',
       analysisStage: 't0-preliminary',
-      aiInsight: 'legacy ai report without fixed format',
+      generatedAt: '2026-06-05T14:45:00.000Z',
     })
-    const orphanSameScope = buildReport({
+    const olderUnindexed = buildReport({
       id: 4005,
       date: '2026/06/05',
       analysisStage: 't0-preliminary',
       reportFormat: 'fixed-closing',
-      aiInsight: 'killed before index update',
+      generatedAt: '2026-06-05T14:30:00.000Z',
     })
-    const rerunReplacement = buildReport({
+    const newerUnindexed = buildReport({
       id: 4006,
       date: '2026/06/05',
       analysisStage: 't0-preliminary',
       reportFormat: 'fixed-closing',
-      aiInsight: 'fresh rerun report',
+      generatedAt: '2026-06-05T14:35:00.000Z',
     })
 
-    // Seed protected reports + simulate a SIGKILL orphan (written directly without updating index).
     await saveAnalysisHistoryReport(previousDay, options)
     await writeAnalysisHistoryRecord(sameDayT1, null, null, options)
     await writeAnalysisHistoryRecord(sameDayOtherPortfolio, null, null, options)
     await writeAnalysisHistoryRecord(sameDayOtherFormat, null, null, options)
-    await writeAnalysisHistoryRecord(orphanSameScope, null, null, options)
+    await writeAnalysisHistoryRecord(olderUnindexed, null, null, options)
+    await writeAnalysisHistoryRecord(newerUnindexed, null, null, options)
 
-    await saveAnalysisHistoryReport(rerunReplacement, options)
+    options.gcsDeleteManyImpl.mockClear()
+    const result = await adoptUnindexedAnalysisHistoryReport(
+      {
+        date: '2026/06/05',
+        portfolioId: 'me',
+        analysisStage: 't0-preliminary',
+        reportFormat: 'fixed-closing',
+      },
+      options
+    )
 
-    // Same-date, same-portfolio, same-stage, same-format orphan is reclaimed.
-    expect(
-      await readAnalysisHistoryRecord(orphanSameScope.date, orphanSameScope.id, options)
-    ).toBeNull()
-    // New report is saved and indexed.
-    expect(
-      await readAnalysisHistoryRecord(rerunReplacement.date, rerunReplacement.id, options)
-    ).toMatchObject({ id: 4006 })
-    expect((await readAnalysisHistoryIndex(options)).map((item) => item.id)).toEqual([4006, 4001])
+    expect(result.adopted).toMatchObject({ id: 4006 })
+    expect(result.restored).toBe(true)
+    expect(result.candidateCount).toBe(2)
+    expect(result.reports.map((item) => item.id)).toEqual([4006, 4001])
+    expect(options.logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('adopting newest id=4006')
+    )
+    // Never deletes any report file.
+    expect(options.gcsDeleteManyImpl).not.toHaveBeenCalled()
+    expect(await readAnalysisHistoryRecord(olderUnindexed.date, olderUnindexed.id, options)).toMatchObject({ id: 4005 })
+    expect(await readAnalysisHistoryRecord(newerUnindexed.date, newerUnindexed.id, options)).toMatchObject({ id: 4006 })
+    expect(await readAnalysisHistoryRecord(sameDayT1.date, sameDayT1.id, options)).toMatchObject({ id: 4002 })
+    expect(await readAnalysisHistoryRecord(sameDayOtherPortfolio.date, sameDayOtherPortfolio.id, options)).toMatchObject({ id: 4003 })
+    expect(await readAnalysisHistoryRecord(sameDayOtherFormat.date, sameDayOtherFormat.id, options)).toMatchObject({ id: 4004 })
 
-    // Every other report (other day, other stage, other portfolio, other format) stays intact.
-    expect(
-      await readAnalysisHistoryRecord(previousDay.date, previousDay.id, options)
-    ).toMatchObject({ id: 4001 })
-    expect(
-      await readAnalysisHistoryRecord(sameDayT1.date, sameDayT1.id, options)
-    ).toMatchObject({ id: 4002 })
-    expect(
-      await readAnalysisHistoryRecord(
-        sameDayOtherPortfolio.date,
-        sameDayOtherPortfolio.id,
-        options
-      )
-    ).toMatchObject({ id: 4003 })
-    expect(
-      await readAnalysisHistoryRecord(sameDayOtherFormat.date, sameDayOtherFormat.id, options)
-    ).toMatchObject({ id: 4004 })
+    // Repeating restoreAnalysisHistoryIndexRecord when already indexed is a no-op with restored: false.
+    const secondRestore = await restoreAnalysisHistoryIndexRecord(newerUnindexed, options)
+    expect(secondRestore.restored).toBe(false)
+    expect(secondRestore.reports.map((item) => item.id)).toEqual([4006, 4001])
   })
 
-  it('PD-101 S4: ensureAnalysisHistoryReportIndexed heals an unindexed report and no-ops when already indexed', async () => {
+  it('PD-101 S4: concurrent save of another same-stage report during rerun adoption keeps both files and both index entries', async () => {
+    const options = buildRemoteSafeOptions()
+    const unindexedFirst = buildReport({
+      id: 4101,
+      date: '2026/06/05',
+      analysisStage: 't0-preliminary',
+      reportFormat: 'fixed-closing',
+      generatedAt: '2026-06-05T14:35:00.000Z',
+    })
+    const concurrentSameStage = buildReport({
+      id: 4102,
+      date: '2026/06/05',
+      analysisStage: 't0-preliminary',
+      reportFormat: 'fixed-closing',
+      generatedAt: '2026-06-05T14:36:00.000Z',
+    })
+
+    // Seed unindexedFirst as if a prior run was killed before updating index.
+    await writeAnalysisHistoryRecord(unindexedFirst, null, null, options)
+
+    // Interleave a concurrent writer saving another same-stage report right as
+    // adoption tries its first CAS write on analysis-history-index.json.
+    const realWriteIfGen = options.gcsWriteIfGenerationImpl.getMockImplementation()
+    let injectedConcurrent = false
+    options.gcsWriteIfGenerationImpl.mockImplementation(async (...args) => {
+      if (!injectedConcurrent && args[1] === 'analysis-history-index.json') {
+        injectedConcurrent = true
+        await saveAnalysisHistoryReport(concurrentSameStage, {
+          ...options,
+          gcsWriteIfGenerationImpl: realWriteIfGen,
+        })
+      }
+      return realWriteIfGen(...args)
+    })
+
+    const adoption = await adoptUnindexedAnalysisHistoryReport(
+      {
+        date: '2026/06/05',
+        portfolioId: 'me',
+        analysisStage: 't0-preliminary',
+        reportFormat: 'fixed-closing',
+      },
+      options
+    )
+
+    expect(injectedConcurrent).toBe(true)
+    expect(adoption.adopted).toMatchObject({ id: 4101 })
+    expect(adoption.restored).toBe(true)
+
+    // Both report files stay intact on disk, and both entries are present in the index.
+    expect(
+      await readAnalysisHistoryRecord(unindexedFirst.date, unindexedFirst.id, options)
+    ).toMatchObject({ id: 4101 })
+    expect(
+      await readAnalysisHistoryRecord(concurrentSameStage.date, concurrentSameStage.id, options)
+    ).toMatchObject({ id: 4102 })
+    expect((await readAnalysisHistoryIndex(options)).map((item) => item.id)).toEqual([4102, 4101])
+  })
+
+  it('PD-101 S4: restoreAnalysisHistoryIndexRecords reports restored boolean and merged list', async () => {
     const options = buildRemoteSafeOptions()
     const report = buildReport({
-      id: 4101,
+      id: 4201,
       date: '2026/06/05',
       analysisStage: 't0-preliminary',
       reportFormat: 'fixed-closing',
     })
     await writeAnalysisHistoryRecord(report, null, null, options)
 
-    expect(await ensureAnalysisHistoryReportIndexed(report, options)).toBe(true)
-    expect((await readAnalysisHistoryIndex(options)).map((item) => item.id)).toEqual([4101])
+    const first = await restoreAnalysisHistoryIndexRecords([report], options)
+    expect(first.restored).toBe(true)
+    expect(first.reports.map((item) => item.id)).toEqual([4201])
 
-    expect(await ensureAnalysisHistoryReportIndexed(report, options)).toBe(false)
+    const second = await restoreAnalysisHistoryIndexRecords([report], options)
+    expect(second.restored).toBe(false)
+    expect(second.reports.map((item) => item.id)).toEqual([4201])
   })
 
   it('removes deleted same-date reports from the history index', async () => {

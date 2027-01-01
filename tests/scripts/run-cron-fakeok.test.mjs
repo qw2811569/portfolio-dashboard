@@ -26,6 +26,8 @@ import {
   benchmarkVerifyStore,
   getBenchmarkVerdictKey,
 } from '../../api/_lib/benchmark-verify-store.js'
+import { isTradingDay } from '../../src/lib/market.js'
+import { runChipsCorrectnessCron } from '../../scripts/chips-correctness-cron.mjs'
 
 const DAY = '2026-12-30'
 const HOLIDAY = '2027-01-01'
@@ -471,5 +473,224 @@ describe('PD-102 T2: benchmark-lane-verify raw fetch & alert-state honesty', () 
       fs.existsSync(path.join(root, 'cron-runs/benchmark-lane-verify', `${HOLIDAY}.json`))
     ).toBe(true)
     expect(getBenchmarkVerdictKey(HOLIDAY)).toContain(HOLIDAY)
+  })
+})
+
+describe('PD-102 T3: chips-correctness-gate missing snapshot & reconcile honesty', () => {
+  const now = new Date('2026-12-30T22:30:00+08:00')
+  const holidayNow = new Date('2027-01-01T22:30:00+08:00')
+  const instWindow = ['2026-12-30', '2026-12-29', '2026-12-28', '2026-12-24', '2026-12-23']
+  const marginWindow = ['2026-12-30', '2026-12-23']
+  let root = ''
+
+  function trailingTradingDaysEnding(endDate, count) {
+    const out = []
+    const cursor = new Date(`${endDate}T00:00:00Z`)
+    while (out.length < count) {
+      const iso = cursor.toISOString().slice(0, 10)
+      if (isTradingDay(iso)) out.push(iso)
+      cursor.setUTCDate(cursor.getUTCDate() - 1)
+    }
+    return out.reverse()
+  }
+
+  function seedChipsHistory(targetRoot, { includeToday = true } = {}) {
+    const days = trailingTradingDaysEnding(DAY, 12)
+    const dir = path.join(targetRoot, 'chips-snapshot')
+    fs.mkdirSync(dir, { recursive: true })
+    const slice = includeToday ? days : days.slice(0, -1)
+    for (const [idx, date] of slice.entries()) {
+      const holdings = {}
+      for (const code of ['2330', '2317', '2454']) {
+        holdings[code] = {
+          code,
+          inst: 1000 + idx * 10,
+          margin: 3,
+          big: 10,
+          asOf: { inst: date, margin: date, big: '2026-12-19' },
+          asOfWindow: {
+            inst: date === DAY ? instWindow : [date],
+            margin: date === DAY ? marginWindow : [date],
+          },
+        }
+      }
+      fs.writeFileSync(
+        path.join(dir, `${date}.json`),
+        JSON.stringify({ date, holdings, meta: {} }),
+        'utf8'
+      )
+    }
+  }
+
+  function installFinmindChipsFetch({ fail = false } = {}) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input) => {
+        const url = String(input || '')
+        if (!url.includes('api.finmindtrade.com')) return jsonResponse({}, 503)
+        if (fail) return jsonResponse({ status: 503, msg: 'down' }, 503)
+        const parsed = new URL(url)
+        const dataset = parsed.searchParams.get('dataset')
+        const code = parsed.searchParams.get('data_id')
+        if (dataset === 'TaiwanStockInstitutionalInvestorsBuySell') {
+          return jsonResponse({
+            status: 200,
+            msg: 'success',
+            data: instWindow.map((date, idx) => ({
+              date,
+              stock_id: code,
+              name: 'Foreign_Investor',
+              buy: idx === 0 ? 1110 * 1000 : 0,
+              sell: 0,
+            })),
+          })
+        }
+        if (dataset === 'TaiwanStockMarginPurchaseShortSale') {
+          return jsonResponse({
+            status: 200,
+            msg: 'success',
+            data: [
+              { date: '2026-12-30', stock_id: code, MarginPurchaseTodayBalance: 10300 },
+              { date: '2026-12-29', stock_id: code, MarginPurchaseTodayBalance: 10200 },
+              { date: '2026-12-28', stock_id: code, MarginPurchaseTodayBalance: 10100 },
+              { date: '2026-12-24', stock_id: code, MarginPurchaseTodayBalance: 10050 },
+              { date: '2026-12-23', stock_id: code, MarginPurchaseTodayBalance: 10000 },
+            ],
+          })
+        }
+        return jsonResponse({ status: 200, msg: 'success', data: [] })
+      })
+    )
+  }
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'pd102-t3-'))
+    vi.stubEnv('PD_STORAGE_LOCAL_ONLY', '1')
+    vi.stubEnv('STORAGE_LOCAL_DATA_DIR', root)
+    vi.stubEnv('CRON_LOCK_DIR', '')
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(now)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+    fs.rmSync(root, { recursive: true, force: true })
+  })
+
+  it('(a) missing today chips snapshot exits 3, writes failed marker, and retry after snapshot arrives matches single run', async () => {
+    const cleanRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pd102-t3a-clean-'))
+    try {
+      vi.stubEnv('STORAGE_LOCAL_DATA_DIR', cleanRoot)
+      seedChipsHistory(cleanRoot, { includeToday: true })
+      installFinmindChipsFetch({ fail: false })
+      expect(await runCron(['chips-correctness-gate'], { now, execute: executeJob })).toBe(0)
+      const cleanReport = stripTimestamps(readJson(cleanRoot, 'chips-correctness/latest.json'))
+
+      vi.stubEnv('STORAGE_LOCAL_DATA_DIR', root)
+      seedChipsHistory(root, { includeToday: false })
+      installFinmindChipsFetch({ fail: false })
+      const firstExit = await runCron(['chips-correctness-gate'], { now, execute: executeJob })
+      expect(firstExit).toBe(3)
+      expect(
+        fs.existsSync(path.join(root, 'cron-runs/chips-correctness-gate', `${DAY}.json`))
+      ).toBe(false)
+      expect(readJson(root, 'last-success-chips-correctness-gate.json')).toMatchObject({
+        lastAttemptStatus: 'failed',
+        reason: 'no_today_snapshot',
+      })
+
+      // Today's snapshot arrives → same-day retry succeeds and matches clean single run
+      seedChipsHistory(root, { includeToday: true })
+      const retryNow = new Date('2026-12-30T22:45:00+08:00')
+      vi.setSystemTime(retryNow)
+      const secondExit = await runCron(['chips-correctness-gate'], {
+        now: retryNow,
+        execute: executeJob,
+      })
+      expect(secondExit).toBe(0)
+      expect(
+        fs.existsSync(path.join(root, 'cron-runs/chips-correctness-gate', `${DAY}.json`))
+      ).toBe(true)
+      expect(readJson(root, 'last-success-chips-correctness-gate.json').lastAttemptStatus).toBe(
+        'success'
+      )
+      expect(stripTimestamps(readJson(root, 'chips-correctness/latest.json'))).toEqual(cleanReport)
+    } finally {
+      fs.rmSync(cleanRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('(b) FinMind reconcile failing (0 checked) exits 3, marks failed, saves artifact, and retry matches single run', async () => {
+    const cleanRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pd102-t3b-clean-'))
+    try {
+      vi.stubEnv('STORAGE_LOCAL_DATA_DIR', cleanRoot)
+      seedChipsHistory(cleanRoot, { includeToday: true })
+      installFinmindChipsFetch({ fail: false })
+      expect(await runCron(['chips-correctness-gate'], { now, execute: executeJob })).toBe(0)
+      const cleanReport = stripTimestamps(readJson(cleanRoot, 'chips-correctness/latest.json'))
+
+      vi.stubEnv('STORAGE_LOCAL_DATA_DIR', root)
+      seedChipsHistory(root, { includeToday: true })
+      installFinmindChipsFetch({ fail: true })
+      const firstExit = await runCron(['chips-correctness-gate'], { now, execute: executeJob })
+      expect(firstExit).toBe(3)
+      expect(
+        fs.existsSync(path.join(root, 'cron-runs/chips-correctness-gate', `${DAY}.json`))
+      ).toBe(false)
+      expect(readJson(root, 'last-success-chips-correctness-gate.json')).toMatchObject({
+        lastAttemptStatus: 'failed',
+        reason: 'reconcile_zero_checked',
+      })
+      const failedReport = readJson(root, 'chips-correctness/latest.json')
+      expect(failedReport.status).toBe('degraded')
+      expect(failedReport.reconcile.checkedCount).toBe(0)
+      expect(failedReport.ran).toBe(true)
+
+      // FinMind recovers → same-day retry succeeds and matches clean single run
+      const retryNow = new Date('2026-12-30T22:45:00+08:00')
+      vi.setSystemTime(retryNow)
+      installFinmindChipsFetch({ fail: false })
+      const secondExit = await runCron(['chips-correctness-gate'], {
+        now: retryNow,
+        execute: executeJob,
+      })
+      expect(secondExit).toBe(0)
+      expect(
+        fs.existsSync(path.join(root, 'cron-runs/chips-correctness-gate', `${DAY}.json`))
+      ).toBe(true)
+      expect(readJson(root, 'last-success-chips-correctness-gate.json').lastAttemptStatus).toBe(
+        'success'
+      )
+      expect(stripTimestamps(readJson(root, 'chips-correctness/latest.json'))).toEqual(cleanReport)
+    } finally {
+      fs.rmSync(cleanRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('does not fail on 2027-01-01 market holiday (run-cron skip and direct cron closed-day success)', async () => {
+    vi.setSystemTime(holidayNow)
+    const reports = []
+    expect(
+      await runCron(['chips-correctness-gate'], {
+        now: holidayNow,
+        execute: executeJob,
+        report: (line) => reports.push(line),
+      })
+    ).toBe(0)
+    expect(reports).toEqual([`chips-correctness-gate ${HOLIDAY} skipped`])
+
+    // Direct call on closed day with no holiday snapshot still marks success (market_closed_day)
+    seedChipsHistory(root, { includeToday: true })
+    const directReport = await runChipsCorrectnessCron({
+      now: holidayNow,
+      outputDir: path.join(root, 'chips-correctness'),
+    })
+    expect(directReport.ran).toBe(false)
+    expect(directReport.skipReason).toBe('market_closed_day')
+    expect(readJson(root, 'last-success-chips-correctness-gate.json').lastAttemptStatus).toBe(
+      'success'
+    )
   })
 })

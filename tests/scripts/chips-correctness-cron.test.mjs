@@ -62,14 +62,14 @@ describe('CHIPS_GROUP_POLICIES mirrors the active roster', () => {
   })
 })
 
-// --- Test 1: invariant — today missing → skip, never green ---
+// --- Test 1: invariant — today missing → skip + markFailure, never green ---
 describe('invariant: newest snapshot date ≠ targetDate → skip', () => {
-  it('today missing → ran:false, skipReason:no_today_snapshot, markSuccess called', async () => {
+  it('today missing on a trading day → ran:false, skipReason:no_today_snapshot, markFailure called', async () => {
     const yesterday = '2026-06-11'
     const targetDate = '2026-06-12' // today in Taipei
     const readRecentSnapshots = vi.fn().mockResolvedValue([snap(yesterday, {})])
     const markSuccess = vi.fn().mockResolvedValue(undefined)
-    const markFailure = vi.fn()
+    const markFailure = vi.fn().mockResolvedValue(undefined)
     const writeArtifact = vi.fn().mockResolvedValue(undefined)
     const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
 
@@ -90,8 +90,9 @@ describe('invariant: newest snapshot date ≠ targetDate → skip', () => {
     expect(report.skipReason).toBe('no_today_snapshot')
     expect(report.newestSnapshotDate).toBe(yesterday)
     expect(report.newestSnapshotDate).not.toBe(report.targetDate)
-    expect(markSuccess).toHaveBeenCalledTimes(1)
-    expect(markFailure).not.toHaveBeenCalled()
+    expect(markFailure).toHaveBeenCalledTimes(1)
+    expect(markFailure.mock.calls[0][0]).toMatchObject({ reason: 'no_today_snapshot' })
+    expect(markSuccess).not.toHaveBeenCalled()
     expect(writeArtifact).toHaveBeenCalledWith(
       expect.objectContaining({
         ran: false,
@@ -1296,16 +1297,32 @@ describe('runChipsCorrectnessCron · reconcile wiring', () => {
     expect(fetchInstitutional).not.toHaveBeenCalled()
   })
 
-  it('a catastrophic reconcile failure degrades gracefully — gate still runs, cron stays healthy', async () => {
+  it('a catastrophic reconcile failure degrades the report and marks failure (never green with 0 checked)', async () => {
     const d = rcDeps({
       buildReconcileInput: async () => {
         throw new Error('governor exploded')
       },
     })
     const report = await runChipsCorrectnessCron({ now: RC_NOW, deps: d })
+    expect(report.status).toBe('degraded')
     expect(report.reconcileStats.error).toMatch(/governor exploded/)
     expect(report.reconcile.checkedCount).toBe(0)
-    expect(d.markSuccess).toHaveBeenCalledTimes(1) // FinMind down ≠ gate-cron failure
-    expect(d.markFailure).not.toHaveBeenCalled()
+    expect(d.markFailure).toHaveBeenCalledTimes(1)
+    expect(d.markFailure.mock.calls[0][0]).toMatchObject({ reason: 'reconcile_failed' })
+    expect(d.markSuccess).not.toHaveBeenCalled()
+  })
+
+  it('all FinMind reconcile fetches failing (checkedCount=0) marks degraded and failure', async () => {
+    const d = rcDeps({
+      fetchInstitutional: () => Promise.reject(new Error('FinMind 503')),
+      fetchMargin: () => Promise.reject(new Error('FinMind 503')),
+    })
+    const report = await runChipsCorrectnessCron({ now: RC_NOW, deps: d })
+    expect(report.status).toBe('degraded')
+    expect(report.reconcile.checkedCount).toBe(0)
+    expect(report.reconcileStats.fetchErrors).toBe(2)
+    expect(d.markFailure).toHaveBeenCalledTimes(1)
+    expect(d.markFailure.mock.calls[0][0]).toMatchObject({ reason: 'reconcile_zero_checked' })
+    expect(d.markSuccess).not.toHaveBeenCalled()
   })
 })

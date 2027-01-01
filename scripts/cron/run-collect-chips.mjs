@@ -57,19 +57,36 @@ async function collect(day, now, deps, { historical = false } = {}) {
     })
   }
   return withCronLock('collect-chips', { ttlMs: 30 * 60 * 1000 }, async () => {
-    const current = await readChipsSnapshot(day)
-    const completed = current?.meta?.localCollection
-    const previous = current?.meta?.coreUniverseCodes
-    if (
-      current?.date === day &&
-      ['clean', 'degraded'].includes(completed) &&
-      previous?.length &&
-      previous.filter((code) => isDayCompleteForRequest(current.holdings[code], code, day))
-        .length >= Math.ceil(previous.length * DEFAULT_MIN_USABLE_RATIO)
-    ) {
-      return [0, 'already collected ' + completed]
-    }
     try {
+      const current = await readChipsSnapshot(day)
+      const completed = current?.meta?.localCollection
+      const previous = current?.meta?.coreUniverseCodes
+      if (
+        current?.date === day &&
+        ['clean', 'degraded'].includes(completed) &&
+        previous?.length &&
+        previous.filter((code) => isDayCompleteForRequest(current.holdings[code], code, day))
+          .length >= Math.ceil(previous.length * DEFAULT_MIN_USABLE_RATIO)
+      ) {
+        if (!historical) {
+          const { readLastSuccessMarker } = await import('../../src/lib/cronLastSuccess.js')
+          const { readLastSuccess } = await import('../../api/_lib/last-success-store.js')
+          const existing = await readLastSuccessMarker('collect-chips', {
+            access: 'private',
+            readLastSuccessImpl: deps.readLastSuccessImpl || readLastSuccess,
+            logger: { info() {}, warn() {}, error() {} },
+          })
+          const existingDay = existing?.lastSuccessAt
+            ? new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei' }).format(
+                new Date(existing.lastSuccessAt)
+              )
+            : null
+          if (!existing || existing.lastAttemptStatus !== 'success' || existingDay !== day) {
+            await recordMarker(true)
+          }
+        }
+        return [0, 'already collected ' + completed]
+      }
       let snapshot
 
       // Stage all phases. Rejected days never replace prior snapshots. In

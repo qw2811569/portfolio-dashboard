@@ -310,3 +310,104 @@ it('writes failed then success last-success-collect-chips.json on live daily run
     await rm(cleanRoot, { recursive: true, force: true })
   }
 })
+
+it('PD-102 M4: repairs missing/failed marker on already-collected live rerun without rewriting healthy marker, and records failure on snapshot read error', async () => {
+  const liveDay = '2026-12-30'
+  const liveNow = new Date('2026-12-30T22:00:00+08:00')
+  const retryNow = new Date('2026-12-30T22:15:00+08:00')
+  const thirdNow = new Date('2026-12-30T22:30:00+08:00')
+  await writeTrackedStocksSnapshot(
+    'me',
+    buildTrackedStocksSnapshot({
+      portfolioId: 'me',
+      stocks: [{ code: '2330', name: '台積電' }],
+      now: liveNow,
+    })
+  )
+
+  // 1. Snapshot CAS succeeds, then marker write fails → exit 4, snapshot already on disk, marker missing
+  let failMarkerOnce = true
+  const { writeLastSuccess } = await import('../../api/_lib/last-success-store.js')
+  const markerWrites = vi.fn(async (...args) => {
+    if (failMarkerOnce) {
+      failMarkerOnce = false
+      throw new Error('transient disk error')
+    }
+    return writeLastSuccess(...args)
+  })
+  expect(
+    await runCollectChips([], {
+      now: liveNow,
+      deps: {
+        ...deps,
+        buildRecord: async (code, { date }) =>
+          completeFixture({ code, inst: 100, margin: 3, big: null }, date),
+        writeLastSuccessImpl: markerWrites,
+      },
+      report: () => {},
+    })
+  ).toBe(4)
+  // Snapshot was published, and the catch block recorded the failed marker
+  expect(await readdir(path.join(root, 'chips-snapshot'))).toContain(`${liveDay}.json`)
+  expect(
+    JSON.parse(await readFile(path.join(root, 'last-success-collect-chips.json'), 'utf8'))
+  ).toMatchObject({
+    lastAttemptStatus: 'failed',
+    reason: 'storage_or_lock_failed',
+  })
+
+  // 2. Rerun takes already-collected path and repairs failed marker → success
+  markerWrites.mockClear()
+  expect(
+    await runCollectChips([], {
+      now: retryNow,
+      deps: {
+        ...deps,
+        writeLastSuccessImpl: markerWrites,
+      },
+      report: () => {},
+    })
+  ).toBe(0)
+  expect(markerWrites).toHaveBeenCalledTimes(1)
+  const repairedMarkerRaw = await readFile(
+    path.join(root, 'last-success-collect-chips.json'),
+    'utf8'
+  )
+  expect(JSON.parse(repairedMarkerRaw)).toMatchObject({
+    lastAttemptStatus: 'success',
+    lastSuccessAt: retryNow.toISOString(),
+  })
+
+  // 3. Third rerun sees healthy marker for today → does NOT rewrite marker
+  markerWrites.mockClear()
+  expect(
+    await runCollectChips([], {
+      now: thirdNow,
+      deps: {
+        ...deps,
+        writeLastSuccessImpl: markerWrites,
+      },
+      report: () => {},
+    })
+  ).toBe(0)
+  expect(markerWrites).not.toHaveBeenCalled()
+  expect(await readFile(path.join(root, 'last-success-collect-chips.json'), 'utf8')).toBe(
+    repairedMarkerRaw
+  )
+
+  // 4. Corrupt today snapshot read failure inside lock → exit 4 AND writes failed marker
+  await writeFile(path.join(root, 'chips-snapshot', `${liveDay}.json`), '{broken-json', 'utf8')
+  expect(
+    await runCollectChips([], {
+      now: thirdNow,
+      deps,
+      report: () => {},
+    })
+  ).toBe(4)
+  expect(
+    JSON.parse(await readFile(path.join(root, 'last-success-collect-chips.json'), 'utf8'))
+  ).toMatchObject({
+    lastAttemptStatus: 'failed',
+    reason: 'storage_or_lock_failed',
+  })
+})

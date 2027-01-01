@@ -2,6 +2,7 @@ import { withApiAuth } from './_lib/auth-middleware.js'
 // Vercel Serverless Function — TWSE 三大法人買賣超 API
 // 來源：https://www.twse.com.tw/rwd/zh/fund/T86
 import { getCachedResponse, setCachedResponse } from './_lib/cache.js'
+import { institutionalRowNetShares } from '../src/lib/institutionalUnits.js'
 
 // Keep STRICTLY BELOW the client-side deadline for the official/risk adapters (twseOfficialUtils
 // DEFAULT_OFFICIAL_TIMEOUT_MS = 6000ms) so the client, which starts earlier and adds latency, does not abort
@@ -92,8 +93,13 @@ export function normalizeInstitutionalData(data, date) {
     dealer: parseInstitutionalRow(raw, '自營商'),
   }
 
+  const totalNet = institutionalRowNetShares({
+    foreign: institutions.foreign.net,
+    investment: institutions.investment.net,
+    dealer: institutions.dealer.net,
+  })
   const nets = [institutions.foreign.net, institutions.investment.net, institutions.dealer.net]
-  const hasCompleteSummary = nets.every(Number.isFinite)
+  const hasCompleteSummary = totalNet != null
 
   return {
     date,
@@ -101,7 +107,7 @@ export function normalizeInstitutionalData(data, date) {
     fetchedAt: new Date().toISOString(),
     institutions,
     summary: {
-      totalNet: hasCompleteSummary ? nets.reduce((sum, value) => sum + value, 0) : null,
+      totalNet,
       netBuyCount: hasCompleteSummary ? nets.filter((value) => value > 0).length : null,
     },
   }

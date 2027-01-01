@@ -1,4 +1,5 @@
 import { isMissingPriceLike } from './holdingDisplayMetrics.js'
+import { calculateHoldingMarketValue } from './holdingMath.js'
 
 export function getResearchTargetKey(mode, targetStock = null) {
   if (mode === 'single') return String(targetStock?.code || '').trim() || null
@@ -40,8 +41,7 @@ export function buildResearchStocks({
       price,
       cost: holding.cost,
       qty: holding.qty,
-      // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-      value: missing ? null : Number(price) * Number(holding.qty || 0),
+      value: missing ? null : calculateHoldingMarketValue(price, holding.qty),
       pnl: missing ? null : getHoldingUnrealizedPnl(holding),
       pct: missing ? null : getHoldingReturnPct(holding),
       type: holding.type,
@@ -71,8 +71,11 @@ export function buildResearchDossiers({ stocks = [], dossierByCode = new Map() }
             price: stock.price ?? dossier.position?.price,
           })
             ? null
-            : // eslint-disable-next-line codebase-rules/no-missing-as-zero -- ticket=ROOT reason=priced branch only (missing-price returns null above)
-              (stock.value ?? Number(stock.price || dossier.position?.price || 0) * Number(stock.qty ?? dossier.position?.qty ?? 0)),
+            : (stock.value ??
+              calculateHoldingMarketValue(
+                stock.price ?? dossier.position?.price,
+                stock.qty ?? dossier.position?.qty
+              )),
           type: stock.type || dossier.position?.type || '股票',
         },
       }

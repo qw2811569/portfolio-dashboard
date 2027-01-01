@@ -15,6 +15,11 @@
 // BOTH "real zero" and "no data" into the same 0 — the app then lies to the user
 // (or the AI prompt) with a confident fake number.
 //
+// Financial-field `?? 0` / `|| 0` / ternary / converter fallbacks are enforced by
+// the companion rule `codebase-rules/no-missing-financial-zero` (kept under a
+// separate rule name so the 182 legacy `eslint-disable-next-line codebase-rules/no-missing-as-zero`
+// comments can never silently suppress newly written `?? 0` fallbacks).
+//
 // Canonical replacement (already in the repo):
 //   - src/lib/numericUtils.js → toNullableNumber(value): number | null
 // Keep `null` flowing; decide the display fallback ('—' / skip / honest-empty) at
@@ -31,7 +36,7 @@ const COERCERS = new Set(['Number', 'parseFloat', 'parseInt'])
  * @returns {boolean} true if node is a call to Number()/parseFloat()/parseInt(),
  *   including the `Number.parseFloat()` / `Number.parseInt()` member forms.
  */
-const isNumericCoercionCall = (node) => {
+export const isNumericCoercionCall = (node) => {
   if (!node || node.type !== 'CallExpression') return false
   const callee = node.callee
   if (callee.type === 'Identifier') return COERCERS.has(callee.name)
@@ -54,16 +59,17 @@ const isNumericCoercionCall = (node) => {
  * the right child of the left LogicalExpression — unwrap it so the chain is caught.
  * @param {import('estree').Node} left
  */
-const feedingOperand = (left) => {
+export const feedingOperand = (left) => {
   if (left.type === 'LogicalExpression' && left.operator === '||') return left.right
   return left
 }
 
 /**
- * @param {import('estree').Node} node
+ * @param {import('estree').Node | null | undefined} node
  * @returns {boolean} true if node is the literal 0 (incl 0.0 / -0)
  */
-const isZeroLiteral = (node) => {
+export const isZeroLiteral = (node) => {
+  if (!node) return false
   if (node.type === 'Literal') return node.value === 0
   // -0 parses as UnaryExpression(-, Literal 0)
   if (node.type === 'UnaryExpression' && node.operator === '-') {

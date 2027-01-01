@@ -1,5 +1,7 @@
 // @ts-check
 import { buildAnalysisDossiers, buildDailyChanges } from './dailyAnalysisRuntime.js'
+import { calculateHoldingMarketValue } from './holdingMath.js'
+import { parseFormattedNumber, roundDecimal } from './numericUtils.js'
 import { normalizeUntrustedPromptSlices } from './promptInjectionGuard.js'
 
 /**
@@ -49,20 +51,20 @@ export function buildStressTestSnapshot({
   let pricedLegCount = 0
   let missingPriceCount = 0
   for (const change of changes) {
-    const price = Number(change.price)
-    const qty = Number(change.qty)
-    if (!(qty > 0)) continue // not a held position (sold/empty) — not a 缺價 case
-    if (!(price > 0)) {
+    const price = parseFormattedNumber(change.price)
+    const qty = parseFormattedNumber(change.qty)
+    if (!(qty != null && qty > 0)) continue // not a held position (sold/empty) — not a 缺價 case
+    if (!(price != null && price > 0)) {
       missingPriceCount += 1 // held but no resolvable price → 缺價, excluded from the total
       continue
     }
-    totalValueSum += Math.round(price * qty)
+    totalValueSum += calculateHoldingMarketValue(price, qty)
     pricedLegCount += 1
   }
   // null when NOTHING is priced (all-missing) so the prompt's unknown-total guard fires;
   // missingPriceCount lets the prompt disclose a partial total ("另有 N 檔缺價未納入") rather than
   // labelling the priced subset as the full 總市值.
-  const totalValue = pricedLegCount > 0 ? totalValueSum : null
+  const totalValue = pricedLegCount > 0 ? roundDecimal(totalValueSum, 0) : null
 
   return {
     changes,

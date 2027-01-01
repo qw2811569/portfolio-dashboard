@@ -12,6 +12,7 @@ import noComponentTrycatch from './eslint-rules/no-component-trycatch.js'
 import noSetstateInRender from './eslint-rules/no-setstate-in-render.js'
 import noInlineSoftState from './eslint-rules/no-inline-soft-state.js'
 import noMissingAsZero from './eslint-rules/no-missing-as-zero.js'
+import noMissingFinancialZero from './eslint-rules/no-missing-financial-zero.js'
 import noBrowserLocalDatetime from './eslint-rules/no-browser-local-datetime.js'
 import noIsfiniteNumberCoercion from './eslint-rules/no-isfinite-number-coercion.js'
 import noRawHoldingMetricReads from './eslint-rules/no-raw-holding-metric-reads.js'
@@ -49,6 +50,7 @@ export default [
           'no-setstate-in-render': noSetstateInRender,
           'no-inline-soft-state': noInlineSoftState,
           'no-missing-as-zero': noMissingAsZero,
+          'no-missing-financial-zero': noMissingFinancialZero,
           'no-browser-local-datetime': noBrowserLocalDatetime,
           'no-isfinite-number-coercion': noIsfiniteNumberCoercion,
           'no-raw-holding-metric-reads': noRawHoldingMetricReads,
@@ -87,6 +89,7 @@ export default [
       // `grandfathered/2026-06-21` for the migration backlog); NEW
       // `Number(x)||0` / `parseFloat(x)||0` / `Number(x)??0` is blocked.
       'codebase-rules/no-missing-as-zero': 'error',
+      'codebase-rules/no-missing-financial-zero': 'error',
       // browser-local-time-display gate (2026-06-27 · marathon R7). 'error' for CI teeth.
       // This class recurred instance-by-instance across #635/#636/#637 with no gate; this rule
       // blocks any NEW Date#toLocale{Time,Date}String / new Date().toLocaleString without a
@@ -109,17 +112,31 @@ export default [
     },
   },
   {
-    // Register only the finite-flow rule for src areas outside the legacy UI/lib scope above.
-    // This lets the nullable-coercion ratchet cover stores, contexts, and src root files without
-    // retro-enforcing the full component-oriented custom ruleset on those areas.
-    files: ['src/*.{js,jsx}', 'src/**/*.{js,jsx}'],
-    ignores: ['src/components/**', 'src/hooks/**', 'src/pages/**', 'src/lib/**'],
+    // Register data-boundary rules for src areas outside the legacy UI/lib scope above,
+    // including stores, contexts, src root files, and `.mjs` modules (e.g. src/lib/contracts/index.mjs).
+    files: ['src/*.{js,jsx,mjs}', 'src/**/*.{js,jsx,mjs}'],
+    ignores: [
+      'src/components/**/*.{js,jsx}',
+      'src/hooks/**/*.{js,jsx}',
+      'src/pages/**/*.{js,jsx}',
+      'src/lib/**/*.{js,jsx}',
+    ],
+    languageOptions: {
+      ecmaVersion: 'latest',
+      sourceType: 'module',
+    },
     plugins: {
       'codebase-rules': {
         rules: {
+          'no-missing-as-zero': noMissingAsZero,
+          'no-missing-financial-zero': noMissingFinancialZero,
           'no-isfinite-number-coercion': noIsfiniteNumberCoercion,
         },
       },
+    },
+    rules: {
+      'codebase-rules/no-missing-as-zero': 'error',
+      'codebase-rules/no-missing-financial-zero': 'error',
     },
   },
   {
@@ -136,6 +153,7 @@ export default [
       'codebase-rules': {
         rules: {
           'no-missing-as-zero': noMissingAsZero,
+          'no-missing-financial-zero': noMissingFinancialZero,
           'no-isfinite-number-coercion': noIsfiniteNumberCoercion,
           'no-browser-local-datetime': noBrowserLocalDatetime,
         },
@@ -150,7 +168,31 @@ export default [
     },
     rules: {
       'codebase-rules/no-missing-as-zero': 'error',
+      'codebase-rules/no-missing-financial-zero': 'error',
       'codebase-rules/no-browser-local-datetime': 'error',
+    },
+  },
+  {
+    // Extend only the two missing-as-zero gates to api/**/*.mjs without expanding other rules.
+    files: ['api/**/*.mjs'],
+    plugins: {
+      'codebase-rules': {
+        rules: {
+          'no-missing-as-zero': noMissingAsZero,
+          'no-missing-financial-zero': noMissingFinancialZero,
+        },
+      },
+    },
+    languageOptions: {
+      ecmaVersion: 'latest',
+      sourceType: 'module',
+      globals: {
+        ...globals.node,
+      },
+    },
+    rules: {
+      'codebase-rules/no-missing-as-zero': 'error',
+      'codebase-rules/no-missing-financial-zero': 'error',
     },
   },
   {

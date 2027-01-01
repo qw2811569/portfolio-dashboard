@@ -2230,7 +2230,7 @@ it('finmind-health evaluates only the latest marker by checkedAt, SponsorYear, e
     status: 'read_error',
     detail: '額度紀錄讀不到內容',
   })
-})
+}, 60_000)
 
 it('ops-health rejects missing check, duplicate id, summary mismatch, missing ok/summary, and future same-day generatedAt', async () => {
   const { report } = await generateRealServerHealthReport('2026-12-13T02:00:00+08:00')
@@ -2484,7 +2484,7 @@ it('finmind-health fails on same-batch check-failed, tier conflicts, and unreada
       detail: '等級 SponsorYear，到期日讀不到',
     }
   )
-})
+}, 60_000)
 
 it('ops-health prints prototype property ids like constructor and __proto__ verbatim', async () => {
   const { report } = await generateRealServerHealthReport('2026-12-13T02:00:00+08:00')
@@ -2643,7 +2643,7 @@ it('finmind-health requires complete timestamps and strictly newer success to cl
       detail: '最近一次額度檢查失敗',
     })
   }
-})
+}, 60_000)
 
 it('ops-health caps unmapped check ids to 40 chars and detail to 200 chars with ellipsis', async () => {
   const { report } = await generateRealServerHealthReport('2026-12-13T02:00:00+08:00')

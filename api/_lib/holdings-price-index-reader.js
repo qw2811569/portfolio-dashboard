@@ -5,6 +5,7 @@
 // H1–H9). Pure logic: every read comes in through an injected function so the handler owns the I/O.
 
 import { isTradingDay } from '../../src/lib/market.js'
+import { addUtcDays, tradingDaysBetween as hpiTradingDaysBetween } from './hpi-trading-days.js'
 import { toNullableNumber } from '../../src/lib/numericUtils.js'
 import { calculateX1ZScore } from '../../src/lib/x1ZScore.js'
 import { evaluateBenchmarkAdmission } from './benchmark-lane-verifier.js'
@@ -24,8 +25,6 @@ export const HPI_DISCLOSURES = Object.freeze([
 export const DRAWDOWN_MIN_OBSERVATIONS = 7
 export const VS_BENCHMARK_LINKS = 20
 export const BENCHMARK_DISCOVERY_DAYS = 16
-// same bound as the runner's calendar walk (api/_lib/hpi-runner/runner.js CALENDAR_BOUND_DAYS)
-const CALENDAR_BOUND_DAYS = 45
 const INDEX_SCALE = 12n
 
 /** A reader-side inconsistency in stored data: mapped to `storage_unavailable`, never 500. */
@@ -37,30 +36,11 @@ export class ReaderDataError extends Error {
   }
 }
 
-function addDays(date, days) {
-  const cursor = new Date(`${date}T00:00:00Z`)
-  cursor.setUTCDate(cursor.getUTCDate() + days)
-  return cursor.toISOString().slice(0, 10)
-}
-
-function nextTradingDay(date, calendar) {
-  for (let i = 1; i <= CALENDAR_BOUND_DAYS; i += 1) {
-    const candidate = addDays(date, i)
-    if (calendar(candidate)) return candidate
-  }
-  throw new ReaderDataError(`no trading day within ${CALENDAR_BOUND_DAYS} days after ${date}`)
-}
-
-/** Trading days in [start, end], inclusive — the same walk as the runner's `tradingDaysBetween`. */
+/** Trading days in [start, end], inclusive — delegated to the shared HPI calendar walk. */
 export function tradingDaysBetween(start, end, calendar = isTradingDay) {
-  const out = []
-  if (!(start <= end)) return out
-  let day = calendar(start) ? start : nextTradingDay(start, calendar)
-  while (day <= end) {
-    out.push(day)
-    day = nextTradingDay(day, calendar)
-  }
-  return out
+  return hpiTradingDaysBetween(start, end, calendar, {
+    createBoundError: (message) => new ReaderDataError(message),
+  })
 }
 
 /** `"1.234567890123"` → 1234567890123n (scale 12); the record grammar already fixed the shape. */
@@ -159,7 +139,7 @@ export function latestConsecutiveLinks(records) {
 export async function discoverBenchmarkKey({ link, readBenchmark }) {
   let diagnostic = null
   for (let offset = 1; offset <= BENCHMARK_DISCOVERY_DAYS; offset += 1) {
-    const storageDate = addDays(link.date, offset)
+    const storageDate = addUtcDays(link.date, offset)
     let read
     try {
       read = await readBenchmark(storageDate)

@@ -62,14 +62,73 @@ describe('finmind-cross-source · institutional bucketing (parity with /api/finm
     expect(out[0]).toEqual({ date: '2026-04-10', foreign: 400, investment: 0, dealer: 0 })
   })
 
-  it('does not turn boolean/array buy-sell fields into non-zero institutional flow', () => {
+  it('marks boolean/array buy-sell fields as null instead of coercing to non-zero or fake zero', () => {
     const [row] = transformInstitutionalRows([
       { date: '2026-04-10', name: 'Foreign_Investor', buy: true, sell: [5] },
       { date: '2026-04-10', name: 'Investment_Trust', buy: '10', sell: 0 },
     ])
 
-    expect(row.foreign).toBe(0)
+    expect(row.foreign).toBeNull()
     expect(row.investment).toBe(10)
+  })
+
+  it('G2: marks bucket null when either buy or sell is missing/null/empty/dash, poisons multi-row buckets in any order, parses "1,080", and keeps genuine 0', () => {
+    const missingCases = [
+      [
+        'missing key',
+        (r) => {
+          const { sell: _omit, ...rest } = r
+          return rest
+        },
+      ],
+      ['null', (r) => ({ ...r, sell: null })],
+      ['empty string', (r) => ({ ...r, sell: '' })],
+      ['em-dash', (r) => ({ ...r, sell: '—' })],
+    ]
+    for (const [label, mutate] of missingCases) {
+      // Single row missing sell
+      const [singleSell] = transformInstitutionalRows([
+        mutate({ date: '2026-06-18', name: 'Foreign_Investor', buy: 5000, sell: 1000 }),
+        { date: '2026-06-18', name: 'Investment_Trust', buy: '1,080', sell: '80' },
+        { date: '2026-06-18', name: 'Dealer_self', buy: 0, sell: 0 },
+      ])
+      expect(singleSell.foreign, `single sell ${label}`).toBeNull()
+      expect(singleSell.investment, `formatted 1,080 ${label}`).toBe(1000)
+      expect(singleSell.dealer, `genuine zero ${label}`).toBe(0)
+
+      // Single row missing buy
+      const missingBuyVal =
+        label === 'missing key'
+          ? undefined
+          : label === 'null'
+            ? null
+            : label === 'empty string'
+              ? ''
+              : '—'
+      const buyRow =
+        label === 'missing key'
+          ? { date: '2026-06-18', name: 'Foreign_Investor', sell: 1000 }
+          : { date: '2026-06-18', name: 'Foreign_Investor', buy: missingBuyVal, sell: 1000 }
+      const [singleBuy] = transformInstitutionalRows([buyRow])
+      expect(singleBuy.foreign, `single buy ${label}`).toBeNull()
+
+      // Two rows in the same bucket (Foreign_Investor + Foreign_Dealer_Self): one missing poisons the bucket regardless of order
+      const validRow = { date: '2026-06-18', name: 'Foreign_Investor', buy: 5000, sell: 1000 }
+      const brokenRow = mutate({
+        date: '2026-06-18',
+        name: 'Foreign_Dealer_Self',
+        buy: 2000,
+        sell: 500,
+      })
+      expect(
+        transformInstitutionalRows([validRow, brokenRow])[0].foreign,
+        `valid->broken ${label}`
+      ).toBeNull()
+      expect(
+        transformInstitutionalRows([brokenRow, validRow])[0].foreign,
+        `broken->valid ${label}`
+      ).toBeNull()
+    }
   })
 })
 
@@ -100,8 +159,11 @@ describe('finmind-cross-source · margin', () => {
     const out = transformMarginRows(rows)
     expect(out.map((r) => r.date)).toEqual(['2026-04-10', '2026-04-09'])
     expect(out[0].marginBalance).toBeNull()
-    // buy/sell stay 0 (present row, untraded side); only balances go null
-    expect(out[0].marginBuy).toBe(0)
+    // G2: missing buy/sell stays null (FinMind emits numeric 0 for genuine untraded sides)
+    expect(out[0].marginBuy).toBeNull()
+    expect(out[0].marginSell).toBeNull()
+    expect(out[0].shortBuy).toBeNull()
+    expect(out[0].shortSell).toBeNull()
   })
 
   it('does not fabricate a −100% margin change when the newest balance is missing', () => {
@@ -127,22 +189,26 @@ describe('finmind-cross-source · margin', () => {
     }
   })
 
-  it('keeps accumulator zero semantics without coercing boolean/array buy-sell fields', () => {
+  it('keeps missing/boolean/array buy-sell fields as null while parsing "1,080" and preserving genuine 0', () => {
     const [row] = transformMarginRows([
       {
         date: '2026-04-10',
         MarginPurchaseBuy: true,
         MarginPurchaseSell: [2],
+        MarginPurchaseTodayBalance: '1,080',
         ShortSaleBuy: '3',
         ShortSaleSell: 0,
+        ShortSaleTodayBalance: '—',
       },
     ])
 
     expect(row).toMatchObject({
-      marginBuy: 0,
-      marginSell: 0,
+      marginBuy: null,
+      marginSell: null,
+      marginBalance: 1080,
       shortBuy: 3,
       shortSell: 0,
+      shortBalance: null,
     })
   })
 })
@@ -194,5 +260,18 @@ describe('finmind-cross-source · deriveFinmindChipMetrics (reuses the snapshot 
     }
     expect(deriveFinmindChipMetrics([], [])).toEqual(empty)
     expect(deriveFinmindChipMetrics(null, undefined)).toEqual(empty)
+  })
+
+  it('G2: deriveFinmindChipMetrics returns inst=null when one institutional side is missing on any day in the 5-day window', () => {
+    const instRaw = [
+      { date: '2026-06-18', name: 'Foreign_Investor', buy: 1_200_000, sell: 200_000 },
+      { date: '2026-06-18', name: 'Foreign_Dealer_Self', buy: 50_000, sell: '—' },
+      { date: '2026-06-17', name: 'Foreign_Investor', buy: '1,080', sell: '80' },
+      { date: '2026-06-16', name: 'Foreign_Investor', buy: 0, sell: 0 },
+      { date: '2026-06-15', name: 'Foreign_Investor', buy: 0, sell: 0 },
+      { date: '2026-06-12', name: 'Foreign_Investor', buy: 0, sell: 0 },
+    ]
+    const got = deriveFinmindChipMetrics(instRaw, [])
+    expect(got.inst).toBeNull()
   })
 })

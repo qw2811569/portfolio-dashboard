@@ -1,4 +1,4 @@
-import { toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber } from './numericUtils.js'
 import { isMarketHoliday } from './twse-holidays.js'
 
 // Audit Phase 2A R2 (Codex P1 #4) — `Number(true) === 1` previously
@@ -22,15 +22,16 @@ function normalizeDateKey(value) {
 
 function readFlow(row, keys) {
   for (const key of keys) {
-    const value = toNullableNumber(row?.[key])
+    const value = parseFormattedNumber(row?.[key])
     if (value != null) return value
   }
   return null
 }
 
 function signOf(value) {
-  const number = toNullableNumber(value)
-  if (number == null || number === 0) return 0
+  const number = parseFormattedNumber(value)
+  if (number == null) return null
+  if (number === 0) return 0
   return number > 0 ? 1 : -1
 }
 
@@ -89,6 +90,7 @@ function normalizeRows(rows = []) {
 function computeSignedStreak(rows, key) {
   if (rows.length === 0) return 0
   const latestSign = signOf(rows[0]?.[key])
+  if (latestSign == null) return null
   if (latestSign === 0) return 0
 
   let count = 1
@@ -119,7 +121,7 @@ export function getDominantInstitutionalStreakDays(streak = {}) {
 export function computeInstitutionalStreak(institutional = []) {
   const rows = normalizeRows(institutional)
   const lastBuyDate = rows.find(
-    (row) => signOf(row.foreign) > 0 || signOf(row.trust) > 0 || signOf(row.dealer) > 0
+    (row) => signOf(row.foreign) === 1 || signOf(row.trust) === 1 || signOf(row.dealer) === 1
   )?.date
 
   return {

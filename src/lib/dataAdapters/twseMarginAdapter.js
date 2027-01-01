@@ -18,7 +18,6 @@ import {
   normalizeOfficialDate,
   normalizeStockCode,
   officialFallbackReason,
-  parseNumberValue,
   parseNullableNumber,
   postTpexJson,
   resolveQueryDate,
@@ -174,28 +173,30 @@ function normalizeTwseMarginRow(row = {}) {
   const code = normalizeStockCode(row.code)
   if (!date || !code) return null
 
+  // Raw TWSE MI_MARGN probe (2026-11-10, 12-23, 12-30, 12-31) showed 0
+  // blank/'--' numeric cells and '0' for untraded sides; preserve null from parseTwseNumber.
   return attachChipsRawObservation(
     {
       date,
       code,
       stock_id: code,
       stockName: row.name || row.shortName || null,
-      marginBuy: parseNumberValue(row.marginBuy),
-      marginSell: parseNumberValue(row.marginSell),
-      marginCashRepayment: parseNumberValue(row.marginCashRepayment),
+      marginBuy: parseNullableNumber(row.marginBuy),
+      marginSell: parseNullableNumber(row.marginSell),
+      marginCashRepayment: parseNullableNumber(row.marginCashRepayment),
       // ROOT-A: balances are nullable (missing = unknown, not 0) to match the
       // FinMind margin contract — else the same stock shows different chip signals
       // depending on which adapter served it.
       marginBalance: parseNullableNumber(row.marginBalance),
       marginPrevBalance: parseNullableNumber(row.marginPrevBalance),
-      marginLimit: parseNumberValue(row.marginLimit),
-      shortBuy: parseNumberValue(row.shortBuy),
-      shortSell: parseNumberValue(row.shortSell),
-      shortStockRepayment: parseNumberValue(row.shortStockRepayment),
+      marginLimit: parseNullableNumber(row.marginLimit),
+      shortBuy: parseNullableNumber(row.shortBuy),
+      shortSell: parseNullableNumber(row.shortSell),
+      shortStockRepayment: parseNullableNumber(row.shortStockRepayment),
       shortBalance: parseNullableNumber(row.shortBalance),
       shortPrevBalance: parseNullableNumber(row.shortPrevBalance),
-      shortLimit: parseNumberValue(row.shortLimit),
-      offset: parseNumberValue(row.offset),
+      shortLimit: parseNullableNumber(row.shortLimit),
+      offset: parseNullableNumber(row.offset),
       note: String(row.note || '').trim() || null,
     },
     row.coreObservation
@@ -207,6 +208,8 @@ function normalizeTpexMarginRow(row = [], date = '') {
   const code = normalizeStockCode(row?.[0])
   if (!normalizedDate || !code) return null
 
+  // Raw TPEx margin/balance probe (2026-11-10, 12-23, 12-30, 12-31) showed 0
+  // blank/'--' numeric cells and '0' for untraded sides; blank/'--'/'—' stays null.
   return attachChipsRawObservation(
     {
       date: normalizedDate,
@@ -214,22 +217,22 @@ function normalizeTpexMarginRow(row = [], date = '') {
       stock_id: code,
       stockName: String(row[1] || '').trim() || null,
       marginPrevBalance: parseNullableNumber(row[2]),
-      marginBuy: parseNumberValue(row[3]),
-      marginSell: parseNumberValue(row[4]),
-      marginCashRepayment: parseNumberValue(row[5]),
+      marginBuy: parseNullableNumber(row[3]),
+      marginSell: parseNullableNumber(row[4]),
+      marginCashRepayment: parseNullableNumber(row[5]),
       marginBalance: parseNullableNumber(row[6]),
-      marginFinanceBalance: parseNumberValue(row[7]),
-      marginUsage: parseNumberValue(row[8]),
-      marginLimit: parseNumberValue(row[9]),
+      marginFinanceBalance: parseNullableNumber(row[7]),
+      marginUsage: parseNullableNumber(row[8]),
+      marginLimit: parseNullableNumber(row[9]),
       shortPrevBalance: parseNullableNumber(row[10]),
-      shortSell: parseNumberValue(row[11]),
-      shortBuy: parseNumberValue(row[12]),
-      shortStockRepayment: parseNumberValue(row[13]),
+      shortSell: parseNullableNumber(row[11]),
+      shortBuy: parseNullableNumber(row[12]),
+      shortStockRepayment: parseNullableNumber(row[13]),
       shortBalance: parseNullableNumber(row[14]),
-      shortFinanceBalance: parseNumberValue(row[15]),
-      shortUsage: parseNumberValue(row[16]),
-      shortLimit: parseNumberValue(row[17]),
-      offset: parseNumberValue(row[18]),
+      shortFinanceBalance: parseNullableNumber(row[15]),
+      shortUsage: parseNullableNumber(row[16]),
+      shortLimit: parseNullableNumber(row[17]),
+      offset: parseNullableNumber(row[18]),
       note: String(row[19] || '').trim() || null,
     },
     row.coreObservation

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   buildBudgetedBrainContext,
   buildBudgetedCoverageContext,
@@ -257,6 +257,32 @@ describe('lib/promptBudget', () => {
         ).toBeNull()
       }
       expect(resolveHoldingPromptWeight({ value: null, price: 100, cost: 90, qty: '—' })).toBeNull()
+    })
+
+    it('PD-105 m2: delegates price*qty and cost*qty weights to holdingMath without changing sort order', async () => {
+      vi.resetModules()
+      const mvMock = vi.fn(() => 888.5)
+      const costMock = vi.fn(() => 444.25)
+      vi.doMock('../../src/lib/holdingMath.js', async (importOriginal) => {
+        const actual = await importOriginal()
+        return {
+          ...actual,
+          calculateHoldingMarketValue: mvMock,
+          calculateHoldingCostBasis: costMock,
+        }
+      })
+      try {
+        const { resolveHoldingPromptWeight: resolveWithMock } =
+          await import('../../src/lib/promptBudget.js')
+        expect(resolveWithMock({ price: 10.4, qty: 1, cost: 8 })).toBe(888.5)
+        expect(mvMock).toHaveBeenCalledWith(10.4, 1)
+
+        expect(resolveWithMock({ price: 0, qty: 2, cost: 8 })).toBe(444.25)
+        expect(costMock).toHaveBeenCalledWith(8, 2)
+      } finally {
+        vi.doUnmock('../../src/lib/holdingMath.js')
+        vi.resetModules()
+      }
     })
 
     it('sorts genuine 0 before null/missing weight in buildBudgetedHoldingSummary', () => {

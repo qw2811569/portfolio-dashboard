@@ -108,6 +108,8 @@ export function useAppRuntimeWorkflowArgs({
       overviewPortfolios: derived.overviewPortfolios,
       overviewTotalValue: derived.overviewTotalValue,
       overviewTotalPnl: derived.overviewTotalPnl,
+      overviewPnlReason: derived.overviewPnlReason,
+      overviewQuoteDates: derived.overviewQuoteDates,
       overviewDuplicateHoldings: derived.overviewDuplicateHoldings,
       overviewPendingItems: derived.overviewPendingItems,
       urgentCount: derived.urgentCount,

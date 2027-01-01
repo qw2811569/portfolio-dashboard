@@ -461,12 +461,7 @@ describe('PD-98 wiring canary: Rule 6 holding day P&L & Rule 7 reverse-prev-clos
       { resolveRowExactTodayPnl, summarizeTodayPnlCoverage },
       { buildFixedClosingChanges },
       { buildFixedMarketNote },
-      {
-        buildIndustryAllocation,
-        buildRollCallGroupTotals,
-        buildRollCallRows,
-        buildThemeSections,
-      },
+      { buildIndustryAllocation, buildRollCallGroupTotals, buildRollCallRows, buildThemeSections },
       { resolveHoldingGlanceMetric, summarizeHoldingsGlance },
       { rankTodayPriority },
     ] = await Promise.all([
@@ -518,9 +513,9 @@ describe('PD-98 wiring canary: Rule 6 holding day P&L & Rule 7 reverse-prev-clos
     const reportStub = { changes: [row] }
     const builtRows = buildRollCallRows([printHolding], [row])
     expect(buildThemeSections(builtRows, reportStub)[0]?.groupContribution).toBe(DAY_PNL_SENTINEL)
-    expect(
-      buildIndustryAllocation([printHolding], [row], 11, builtRows)[0]?.todayPnl
-    ).toBe(DAY_PNL_SENTINEL)
+    expect(buildIndustryAllocation([printHolding], [row], 11, builtRows)[0]?.todayPnl).toBe(
+      DAY_PNL_SENTINEL
+    )
     expect(buildRollCallGroupTotals(builtRows).ai_semi).toBe(DAY_PNL_SENTINEL)
 
     // 6. holdingsGlanceMetrics (resolveHoldingGlanceMetric + summarizeHoldingsGlance)

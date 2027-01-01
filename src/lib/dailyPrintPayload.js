@@ -816,7 +816,9 @@ export function buildThemeSections(rollCallRows, dailyReport, precomputedGroupTo
       industryGroup,
       changePct: toNullableNumber(rawRow.changePct),
       todayPnl: toNullableNumber(rawRow.todayPnl),
-      ...('exactTodayPnl' in rawRow ? { exactTodayPnl: toNullableNumber(rawRow.exactTodayPnl) } : {}),
+      ...('exactTodayPnl' in rawRow
+        ? { exactTodayPnl: toNullableNumber(rawRow.exactTodayPnl) }
+        : {}),
       cumulativePnl: toNullableNumber(rawRow.cumulativePnl),
       daysHeld: toNullableNumber(rawRow.daysHeld),
       ...(rawRow.missingReason !== undefined ? { missingReason: rawRow.missingReason } : {}),

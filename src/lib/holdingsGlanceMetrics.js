@@ -352,7 +352,8 @@ function buildHoldingGlanceEntries({
           holding,
           dossier,
           code,
-          name: String(holding?.name || dossier?.name || dossier?.displayName || code).trim() || code,
+          name:
+            String(holding?.name || dossier?.name || dossier?.displayName || code).trim() || code,
           market: String(holding?.market || dossier?.market || holding?.exchange || 'TW').trim(),
           industry:
             holding?.industry ||

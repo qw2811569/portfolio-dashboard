@@ -46,7 +46,10 @@ import path from 'node:path'
 import { normalizeClockHour, storageDateDaysAgo } from '../src/lib/datetime.js'
 import { isTradingDay, resolveLastTradingDayKey } from '../src/lib/market.js'
 import { classifyMarketDate } from '../src/lib/twse-holidays.js'
-import { normalizeFinancialStatementRows } from '../src/lib/finmindPeriodUtils.js'
+import {
+  normalizeFinancialStatementRows,
+  sanitizeFinancialStatementRow,
+} from '../src/lib/finmindPeriodUtils.js'
 import { toNullableNumber } from '../src/lib/numericUtils.js'
 import {
   normalizeBalanceSheetRow,
@@ -665,6 +668,10 @@ async function writeServerCachePayload({
 function buildServerCacheHitPayload(cached) {
   const payload = cached.payload
   const provenance = payload.provenance
+  const data =
+    payload.dataset === 'financials' && Array.isArray(payload.data)
+      ? payload.data.map(sanitizeFinancialStatementRow)
+      : payload.data
   return {
     success: true,
     dataset: payload.dataset,
@@ -672,7 +679,7 @@ function buildServerCacheHitPayload(cached) {
     startDate: payload.startDate,
     endDate: payload.endDate,
     count: payload.count,
-    data: payload.data,
+    data,
     ...(payload.rangeCoverage !== undefined
       ? { errors: [], rangeCoverage: completeMarketCacheRangeCoverage(payload) }
       : {}),

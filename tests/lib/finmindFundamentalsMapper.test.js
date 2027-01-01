@@ -521,5 +521,28 @@ describe('lib/dataAdapters/finmindFundamentalsMapper', () => {
       expect(result.entry.roe).toBeCloseTo(15, 1)
       expect(result.entry.note).toContain('statementPeriodMode=standalone-monthly-verified')
     })
+
+    it('PD-96 B5: treats legacy cached corrupted 2025Q4 row (partial-month overwrite) as missing Revenue/grossMargin', () => {
+      // Shape observed on 16 cached files in runtime finmind-cache (2025-12-24..2026-12-24):
+      // no monthlyRevenueMonths field, reported-unverified + revenue-period-mismatch, and
+      // Revenue overwritten with the 1-month monthlyRevenueQuarterSum.
+      const legacyBrokenRow = {
+        date: '2025-12-31',
+        quarter: '2025Q4',
+        statementPeriodMode: 'reported-unverified',
+        monthlyRevenueQuarterSum: 100_000,
+        reportedRevenue: 300_000,
+        Revenue: 100_000,
+        GrossProfit: 120_000,
+        EPS: 3.5,
+        statementWarnings: ['revenue-period-mismatch:300000:100000:4'],
+      }
+      const result = mapFinMindToFundamentals(
+        { revenue: [], financials: [legacyBrokenRow], balanceSheet: [] },
+        { code: '2330', now: new Date('2026-12-24T07:00:00.000Z') }
+      )
+      expect(result).not.toBeNull()
+      expect(result.entry.grossMargin).toBeNull()
+    })
   })
 })

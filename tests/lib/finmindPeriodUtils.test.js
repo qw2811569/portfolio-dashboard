@@ -228,4 +228,99 @@ describe('normalizeFinancialStatementRows cumulative decumulation', () => {
       statementWarnings: ['eps-appears-standalone'],
     })
   })
+
+  describe('PD-96 B5: require all 3 months for quarterly revenue sum and cascade null to grossMargin', () => {
+    it.each([
+      ['missing Dec row (2 months only)', [
+        { revenueYear: 2025, revenueMonth: 10, revenue: 100_000 },
+        { revenueYear: 2025, revenueMonth: 11, revenue: 100_000 },
+      ]],
+      ['single Dec row only (real 2025Q4 production failure)', [
+        { revenueYear: 2025, revenueMonth: 12, revenue: 100_000 },
+      ]],
+      ['null revenue in Dec', [
+        { revenueYear: 2025, revenueMonth: 10, revenue: 100_000 },
+        { revenueYear: 2025, revenueMonth: 11, revenue: 100_000 },
+        { revenueYear: 2025, revenueMonth: 12, revenue: null },
+      ]],
+      ['empty string revenue in Dec', [
+        { revenueYear: 2025, revenueMonth: 10, revenue: 100_000 },
+        { revenueYear: 2025, revenueMonth: 11, revenue: 100_000 },
+        { revenueYear: 2025, revenueMonth: 12, revenue: '' },
+      ]],
+      ['em-dash revenue in Dec', [
+        { revenueYear: 2025, revenueMonth: 10, revenue: 100_000 },
+        { revenueYear: 2025, revenueMonth: 11, revenue: 100_000 },
+        { revenueYear: 2025, revenueMonth: 12, revenue: '—' },
+      ]],
+      ['missing revenue key in Dec', [
+        { revenueYear: 2025, revenueMonth: 10, revenue: 100_000 },
+        { revenueYear: 2025, revenueMonth: 11, revenue: 100_000 },
+        { revenueYear: 2025, revenueMonth: 12 },
+      ]],
+    ])(
+      'returns null monthlyRevenueQuarterSum, Revenue, and grossMargin for %s',
+      (_label, revenueRows) => {
+        const rows = normalizeFinancialStatementRows(
+          [{ date: '2025-12-31', Revenue: 300_000, GrossProfit: 150_000, EPS: 5 }],
+          revenueRows
+        )
+        const q4 = findQuarter(rows, '2025Q4')
+        expect(q4.monthlyRevenueQuarterSum).toBeNull()
+        expect(q4.Revenue).toBeNull()
+        expect(q4.reportedRevenue).toBe(300_000)
+        expect(q4.statementWarnings).toContain('incomplete-monthly-revenue')
+
+        const mapped = mapFinMindToFundamentals(
+          { financials: rows, revenue: revenueRows },
+          { code: '2330', now: new Date('2026-12-24T07:00:00.000Z') }
+        )
+        expect(mapped?.entry.grossMargin).toBeNull()
+      }
+    )
+
+    it('parses formatted monthly revenue "1,080" and preserves genuine 0 across all 3 months', () => {
+      const formattedRows = normalizeFinancialStatementRows(
+        [{ date: '2025-12-31', Revenue: '3,240', GrossProfit: '1,080', EPS: 1 }],
+        [
+          { revenueYear: 2025, revenueMonth: 10, revenue: '1,080' },
+          { revenueYear: 2025, revenueMonth: 11, revenue: '1,080' },
+          { revenueYear: 2025, revenueMonth: 12, revenue: '1,080' },
+        ]
+      )
+      expect(findQuarter(formattedRows, '2025Q4')).toMatchObject({
+        monthlyRevenueQuarterSum: 3240,
+        Revenue: 3240,
+        statementPeriodMode: 'standalone-monthly-verified',
+        monthlyRevenueMonths: [10, 11, 12],
+      })
+
+      const zeroRows = normalizeFinancialStatementRows(
+        [{ date: '2025-12-31', Revenue: 0, GrossProfit: 0, EPS: 0 }],
+        [
+          { revenueYear: 2025, revenueMonth: 10, revenue: 0 },
+          { revenueYear: 2025, revenueMonth: 11, revenue: 0 },
+          { revenueYear: 2025, revenueMonth: 12, revenue: 0 },
+        ]
+      )
+      expect(findQuarter(zeroRows, '2025Q4')).toMatchObject({
+        monthlyRevenueQuarterSum: 0,
+        Revenue: 0,
+        statementPeriodMode: 'standalone-monthly-verified',
+        monthlyRevenueMonths: [10, 11, 12],
+      })
+    })
+
+    it('does not treat missing prior quarters as 0 in YTD or H2 cumulative checks', () => {
+      // Only Q4 has all 3 months (300k); Q3 is missing. Reported Q4 revenue is 300k (standalone),
+      // while another row with reported=300k must NOT accidentally match H2=0+300k.
+      const rows = normalizeFinancialStatementRows(
+        [{ date: '2025-12-31', Revenue: 600_000, GrossProfit: 200_000, EPS: 6 }],
+        monthlyRevenueRows(10, 12)
+      )
+      const q4 = findQuarter(rows, '2025Q4')
+      expect(q4.monthlyRevenueQuarterSum).toBe(300_000)
+      expect(q4.statementPeriodMode).toBe('reported-unverified')
+    })
+  })
 })

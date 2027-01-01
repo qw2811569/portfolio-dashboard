@@ -343,4 +343,218 @@ describe('PD-70 item #6 · backup import qty validation', () => {
     expect(validated.normalizedStorage['pf-me-holdings-v2']).toHaveLength(3)
     expect(validated.normalizedStorage['pf-p-other-holdings-v2']).toHaveLength(2)
   })
+
+  it.each([
+    ['string', 'not-an-array'],
+    ['object', { code: '2330', qty: 100 }],
+    ['null', null],
+    ['array containing non-object row', [{ code: '2330', qty: 100 }, 'bad-row']],
+  ])(
+    'rejects backup import when holdings field is %s and leaves existing storage untouched',
+    async (_label, badHoldings) => {
+      const before = memoryStorage.dump()
+      const flashSaved = vi.fn()
+      const { result } = renderHook(() =>
+        useLocalBackupWorkflow({
+          requestConfirmation: async () => true,
+          flashSaved,
+        })
+      )
+
+      const file = makeBackupFile({
+        version: 1,
+        app: 'portfolio-dashboard',
+        storage: {
+          'pf-schema-version': 3,
+          'pf-me-holdings-v2': badHoldings,
+        },
+      })
+
+      await act(async () => {
+        await result.current.importLocalBackup({ target: { files: [file], value: 'backup.json' } })
+      })
+
+      expect(flashSaved).toHaveBeenCalled()
+      expect(String(flashSaved.mock.calls.at(-1)?.[0] || '')).toContain(
+        '備份檔 schema 不符合匯入格式'
+      )
+      expect(memoryStorage.dump()).toEqual(before)
+    }
+  )
+
+  it('rejects non-array holdings in legacy backup keys (pf-holdings-v2 and data.holdings) and allows empty array or absent holdings key', () => {
+    expect(() =>
+      validateBackupImportPayload({
+        version: 1,
+        app: 'portfolio-dashboard',
+        storage: {
+          'pf-schema-version': 3,
+          'pf-holdings-v2': 'not-an-array',
+        },
+      })
+    ).toThrow('備份檔 schema 不符合匯入格式')
+
+    expect(() =>
+      validateBackupImportPayload({
+        version: 1,
+        app: 'portfolio-dashboard',
+        data: {
+          'pf-schema-version': 3,
+          holdings: null,
+        },
+      })
+    ).toThrow('備份檔 schema 不符合匯入格式')
+
+    const emptyHoldings = validateBackupImportPayload({
+      version: 1,
+      app: 'portfolio-dashboard',
+      storage: {
+        'pf-schema-version': 3,
+        'pf-me-holdings-v2': [],
+      },
+    })
+    expect(emptyHoldings.normalizedStorage['pf-me-holdings-v2']).toEqual([])
+
+    const withoutHoldings = validateBackupImportPayload({
+      version: 1,
+      app: 'portfolio-dashboard',
+      storage: {
+        'pf-schema-version': 3,
+        'pf-me-notes-v1': { customNotes: 'only-notes' },
+      },
+    })
+    expect(withoutHoldings.normalizedStorage['pf-me-holdings-v2']).toBeUndefined()
+  })
+
+  it('prefers canonical holdings key over legacy alias regardless of key order, and keeps legacy-only imports working', async () => {
+    const validRow = [{ code: '2330', name: '台積電', qty: 100, cost: 900 }]
+
+    const canonicalFirst = validateBackupImportPayload({
+      version: 1,
+      app: 'portfolio-dashboard',
+      storage: {
+        'pf-schema-version': 3,
+        'pf-me-holdings-v2': validRow,
+        'pf-holdings-v2': [],
+      },
+    })
+    expect(canonicalFirst.normalizedStorage['pf-me-holdings-v2']).toEqual(validRow)
+
+    const legacyFirst = validateBackupImportPayload({
+      version: 1,
+      app: 'portfolio-dashboard',
+      storage: {
+        'pf-schema-version': 3,
+        'pf-holdings-v2': [],
+        'pf-me-holdings-v2': validRow,
+      },
+    })
+    expect(legacyFirst.normalizedStorage['pf-me-holdings-v2']).toEqual(validRow)
+
+    const legacyOnly = validateBackupImportPayload({
+      version: 1,
+      app: 'portfolio-dashboard',
+      storage: {
+        'pf-schema-version': 3,
+        'pf-holdings-v2': validRow,
+      },
+    })
+    expect(legacyOnly.normalizedStorage['pf-me-holdings-v2']).toEqual(validRow)
+
+    const before = memoryStorage.dump()
+    const flashSaved = vi.fn()
+    const { result } = renderHook(() =>
+      useLocalBackupWorkflow({
+        requestConfirmation: async () => true,
+        flashSaved,
+      })
+    )
+
+    const badCases = [
+      { 'pf-schema-version': 3, 'pf-me-holdings-v2': null, 'pf-holdings-v2': [] },
+      { 'pf-schema-version': 3, 'pf-holdings-v2': [], 'pf-me-holdings-v2': null },
+      { 'pf-schema-version': 3, 'pf-me-holdings-v2': 'corrupt', 'pf-holdings-v2': [] },
+      { 'pf-schema-version': 3, 'pf-holdings-v2': [], 'pf-me-holdings-v2': 'corrupt' },
+    ]
+    for (const storage of badCases) {
+      const file = makeBackupFile({ version: 1, app: 'portfolio-dashboard', storage })
+      await act(async () => {
+        await result.current.importLocalBackup({ target: { files: [file], value: 'backup.json' } })
+      })
+      expect(String(flashSaved.mock.calls.at(-1)?.[0] || '')).toContain(
+        '備份檔 schema 不符合匯入格式'
+      )
+      expect(memoryStorage.dump()).toEqual(before)
+    }
+  })
+
+  it('rejects non-empty holdings arrays that normalize to empty (including report-J-7 both orders, [{}], and blank codes) while allowing [], partial codeless rows, and standalone 0-share rows', async () => {
+    const before = memoryStorage.dump()
+    const flashSaved = vi.fn()
+    const { result } = renderHook(() =>
+      useLocalBackupWorkflow({
+        requestConfirmation: async () => true,
+        flashSaved,
+      })
+    )
+
+    const rejectStorages = [
+      {
+        'pf-schema-version': 3,
+        'pf-me-holdings-v2': [{ qty: 10 }],
+        'pf-holdings-v2': [{ code: '2330', qty: 20, cost: 1 }],
+      },
+      {
+        'pf-schema-version': 3,
+        'pf-holdings-v2': [{ code: '2330', qty: 20, cost: 1 }],
+        'pf-me-holdings-v2': [{ qty: 10 }],
+      },
+      {
+        'pf-schema-version': 3,
+        'pf-me-holdings-v2': [{}],
+      },
+      {
+        'pf-schema-version': 3,
+        'pf-me-holdings-v2': [{ code: '   ', qty: 10, cost: 100 }],
+      },
+    ]
+
+    for (const storage of rejectStorages) {
+      const file = makeBackupFile({ version: 1, app: 'portfolio-dashboard', storage })
+      await act(async () => {
+        await result.current.importLocalBackup({ target: { files: [file], value: 'backup.json' } })
+      })
+      expect(String(flashSaved.mock.calls.at(-1)?.[0] || '')).toContain(
+        '備份檔 schema 不符合匯入格式'
+      )
+      expect(memoryStorage.dump()).toEqual(before)
+    }
+
+    const emptyAllowed = validateBackupImportPayload({
+      version: 1,
+      app: 'portfolio-dashboard',
+      storage: { 'pf-schema-version': 3, 'pf-me-holdings-v2': [] },
+    })
+    expect(emptyAllowed.normalizedStorage['pf-me-holdings-v2']).toEqual([])
+
+    const partialCodelessAllowed = validateBackupImportPayload({
+      version: 1,
+      app: 'portfolio-dashboard',
+      storage: {
+        'pf-schema-version': 3,
+        'pf-me-holdings-v2': [{ qty: 10 }, { code: '2330', name: '台積電', qty: 100, cost: 900 }],
+      },
+    })
+    expect(partialCodelessAllowed.normalizedStorage['pf-me-holdings-v2']).toHaveLength(2)
+
+    const singleClearedAllowed = validateBackupImportPayload({
+      version: 1,
+      app: 'portfolio-dashboard',
+      storage: {
+        'pf-schema-version': 3,
+        'pf-me-holdings-v2': [{ code: '2317', name: '鴻海', qty: 0, cost: 140 }],
+      },
+    })
+    expect(singleClearedAllowed.normalizedStorage['pf-me-holdings-v2']).toHaveLength(1)
+  })
 })

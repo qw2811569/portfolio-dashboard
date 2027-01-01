@@ -1838,6 +1838,9 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
         ],
       ],
     ]) {
+      mem = installMemoryStorage()
+      __resetTradeAuditCacheForTests()
+      tradeApplyModule.clearLastSessionTradeBatch?.()
       const { audits, fetchImpl } = makeAuditCaptureFetch()
       const applied = await applyRealBatch({
         portfolioId: 'me',

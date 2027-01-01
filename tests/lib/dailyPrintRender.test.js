@@ -4,6 +4,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { normalizeDailyPrintPayload } from '../../src/lib/dailyPrintPayload.js'
 
 /**
  * The renderer is loaded as a side-effecting `<script>` inside
@@ -2053,6 +2054,41 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
     )
   })
 
+  it('PD-93 A1: renders todayPnlCoverageNote in kpi-today-pnl-sub for all-missing, partial, unknown, and complete', () => {
+    seedDom()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      totalTodayPnl: null,
+      portfolioReturnPct: null,
+      todayPnlCoverageNote: '20 檔今日無報價，未計入',
+    })
+    expect(document.querySelector('[data-print-bind="kpi-today-pnl"]').textContent).toBe('--')
+    expect(document.querySelector('[data-print-bind="kpi-today-pnl-sub"]').textContent).toBe(
+      '20 檔今日無報價，未計入'
+    )
+
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      totalTodayPnl: 1700,
+      portfolioReturnPct: 0.42,
+      todayPnlCoverageNote: '5 檔今日無報價，未計入',
+    })
+    expect(document.querySelector('[data-print-bind="kpi-today-pnl"]').textContent).toBe('+1,700')
+    expect(document.querySelector('[data-print-bind="kpi-today-pnl-sub"]').textContent).toBe(
+      '+0.42% · 5 檔今日無報價，未計入'
+    )
+
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      totalTodayPnl: 1700,
+      portfolioReturnPct: 0.42,
+      todayPnlCoverageNote: '',
+    })
+    expect(document.querySelector('[data-print-bind="kpi-today-pnl-sub"]').textContent).toBe(
+      '+0.42%'
+    )
+  })
+
   it('fix-5: uses 大盤 instead of 0050 across entire print page in insider-compressed mode while keeping normal mode verbatim', () => {
     const rawHtml = readFileSync(resolve('public/daily-report-print.html'), 'utf8')
     const parsedBody = new DOMParser().parseFromString(rawHtml, 'text/html').body.innerHTML
@@ -2152,5 +2188,269 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
         c.comparison
       )
     }
+  })
+
+  describe('PD-93 fix-2 · full render pipeline strips legacy fake-zero rows', () => {
+    it('renders zero "+0" across KPI, contributors, P8 checks, theme cards, and roll-call for a 20-row legacy fake-zero report', () => {
+      seedDomWithThemes()
+      const holdings = Array.from({ length: 20 }, (_, i) => ({
+        code: String(2300 + i),
+        name: `測試股${i}`,
+        industry: '半導體',
+        qty: 100,
+        price: 100,
+        value: 10000,
+      }))
+      const changes = holdings.map((h) => ({
+        code: h.code,
+        name: h.name,
+        price: 100,
+        change: null,
+        changePct: null,
+        todayPnl: 0,
+      }))
+      const payload = normalizeDailyPrintPayload({
+        dailyReport: {
+          id: 'legacy-20-fake-zero-pdf',
+          date: '2026/05/12',
+          time: '18:30',
+          analysisStage: 't1-confirmed',
+          totalTodayPnl: 0,
+          totalVal: 200000,
+          aiInsight: '',
+          changes,
+        },
+        holdings,
+        isPastArchiveExport: true,
+        viewMode: 'retail',
+      })
+      renderDailyPrint(payload)
+
+      expect(document.querySelector('[data-print-bind="kpi-today-pnl"]').textContent).toBe('--')
+      expect(document.querySelector('[data-print-bind="kpi-today-pnl-sub"]').textContent).toContain(
+        '20 檔今日無報價，未計入'
+      )
+      expect(document.querySelector('[data-print-bind="kpi-top-contrib-code"]').textContent).toBe(
+        '--'
+      )
+      expect(document.querySelector('[data-print-bind="kpi-top-contrib-sub"]').textContent).toBe(
+        '今日無顯著貢獻者'
+      )
+
+      const p8Checks = document.querySelector('[data-print-list="p8-checks-list"]').textContent
+      expect(p8Checks).toContain('今日無持倉異動可追蹤')
+      expect(p8Checks).not.toContain('+0')
+      expect(p8Checks).not.toContain('貢獻最大')
+      expect(p8Checks).not.toContain('今日順風')
+      expect(p8Checks).not.toContain('今日逆風')
+
+      expect(
+        document.querySelector('[data-print-bind="p8-editor-reflection"]').textContent
+      ).not.toContain('+0')
+      expect(
+        document.querySelector('[data-print-list="roll-call-rows"]').textContent
+      ).not.toContain('+0')
+      document.querySelectorAll('[data-print-list="theme-section"]').forEach((el) => {
+        expect(el.textContent).not.toContain('+0')
+        expect(el.textContent).not.toContain('領頭')
+        expect(el.textContent).not.toContain('拖累')
+      })
+      expect(document.body.textContent).not.toContain('+0')
+      expect(document.body.textContent).not.toContain('領頭')
+      expect(document.body.textContent).not.toContain('拖累')
+    })
+
+    it('keeps 15 genuine flat rows as 0 while excluding 5 all-null rows from contribution and tailwind/headwind', () => {
+      seedDomWithThemes()
+      const holdings = Array.from({ length: 20 }, (_, i) => ({
+        code: String(2300 + i),
+        name: `測試股${i}`,
+        industry: '半導體',
+        qty: 100,
+        price: 100,
+        value: 10000,
+      }))
+      const missingCodes = holdings.slice(15).map((h) => h.code)
+      const changes = holdings.map((h, i) =>
+        i < 15
+          ? { code: h.code, name: h.name, price: 100, change: 0, changePct: 0, todayPnl: 0 }
+          : {
+              code: h.code,
+              name: h.name,
+              price: 100,
+              change: null,
+              changePct: null,
+              todayPnl: null,
+            }
+      )
+      const payload = normalizeDailyPrintPayload({
+        dailyReport: {
+          id: 'legacy-15-flat-5-null-pdf',
+          date: '2026/05/12',
+          time: '18:30',
+          analysisStage: 't1-confirmed',
+          totalTodayPnl: 0,
+          totalVal: 200000,
+          aiInsight: '',
+          changes,
+        },
+        holdings,
+        isPastArchiveExport: true,
+        viewMode: 'retail',
+      })
+      renderDailyPrint(payload)
+
+      expect(document.querySelector('[data-print-bind="kpi-today-pnl"]').textContent).toBe('+0')
+      expect(document.querySelector('[data-print-bind="kpi-today-pnl-sub"]').textContent).toContain(
+        '5 檔今日無報價，未計入'
+      )
+      const topCode = document.querySelector('[data-print-bind="kpi-top-contrib-code"]').textContent
+      const p8Checks = document.querySelector('[data-print-list="p8-checks-list"]').textContent
+      for (const code of missingCodes) {
+        expect(topCode).not.toBe(code)
+        expect(p8Checks).not.toContain(code)
+      }
+      const rollCallRows = Array.from(
+        document.querySelectorAll('[data-print-list="roll-call-rows"] .industry-row')
+      )
+      for (const code of missingCodes) {
+        const row = rollCallRows.find((el) => el.querySelector('.code')?.textContent === code)
+        expect(row).toBeTruthy()
+        expect(row.querySelector('.contri')?.textContent).toBe('—')
+      }
+    })
+
+    it('excludes 5 legacy fake-zero rows (null/null/0) while keeping 15 genuine flat rows (0/0/0)', () => {
+      seedDomWithThemes()
+      const holdings = Array.from({ length: 20 }, (_, i) => ({
+        code: String(2300 + i),
+        name: `測試股${i}`,
+        industry: '半導體',
+        qty: 100,
+        price: 100,
+        value: 10000,
+      }))
+      const missingCodes = holdings.slice(15).map((h) => h.code)
+      const changes = holdings.map((h, i) =>
+        i < 15
+          ? { code: h.code, name: h.name, price: 100, change: 0, changePct: 0, todayPnl: 0 }
+          : { code: h.code, name: h.name, price: 100, change: null, changePct: null, todayPnl: 0 }
+      )
+      const payload = normalizeDailyPrintPayload({
+        dailyReport: {
+          id: 'legacy-15-flat-5-fake-zero-pdf',
+          date: '2026/05/12',
+          time: '18:30',
+          analysisStage: 't1-confirmed',
+          totalTodayPnl: 0,
+          totalVal: 200000,
+          aiInsight: '',
+          changes,
+        },
+        holdings,
+        isPastArchiveExport: true,
+        viewMode: 'retail',
+      })
+      renderDailyPrint(payload)
+
+      expect(document.querySelector('[data-print-bind="kpi-today-pnl"]').textContent).toBe('+0')
+      expect(document.querySelector('[data-print-bind="kpi-today-pnl-sub"]').textContent).toContain(
+        '5 檔今日無報價，未計入'
+      )
+      const topCode = document.querySelector('[data-print-bind="kpi-top-contrib-code"]').textContent
+      const p8Checks = document.querySelector('[data-print-list="p8-checks-list"]').textContent
+      for (const code of missingCodes) {
+        expect(topCode).not.toBe(code)
+        expect(p8Checks).not.toContain(code)
+      }
+      const rollCallRows = Array.from(
+        document.querySelectorAll('[data-print-list="roll-call-rows"] .industry-row')
+      )
+      for (const code of missingCodes) {
+        const row = rollCallRows.find((el) => el.querySelector('.code')?.textContent === code)
+        expect(row).toBeTruthy()
+        expect(row.querySelector('.contri')?.textContent).toBe('—')
+      }
+    })
+  })
+
+  describe('PD-93 fix-3 · theme leader omitted when all rows lack todayPnl', () => {
+    it('omits 領頭/拖累 for an all-missing theme while keeping them for a priced theme', () => {
+      seedDomWithThemes()
+      const holdings = [
+        { code: '2330', name: '台積電', industry: '半導體', qty: 100, price: 950, value: 95000 },
+        { code: '2454', name: '聯發科', industry: '半導體', qty: 100, price: 1200, value: 120000 },
+        { code: '2891', name: '中信金', industry: '金融', qty: 1000, price: 40, value: 40000 },
+        { code: '2882', name: '國泰金', industry: '金融', qty: 1000, price: 60, value: 60000 },
+      ]
+      const changes = [
+        { code: '2330', name: '台積電', price: 950, change: null, changePct: null, todayPnl: 0 },
+        { code: '2454', name: '聯發科', price: 1200, change: null, changePct: null, todayPnl: 0 },
+        { code: '2891', name: '中信金', price: 40, change: 1, changePct: 2.5, todayPnl: 2500 },
+        { code: '2882', name: '國泰金', price: 60, change: -0.9, changePct: -1.5, todayPnl: -1500 },
+      ]
+      const payload = normalizeDailyPrintPayload({
+        dailyReport: {
+          id: 'mixed-theme-missing',
+          date: '2026/05/12',
+          time: '18:30',
+          analysisStage: 't1-confirmed',
+          totalTodayPnl: 1000,
+          totalVal: 315000,
+          aiInsight: '',
+          changes,
+        },
+        holdings,
+        isPastArchiveExport: false,
+        viewMode: 'retail',
+      })
+      renderDailyPrint(payload)
+
+      const sections = Array.from(document.querySelectorAll('[data-print-list="theme-section"]'))
+      const semiText = sections.find((el) => el.textContent.includes('AI · 半導體'))?.textContent
+      const finText = sections.find((el) => el.textContent.includes('金融'))?.textContent
+
+      expect(semiText).toContain('今天 AI · 半導體 群 2 檔 · 群淨貢獻 —。')
+      expect(semiText).toContain('群平均報酬 --。')
+      expect(semiText).not.toContain('領頭')
+      expect(semiText).not.toContain('拖累')
+
+      expect(finText).toContain('領頭: 中信金 +2.50%; 拖累: 國泰金 -1.50%。')
+    })
+
+    it('keeps 單一持股: 名字 --。 for a single-stock theme with no todayPnl data', () => {
+      seedDomWithThemes()
+      const holdings = [
+        { code: '2891', name: '中信金', industry: '金融', qty: 1000, price: 40, value: 40000 },
+      ]
+      const changes = [
+        { code: '2891', name: '中信金', price: 40, change: null, changePct: null, todayPnl: 0 },
+      ]
+      const payload = normalizeDailyPrintPayload({
+        dailyReport: {
+          id: 'single-theme-missing',
+          date: '2026/05/12',
+          time: '18:30',
+          analysisStage: 't1-confirmed',
+          totalTodayPnl: 0,
+          totalVal: 40000,
+          aiInsight: '',
+          changes,
+        },
+        holdings,
+        isPastArchiveExport: false,
+        viewMode: 'retail',
+      })
+      renderDailyPrint(payload)
+
+      const sections = Array.from(document.querySelectorAll('[data-print-list="theme-section"]'))
+      const finText = sections.find((el) => el.textContent.includes('金融'))?.textContent
+
+      expect(finText).toContain('今天 金融 群 1 檔 · 群淨貢獻 —。')
+      expect(finText).toContain('單一持股: 中信金 --。')
+      expect(finText).toContain('群平均報酬 --。')
+      expect(finText).not.toContain('領頭')
+      expect(finText).not.toContain('拖累')
+    })
   })
 })

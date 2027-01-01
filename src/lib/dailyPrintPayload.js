@@ -17,6 +17,7 @@ import {
 import { hasDayQuote, summarizeDayValuation } from './dayValuation.js'
 import { getHoldingUnrealizedPnl } from './holdings.js'
 import { STOCK_META } from '../seedData.js'
+import { readReportTodayPnl, withTodayPnlCoverage } from './dailyPnlAggregate.js'
 import { toNullableNumber } from './numericUtils.js'
 
 /**
@@ -111,6 +112,8 @@ const AI_INSIGHT_MAX_CHARS = 20_000
  * @property {string} reportDate
  * @property {string} reportTime
  * @property {number | null} totalTodayPnl
+ * @property {string} [todayPnlCoverageNote]
+ * @property {number | null} [todayPnlMissingCount]
  * @property {number | null} totalVal
  * @property {number} holdingsCount
  * @property {number} [missingPriceCount]
@@ -595,8 +598,8 @@ function themeRowChangePct(row) {
  */
 function pickThemeEdgeRow(rows, mode) {
   const withTodayPnl = rows.filter((row) => toNullableNumber(row?.todayPnl) != null)
-  const pool = withTodayPnl.length > 0 ? withTodayPnl : rows
-  const sorted = pool.slice().sort((a, b) => {
+  if (withTodayPnl.length === 0) return null
+  const sorted = withTodayPnl.slice().sort((a, b) => {
     const pnlDiff = themeRowTodayPnl(a) - themeRowTodayPnl(b)
     if (pnlDiff !== 0) return mode === 'champion' ? -pnlDiff : pnlDiff
     const pctDiff = themeRowChangePct(a) - themeRowChangePct(b)
@@ -644,10 +647,11 @@ function composeThemeNarrative(
       groupContribution
     )}${omissionNote}。`,
   ]
-  if (rows.length === 1 && champion) {
+  if (rows.length === 1) {
+    const onlyRow = rows[0]
     lines.push(
-      `單一持股: ${champion.name || champion.code} ${formatSignedPctForNarrative(
-        champion.changePct
+      `單一持股: ${onlyRow.name || onlyRow.code} ${formatSignedPctForNarrative(
+        onlyRow.changePct
       )}。`
     )
   } else if (champion && showLaggard && laggard) {
@@ -1153,7 +1157,7 @@ export function buildAccountabilityDigest(analysisHistory, maxReportDate) {
  */
 export function normalizeDailyPrintPayload(ctx) {
   const safeCtx = ctx || /** @type {DailyPrintPayloadInput} */ ({ dailyReport: {} })
-  const r = safeCtx.dailyReport || {}
+  const r = withTodayPnlCoverage(safeCtx.dailyReport || {})
   const now = Date.now()
   const aiInsightRaw = typeof r.aiInsight === 'string' ? r.aiInsight : ''
   const viewMode = String(safeCtx.viewMode || 'retail')
@@ -1241,15 +1245,18 @@ export function normalizeDailyPrintPayload(ctx) {
       (isFiniteNumber(r.dataCoverage?.quotedCount) &&
         isFiniteNumber(r.dataCoverage?.quotableCount) &&
         r.dataCoverage.quotedCount < r.dataCoverage.quotableCount))
-  const allTodayPnlMissing =
-    r.pricedTodayPnlCount === 0 &&
-    isFiniteNumber(r.missingTodayPnlCount) &&
-    r.missingTodayPnlCount > 0
-  const reportTodayPnl =
-    !allTodayPnlMissing && isFiniteNumber(r.totalTodayPnl) ? Number(r.totalTodayPnl) : null
-  const totalTodayPnl = isFixedReport
-    ? (toNullableNumber(fixedDayPnlItem?.rawValue) ?? reportTodayPnl)
-    : reportTodayPnl
+  const todayPnlRead = readReportTodayPnl(r)
+  const allTodayPnlMissing = todayPnlRead.isUnavailable
+  // Keep `Number(r.totalTodayPnl)` verbatim until raw-number-ratchet disposition is signed off.
+  const reportTodayPnl = allTodayPnlMissing
+    ? null
+    : (todayPnlRead.totalTodayPnl ??
+      (isFiniteNumber(r.totalTodayPnl) ? Number(r.totalTodayPnl) : null))
+  const totalTodayPnl = allTodayPnlMissing
+    ? null
+    : isFixedReport
+      ? (toNullableNumber(fixedDayPnlItem?.rawValue) ?? reportTodayPnl)
+      : reportTodayPnl
   // Fixed reports copy the report's own saved return % directly without touching live holdings.
   // Legacy AI reports call the same `summarizeDayValuation` entry that daily page and home use:
   // - live dayQuote-tagged holdings (`!safeCtx.isPastArchiveExport && hasDayQuoteTags`) read
@@ -1273,10 +1280,10 @@ export function normalizeDailyPrintPayload(ctx) {
           },
         ])
       : null
-  const portfolioReturnPct = isFixedReport
-    ? toNullableNumber(fixedDayPnlItem?.rawPct)
-    : allTodayPnlMissing
-      ? null
+  const portfolioReturnPct = allTodayPnlMissing
+    ? null
+    : isFixedReport
+      ? toNullableNumber(fixedDayPnlItem?.rawPct)
       : (explicitReportReturnPct ??
         (useLiveTaggedValuation
           ? toNullableNumber(holdingAggregate.today?.todayRetPct)
@@ -1345,6 +1352,8 @@ export function normalizeDailyPrintPayload(ctx) {
     reportDate: String(r.date || ''),
     reportTime: String(r.time || ''),
     totalTodayPnl,
+    todayPnlCoverageNote: todayPnlRead.coverageNote,
+    todayPnlMissingCount: todayPnlRead.missingTodayPnlCount,
     totalVal,
     holdingsCount: safeArray(effectiveHoldings).length,
     missingPriceCount,

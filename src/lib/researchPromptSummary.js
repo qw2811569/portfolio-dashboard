@@ -1,6 +1,7 @@
 // @ts-check
 import { FIXED_NO_AI_COPY, isFixedFormatDailyReport } from './fixedClosingReport.js'
 import { summarizeFixedMarketNote } from './fixedMarketNote.js'
+import { readReportTodayPnl } from './dailyPnlAggregate.js'
 import { parseFormattedNumber } from './numericUtils.js'
 
 export const UNKNOWN_RESEARCH_PNL_LABEL = '損益未知'
@@ -57,7 +58,15 @@ export function buildResearchHistoryPromptSummary(history = [], { limit = 5 } = 
     .slice(0, limit)
     .map((report) => {
       const date = String(report?.date || '').trim() || '日期未知'
-      const pnl = formatResearchHistoryPnl(report?.totalTodayPnl ?? report?.pnl)
+      const todayPnl = readReportTodayPnl(report, { fallbackTotal: report?.pnl })
+      const pnlBase = formatResearchHistoryPnl(todayPnl.totalTodayPnl)
+      const pnlSuffix =
+        todayPnl.totalTodayPnl == null
+          ? todayPnl.isUnavailable
+            ? todayPnl.coverageSuffix
+            : ''
+          : todayPnl.coverageSuffix
+      const pnl = `${pnlBase}${pnlSuffix}`
       if (isFixedFormatDailyReport(report)) {
         const fixedSummary =
           String(report?.summary || '').trim() ||

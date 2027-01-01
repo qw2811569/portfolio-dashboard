@@ -93,14 +93,21 @@ export function calculateHoldingUnrealizedPnl(price, qty, cost) {
 }
 
 /**
+ * Compute single-holding return % using the qty-independent per-share formula
+ * `((price - cost) / cost) * 100` so every surface (whether passing real qty or qty=1)
+ * produces the exact same floating-point value. Preserves zero-qty (0) and
+ * zero/missing-cost (null) boundaries.
+ *
  * @param {unknown} price
  * @param {unknown} qty
  * @param {unknown} cost
  * @returns {number | null}
  */
 export function calculateHoldingReturnPct(price, qty, cost) {
-  const costBasis = calculateHoldingCostBasis(cost, qty)
-  if (costBasis <= 0) {
+  const parsedQty = parseFormattedNumber(qty) ?? 0
+  if (!(parsedQty > 0)) return 0
+  const parsedCost = parseFormattedNumber(cost)
+  if (parsedCost == null || !(parsedCost > 0)) {
     // SWEEP-44 (zero/missing cost-basis boundary): a HELD position (qty>0) with a non-positive
     // or absent cost basis — gifted/stock-dividend shares (cost 0), missing cost data, or negative-cost
     // corruption — has an UNDEFINED return (gain ÷ 0), NOT a 0% breakeven. Return null so the
@@ -108,10 +115,11 @@ export function calculateHoldingReturnPct(price, qty, cost) {
     // fabricated +0.00% that reads as "flat" for what is actually pure profit. An EMPTY position
     // (qty<=0, e.g. fully sold) keeps a legitimate 0. Missing PRICE is guarded upstream in the
     // getter chain before this is reached, so a zero-cost here still has a usable price.
-    return (parseFormattedNumber(qty) ?? 0) > 0 ? null : 0
+    return null
   }
-  const pnl = calculateHoldingUnrealizedPnl(price, qty, cost)
-  return calculateReturnPctFromPnlAndCost(pnl, costBasis)
+  const parsedPrice = parseFormattedNumber(price)
+  if (parsedPrice == null) return null
+  return calculateReturnPctFromPnlAndCost(parsedPrice - parsedCost, parsedCost)
 }
 
 /**

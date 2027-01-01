@@ -1,8 +1,12 @@
 import { getDailyPrinciple } from './dailyPrinciples.js'
 import { resolveWeeklyPdfNarrativeAccuracyGate } from './accuracyGateUi.js'
 import { INSIDER_COMPLIANCE_COPY } from './insiderCopy.js'
-import { roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
-import { hasMissingHoldingCost, isMissingPriceLike } from './holdingDisplayMetrics.js'
+import { roundDecimal, roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
+import {
+  getHoldingDisplayMetric,
+  hasMissingHoldingCost,
+  isMissingPriceLike,
+} from './holdingDisplayMetrics.js'
 import { normalizeHoldings } from './holdings.js'
 import { formatTaipeiClockHHMM, formatTaipeiDate } from './datetime.js'
 import { collectPortfolioStockIdentities } from './aggregateOnlyView.js'
@@ -42,7 +46,7 @@ export const PDF_CJK_FONT_REGISTRY = Object.freeze({
 // "missing data" instead of fabricated numbers.
 function money(value) {
   const number = toNullableNumber(value) ?? 0
-  return number.toLocaleString('zh-TW')
+  return (roundDecimal(number, 0) ?? number).toLocaleString('zh-TW')
 }
 
 function pct(value) {
@@ -89,7 +93,7 @@ function topByPnl(holdings = [], direction = 'desc') {
     .map((row) => ({
       code: String(row.code || ''),
       name: String(row.name || row.code || ''),
-      pnl: row.pnl,
+      pnl: getHoldingDisplayMetric(row).pnl,
     }))
     .filter((row) => Number.isFinite(row.pnl) && (direction === 'desc' ? row.pnl > 0 : row.pnl < 0))
     .sort((a, b) => (direction === 'desc' ? b.pnl - a.pnl : a.pnl - b.pnl))

@@ -481,6 +481,27 @@ export function buildDailyChanges({
           : !(qty > 0)
             ? 0
             : roundReturnPct(rawLiveTotalPnl, liveCostBasis)
+      const fallbackRawTotalPnl =
+        invalidQty || hasMissingCost || usableMarketPrice != null
+          ? null
+          : getHoldingUnrealizedPnl(holding)
+      const fallbackCostBasis =
+        invalidQty || hasMissingCost || usableMarketPrice != null || !(qty > 0) || !(cost > 0)
+          ? null
+          : calculateHoldingCostBasis(cost, qty)
+      const rawFallbackTotalPct = !(qty > 0)
+        ? 0
+        : !(cost != null && cost > 0)
+          ? null
+          : getHoldingReturnPct(holding)
+      const fallbackTotalPct =
+        invalidQty || usableMarketPrice != null
+          ? null
+          : rawFallbackTotalPct == null
+            ? null
+            : fallbackRawTotalPnl != null && fallbackCostBasis != null && fallbackCostBasis > 0
+              ? roundReturnPct(fallbackRawTotalPnl, fallbackCostBasis)
+              : roundDecimal(rawFallbackTotalPct, 2)
       return {
         code: holding.code,
         name: holding.name,
@@ -504,19 +525,13 @@ export function buildDailyChanges({
               ? rawLiveTotalPnl == null
                 ? null
                 : roundDecimal(rawLiveTotalPnl, 0)
-              : getHoldingUnrealizedPnl(holding),
+              : fallbackRawTotalPnl == null
+                ? null
+                : roundDecimal(fallbackRawTotalPnl, 0),
         // SWEEP-44 (zero/missing cost-basis): delegate to canonical exact BigInt roundReturnPct.
         // An EMPTY position (qty<=0, fully sold) has a legitimate 0 return. A HELD position (qty>0)
         // with cost<=0 (gifted/配股, missing, or corrupt) has an UNDEFINED return → null.
-        totalPct: invalidQty
-          ? null
-          : usableMarketPrice != null
-            ? liveTotalPct
-            : !(qty > 0)
-              ? 0
-              : !(cost != null && cost > 0)
-                ? null
-                : getHoldingReturnPct(holding),
+        totalPct: invalidQty ? null : usableMarketPrice != null ? liveTotalPct : fallbackTotalPct,
       }
     })
     .sort((a, b) => (b.changePct ?? -Infinity) - (a.changePct ?? -Infinity))

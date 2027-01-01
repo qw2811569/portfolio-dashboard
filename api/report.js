@@ -31,6 +31,7 @@ import { isSkippedClosePriceInstrument } from '../src/lib/instrumentTypes.js'
 import { resolveLastTradingDayKey } from '../src/lib/market.js'
 import {
   parseFormattedNumber,
+  roundDecimal,
   roundForSignedDisplay,
   toNullableNumber,
 } from '../src/lib/numericUtils.js'
@@ -407,10 +408,14 @@ async function handler(req, res) {
     if (rawHoldings.length > 0 && valuationUsable) {
       const rows = priced.rows
       const agg = priced.aggregate
-      const money = (v) => formatHoldingDisplayValue(v, (n) => Math.round(n).toLocaleString())
+      const money = (v) =>
+        formatHoldingDisplayValue(v, (n) => {
+          const rounded = roundDecimal(n, 0)
+          return rounded == null ? '—' : rounded.toLocaleString()
+        })
       const signed = (v, suffix = '') =>
         formatHoldingDisplayValue(v, (n) => {
-          const rounded = roundForSignedDisplay(n, suffix === '%' ? 2 : 0)
+          const rounded = suffix === '%' ? roundForSignedDisplay(n, 2) : roundDecimal(n, 0)
           if (rounded == null) return '—'
           return `${rounded >= 0 ? '+' : ''}${rounded}${suffix}`
         })

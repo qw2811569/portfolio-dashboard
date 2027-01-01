@@ -363,9 +363,8 @@ describe('normalizeFinancialStatementRows cumulative decumulation', () => {
       )
       expect(mapped?.entry.grossMargin).toBeNull()
 
-      const classified = classifyStock({
-        code: '2330',
-        name: '台積電',
+      const classified = classifyStock('2330', {
+        stockMeta: { code: '2330', name: '台積電', industry: '半導體' },
         finmind: { financials: rows },
       })
       expect(classified?.leaderDimensions?.profit?.operatingMargin).toBeNull()

@@ -542,6 +542,26 @@ describe('lib/dataAdapters/finmindFundamentalsMapper', () => {
       )
       expect(result).not.toBeNull()
       expect(result.entry.grossMargin).toBeNull()
+
+      // Separate row with <3 monthlyRevenueMonths and NO revenue-period-mismatch warning so
+      // removing sanitizeFinancialStatementRow alone in finmindFundamentalsMapper turns this red (40%).
+      const incompleteMonthsRow = {
+        date: '2025-12-31',
+        quarter: '2025Q4',
+        statementPeriodMode: 'reported-unverified',
+        monthlyRevenueQuarterSum: 100_000,
+        monthlyRevenueMonths: [10, 11],
+        Revenue: 100_000,
+        GrossProfit: 40_000,
+        EPS: 2.0,
+        statementWarnings: [],
+      }
+      const incompleteResult = mapFinMindToFundamentals(
+        { revenue: [], financials: [incompleteMonthsRow], balanceSheet: [] },
+        { code: '2330', now: new Date('2026-12-24T07:00:00.000Z') }
+      )
+      expect(incompleteResult).not.toBeNull()
+      expect(incompleteResult.entry.grossMargin).toBeNull()
     })
   })
 })

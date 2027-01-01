@@ -1203,7 +1203,7 @@
     "file": "src/lib/weeklyPdfBuilder.js",
     "expression": "toNullableNumber(value) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：〔src/lib/weeklyExportAdapters.js｜return rounded == null ? '資料缺失' : rounded.toLocaleString('zh-TW')〕 weeklyExportAdapters.js:30-33 的 money 會標示缺值，估值摘要、KPI、排名與敘事見 L58-78、298-379。weeklyPdfBuilder.js:47-50 的 money 用於總額與排名，L298-309、403-417 在 allMissing／pnlUnknown 時標示無法計算，topByPnl 於 L98 排除非有限損益。"
+    "reason": "畫面已經會講：〔src/lib/weeklyExportAdapters.js｜toNullableNumber(value)?.toLocaleString('zh-TW') ?? '資料缺失'〕 weeklyExportAdapters.js:31 的 money 會標示缺值，估值摘要、KPI、排名與敘事見 L58-78、298-379。weeklyPdfBuilder.js:47-50 的 money 用於總額與排名，L298-309、403-417 在 allMissing／pnlUnknown 時標示無法計算，topByPnl 於 L98 排除非有限損益。"
   },
   {
     "file": "src/lib/weeklyPdfBuilder.js",

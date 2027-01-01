@@ -16,7 +16,7 @@ import {
 } from './holdingDisplayMetrics.js'
 import { collectPortfolioStockIdentities } from './aggregateOnlyView.js'
 import { filterAggregateOnlyEvents } from './eventUtils.js'
-import { roundDecimal } from './numericUtils.js'
+import { roundDecimal, toNullableNumber } from './numericUtils.js'
 import { isViewModeEnabled } from './viewModeContract.js'
 
 const AGGREGATE_ONLY_NOTICE_TEXT = '這個組合只看合計，不列個股明細。'
@@ -28,10 +28,7 @@ function canShowHoldingsRows(model) {
   return isViewModeEnabled('showHoldingsRows', mode)
 }
 
-const money = (value) => {
-  const rounded = roundDecimal(value, 0)
-  return rounded == null ? '資料缺失' : rounded.toLocaleString('zh-TW')
-}
+const money = (value) => toNullableNumber(value)?.toLocaleString('zh-TW') ?? '資料缺失'
 const missing = '無法計算'
 const formatPct2 = (value) => {
   if (value == null) return missing
@@ -75,7 +72,7 @@ function valuationSummary(model) {
     aggregate.pnl == null
       ? // pnl 是 null 恰好是「有價的列全都缺成本」（aggregateHoldingMetrics），檔數同樣取自這個 aggregate
         `未實現損益／報酬率無法計算（${aggregate.missingCostCount} 檔缺成本）`
-      : `未實現損益：${money(aggregate.pnl)}${aggregate.missingCostCount > 0 ? `（不含 ${aggregate.missingCostCount} 檔缺成本）` : ''}｜未實現報酬率：${returnText(aggregate)}`
+      : `未實現損益：${money(roundDecimal(aggregate.pnl, 0))}${aggregate.missingCostCount > 0 ? `（不含 ${aggregate.missingCostCount} 檔缺成本）` : ''}｜未實現報酬率：${returnText(aggregate)}`
   return `持股市值：${money(aggregate.pricedValue)}${scope}｜${pnl}${invalidQtySuffix}`
 }
 
@@ -132,7 +129,7 @@ function holdingLine(row, model) {
   const pnl =
     metric.pnl == null
       ? '未實現損益資料缺失'
-      : `未實現損益${money(metric.pnl)} | 未實現報酬率${formatPct2(metric.pct)}`
+      : `未實現損益${money(roundDecimal(metric.pnl, 0))} | 未實現報酬率${formatPct2(metric.pct)}`
   return `${prefix} | ${value} | ${pnl} | ${row.type || ''}`
 }
 
@@ -309,7 +306,7 @@ export function buildWeeklyPdfDataFromViewModel(model) {
       {
         text:
           canShow && aggregate.pnl != null
-            ? `未實現損益 ${money(aggregate.pnl)}`
+            ? `未實現損益 ${money(roundDecimal(aggregate.pnl, 0))}`
             : needsEstimate
               ? '未實現損益 無法計算'
               : '未實現損益 不適用',
@@ -350,7 +347,7 @@ export function buildWeeklyPdfDataFromViewModel(model) {
         ? AGGREGATE_ONLY_NOTICE_TEXT
         : canShow && data.topContributors.length
           ? data.topContributors
-              .map((row) => `${row.name}(${row.code}) ${money(row.pnl)}`)
+              .map((row) => `${row.name}(${row.code}) ${money(roundDecimal(row.pnl, 0))}`)
               .join('\n')
           : '無',
       style: 'muted',
@@ -360,7 +357,9 @@ export function buildWeeklyPdfDataFromViewModel(model) {
       text: !showHoldingsRows
         ? AGGREGATE_ONLY_NOTICE_TEXT
         : canShow && data.topDrags.length
-          ? data.topDrags.map((row) => `${row.name}(${row.code}) ${money(row.pnl)}`).join('\n')
+          ? data.topDrags
+              .map((row) => `${row.name}(${row.code}) ${money(roundDecimal(row.pnl, 0))}`)
+              .join('\n')
           : '無',
       style: 'muted',
     },

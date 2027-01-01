@@ -119,6 +119,19 @@ export function withStatisticEvidence(snapshot) {
   return { ...snapshot, targets: { ...snapshot.targets, aggregate } }
 }
 
+export function hasUsableTargetPrice(analystPayload) {
+  if (!analystPayload || typeof analystPayload !== 'object') return false
+  const items = Array.isArray(analystPayload.items)
+    ? normalizeAnalystTargetItems(analystPayload).items
+    : []
+  if (buildSnapshotTargetReports(items).length > 0) return true
+  const aggregate = normalizeTargetAggregate(analystPayload.aggregate)
+  if (!aggregate) return false
+  return [aggregate.medianTarget, aggregate.meanTarget, aggregate.min, aggregate.max].some(
+    (price) => price != null && price > 0
+  )
+}
+
 export function buildTargetPriceSnapshot({ stock, analystPayload, now = new Date() }) {
   const collectedAt = now.toISOString()
   const items = Array.isArray(analystPayload?.items)

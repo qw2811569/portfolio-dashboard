@@ -13,6 +13,7 @@ import {
   isInvalidQtyLike,
   isMissingPriceLike,
 } from './holdingDisplayMetrics.js'
+import { calculateHoldingMarketValue } from './holdingMath.js'
 import { formatAsOfMonthDay } from './asOfPresentation.js'
 import {
   formatTaipeiDate,
@@ -20,7 +21,7 @@ import {
   normalizeTradingDayKey,
   todayStorageDate,
 } from './datetime.js'
-import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber, roundDecimal, toNullableNumber } from './numericUtils.js'
 
 function validTimestamp(value) {
   return typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : ''
@@ -364,6 +365,42 @@ function priceWithDayQuote(row) {
 }
 
 /**
+ * Unrounded single-holding daily P&L (`change * qty`).
+ * Returns `null` when either `change` or `qty` cannot be parsed as a finite number.
+ * Does not round — callers sum unrounded values and round only at final output.
+ *
+ * @param {unknown} change
+ * @param {unknown} qty
+ * @returns {number | null}
+ */
+export function calculateHoldingDayPnl(change, qty) {
+  const parsedChange = parseFormattedNumber(change)
+  const parsedQty = parseFormattedNumber(qty)
+  if (parsedChange == null || parsedQty == null) return null
+  const result = parsedChange * parsedQty
+  return result === 0 ? 0 : result
+}
+
+/**
+ * Derive daily change % from current price and daily change by reversing previous close
+ * (`previousClose = price - change`). Returns `null` when either input is missing/non-numeric
+ * or the implied previous close is not positive. Does not round.
+ *
+ * @param {unknown} price
+ * @param {unknown} change
+ * @returns {number | null}
+ */
+export function calculateChangePctFromPriceAndChange(price, change) {
+  const parsedPrice = parseFormattedNumber(price)
+  const parsedChange = parseFormattedNumber(change)
+  if (parsedPrice == null || parsedChange == null) return null
+  const previousClose = parsedPrice - parsedChange
+  if (!(previousClose > 0)) return null
+  const pct = (parsedChange / previousClose) * 100
+  return pct === 0 ? 0 : pct
+}
+
+/**
  * Total up rows tagged by `tagDayQuotes`. Rows without a tag keep the price they carry.
  *
  * `missingPriceCount` / `unpricedHoldings` count every holding left out of the total, so the
@@ -406,10 +443,11 @@ export function summarizeDayValuation(rows) {
     if (quote?.change == null || quote.price == null) continue
 
     const qty = parseFormattedNumber(row.qty) ?? 0
-    const move = quote.change * qty
+    const move = calculateHoldingDayPnl(quote.change, qty)
+    if (move == null) continue
     todayCount += 1
     todayPnl += move
-    priorCloseValue += Math.max(0, quote.price * qty - move)
+    priorCloseValue += Math.max(0, calculateHoldingMarketValue(quote.price, qty) - move)
     const mover = {
       code: String(row.code || '').trim(),
       name: row.name || String(row.code || '').trim(),
@@ -456,7 +494,7 @@ export function summarizeDayValuation(rows) {
       invalidQtyHoldings: invalidQtyRows,
       isFullyCovered:
         quotableCount > 0 && todayCount === quotableCount && invalidQtyRows.length === 0,
-      todayTotalPnl: hasToday ? Math.round(todayPnl) : null,
+      todayTotalPnl: hasToday ? roundDecimal(todayPnl, 0) : null,
       todayRetPct: hasToday && priorCloseValue > 0 ? (todayPnl / priorCloseValue) * 100 : null,
       todayTopContributor: topContributor,
       todayTopDrag: topDrag,
@@ -489,14 +527,13 @@ export function buildQuoteDayReport(rows) {
     marketDate: quoted[0].dayQuote.day,
     changes: quoted.map((row) => {
       const { price, change } = row.dayQuote
-      const previousClose = price - change
       return {
         code: row.code,
         name: row.name,
         price,
         change,
-        changePct: previousClose > 0 ? (change / previousClose) * 100 : null,
-        todayPnl: change * (parseFormattedNumber(row.qty) ?? 0),
+        changePct: calculateChangePctFromPriceAndChange(price, change),
+        todayPnl: calculateHoldingDayPnl(change, row.qty),
       }
     }),
   }

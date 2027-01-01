@@ -91,4 +91,57 @@ describe('api/twse-institutional timeout hardening', () => {
       netBuyCount: null,
     })
   })
+
+  it('PD-105 m2: computes totalNet through institutionalRowNetShares when all three institutions are present', async () => {
+    const complete = normalizeInstitutionalData(
+      {
+        data: [
+          ['外資總計', '', '2,000', '1,000', '1,000'],
+          ['投信總計', '', '500', '300', '200'],
+          ['自營商總計', '', '100', '150', '-50'],
+        ],
+      },
+      '20260724'
+    )
+    expect(complete.summary).toEqual({ totalNet: 1150, netBuyCount: 2 })
+
+    // Missing dealer row -> null (canonical institutionalRowNetShares completeness rule)
+    const partial = normalizeInstitutionalData(
+      {
+        data: [
+          ['外資總計', '', '2,000', '1,000', '1,000'],
+          ['投信總計', '', '500', '300', '200'],
+        ],
+      },
+      '20260724'
+    )
+    expect(partial.summary).toEqual({ totalNet: null, netBuyCount: null })
+
+    // Prove delegation to canonical institutionalRowNetShares
+    vi.resetModules()
+    const sentinel = vi.fn(() => 9999)
+    vi.doMock('../../src/lib/institutionalUnits.js', async (importOriginal) => {
+      const actual = await importOriginal()
+      return { ...actual, institutionalRowNetShares: sentinel }
+    })
+    try {
+      const { normalizeInstitutionalData: normalizeWithMock } =
+        await import('../../api/twse-institutional.js')
+      const res = normalizeWithMock(
+        {
+          data: [
+            ['外資總計', '', '2,000', '1,000', '1,000'],
+            ['投信總計', '', '500', '300', '200'],
+            ['自營商總計', '', '100', '150', '-50'],
+          ],
+        },
+        '20260724'
+      )
+      expect(sentinel).toHaveBeenCalledWith({ foreign: 1000, investment: 200, dealer: -50 })
+      expect(res.summary.totalNet).toBe(9999)
+    } finally {
+      vi.doUnmock('../../src/lib/institutionalUnits.js')
+      vi.resetModules()
+    }
+  })
 })

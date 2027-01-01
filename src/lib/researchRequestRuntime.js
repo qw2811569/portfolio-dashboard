@@ -1,4 +1,5 @@
 import { isInvalidQtyLike, isMissingCostLike, isMissingPriceLike } from './holdingDisplayMetrics.js'
+import { calculateHoldingMarketValue } from './holdingMath.js'
 import { parseFormattedNumber } from './numericUtils.js'
 
 function normalizeResearchStock(stock) {
@@ -16,7 +17,11 @@ function normalizeResearchStock(stock) {
   const missingCost = !invalidQty && !missing && isMissingCostLike({ price, qty, cost })
   const parsedValue = parseFormattedNumber(stock.value)
   const pricedValue =
-    parsedValue != null ? parsedValue : price != null && qty != null ? price * qty : null
+    parsedValue != null
+      ? parsedValue
+      : price != null && qty != null
+        ? calculateHoldingMarketValue(price, qty)
+        : null
 
   return {
     code,

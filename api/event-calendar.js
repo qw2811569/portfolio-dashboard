@@ -485,11 +485,7 @@ function extractFullDate(raw) {
 
   const rocSlashMatch = raw.match(/(\d{2,3})\/(\d{1,2})\/(\d{1,2})/)
   if (rocSlashMatch) {
-    return rocYmdToIso(
-      Number(rocSlashMatch[1]),
-      Number(rocSlashMatch[2]),
-      Number(rocSlashMatch[3])
-    )
+    return rocYmdToIso(Number(rocSlashMatch[1]), Number(rocSlashMatch[2]), Number(rocSlashMatch[3]))
   }
 
   return null

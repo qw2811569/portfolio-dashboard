@@ -1177,9 +1177,11 @@ describe('event-calendar.js - SECURITY: internal self-fetch ignores request Host
     expect(extractIsoDateFromText('115年02月30日', new Date('2026-12-31T00:00:00Z'))).toBeNull()
     expect(extractIsoDateFromText('115年2月29日', new Date('2024-03-01T00:00:00Z'))).toBeNull()
     expect(
-      buildCbcBoardMeetingEvents('115年1月5日 115年2月30日', new Date('2026-01-01T00:00:00Z'), 90).map(
-        (event) => event.date
-      )
+      buildCbcBoardMeetingEvents(
+        '115年1月5日 115年2月30日',
+        new Date('2026-01-01T00:00:00Z'),
+        90
+      ).map((event) => event.date)
     ).toEqual(['2026-01-05'])
   })
 })

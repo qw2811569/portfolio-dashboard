@@ -1,28 +1,29 @@
 // @ts-check
 /**
- * ROOT-A gate (2026-06-21 deep root-cause fix). `codebase-rules/no-missing-as-zero`
- * bans the `Number(x)||0` / `parseFloat(x)||0` / `Number(x)??0` family that, across
- * six deep-scan rounds, kept minting fake zeros from missing data (portfolio→$0,
- * suspended→flat, missing margin→fabricated −100%, AI prompt fabrication).
+ * ROOT-A gate (2026-06-21 deep root-cause fix) + PD-100 F1 widened gate:
+ *   - `codebase-rules/no-missing-as-zero`: bans `Number(x)||0` / `parseFloat(x)||0` /
+ *     `parseInt(x)||0` / `Number(x)??0` / `Number(x??0)`.
+ *   - `codebase-rules/no-missing-financial-zero`: companion rule under a separate name
+ *     (so legacy `eslint-disable-next-line codebase-rules/no-missing-as-zero` comments
+ *     can never suppress newly written `?? 0` fallbacks) banning missing-as-zero defaults
+ *     on financial fields across `src/` (.js, .jsx, .mjs) and `api/` (.js, .mjs).
  *
- * This test runs the repo's real `eslint.config.js` against in-memory fixtures so
- * the gate keeps its teeth even if the flat-config is later edited — without it,
- * a future config refactor could silently drop the rule and the whole class would
- * quietly come back (exactly the recurrence pattern this fix exists to stop).
+ * All tests run the repo's REAL `eslint.config.js` against in-memory or real-file fixtures
+ * so the gates keep their teeth even if flat-config is later edited.
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { ESLint } from 'eslint'
 import { describe, expect, it } from 'vitest'
 
-import noMissingAsZero from '../../eslint-rules/no-missing-as-zero.js'
-
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 const REPO_ROOT = path.resolve(__dirname, '..', '..')
 const RULE = 'codebase-rules/no-missing-as-zero'
+const FINANCIAL_RULE = 'codebase-rules/no-missing-financial-zero'
 const KNOWN_LIST_PATH = path.join(REPO_ROOT, 'config', 'missing-as-zero-known.json')
 
 const ALLOWED_REASON_PREFIXES = [
@@ -36,45 +37,18 @@ const ALLOWED_REASON_PREFIXES = [
   '不確定',
 ]
 
-async function lintSource({ filePath, source }) {
+async function lintSource({ filePath, source, overrideConfig }) {
   const eslint = new ESLint({
     cwd: REPO_ROOT,
     overrideConfigFile: path.join(REPO_ROOT, 'eslint.config.js'),
-  })
-  const results = await eslint.lintText(source, { filePath })
-  return results[0]
-}
-
-async function lintWithKnownEntries({ filePath, source, knownEntries }) {
-  const eslint = new ESLint({
-    cwd: REPO_ROOT,
-    overrideConfigFile: true,
-    overrideConfig: [
-      {
-        files: ['**/*.{js,jsx}'],
-        languageOptions: {
-          ecmaVersion: 'latest',
-          sourceType: 'module',
-          parserOptions: { ecmaFeatures: { jsx: true } },
-        },
-        plugins: {
-          'codebase-rules': {
-            rules: {
-              'no-missing-as-zero': noMissingAsZero,
-            },
-          },
-        },
-        rules: {
-          [RULE]: ['error', { knownEntries }],
-        },
-      },
-    ],
+    ...(overrideConfig ? { overrideConfig } : {}),
   })
   const results = await eslint.lintText(source, { filePath })
   return results[0]
 }
 
 const hits = (result) => result.messages.filter((m) => m.ruleId === RULE)
+const financialHits = (result) => result.messages.filter((m) => m.ruleId === FINANCIAL_RULE)
 
 describe('ROOT-A gate · codebase-rules/no-missing-as-zero', () => {
   it('blocks Number(x)||0 in src/lib (the dominant boundary)', async () => {
@@ -120,16 +94,64 @@ describe('ROOT-A gate · codebase-rules/no-missing-as-zero', () => {
   }, 20000)
 })
 
-describe('PD-100 F1 · widened financial missing-as-zero patterns', () => {
+describe('PD-100 F1 · codebase-rules/no-missing-financial-zero', () => {
   const probeFile = (rel) => path.join(REPO_ROOT, ...rel.split('/'))
+
+  it('M3 · legacy no-missing-as-zero disable comment does NOT suppress newly written ?? 0 (3 real report cases)', async () => {
+    const cases = [
+      {
+        rel: 'api/cron/generate-daily-analysis.js',
+        source: [
+          'export function f(holding) {',
+          '  // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)',
+          '  return holding.value ?? 0',
+          '}',
+        ].join('\n'),
+      },
+      {
+        rel: 'src/hooks/usePortfolioDerivedData.js',
+        source: [
+          'export function f(item) {',
+          '  // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)',
+          '  return { qty: item.qty ?? 0 }',
+          '}',
+        ].join('\n'),
+      },
+      {
+        rel: 'src/lib/portfolioUtils.js',
+        source: [
+          'export function f(existing) {',
+          '  // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)',
+          '  const currentQty = existing?.qty ?? 0',
+          '  return currentQty',
+          '}',
+        ].join('\n'),
+      },
+    ]
+
+    for (const c of cases) {
+      const result = await lintSource({
+        filePath: probeFile(c.rel),
+        source: c.source,
+        overrideConfig: [
+          {
+            files: ['src/*.{js,jsx,mjs}', 'src/**/*.{js,jsx,mjs}', 'api/**/*.{js,mjs}'],
+            rules: { [FINANCIAL_RULE]: ['error', { knownEntries: [] }] },
+          },
+        ],
+      })
+      expect(financialHits(result), `expected financial error in ${c.rel}`).toHaveLength(1)
+      expect(financialHits(result)[0].severity).toBe(2)
+    }
+  }, 20000)
 
   it('blocks member nullish fallback: row.pnl ?? 0', async () => {
     const result = await lintSource({
       filePath: probeFile('src/lib/f1ProbeMemberNullish.js'),
       source: `export const f = (row) => row.pnl ?? 0\n`,
     })
-    expect(hits(result)).toHaveLength(1)
-    expect(hits(result)[0].severity).toBe(2)
+    expect(financialHits(result)).toHaveLength(1)
+    expect(financialHits(result)[0].severity).toBe(2)
   }, 20000)
 
   it('blocks optional chaining logical-or fallback: row?.todayPnl || 0', async () => {
@@ -137,8 +159,8 @@ describe('PD-100 F1 · widened financial missing-as-zero patterns', () => {
       filePath: probeFile('src/lib/f1ProbeOptionalOr.js'),
       source: `export const f = (row) => row?.todayPnl || 0\n`,
     })
-    expect(hits(result)).toHaveLength(1)
-    expect(hits(result)[0].severity).toBe(2)
+    expect(financialHits(result)).toHaveLength(1)
+    expect(financialHits(result)[0].severity).toBe(2)
   }, 20000)
 
   it("blocks computed string property fallback: row['price'] ?? 0", async () => {
@@ -146,8 +168,7 @@ describe('PD-100 F1 · widened financial missing-as-zero patterns', () => {
       filePath: probeFile('src/lib/f1ProbeComputed.js'),
       source: `export const f = (row) => row['price'] ?? 0\n`,
     })
-    expect(hits(result)).toHaveLength(1)
-    expect(hits(result)[0].severity).toBe(2)
+    expect(financialHits(result)).toHaveLength(1)
   }, 20000)
 
   it('blocks parenthesized arithmetic fallbacks: (a.value ?? 0) + (b.value ?? 0)', async () => {
@@ -155,7 +176,7 @@ describe('PD-100 F1 · widened financial missing-as-zero patterns', () => {
       filePath: probeFile('src/lib/f1ProbeArithmetic.js'),
       source: `export const f = (a, b) => (a.value ?? 0) + (b.value ?? 0)\n`,
     })
-    expect(hits(result)).toHaveLength(2)
+    expect(financialHits(result)).toHaveLength(2)
   }, 20000)
 
   it('blocks nested optional institutional flow fallback: x.net?.foreign ?? 0', async () => {
@@ -163,7 +184,7 @@ describe('PD-100 F1 · widened financial missing-as-zero patterns', () => {
       filePath: probeFile('src/lib/f1ProbeNestedOptional.js'),
       source: `export const f = (x) => x.net?.foreign ?? 0\n`,
     })
-    expect(hits(result)).toHaveLength(1)
+    expect(financialHits(result)).toHaveLength(1)
   }, 20000)
 
   it('blocks local financial variable fallback: pnl ?? 0', async () => {
@@ -171,7 +192,7 @@ describe('PD-100 F1 · widened financial missing-as-zero patterns', () => {
       filePath: probeFile('src/lib/f1ProbeLocalVar.js'),
       source: `export const f = (pnl) => pnl ?? 0\n`,
     })
-    expect(hits(result)).toHaveLength(1)
+    expect(financialHits(result)).toHaveLength(1)
   }, 20000)
 
   it('blocks destructuring zero defaults: { pnl = 0 } and renamed/param forms', async () => {
@@ -184,7 +205,7 @@ describe('PD-100 F1 · widened financial missing-as-zero patterns', () => {
         '}',
       ].join('\n'),
     })
-    expect(hits(result)).toHaveLength(3)
+    expect(financialHits(result)).toHaveLength(3)
   }, 20000)
 
   it("blocks typeof-number ternary fallback: typeof x === 'number' ? x : 0", async () => {
@@ -195,7 +216,7 @@ describe('PD-100 F1 · widened financial missing-as-zero patterns', () => {
         "export const b = (pnl) => (typeof pnl !== 'number' ? 0 : pnl)",
       ].join('\n'),
     })
-    expect(hits(result)).toHaveLength(2)
+    expect(financialHits(result)).toHaveLength(2)
   }, 20000)
 
   it('blocks Number.isFinite ternary fallback: Number.isFinite(x) ? x : 0', async () => {
@@ -206,22 +227,79 @@ describe('PD-100 F1 · widened financial missing-as-zero patterns', () => {
         'export const b = (price) => (!Number.isFinite(price) ? 0 : price)',
       ].join('\n'),
     })
-    expect(hits(result)).toHaveLength(2)
+    expect(financialHits(result)).toHaveLength(2)
   }, 20000)
 
-  it('blocks numeric converter helper fallback: toNumber(x) ?? 0 and canonical parsers', async () => {
+  it('M1 · blocks nullish, comparison, and boolean-alias ternaries on financial fields', async () => {
+    const result = await lintSource({
+      filePath: probeFile('src/lib/f1ProbeNullTernary.js'),
+      source: [
+        'export function f(entry, row, currentPrice, rawNetPnl, toNullableNumber) {',
+        '  const a = entry.fee == null ? 0 : toNullableNumber(entry.fee)',
+        '  const b = row.pnl === null || row.pnl === undefined ? 0 : row.pnl',
+        '  const c = row.pnl != null ? row.pnl : 0',
+        '  const d = currentPrice > 0 ? currentPrice : 0',
+        '  const e = currentPrice <= 0 ? 0 : currentPrice',
+        '  const hasNetPnl = rawNetPnl != null',
+        '  const g = hasNetPnl ? rawNetPnl : 0',
+        '  return [a, b, c, d, e, g]',
+        '}',
+      ].join('\n'),
+    })
+    expect(financialHits(result)).toHaveLength(6)
+  }, 20000)
+
+  it('M1 · blocks cross-file converters and same-file nullable helpers like positive(row.qty) ?? 0', async () => {
     const result = await lintSource({
       filePath: probeFile('src/lib/f1ProbeConverter.js'),
       source: [
+        'function positive(value) {',
+        '  const n = Number(value)',
+        '  return n > 0 ? n : null',
+        '}',
         'export function f(x, row, toNumber, toNullableNumber, parseFormattedNumber) {',
         '  const a = toNumber(x) ?? 0',
         '  const b = toNullableNumber(row.pnl) ?? 0',
         '  const c = parseFormattedNumber(row.price) || 0',
-        '  return a + b + c',
+        '  const d = positive(row.qty) ?? 0',
+        '  return a + b + c + d',
         '}',
       ].join('\n'),
     })
-    expect(hits(result)).toHaveLength(3)
+    expect(financialHits(result)).toHaveLength(4)
+  }, 20000)
+
+  it('M1 · blocks same-function local aliases of financial fields (const tmp = row.pnl; return tmp ?? 0)', async () => {
+    const result = await lintSource({
+      filePath: probeFile('src/lib/f1ProbeAlias.js'),
+      source: [
+        'export function a(row) {',
+        '  const tmp = row.pnl',
+        '  return tmp ?? 0',
+        '}',
+        'export function b(row) {',
+        '  const val = row.price',
+        '  return val == null ? 0 : val',
+        '}',
+      ].join('\n'),
+    })
+    expect(financialHits(result)).toHaveLength(2)
+  }, 20000)
+
+  it('M1 · blocks institutional row.total ?? 0 while allowing non-institutional summary.total ?? 0', async () => {
+    const result = await lintSource({
+      filePath: probeFile('src/lib/f1ProbeInstitutionalTotal.js'),
+      source: [
+        'export function instRow(row) {',
+        '  return { foreign: row.foreign, dealer: row.dealer, total: row.total ?? 0 }',
+        '}',
+        'export function countSummary(summary) {',
+        '  return { hits: summary.hits, total: summary.total ?? 0 }',
+        '}',
+      ].join('\n'),
+    })
+    expect(financialHits(result)).toHaveLength(1)
+    expect(financialHits(result)[0].line).toBe(2)
   }, 20000)
 
   it('blocks inner fallback inside reduce while allowing the initial value 0', async () => {
@@ -232,53 +310,78 @@ describe('PD-100 F1 · widened financial missing-as-zero patterns', () => {
         'export const ok = (rows) => rows.reduce((s, r) => s + r.pnl, 0)',
       ].join('\n'),
     })
-    expect(hits(result)).toHaveLength(1)
-    expect(hits(result)[0].line).toBe(1)
+    expect(financialHits(result)).toHaveLength(1)
+    expect(financialHits(result)[0].line).toBe(1)
   }, 20000)
 
-  it('blocks Chinese financial field names from TWSE/MOPS/broker schemas', async () => {
+  it('m3 · blocks Chinese and extended English financial field names', async () => {
     const result = await lintSource({
-      filePath: probeFile('api/_lib/f1ProbeChinese.js'),
+      filePath: probeFile('api/_lib/f1ProbeFields.js'),
       source: [
         'export function f(row) {',
-        "  const a = row['收盤價'] ?? 0",
-        "  const b = row['三大法人買賣超股數'] || 0",
-        "  const c = row['成交金額'] ?? 0",
-        "  const d = row['報酬率'] ?? 0",
+        "  const c1 = row['收盤價'] ?? 0",
+        "  const c2 = row['三大法人買賣超股數'] || 0",
+        "  const c3 = row['成交金額'] ?? 0",
+        "  const c4 = row['報酬率'] ?? 0",
+        "  const c5 = row['成交量'] ?? 0",
+        "  const c6 = row['漲跌價差'] ?? 0",
         '  const { 市值 = 0 } = row',
-        '  return a + b + c + d + 市值',
+        '  const e1 = row.changePct3d ?? 0',
+        '  const e2 = row.pnlToday ?? 0',
+        '  const e3 = row.priceAtResearch ?? 0',
+        '  const e4 = row.marketCap ?? 0',
+        '  return [c1, c2, c3, c4, c5, c6, 市值, e1, e2, e3, e4]',
         '}',
       ].join('\n'),
     })
-    expect(hits(result)).toHaveLength(5)
+    expect(financialHits(result)).toHaveLength(11)
   }, 20000)
 
-  it('covers src/stores, src/contexts, src root files, and api/', async () => {
+  it('m1 · covers src/stores, src/contexts, src root, src/**/*.mjs, api/**/*.js, and api/**/*.mjs', async () => {
     const targets = [
       'src/stores/f1ScopeProbe.js',
       'src/contexts/f1ScopeProbe.js',
       'src/f1ScopeProbe.js',
+      'src/lib/contracts/f1ScopeProbe.mjs',
       'api/f1ScopeProbe.js',
+      'api/f1ScopeProbe.mjs',
     ]
     for (const rel of targets) {
       const result = await lintSource({
         filePath: probeFile(rel),
-        source: `export const f = (row) => row.pnl ?? 0\n`,
+        source: `export const f = (row) => (row.pnl ?? 0) + (Number(row.x) || 0)\n`,
       })
-      expect(hits(result), `expected error in ${rel}`).toHaveLength(1)
-      expect(hits(result)[0].severity).toBe(2)
+      expect(financialHits(result), `expected financial error in ${rel}`).toHaveLength(1)
+      expect(financialHits(result)[0].severity).toBe(2)
+      expect(hits(result), `expected coercer error in ${rel}`).toHaveLength(1)
     }
   }, 20000)
 
-  it('does NOT block counts, time, indices, layout geometry, reduce initial 0, or ?? null', async () => {
+  it('M2 + M4 · allows counts/time/indices/layout/date-parse/indicator-ternary/?? null while failing paired positive controls', async () => {
     const result = await lintSource({
-      filePath: probeFile('src/lib/f1ProbeAllowed.js'),
+      filePath: probeFile('src/lib/f1ProbeAllowedWithControls.js'),
       source: [
-        'export function allowed(row, arr, map, rect, style, summary, toNullableNumber) {',
+        'function toNumberOrZero(value) {',
+        '  const numeric = Number(value)',
+        '  return Number.isFinite(numeric) ? numeric : 0',
+        '}',
+        'function resolveBudgetUsed(budget) {',
+        '  const raw = budget?.used ?? budget?.count',
+        '  return Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : 0',
+        '}',
+        'export function parseTradeDateTuple(dateStr, toNullableNumber) {',
+        '  const full = String(dateStr).match(/^(\\d{4})-(\\d{1,2})-(\\d{1,2})/)',
+        '  return full ? [toNullableNumber(full[2]) ?? 0, toNullableNumber(full[3]) ?? 0] : [0, 0]',
+        '}',
+        'export function allowedAndControls(row, arr, map, rect, style, summary, snapshot, budget, toNullableNumber) {',
         '  const c1 = row.count ?? 0',
         '  const c2 = arr.length || 0',
         '  const c3 = map.size ?? 0',
         '  const c4 = summary.missingPriceCount ?? 0',
+        '  const c5 = toNumberOrZero(snapshot.holdingsCount)',
+        '  const c6 = resolveBudgetUsed(budget)',
+        '  const expectedVal = toNullableNumber(summary?.expectedCount)',
+        '  const c7 = expectedVal == null ? 0 : Math.max(0, expectedVal)',
         '  const { invalidQtyCount = 0, activeIndex = 0, durationMs = 0 } = summary',
         '  const t1 = row.timestamp || 0',
         '  const t2 = row.foreignStreakDays || 0',
@@ -288,88 +391,90 @@ describe('PD-100 F1 · widened financial missing-as-zero patterns', () => {
         '  const i2 = row.batchIndex || 0',
         '  const l1 = rect.width || 0',
         '  const l2 = rect.height ?? 0',
-        '  const l3 = style.marginTop ?? 0',
-        '  const l4 = style.fontWeight || 0',
+        '  const l3 = style.margin ?? 0',
+        '  const l4 = style.marginTop ?? 0',
+        '  const l5 = style.fontWeight || 0',
         "  const tf = typeof summary.count === 'number' ? summary.count : 0",
         "  const tl = typeof rect.width === 'number' ? rect.width : 0",
         '  const nf = Number.isFinite(row.timestamp) ? row.timestamp : 0',
         '  const nc = Number.isFinite(summary.missingPriceCount) ? summary.missingPriceCount : 0',
+        '  const indicator1 = Number.isFinite(row.price) ? 1 : 0',
+        '  const indicator2 = row.pnl == null ? 0 : 1',
         '  const sum = arr.reduce((s, r) => s + r.pnl, 0)',
-        '  const keepNull1 = row.pnl ?? null',
-        '  const keepNull2 = row?.todayPnl ?? null',
-        '  const keepNull3 = toNullableNumber(row.price) ?? null',
-        '  return [c1, c2, c3, c4, invalidQtyCount, activeIndex, durationMs, t1, t2, t3, t4, i1, i2, l1, l2, l3, l4, tf, tl, nf, nc, sum, keepNull1, keepNull2, keepNull3]',
+        '  const keepNull = [row.pnl ?? null, row?.todayPnl ?? null, toNullableNumber(row.price) ?? null]',
+        '  // Paired positive controls that MUST fail:',
+        '  const mustFail1 = row.margin ?? 0',
+        '  const mustFail2 = Number.isFinite(row.price) ? row.price : 0',
+        '  return [c1, c2, c3, c4, c5, c6, c7, invalidQtyCount, activeIndex, durationMs, t1, t2, t3, t4, i1, i2, l1, l2, l3, l4, l5, tf, tl, nf, nc, indicator1, indicator2, sum, keepNull, mustFail1, mustFail2]',
         '}',
       ].join('\n'),
     })
-    expect(hits(result)).toHaveLength(0)
+    const reported = financialHits(result)
+    expect(reported).toHaveLength(2)
+    expect(reported.map((m) => m.line)).toEqual([43, 44])
   }, 20000)
 })
 
-describe('PD-100 F1 · config/missing-as-zero-known.json allowlist ratchet', () => {
-  const fileRel = 'src/lib/f1KnownRatchetProbe.js'
-  const fileAbs = path.join(REPO_ROOT, 'src', 'lib', 'f1KnownRatchetProbe.js')
+describe('PD-100 F1 · real eslint.config.js + config/missing-as-zero-known.json ratchet', () => {
+  const realFileRel = 'src/lib/holdingsFilters.js'
+  const realFileAbs = path.join(REPO_ROOT, ...realFileRel.split('/'))
+  const realSource = readFileSync(realFileAbs, 'utf8')
 
-  it('allows matching known count and ignores line number shifts above', async () => {
-    const knownEntries = [
-      {
-        file: fileRel,
-        expression: 'row.pnl ?? 0',
-        count: 1,
-        reason: '只影響排序或長條：測試用',
-      },
-    ]
-    const shiftedSource = `${'\n'.repeat(12)}// inserted comment\nexport const f = (row) => row.pnl ?? 0\n`
-    const result = await lintWithKnownEntries({
-      filePath: fileAbs,
-      source: shiftedSource,
-      knownEntries,
-    })
-    expect(hits(result)).toHaveLength(0)
+  it('M4 · loads default config/missing-as-zero-known.json: passes as-is and fails when emptied', async () => {
+    const asIs = await lintSource({ filePath: realFileAbs, source: realSource })
+    expect(financialHits(asIs)).toHaveLength(0)
+
+    const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'pd100-empty-known-'))
+    try {
+      const emptyPath = path.join(tmpDir, 'empty.json')
+      writeFileSync(emptyPath, '[]')
+      const withoutKnown = await lintSource({
+        filePath: realFileAbs,
+        source: realSource,
+        overrideConfig: [
+          {
+            files: ['src/**/*.{js,jsx,mjs}'],
+            rules: { [FINANCIAL_RULE]: ['error', { knownListPath: emptyPath }] },
+          },
+        ],
+      })
+      expect(financialHits(withoutKnown).length).toBeGreaterThan(0)
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true })
+    }
   }, 20000)
 
-  it('blocks when occurrences exceed known count in the same file', async () => {
-    const knownEntries = [
-      {
-        file: fileRel,
-        expression: 'row.pnl ?? 0',
-        count: 1,
-        reason: '只影響排序或長條：測試用',
-      },
-    ]
-    const source = [
-      'export const a = (row) => row.pnl ?? 0',
-      'export const b = (row) => row.pnl ?? 0',
-    ].join('\n')
-    const result = await lintWithKnownEntries({ filePath: fileAbs, source, knownEntries })
-    expect(hits(result)).toHaveLength(1)
-    expect(hits(result)[0].line).toBe(2)
+  it('M4 · line-number shift above stays green while an extra violation in the same shifted file fails', async () => {
+    const shifted = `${'\n'.repeat(12)}// inserted lines above\n${realSource}`
+    const shiftedClean = await lintSource({ filePath: realFileAbs, source: shifted })
+    expect(financialHits(shiftedClean)).toHaveLength(0)
+
+    const shiftedPlusOne = `${shifted}\nexport const __pd100Probe = (row) => row.pnl ?? 0\n`
+    const shiftedFail = await lintSource({ filePath: realFileAbs, source: shiftedPlusOne })
+    expect(financialHits(shiftedFail)).toHaveLength(1)
+    expect(financialHits(shiftedFail)[0].messageId).toBe('missingFinancialAsZero')
   }, 20000)
 
-  it('blocks stale known entries when the expression is removed or count drops', async () => {
-    const knownEntries = [
-      {
-        file: fileRel,
-        expression: 'row.pnl ?? 0',
-        count: 2,
-        reason: '只影響排序或長條：測試用',
-      },
-    ]
-    const gone = await lintWithKnownEntries({
-      filePath: fileAbs,
-      source: 'export const f = (row) => row.pnl ?? null\n',
-      knownEntries,
-    })
-    expect(hits(gone)).toHaveLength(1)
-    expect(hits(gone)[0].messageId).toBe('staleKnownEntry')
+  it('M4 · real file fails when a known expression is duplicated (+1) or removed (-1 staleKnownEntry)', async () => {
+    const knownEntries = JSON.parse(readFileSync(KNOWN_LIST_PATH, 'utf8')).filter(
+      (e) => e.file === realFileRel
+    )
+    const targetEntry = knownEntries.find(
+      (e) => e.expression === 'sectorWeights.get(sectorLabel) || 0'
+    )
+    expect(targetEntry).toBeDefined()
+    const targetExpr = targetEntry.expression
 
-    const dropped = await lintWithKnownEntries({
-      filePath: fileAbs,
-      source: 'export const f = (row) => row.pnl ?? 0\n',
-      knownEntries,
-    })
-    expect(hits(dropped)).toHaveLength(1)
-    expect(hits(dropped)[0].messageId).toBe('staleKnownEntry')
+    const duplicated = `${realSource}\nexport const __pd100Dup = (sectorWeights, sectorLabel) => ${targetExpr}\n`
+    const dupResult = await lintSource({ filePath: realFileAbs, source: duplicated })
+    expect(financialHits(dupResult)).toHaveLength(1)
+    expect(financialHits(dupResult)[0].messageId).toBe('missingFinancialAsZero')
+
+    const removed = realSource.replace(targetExpr, 'sectorWeights.get(sectorLabel) ?? null')
+    expect(removed).not.toBe(realSource)
+    const staleResult = await lintSource({ filePath: realFileAbs, source: removed })
+    expect(financialHits(staleResult)).toHaveLength(1)
+    expect(financialHits(staleResult)[0].messageId).toBe('staleKnownEntry')
   }, 20000)
 
   it('validates config/missing-as-zero-known.json schema, uniqueness, file existence, and reason taxonomy', () => {

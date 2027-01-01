@@ -30,7 +30,7 @@ function parseDates(args, today) {
   return null
 }
 
-async function collect(day, now, deps) {
+async function collect(day, now, deps, { historical = false } = {}) {
   const { withCronLock } = await import('../../api/_lib/cron-lock.js')
   const { runCollectChipsJob, loadTrackedStocks } = await import('../../api/cron/collect-chips.js')
   const { readChipsSnapshot, writeChipsCoreSnapshotCas } =
@@ -38,6 +38,24 @@ async function collect(day, now, deps) {
   const { isDayCompleteForRequest } = await import('../../api/_lib/chips/holdings-day-reader.js')
   const { evaluateChipsCronOutcome, DEFAULT_MIN_USABLE_RATIO } =
     await import('../../api/_lib/chips/cron-outcome.js')
+  const recordMarker = async (produced, reason = null, message = '') => {
+    if (historical) return
+    const { markCronOutcome } = await import('../../src/lib/cronLastSuccess.js')
+    const { readLastSuccess, writeLastSuccess } =
+      await import('../../api/_lib/last-success-store.js')
+    const error = produced
+      ? null
+      : Object.assign(new Error(message || 'collect-chips failed'), reason ? { reason } : {})
+    await markCronOutcome('collect-chips', {
+      produced,
+      now,
+      error,
+      access: 'private',
+      readLastSuccessImpl: deps.readLastSuccessImpl || readLastSuccess,
+      writeLastSuccessImpl: deps.writeLastSuccessImpl || writeLastSuccess,
+      logger: { info() {}, warn() {}, error() {} },
+    })
+  }
   return withCronLock('collect-chips', { ttlMs: 30 * 60 * 1000 }, async () => {
     const current = await readChipsSnapshot(day)
     const completed = current?.meta?.localCollection
@@ -51,46 +69,68 @@ async function collect(day, now, deps) {
     ) {
       return [0, 'already collected ' + completed]
     }
-    let snapshot
+    try {
+      let snapshot
 
-    // Stage all phases. Rejected days never replace prior snapshots. In
-    // particular, historical ranges must not prune other days relative to now.
-    const result = await runCollectChipsJob({
-      now,
-      date: day,
-      token: '',
-      // The outer lock also protects the skip check and final publish.
-      withCronLock: (_name, _opts, work) => work(),
-      markCronSuccessImpl: async () => {},
-      markCronFailureImpl: async () => {},
-      ...deps,
-      logger: { info() {}, warn() {}, error() {} },
-      loadTrackedStocks: (opts) =>
-        loadTrackedStocks({ ...opts, token: '', allowSeedDataFallback: false }),
-      writeSnapshot: async (_day, payload) => {
-        snapshot = payload
-      },
-      patchSnapshot: async (_day, fields) => {
-        Object.assign(snapshot, fields)
-      },
-      pruneSnapshots: async () => ({ deleted: [] }),
-    })
-    if (result.status !== 200 || !snapshot) return [3, 'tracked stocks or upstream unavailable']
-    const summary = result.body
-    const codes = snapshot.meta.coreUniverseCodes
-    const complete = codes.filter((code) =>
-      isDayCompleteForRequest(snapshot.holdings[code], code, day)
-    ).length
-    const outcome = evaluateChipsCronOutcome(summary)
-    if (!codes.length || !outcome.ok || complete / codes.length < outcome.thresholds.minUsableRatio)
-      return [3, 'incomplete day ' + complete + '/' + codes.length]
-    const status = complete === codes.length ? outcome.status : 'degraded'
-    snapshot.meta.localCollection = status
-    await writeChipsCoreSnapshotCas(day, snapshot, { publishSections: true })
-    return [
-      0,
-      'wrote chips-snapshot/' + day + '.json ' + status + ' ' + complete + '/' + codes.length,
-    ]
+      // Stage all phases. Rejected days never replace prior snapshots. In
+      // particular, historical ranges must not prune other days relative to now.
+      // Keep the inner marker hooks as no-ops because runCollectChipsJob only
+      // stages in memory before we verify own-day completeness and CAS-publish;
+      // this CLI records last-success-collect-chips.json below for live daily runs.
+      const result = await runCollectChipsJob({
+        now,
+        date: day,
+        token: '',
+        // The outer lock also protects the skip check and final publish.
+        withCronLock: (_name, _opts, work) => work(),
+        markCronSuccessImpl: async () => {},
+        markCronFailureImpl: async () => {},
+        ...deps,
+        logger: { info() {}, warn() {}, error() {} },
+        loadTrackedStocks: (opts) =>
+          loadTrackedStocks({ ...opts, token: '', allowSeedDataFallback: false }),
+        writeSnapshot: async (_day, payload) => {
+          snapshot = payload
+        },
+        patchSnapshot: async (_day, fields) => {
+          Object.assign(snapshot, fields)
+        },
+        pruneSnapshots: async () => ({ deleted: [] }),
+      })
+      if (result.status !== 200 || !snapshot) {
+        await recordMarker(
+          false,
+          'upstream_unavailable',
+          'tracked stocks or upstream unavailable'
+        ).catch(() => {})
+        return [3, 'tracked stocks or upstream unavailable']
+      }
+      const summary = result.body
+      const codes = snapshot.meta.coreUniverseCodes
+      const complete = codes.filter((code) =>
+        isDayCompleteForRequest(snapshot.holdings[code], code, day)
+      ).length
+      const outcome = evaluateChipsCronOutcome(summary)
+      if (
+        !codes.length ||
+        !outcome.ok ||
+        complete / codes.length < outcome.thresholds.minUsableRatio
+      ) {
+        await recordMarker(false, 'incomplete_day', 'incomplete chips day').catch(() => {})
+        return [3, 'incomplete day ' + complete + '/' + codes.length]
+      }
+      const status = complete === codes.length ? outcome.status : 'degraded'
+      snapshot.meta.localCollection = status
+      await writeChipsCoreSnapshotCas(day, snapshot, { publishSections: true })
+      await recordMarker(true)
+      return [
+        0,
+        'wrote chips-snapshot/' + day + '.json ' + status + ' ' + complete + '/' + codes.length,
+      ]
+    } catch (error) {
+      await recordMarker(false, 'storage_or_lock_failed', 'storage or lock failed').catch(() => {})
+      throw error
+    }
   })
 }
 
@@ -121,7 +161,7 @@ export async function runCollectChips(
         return 2
       }
       try {
-        result = await collect(day, now, deps)
+        result = await collect(day, now, deps, { historical: day !== today })
       } catch (error) {
         result = error?.code === 'ELOCKED' ? [5, 'collector busy'] : [4, 'storage or lock failed']
       }

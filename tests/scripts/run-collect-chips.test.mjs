@@ -177,3 +177,136 @@ it('reports storage contention as exit 4 while the collection lock is free', asy
   expect(lines[0]).toContain('storage or lock failed')
   expect(await readdir(root)).not.toContain('chips-snapshot')
 }, 10000)
+
+it('writes failed then success last-success-collect-chips.json on live daily run (2026-12-30), skips marker on holiday (2027-01-01) and backfill', async () => {
+  const liveDay = '2026-12-30'
+  const liveNow = new Date('2026-12-30T22:00:00+08:00')
+  await writeTrackedStocksSnapshot(
+    'me',
+    buildTrackedStocksSnapshot({
+      portfolioId: 'me',
+      stocks: [{ code: '2330', name: '台積電' }],
+      now: liveNow,
+    })
+  )
+
+  // Clean single run baseline in an isolated root
+  const cleanRoot = await mkdtemp(path.join(os.tmpdir(), 'pd-chips-clean-'))
+  try {
+    vi.stubEnv('STORAGE_LOCAL_DATA_DIR', cleanRoot)
+    await writeTrackedStocksSnapshot(
+      'me',
+      buildTrackedStocksSnapshot({
+        portfolioId: 'me',
+        stocks: [{ code: '2330', name: '台積電' }],
+        now: liveNow,
+      })
+    )
+    expect(
+      await runCollectChips([], {
+        now: liveNow,
+        deps: {
+          ...deps,
+          buildRecord: async (code, { date }) =>
+            completeFixture({ code, inst: 100, margin: 3, big: null }, date),
+        },
+        report: () => {},
+      })
+    ).toBe(0)
+    const cleanSnapshot = JSON.parse(
+      await readFile(path.join(cleanRoot, 'chips-snapshot', `${liveDay}.json`), 'utf8')
+    )
+
+    // Real root: attempt 1 upstream fails → exit 3 + failed marker on disk
+    vi.stubEnv('STORAGE_LOCAL_DATA_DIR', root)
+    const failExit = await runCollectChips([], {
+      now: liveNow,
+      deps: {
+        ...deps,
+        buildRecord: async () => {
+          throw new Error('upstream 503')
+        },
+      },
+      report: () => {},
+    })
+    expect(failExit).toBe(3)
+    const failedMarker = JSON.parse(
+      await readFile(path.join(root, 'last-success-collect-chips.json'), 'utf8')
+    )
+    expect(failedMarker).toMatchObject({
+      job: 'collect-chips',
+      lastAttemptStatus: 'failed',
+      reason: 'upstream_unavailable',
+    })
+    expect(await readdir(root)).not.toContain('chips-snapshot')
+
+    // Attempt 2 same day succeeds → exit 0 + success marker + same snapshot content
+    const retryNow = new Date('2026-12-30T22:15:00+08:00')
+    const okExit = await runCollectChips([], {
+      now: retryNow,
+      deps: {
+        ...deps,
+        buildRecord: async (code, { date }) =>
+          completeFixture({ code, inst: 100, margin: 3, big: null }, date),
+      },
+      report: () => {},
+    })
+    expect(okExit).toBe(0)
+    const okMarker = JSON.parse(
+      await readFile(path.join(root, 'last-success-collect-chips.json'), 'utf8')
+    )
+    expect(okMarker).toMatchObject({
+      job: 'collect-chips',
+      lastAttemptStatus: 'success',
+      lastSuccessAt: retryNow.toISOString(),
+    })
+    const retrySnapshot = JSON.parse(
+      await readFile(path.join(root, 'chips-snapshot', `${liveDay}.json`), 'utf8')
+    )
+    expect({
+      date: retrySnapshot.date,
+      holdings: retrySnapshot.holdings,
+      meta: retrySnapshot.meta,
+      focusSeriesByPortfolio: retrySnapshot.focusSeriesByPortfolio,
+    }).toEqual({
+      date: cleanSnapshot.date,
+      holdings: cleanSnapshot.holdings,
+      meta: cleanSnapshot.meta,
+      focusSeriesByPortfolio: cleanSnapshot.focusSeriesByPortfolio,
+    })
+
+    // Historical backfill must NOT overwrite today's marker
+    expect(
+      await runCollectChips(['--date', '2026-12-29'], {
+        now: retryNow,
+        deps: {
+          ...deps,
+          buildRecord: async () => {
+            throw new Error('historical fail')
+          },
+        },
+        report: () => {},
+      })
+    ).toBe(3)
+    const afterHistMarker = JSON.parse(
+      await readFile(path.join(root, 'last-success-collect-chips.json'), 'utf8')
+    )
+    expect(afterHistMarker.lastAttemptStatus).toBe('success')
+
+    // Holiday 2027-01-01 must exit 0 without turning marker to failed
+    const holidayNow = new Date('2027-01-01T22:00:00+08:00')
+    expect(
+      await runCollectChips([], {
+        now: holidayNow,
+        deps,
+        report: () => {},
+      })
+    ).toBe(0)
+    const afterHolidayMarker = JSON.parse(
+      await readFile(path.join(root, 'last-success-collect-chips.json'), 'utf8')
+    )
+    expect(afterHolidayMarker.lastAttemptStatus).toBe('success')
+  } finally {
+    await rm(cleanRoot, { recursive: true, force: true })
+  }
+})

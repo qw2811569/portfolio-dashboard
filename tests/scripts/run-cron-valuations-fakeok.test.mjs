@@ -217,24 +217,42 @@ describe('PD-104 U2: compute-valuations via run-cron.mjs', () => {
     ],
     ['revenue non-array data', 'TaiwanStockMonthRevenue', () => jsonResponse({ data: null })],
     [
-      'financials payload code names another stock',
+      'financials outer payload code wrong stock, inner rows right stock',
       'TaiwanStockFinancialStatements',
-      () => jsonResponse({ code: '2317', data: financialRowsFor('2317') }),
+      (code) => jsonResponse({ code: '2317', data: financialRowsFor(code) }),
     ],
     [
-      'financials row stock_id names another stock',
+      'financials outer payload right stock, second row stock_id wrong stock',
       'TaiwanStockFinancialStatements',
-      () => jsonResponse({ data: financialRowsFor('2317') }),
+      (code) => {
+        const rows = financialRowsFor(code)
+        rows[1] = { ...rows[1], stock_id: '2317' }
+        return jsonResponse({ code, stock_id: code, data: rows })
+      },
     ],
     [
-      'revenue payload stock_id names another stock',
+      'revenue outer payload stock_id wrong stock, inner rows right stock',
       'TaiwanStockMonthRevenue',
-      () => jsonResponse({ stock_id: '2317', data: revenueRowsFor('2317') }),
+      (code) => jsonResponse({ stock_id: '2317', data: revenueRowsFor(code) }),
     ],
     [
-      'revenue row code names another stock',
+      'revenue outer payload right stock, second row code wrong stock',
       'TaiwanStockMonthRevenue',
-      () => jsonResponse({ data: [{ date: '2026-11-01', code: '2317', revenue: 100 }] }),
+      (code) =>
+        jsonResponse({
+          code,
+          stock_id: code,
+          data: [
+            ...revenueRowsFor(code),
+            {
+              date: '2026-10-01',
+              code: '2317',
+              revenue: 100,
+              revenue_year: 2026,
+              revenue_month: 10,
+            },
+          ],
+        }),
     ],
     [
       'financials non-object row',
@@ -256,7 +274,9 @@ describe('PD-104 U2: compute-valuations via run-cron.mjs', () => {
 
       vi.setSystemTime(NOW_EVENT)
       __setFinMindMaintenanceClockForTests(() => NOW_EVENT.getTime())
-      installFinMindFetch(({ dataset }) => (dataset === badDataset ? makeBadResponse() : null))
+      installFinMindFetch(({ dataset, code }) =>
+        dataset === badDataset ? makeBadResponse(code) : null
+      )
 
       const exitCode = await runCron(['compute-valuations'], { now: NOW_EVENT })
 

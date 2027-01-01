@@ -729,8 +729,29 @@ export function ParseResults({
             'div',
             // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
             { style: { fontSize: 12, color: C.text, fontWeight: 600 } },
-            `${Math.round(batchSummary.totalNotional).toLocaleString()} 元`
-          )
+            batchSummary.totalNotional == null
+              ? '—'
+              : `${Math.round(batchSummary.totalNotional).toLocaleString()} 元`
+          ),
+          batchSummary.totalNotional == null
+            ? h(
+                'div',
+                {
+                  className: 'trade-summary-sub',
+                  'data-testid': 'trade-batch-notional-note',
+                },
+                '讀不到股數或價格'
+              )
+            : batchSummary.unknownNotionalCount > 0
+              ? h(
+                  'div',
+                  {
+                    className: 'trade-summary-sub',
+                    'data-testid': 'trade-batch-notional-note',
+                  },
+                  `另有 ${batchSummary.unknownNotionalCount} 筆讀不到股數或價格，沒算進去`
+                )
+              : null
         ),
         h(
           'div',

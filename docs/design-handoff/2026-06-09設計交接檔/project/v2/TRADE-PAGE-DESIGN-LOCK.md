@@ -54,3 +54,7 @@ OCR 目標只走 broker observation／共用 writer，不呼叫 `updateTargetPri
 ## 契約 5 · 只看合計組合隱藏現有持股（2026-12-24）
 
 - `!isViewModeEnabled('showHoldingsRows', viewMode)`（`insider-compressed`）時，上傳成交頁仍開放記成交，但不得列出既有持股或上次上傳的個股代號與名稱：`TradeHoldingScope` 只顯示檔數與 `trade-holding-scope-aggregate-only`（「這個組合只看合計，不列現有持股明細。」），`TradeLastUploadCard` 不渲染 `trade-last-upload-codes`，`TradeWizard` 第二步提醒不透露持有股數、別檔代號／股名或最近價格（賣超寫「賣出股數比持有的多，套用時會被擋下」、代號不符寫「代號和股名對不起來，請核對」、價格差太多寫「和最近的價格差很多，請核對」，當沖順序提示留著但不寫股數），`TradeWizardStep3Preview` 股名只印本人輸入（沒打只印代號）、隱藏 `前：`／`後：`、變動股數與「新標的」標籤，確認鈕 `title` 同步遮罩，「實現損益」顯示「這個組合不列單筆損益」；擋下與核對判斷不變。這批會被擋下時，新總部位印「—」，小字寫「這批會被擋下，先不算」。
+
+## 契約 6 · 估計成交金額與買進未填手續費揭露（PD-93 · 2027-01-01）
+
+- **估計成交金額（A2）**：`summarizeTradeBatch` 計算每筆成交金額時，先讀大於 0 的 `amount`，否則用大於 0 的股數 × 大於 0 的價格；支援千分位字串（如 `1,080`）。讀不到或小於等於 0 的列不當作 0 加總，改計入未知筆數；整批皆讀不到時合計為 `null`（空陣列維持 `0`）。`TradePanel` 顯示：全部讀得到時維持原樣；有部分讀不到時於金額下方以既有 `trade-summary-sub` 樣式加註「另有 N 筆讀不到股數或價格，沒算進去」；全部讀不到時主值印「—」，下方加註「讀不到股數或價格」。

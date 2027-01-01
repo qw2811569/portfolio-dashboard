@@ -74,7 +74,13 @@ describe('finmind-cross-source · institutional bucketing (parity with /api/finm
 
   it('G2: marks bucket null when either buy or sell is missing/null/empty/dash, poisons multi-row buckets in any order, parses "1,080", and keeps genuine 0', () => {
     const missingCases = [
-      ['missing key', (r) => { const { sell: _omit, ...rest } = r; return rest }],
+      [
+        'missing key',
+        (r) => {
+          const { sell: _omit, ...rest } = r
+          return rest
+        },
+      ],
       ['null', (r) => ({ ...r, sell: null })],
       ['empty string', (r) => ({ ...r, sell: '' })],
       ['em-dash', (r) => ({ ...r, sell: '—' })],
@@ -92,7 +98,13 @@ describe('finmind-cross-source · institutional bucketing (parity with /api/finm
 
       // Single row missing buy
       const missingBuyVal =
-        label === 'missing key' ? undefined : label === 'null' ? null : label === 'empty string' ? '' : '—'
+        label === 'missing key'
+          ? undefined
+          : label === 'null'
+            ? null
+            : label === 'empty string'
+              ? ''
+              : '—'
       const buyRow =
         label === 'missing key'
           ? { date: '2026-06-18', name: 'Foreign_Investor', sell: 1000 }
@@ -102,9 +114,20 @@ describe('finmind-cross-source · institutional bucketing (parity with /api/finm
 
       // Two rows in the same bucket (Foreign_Investor + Foreign_Dealer_Self): one missing poisons the bucket regardless of order
       const validRow = { date: '2026-06-18', name: 'Foreign_Investor', buy: 5000, sell: 1000 }
-      const brokenRow = mutate({ date: '2026-06-18', name: 'Foreign_Dealer_Self', buy: 2000, sell: 500 })
-      expect(transformInstitutionalRows([validRow, brokenRow])[0].foreign, `valid->broken ${label}`).toBeNull()
-      expect(transformInstitutionalRows([brokenRow, validRow])[0].foreign, `broken->valid ${label}`).toBeNull()
+      const brokenRow = mutate({
+        date: '2026-06-18',
+        name: 'Foreign_Dealer_Self',
+        buy: 2000,
+        sell: 500,
+      })
+      expect(
+        transformInstitutionalRows([validRow, brokenRow])[0].foreign,
+        `valid->broken ${label}`
+      ).toBeNull()
+      expect(
+        transformInstitutionalRows([brokenRow, validRow])[0].foreign,
+        `broken->valid ${label}`
+      ).toBeNull()
     }
   })
 })

@@ -686,9 +686,9 @@ describe('components/holdings/HoldingsGlanceViews', () => {
     expect(pctTextOf('0050')).toBe('+0.0%')
     expect(pctTextOf('0050')).not.toContain('打平')
     expect(pctTextOf('2308')).toBe('+3.1% ↑賺')
-    expect(screen.getByTestId('holdings-glance-spectrum-bar-2308').getAttribute('aria-label')).toContain(
-      '+$1,080'
-    )
+    expect(
+      screen.getByTestId('holdings-glance-spectrum-bar-2308').getAttribute('aria-label')
+    ).toContain('+$1,080')
     expect(pctTextOf('00637L')).toBe('0.0% 打平')
   })
 })

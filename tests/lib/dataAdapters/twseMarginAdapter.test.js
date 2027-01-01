@@ -375,10 +375,7 @@ describe('twseMarginAdapter', () => {
         offset: null,
       })
       expect(
-        aggregateMarginChangePct(
-          [otcRows[0], { date: '2026-06-11', marginBalance: 1000 }],
-          2
-        ),
+        aggregateMarginChangePct([otcRows[0], { date: '2026-06-11', marginBalance: 1000 }], 2),
         `token=${String(token)}`
       ).toBeNull()
     }

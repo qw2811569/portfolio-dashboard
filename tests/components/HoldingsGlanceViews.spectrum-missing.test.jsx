@@ -70,8 +70,12 @@ describe('HoldingsGlanceViews · SpectrumView — missing metric is "—", not +
     )
     const bar2330 = screen.getByTestId('holdings-glance-spectrum-bar-2330')
     const bar2317 = screen.getByTestId('holdings-glance-spectrum-bar-2317')
-    expect(bar2330.querySelector('.holdings-glance-spectrum-callout-pct')?.textContent).toBe('+2.4%')
-    expect(bar2317.querySelector('.holdings-glance-spectrum-callout-pct')?.textContent).toBe('-1.5%')
+    expect(bar2330.querySelector('.holdings-glance-spectrum-callout-pct')?.textContent).toBe(
+      '+2.4%'
+    )
+    expect(bar2317.querySelector('.holdings-glance-spectrum-callout-pct')?.textContent).toBe(
+      '-1.5%'
+    )
     expect(bar2330.textContent || '').not.toContain('打平')
     expect(bar2317.textContent || '').not.toContain('打平')
   })

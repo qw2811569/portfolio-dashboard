@@ -295,21 +295,9 @@
   },
   {
     "file": "src/components/reports/DailyReportSections.jsx",
-    "expression": "item?.changePct || 0",
-    "count": 2,
-    "reason": "會印錯：L394：src/components/reports/DailyReportSections.jsx:389-400 在組合層級壓縮摘要中以 (item?.changePct || 0) > 0 計算上漲筆數，缺 changePct 的異常項目被排除於漲跌平三數外，但 src/components/reports/AggregateDailySummary.jsx 僅顯示總筆數與漲跌平，未告知少算幾檔缺漲跌資料。；L395：src/components/reports/DailyReportSections.jsx:389-400 在組合層級壓縮摘要中以 (item?.changePct || 0) < 0 計算下跌筆數，缺 changePct 的異常項目被排除於漲跌平三數外，但 src/components/reports/AggregateDailySummary.jsx 僅顯示總筆數與漲跌平，未告知少算幾檔缺漲跌資料。"
-  },
-  {
-    "file": "src/components/reports/DailyReportSections.jsx",
     "expression": "roundForSignedDisplay(c.todayPnl, 3) ?? 0",
     "count": 1,
     "reason": "會印錯：AppPanels.jsx:268→DailyReportStateRouter.jsx:430,489,717→DailyReportEvidenceSections.jsx:456→HoldingsChanges（DailyReportSections.jsx:326,363）→renderMatchCard（DailyReportSections.jsx:80,152）直接讀取未經 toNullableNumber 清理的 report.changes[].todayPnl；80 行只檢查 c.todayPnl != null，遇到空字串「」、字元「—」或 NaN 時 roundForSignedDisplay 回傳 null，被 ?? 0 轉成 0 而印出「+0」。"
-  },
-  {
-    "file": "src/components/reports/DailyReportSections.jsx",
-    "expression": "stock?.changePct || 0",
-    "count": 2,
-    "reason": "會印錯：L448：src/components/reports/DailyReportSections.jsx:443-460 在組合層級壓縮摘要中以 (stock?.changePct || 0) > 0 統計事件連動上漲筆數，缺 changePct 標的被排除於漲跌平之外，但 src/components/reports/AggregateDailySummary.jsx 未顯示缺漲跌資料筆數。；L451：src/components/reports/DailyReportSections.jsx:443-460 在組合層級壓縮摘要中以 (stock?.changePct || 0) < 0 統計事件連動下跌筆數，缺 changePct 標的被排除於漲跌平之外，但 src/components/reports/AggregateDailySummary.jsx 未顯示缺漲跌資料筆數。"
   },
   {
     "file": "src/components/reports/DailyReportSummary.jsx",
@@ -658,12 +646,6 @@
     "expression": "parseFormattedNumber(row.qty) ?? 0",
     "count": 1,
     "reason": "畫面已經會講：〔src/lib/fixedMarketNote.js｜`${invalidQtyHoldings.length} 檔持股股數無法判讀${!isInsider && names ? `（${names}）` : ''}，沒算進市值與損益。`〕 fixedMarketNote.js:790-796 先分離 invalidQtyHoldings，並於缺漏揭露區塊輸出「N 檔持股股數無法判讀…沒算進市值與損益。」渲染於 FixedClosingReportView.jsx 與 MorningNoteSection.jsx（L972 由原 L970 toNullableNumber 改用 parseFormattedNumber）。"
-  },
-  {
-    "file": "src/lib/fixedMarketNote.js",
-    "expression": "row.dayQuote?.change ?? 0",
-    "count": 2,
-    "reason": "會印錯：L813：src/lib/fixedMarketNote.js:812-815 當持股已有收盤價（row.dayQuote.current === true）但缺漲跌數（change == null）時，upCount 將其視為 0 不計入上漲也不觸發缺價提示，畫面 FixedMarketNoteBlocks.jsx 與晨報未說明少算幾檔缺漲跌。；L814：src/lib/fixedMarketNote.js:812-815 當持股已有收盤價（row.dayQuote.current === true）但缺漲跌數（change == null）時，downCount 將其視為 0 不計入下跌也不觸發缺價提示，畫面 FixedMarketNoteBlocks.jsx 與晨報未說明少算幾檔缺漲跌。"
   },
   {
     "file": "src/lib/holdingDetailDossier.js",

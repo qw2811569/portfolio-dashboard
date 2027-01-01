@@ -4,8 +4,12 @@ import { C, alpha } from '../../theme.js'
 import { Card } from '../common'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
 import { pc, formatSignedPct, summarizeDailyChanges } from '../../lib/dailyReportHelpers.js'
-import { roundForSignedDisplay, toNullableNumber } from '../../lib/numericUtils.js'
-import { readReportTodayPnl } from '../../lib/dailyPnlAggregate.js'
+import {
+  parseFormattedNumber,
+  roundForSignedDisplay,
+  toNullableNumber,
+} from '../../lib/numericUtils.js'
+import { countChangeDirections, readReportTodayPnl } from '../../lib/dailyPnlAggregate.js'
 import { deriveDailyHoldingTone, isAlertTone } from '../../lib/dailyHoldingTone.js'
 import { AggregateDailySummary } from './AggregateDailySummary.jsx'
 
@@ -387,16 +391,15 @@ export function HoldingsChanges({ changes, viewMode = 'retail', report = null })
 export function AnomaliesSection({ anomalies, viewMode = 'retail' }) {
   if (!anomalies || anomalies.length === 0) return null
   if (!isViewModeEnabled('showPerStockDiff', viewMode)) {
+    const counts = countChangeDirections(anomalies, (item) => item?.changePct)
     return h(AggregateDailySummary, {
       title: '異常波動',
       subtitle: '個股異常已壓縮為組合層級統計。',
       totalStocks: anomalies.length,
-      positiveCount: anomalies.filter((item) => (item?.changePct || 0) > 0).length,
-      negativeCount: anomalies.filter((item) => (item?.changePct || 0) < 0).length,
-      // flat = a real finite 0 only. `!Number(item?.changePct)` counted null/NaN (no data) as flat
-      // (Number(null)===0) → inflated 持平 in the compressed anomaly view + LLM changeSummary
-      // (deep-scan R3 / Qwen F1). A no-data anomaly is excluded from all three direction counts.
-      flatCount: anomalies.filter((item) => toNullableNumber(item?.changePct) === 0).length,
+      positiveCount: counts.upCount,
+      negativeCount: counts.downCount,
+      flatCount: counts.flatCount,
+      missingChangeCount: counts.missingCount,
     })
   }
 
@@ -440,23 +443,38 @@ export function EventCorrelations({ correlations, viewMode = 'retail' }) {
         Array.isArray(item?.relatedStocks) ? item.relatedStocks.map((stock) => stock?.code) : []
       )
     )
+    const relatedStockMap = new Map()
+    let anonIndex = 0
+    for (const item of correlations) {
+      for (const stock of Array.isArray(item?.relatedStocks) ? item.relatedStocks : []) {
+        const key = stock?.code ? String(stock.code) : `__anon_${anonIndex++}`
+        const existing = relatedStockMap.get(key)
+        if (!existing || parseFormattedNumber(existing?.changePct) == null) {
+          relatedStockMap.set(key, stock)
+        }
+      }
+    }
+    const { missingCount: missingChangeCount } = countChangeDirections(
+      Array.from(relatedStockMap.values()),
+      (stock) => stock?.changePct
+    )
+    let positiveCount = 0
+    let negativeCount = 0
+    let flatCount = 0
+    for (const item of correlations) {
+      const counts = countChangeDirections(item?.relatedStocks, (stock) => stock?.changePct)
+      if (counts.upCount > 0) positiveCount += 1
+      if (counts.downCount > 0) negativeCount += 1
+      if (counts.flatCount > 0) flatCount += 1
+    }
     return h(AggregateDailySummary, {
       title: '事件連動分析',
       subtitle: '事件關聯已壓縮為組合層級摘要。',
       totalStocks: relatedStocks.size,
-      positiveCount: correlations.filter((item) =>
-        (item?.relatedStocks || []).some((stock) => (stock?.changePct || 0) > 0)
-      ).length,
-      negativeCount: correlations.filter((item) =>
-        (item?.relatedStocks || []).some((stock) => (stock?.changePct || 0) < 0)
-      ).length,
-      // SWEEP-45: 持平 must MIRROR the positive/negative pattern — a correlation with ≥1 related stock
-      // whose delta is a REAL finite 0. The old `correlations.length` counted EVERY correlation as
-      // flat (including up/down ones, double-counted, and unknown-delta ones with no price) → a
-      // fabricated "持平 N" = total. `toNullableNumber === 0` excludes null/unknown.
-      flatCount: correlations.filter((item) =>
-        (item?.relatedStocks || []).some((stock) => toNullableNumber(stock?.changePct) === 0)
-      ).length,
+      positiveCount,
+      negativeCount,
+      flatCount,
+      missingChangeCount,
     })
   }
 

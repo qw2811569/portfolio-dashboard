@@ -335,3 +335,36 @@ export function readReportTodayPnl(report, { fallbackTotal } = {}) {
     coverageSuffix: coverageNote ? `（${coverageNote}）` : '',
   }
 }
+
+/**
+ * Count positive / negative / flat / missing change directions from finite numeric deltas.
+ * Unreadable values (null, undefined, blank, '—', booleans, NaN) are never coerced to 0
+ * and are counted in `missingCount` instead.
+ *
+ * @template T
+ * @param {readonly T[] | null | undefined} items
+ * @param {(item: T) => unknown} [readDelta]
+ * @returns {{ upCount: number, downCount: number, flatCount: number, missingCount: number }}
+ */
+export function countChangeDirections(
+  items,
+  readDelta = (item) => /** @type {any} */ (item)?.changePct
+) {
+  let upCount = 0
+  let downCount = 0
+  let flatCount = 0
+  let missingCount = 0
+  for (const item of Array.isArray(items) ? items : []) {
+    const delta = parseFormattedNumber(readDelta(item))
+    if (delta == null) {
+      missingCount += 1
+    } else if (delta > 0) {
+      upCount += 1
+    } else if (delta < 0) {
+      downCount += 1
+    } else {
+      flatCount += 1
+    }
+  }
+  return { upCount, downCount, flatCount, missingCount }
+}

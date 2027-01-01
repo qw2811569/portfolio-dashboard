@@ -66,6 +66,7 @@ import { countTradingDaysBetween, resolveLastTradingDayKey } from './market.js'
 import { ETF_CODE_RE, isSkippedClosePriceInstrument } from './instrumentTypes.js'
 import { formatMeetingChangeNotice } from './meetingChangeNotice.js'
 import { getRelatedStockCode, normalizeNewsDedupeLink } from './newsItemContract.js'
+import { countChangeDirections } from './dailyPnlAggregate.js'
 import { isInvalidQtyLike } from './holdingDisplayMetrics.js'
 import { parseFormattedNumber, roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
 
@@ -810,9 +811,12 @@ export function buildFixedMarketNote(input) {
   const quotableRows = taggedRows.filter((row) => !isCashHolding(row))
   const chipsEligibleRows = quotableRows.filter(isChipsEligibleHolding)
   const quotedRows = quotableRows.filter((row) => row.dayQuote?.current === true)
-  const upCount = quotedRows.filter((row) => (row.dayQuote?.change ?? 0) > 0).length
-  const downCount = quotedRows.filter((row) => (row.dayQuote?.change ?? 0) < 0).length
-  const flatCount = quotedRows.filter((row) => row.dayQuote?.change === 0).length
+  const {
+    upCount,
+    downCount,
+    flatCount,
+    missingCount: missingChangeCount,
+  } = countChangeDirections(quotedRows, (row) => row.dayQuote?.change)
 
   const hasChips = Boolean(
     input?.chips &&
@@ -1078,7 +1082,9 @@ export function buildFixedMarketNote(input) {
   } else {
     const sourceSentence = sourceParts.length > 0 ? `用 ${sourceParts.join('、')}排出來的，` : ''
     const flatPart = flatCount > 0 ? `、${flatCount} 檔平盤` : ''
-    summaryText = `${coverage}，${upCount} 檔漲、${downCount} 檔跌${flatPart}。${sourceSentence}沒有用 AI。`
+    const missingChangePart =
+      missingChangeCount > 0 ? `，另有 ${missingChangeCount} 檔沒有漲跌資料` : ''
+    summaryText = `${coverage}，${upCount} 檔漲、${downCount} 檔跌${flatPart}${missingChangePart}。${sourceSentence}沒有用 AI。`
   }
   blocks.push({ id: 'summary', type: 'summary', text: summaryText })
 

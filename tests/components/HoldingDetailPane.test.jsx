@@ -502,6 +502,68 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
     expect(document.body.textContent || '').not.toMatch(/三大法人 5 日累計 [−-]0 張/)
   })
 
+  it('PD-97 C2: sums 5x501 shares before rounding at display time (+3 張, not +5 張)', () => {
+    const builtDetail = buildHoldingDetailDossier({
+      code: '2330',
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950, type: '股票' }],
+      holdingDossiers: [
+        {
+          code: '2330',
+          name: '台積電',
+          position: { qty: 1000, cost: 900, price: 950 },
+          finmind: {
+            institutional: [
+              { date: '2026-05-08', foreign: 501, investment: 0, dealer: 0 },
+              { date: '2026-05-07', foreign: 501, investment: 0, dealer: 0 },
+              { date: '2026-05-06', foreign: 501, investment: 0, dealer: 0 },
+              { date: '2026-05-05', foreign: 501, investment: 0, dealer: 0 },
+              { date: '2026-05-04', foreign: 501, investment: 0, dealer: 0 },
+            ],
+          },
+        },
+      ],
+    })
+
+    renderPane({
+      ...canonicalDetail,
+      institutionalFlow: builtDetail.institutionalFlow,
+    })
+
+    expect(screen.getByText('三大法人 5 日累計 +3 張')).toBeInTheDocument()
+    expect(screen.queryByText('三大法人 5 日累計 +5 張')).not.toBeInTheDocument()
+  })
+
+  it('PD-97 C2: [141,141,141,141,-64] shares sums to exact 0.5 lots and displays +1 張 (not +0 張 from float drift)', () => {
+    const builtDetail = buildHoldingDetailDossier({
+      code: '2330',
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950, type: '股票' }],
+      holdingDossiers: [
+        {
+          code: '2330',
+          name: '台積電',
+          position: { qty: 1000, cost: 900, price: 950 },
+          finmind: {
+            institutional: [
+              { date: '2026-05-08', foreign: -64, investment: 0, dealer: 0 },
+              { date: '2026-05-07', foreign: 141, investment: 0, dealer: 0 },
+              { date: '2026-05-06', foreign: 141, investment: 0, dealer: 0 },
+              { date: '2026-05-05', foreign: 141, investment: 0, dealer: 0 },
+              { date: '2026-05-04', foreign: 141, investment: 0, dealer: 0 },
+            ],
+          },
+        },
+      ],
+    })
+
+    renderPane({
+      ...canonicalDetail,
+      institutionalFlow: builtDetail.institutionalFlow,
+    })
+
+    expect(screen.getByText('三大法人 5 日累計 +1 張')).toBeInTheDocument()
+    expect(screen.queryByText('三大法人 5 日累計 +0 張')).not.toBeInTheDocument()
+  })
+
   it('renders freshness skeleton when freshness is null, not a latest/pending half-state', () => {
     renderPane({
       ...canonicalDetail,

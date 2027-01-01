@@ -4393,4 +4393,30 @@ describe('PD-92 · buildTaiwanMarketSignals non-zero day-5 window contract', () 
       '三大法人5日(張): 外資 NA / 投信 NA / 自營商 NA'
     )
   })
+
+  it('keeps unrounded sub-lot values on institutionalFlow5d and rounds only when formatting prompt text', () => {
+    const subLotRows = [
+      { date: '2026-11-12', foreign: 600, investment: -200, dealer: -1_234_500 },
+      { date: '2026-11-11', foreign: 0, investment: 0, dealer: 0 },
+      { date: '2026-11-10', foreign: 0, investment: 0, dealer: 0 },
+      { date: '2026-11-09', foreign: 0, investment: 0, dealer: 0 },
+      { date: '2026-11-06', foreign: 0, investment: 0, dealer: 0 },
+    ]
+    const signals = buildTaiwanMarketSignals({
+      today: '2026-11-12',
+      holdings: [{ code: '2330', name: '台積電', price: 950 }],
+      dossiers: [
+        { code: '2330', name: '台積電', finmind: { institutional: subLotRows }, targets: [] },
+      ],
+      newsEvents: [],
+    })
+    expect(signals[0].institutionalFlow5d).toEqual({
+      foreign: 0.6,
+      investmentTrust: -0.2,
+      dealer: -1234.5,
+    })
+    expect(formatTaiwanMarketSignals(signals, { now: '2026-11-12' })).toContain(
+      '三大法人5日(張): 外資 1 / 投信 0 / 自營商 -1235（截至 11/12）'
+    )
+  })
 })

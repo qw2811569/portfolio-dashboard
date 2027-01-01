@@ -132,11 +132,16 @@ export function sumInstitutionalWindowEntries(window, readRowValue) {
 }
 
 /**
+ * Convert raw institutional shares to lots (1 張 = 1000 股) without rounding.
+ * Callers that format for display round at the print boundary.
+ *
  * @param {number | null | undefined} shares
  * @returns {number | null}
  */
 export function sharesToLots(shares) {
-  return Number.isFinite(shares) ? Math.round(shares / 1000) : null
+  if (typeof shares !== 'number' || !Number.isFinite(shares)) return null
+  const lots = shares / 1000
+  return lots === 0 ? 0 : lots
 }
 
 /**

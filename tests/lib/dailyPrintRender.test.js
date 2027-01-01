@@ -2461,9 +2461,25 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
         { code: '2454', name: '聯發科', industry: '半導體', qty: 1, price: 10.4 },
       ]
       const changes = [
-        { code: '2330', name: '台積電', qty: 1, price: 10.4, change: 0.4, changePct: 4, todayPnl: 0 },
+        {
+          code: '2330',
+          name: '台積電',
+          qty: 1,
+          price: 10.4,
+          change: 0.4,
+          changePct: 4,
+          todayPnl: 0,
+        },
         { code: '2317', name: '鴻海', qty: 1, price: 10.4, change: 0.4, changePct: 4, todayPnl: 0 },
-        { code: '2454', name: '聯發科', qty: 1, price: 10.4, change: 0.4, changePct: 4, todayPnl: 0 },
+        {
+          code: '2454',
+          name: '聯發科',
+          qty: 1,
+          price: 10.4,
+          change: 0.4,
+          changePct: 4,
+          todayPnl: 0,
+        },
       ]
       const payload = normalizeDailyPrintPayload({
         dailyReport: {

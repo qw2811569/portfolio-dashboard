@@ -61,9 +61,9 @@ describe('PD-98 wiring canary: Rule 1 calculateHoldingMarketValue', () => {
     ])
 
     // 1. useDailyAnalysisWorkflow.mergeDailyQuoteIntoHolding
-    expect(mergeDailyQuoteIntoHolding({ code: '2330', qty: 1, cost: 10 }, { price: 11 }).value).toBe(
-      SENTINEL
-    )
+    expect(
+      mergeDailyQuoteIntoHolding({ code: '2330', qty: 1, cost: 10 }, { price: 11 }).value
+    ).toBe(SENTINEL)
 
     // 2. stressTestRuntime.buildStressTestSnapshot
     expect(
@@ -85,18 +85,29 @@ describe('PD-98 wiring canary: Rule 1 calculateHoldingMarketValue', () => {
     // 5. dailyPrintPayload.pickTopHolding (dayQuote branch & fallback holdingMarketValue branch)
     expect(
       pickTopHolding(
-        [{ code: '2330', name: '台積電', qty: 1, price: 11, dayQuote: { current: true, price: 11 } }],
+        [
+          {
+            code: '2330',
+            name: '台積電',
+            qty: 1,
+            price: 11,
+            dayQuote: { current: true, price: 11 },
+          },
+        ],
         200000
       )?.value
     ).toBe(SENTINEL)
-    expect(pickTopHolding([{ code: '2330', name: '台積電', qty: 1, price: 11 }], 200000)?.value).toBe(
-      SENTINEL
-    )
+    expect(
+      pickTopHolding([{ code: '2330', name: '台積電', qty: 1, price: 11 }], 200000)?.value
+    ).toBe(SENTINEL)
 
     // 6. dailyPrintPayload.buildIndustryAllocation
     expect(
-      buildIndustryAllocation([{ code: '2330', industry: '半導體', qty: 1, price: 11 }], [], 200000)[0]
-        ?.value
+      buildIndustryAllocation(
+        [{ code: '2330', industry: '半導體', qty: 1, price: 11 }],
+        [],
+        200000
+      )[0]?.value
     ).toBe(SENTINEL)
 
     // 7. dailyPrintPayload.normalizeDailyPrintPayload (reportOnlyHoldings)
@@ -151,7 +162,9 @@ describe('PD-98 wiring canary: Rule 1 calculateHoldingMarketValue', () => {
 
     // 9. dailyAnalysisRuntime.buildAnalysisDossiers
     const dossiers = buildAnalysisDossiers({
-      changes: [{ code: '2330', name: '台積電', qty: 1, cost: 10, price: 11, totalPnl: 1, totalPct: 10 }],
+      changes: [
+        { code: '2330', name: '台積電', qty: 1, cost: 10, price: 11, totalPnl: 1, totalPct: 10 },
+      ],
       dossierByCode: new Map([['2330', { code: '2330', name: '台積電', position: {} }]]),
     })
     expect(dossiers[0]?.position?.value).toBe(SENTINEL)
@@ -182,7 +195,13 @@ describe('PD-98 wiring canary: Rule 1 calculateHoldingMarketValue', () => {
 
     // 13. dayValuation.summarizeDayValuation (priorCloseValue uses calculateHoldingMarketValue)
     const dayVal = summarizeDayValuation([
-      { code: '2330', name: '台積電', qty: 1, cost: 10, dayQuote: { day: '2026-12-23', current: true, price: 11, change: 1 } },
+      {
+        code: '2330',
+        name: '台積電',
+        qty: 1,
+        cost: 10,
+        dayQuote: { day: '2026-12-23', current: true, price: 11, change: 1 },
+      },
     ])
     expect(dayVal.today.todayRetPct).toBeCloseTo((1 / (SENTINEL - 1)) * 100, 6)
 
@@ -331,9 +350,9 @@ describe('PD-98 wiring canary: Rule 3 single-holding return pct', () => {
     expect(changes[0]?.totalPct).toBe(PCT_SENTINEL)
 
     // 3. PricePositionBar.computePricePositionSummary
-    expect(computePricePositionSummary({ cost: 10, currentPrice: 11, targetPrice: null }).gainPct).toBe(
-      PCT_SENTINEL
-    )
+    expect(
+      computePricePositionSummary({ cost: 10, currentPrice: 11, targetPrice: null }).gainPct
+    ).toBe(PCT_SENTINEL)
 
     // 4. HoldingDetailPane.resolveDrawerPositionMetrics
     expect(
@@ -355,20 +374,17 @@ describe('PD-98 wiring canary: Rule 4 holding cost basis', () => {
       }
     })
 
-    const [
-      { computeHoldingsAggregate },
-      { resolveDrawerPositionMetrics },
-      { useHoldingsStore },
-    ] = await Promise.all([
-      import('../../src/components/holdings/HoldingsAggregateOnlyPanel.jsx'),
-      import('../../src/components/holdings/HoldingDetailPane.jsx'),
-      import('../../src/stores/holdingsStore.js'),
-    ])
+    const [{ computeHoldingsAggregate }, { resolveDrawerPositionMetrics }, { useHoldingsStore }] =
+      await Promise.all([
+        import('../../src/components/holdings/HoldingsAggregateOnlyPanel.jsx'),
+        import('../../src/components/holdings/HoldingDetailPane.jsx'),
+        import('../../src/stores/holdingsStore.js'),
+      ])
 
     // 1. HoldingsAggregateOnlyPanel
-    expect(computeHoldingsAggregate([{ code: '2330', qty: 1, cost: 10, price: 11 }]).totalCost).toBe(
-      COST_SENTINEL
-    )
+    expect(
+      computeHoldingsAggregate([{ code: '2330', qty: 1, cost: 10, price: 11 }]).totalCost
+    ).toBe(COST_SENTINEL)
 
     // 2. HoldingDetailPane (pnl = value - costBasis => 11 - 6666 = -6655)
     expect(
@@ -492,12 +508,21 @@ describe('PD-98 wiring canary: Rule 6 holding day P&L & Rule 7 reverse-prev-clos
     expect(topMoverRow?.[2]).toBe('+19.3%')
 
     // 5. dailyPrintPayload (buildThemeSections, buildIndustryAllocation, buildRollCallGroupTotals)
-    const rcRow = { code: '2330', name: '台積電', industry: '半導體', industryGroup: 'ai_semi', todayPnl: 0 }
+    const rcRow = {
+      code: '2330',
+      name: '台積電',
+      industry: '半導體',
+      industryGroup: 'ai_semi',
+      todayPnl: 0,
+    }
     const reportStub = { changes: [row] }
     expect(buildThemeSections([rcRow], reportStub)[0]?.groupContribution).toBe(DAY_PNL_SENTINEL)
     expect(
-      buildIndustryAllocation([{ code: '2330', industry: '半導體', qty: 1, price: 11 }], [row], 11)[0]
-        ?.todayPnl
+      buildIndustryAllocation(
+        [{ code: '2330', industry: '半導體', qty: 1, price: 11 }],
+        [row],
+        11
+      )[0]?.todayPnl
     ).toBe(DAY_PNL_SENTINEL)
     expect(buildRollCallGroupTotals([rcRow], [row]).ai_semi).toBe(DAY_PNL_SENTINEL)
 

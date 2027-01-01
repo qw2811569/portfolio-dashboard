@@ -110,11 +110,7 @@ export function summarizeTodayPnlCoverage(
 
   return {
     totalTodayPnl:
-      pricedTodayPnlCount > 0
-        ? roundDecimal(subtotal, 0)
-        : missingTodayPnlCount > 0
-          ? null
-          : 0,
+      pricedTodayPnlCount > 0 ? roundDecimal(subtotal, 0) : missingTodayPnlCount > 0 ? null : 0,
     pricedTodayPnlCount,
     missingTodayPnlCount,
   }

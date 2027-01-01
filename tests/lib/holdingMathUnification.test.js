@@ -218,7 +218,17 @@ describe('PD-98 Rule 1: holding market value canonicalization', () => {
 
     // buildAnalysisDossiers + buildConcentrationRiskContext accept "1,080" and never multiply warrants by 1000
     const dossiers = buildAnalysisDossiers({
-      changes: [{ code: '2330', name: '台積電', qty: '1,080', cost: 10, price: 10, totalPnl: 0, totalPct: 0 }],
+      changes: [
+        {
+          code: '2330',
+          name: '台積電',
+          qty: '1,080',
+          cost: 10,
+          price: 10,
+          totalPnl: 0,
+          totalPct: 0,
+        },
+      ],
       dossierByCode: new Map([['2330', { code: '2330', name: '台積電', position: {} }]]),
     })
     expect(dossiers[0]?.position?.value).toBe(10800)
@@ -240,7 +250,9 @@ describe('PD-98 Rule 1: holding market value canonicalization', () => {
     })
     expect(rStocks[0]?.value).toBe(10800)
     const rDossiers = buildResearchDossiers({
-      stocks: [{ code: '2330', name: '台積電', qty: '1,080', cost: 10, price: 10, value: undefined }],
+      stocks: [
+        { code: '2330', name: '台積電', qty: '1,080', cost: 10, price: 10, value: undefined },
+      ],
       dossierByCode: new Map([['2330', { code: '2330', name: '台積電', position: {} }]]),
     })
     expect(rDossiers[0]?.position?.value).toBe(10800)
@@ -625,9 +637,33 @@ describe('PD-98 Rule 6: holding day P&L canonicalization & unrounded-sum consist
 
   it('Major 2: three 1-share +0.4 rows produce +1 consistently across cover, theme group, industry, print renderer, and holdings page', () => {
     const holdings = [
-      { code: '2330', name: '台積電', industry: '半導體', qty: 1, cost: 10, price: 10.4, type: '股票' },
-      { code: '2317', name: '鴻海', industry: '半導體', qty: 1, cost: 10, price: 10.4, type: '股票' },
-      { code: '2454', name: '聯發科', industry: '半導體', qty: 1, cost: 10, price: 10.4, type: '股票' },
+      {
+        code: '2330',
+        name: '台積電',
+        industry: '半導體',
+        qty: 1,
+        cost: 10,
+        price: 10.4,
+        type: '股票',
+      },
+      {
+        code: '2317',
+        name: '鴻海',
+        industry: '半導體',
+        qty: 1,
+        cost: 10,
+        price: 10.4,
+        type: '股票',
+      },
+      {
+        code: '2454',
+        name: '聯發科',
+        industry: '半導體',
+        qty: 1,
+        cost: 10,
+        price: 10.4,
+        type: '股票',
+      },
     ]
     const priceMap = {
       2330: { price: 10.4, yesterday: 10, change: 0.4, changePct: 4 },
@@ -642,7 +678,9 @@ describe('PD-98 Rule 6: holding day P&L canonicalization & unrounded-sum consist
 
     // resolveRowExactTodayPnl restores 0.4 per row while keeping missing null
     expect(resolveRowExactTodayPnl(changes[0])).toBeCloseTo(0.4, 10)
-    expect(resolveRowExactTodayPnl({ code: '2330', change: 0.4, qty: 1, todayPnl: null })).toBeNull()
+    expect(
+      resolveRowExactTodayPnl({ code: '2330', change: 0.4, qty: 1, todayPnl: null })
+    ).toBeNull()
 
     const aiReport = {
       id: 'ai-m2',
@@ -665,7 +703,9 @@ describe('PD-98 Rule 6: holding day P&L canonicalization & unrounded-sum consist
     expect(payload.rollCallGroupTotals?.ai_semi).toBe(1)
 
     // Direct helper calls also produce +1
-    expect(buildThemeSections(payload.rollCallRows, aiReport, holdings)[0]?.groupContribution).toBe(1)
+    expect(buildThemeSections(payload.rollCallRows, aiReport, holdings)[0]?.groupContribution).toBe(
+      1
+    )
     expect(buildIndustryAllocation(holdings, changes, 31.2)[0]?.todayPnl).toBe(1)
     expect(buildRollCallGroupTotals(payload.rollCallRows, changes, holdings).ai_semi).toBe(1)
 
@@ -700,7 +740,9 @@ describe('PD-98 Major 3 & 4: decimal rounding boundary noise stripping (positive
       priceMap: { 2330: { price: 10.7, yesterday: 10, change: 0.7, changePct: 7 } },
     })
     expect(posChanges[0]?.totalPnl).toBe(8)
-    expect(mergeDailyQuoteIntoHolding({ code: '2330', qty: 3, cost: 8.2 }, { price: 10.7 }).pnl).toBe(8)
+    expect(
+      mergeDailyQuoteIntoHolding({ code: '2330', qty: 3, cost: 8.2 }, { price: 10.7 }).pnl
+    ).toBe(8)
     expect(normalizeHoldingMetrics({ code: '2330', qty: 3, cost: 8.2, price: 10.7 }).pnl).toBe(8)
 
     const negChanges = buildDailyChanges({
@@ -708,7 +750,9 @@ describe('PD-98 Major 3 & 4: decimal rounding boundary noise stripping (positive
       priceMap: { 2330: { price: 8.2, yesterday: 10, change: -1.8, changePct: -18 } },
     })
     expect(negChanges[0]?.totalPnl).toBe(-7)
-    expect(mergeDailyQuoteIntoHolding({ code: '2330', qty: 3, cost: 10.7 }, { price: 8.2 }).pnl).toBe(-7)
+    expect(
+      mergeDailyQuoteIntoHolding({ code: '2330', qty: 3, cost: 10.7 }, { price: 8.2 }).pnl
+    ).toBe(-7)
     expect(normalizeHoldingMetrics({ code: '2330', qty: 3, cost: 10.7, price: 8.2 }).pnl).toBe(-7)
 
     // 2. Return %: 1,000 shares, cost 8, price 10.05 => exact 25.625% -> 25.63%; negative price 5.95 => -25.625% -> -25.62%
@@ -743,8 +787,28 @@ describe('PD-98 Major 3 & 4: decimal rounding boundary noise stripping (positive
     const posBatch = previewTradeApply({
       holdings: [{ code: '2330', name: '台積電', qty: 1, cost: 10.05, price: 10.05, type: '股票' }],
       trades: [
-        { code: '2330', name: '台積電', action: '買進', qty: 1, price: 15.1, fee: 1, tax: 0, date: '2026-12-23', time: '09:05' },
-        { code: '2330', name: '台積電', action: '賣出', qty: 1, price: 15.15, fee: 0, tax: 0, date: '2026-12-23', time: '10:05' },
+        {
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 1,
+          price: 15.1,
+          fee: 1,
+          tax: 0,
+          date: '2026-12-23',
+          time: '09:05',
+        },
+        {
+          code: '2330',
+          name: '台積電',
+          action: '賣出',
+          qty: 1,
+          price: 15.15,
+          fee: 0,
+          tax: 0,
+          date: '2026-12-23',
+          time: '10:05',
+        },
       ],
     })
     expect(posBatch.after[0]?.cost).toBe(13.075)
@@ -753,8 +817,28 @@ describe('PD-98 Major 3 & 4: decimal rounding boundary noise stripping (positive
     const negBatch = previewTradeApply({
       holdings: [{ code: '2330', name: '台積電', qty: 1, cost: 10.05, price: 10.05, type: '股票' }],
       trades: [
-        { code: '2330', name: '台積電', action: '買進', qty: 1, price: 15.1, fee: 1, tax: 0, date: '2026-12-23', time: '09:05' },
-        { code: '2330', name: '台積電', action: '賣出', qty: 1, price: 11.0, fee: 0, tax: 0, date: '2026-12-23', time: '10:05' },
+        {
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 1,
+          price: 15.1,
+          fee: 1,
+          tax: 0,
+          date: '2026-12-23',
+          time: '09:05',
+        },
+        {
+          code: '2330',
+          name: '台積電',
+          action: '賣出',
+          qty: 1,
+          price: 11.0,
+          fee: 0,
+          tax: 0,
+          date: '2026-12-23',
+          time: '10:05',
+        },
       ],
     })
     expect(negBatch.after[0]?.cost).toBe(13.075)

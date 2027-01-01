@@ -5,7 +5,7 @@
     "directories": ["src", "api"],
     "rule": "codebase-rules/no-isfinite-number-coercion"
   },
-  "total": 213,
+  "total": 206,
   "fileCount": 89,
   "flows": [
     {
@@ -862,32 +862,8 @@
     },
     {
       "file": "src/lib/dailyPrintPayload.js",
-      "sourceAnchor": "const explicit = Number(holding?.value)",
-      "guardAnchor": "Number.isFinite(explicit) && explicit > 0",
-      "count": 2
-    },
-    {
-      "file": "src/lib/dailyPrintPayload.js",
       "sourceAnchor": "const number = Number(value)",
       "guardAnchor": "!Number.isFinite(number)",
-      "count": 1
-    },
-    {
-      "file": "src/lib/dailyPrintPayload.js",
-      "sourceAnchor": "const price = Number(holding?.price)",
-      "guardAnchor": "Number.isFinite(price) && Number.isFinite(qty) && price > 0 && qty > 0",
-      "count": 2
-    },
-    {
-      "file": "src/lib/dailyPrintPayload.js",
-      "sourceAnchor": "const qty = Number(holding?.qty)",
-      "guardAnchor": "Number.isFinite(price) && Number.isFinite(qty) && price > 0 && qty > 0",
-      "count": 2
-    },
-    {
-      "file": "src/lib/dailyPrintPayload.js",
-      "sourceAnchor": "const todayPnl = Number(c?.todayPnl)",
-      "guardAnchor": "!Number.isFinite(todayPnl)",
       "count": 1
     },
     {

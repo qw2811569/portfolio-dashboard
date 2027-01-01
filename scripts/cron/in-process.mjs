@@ -23,10 +23,14 @@ export async function internalFetch(input, init = {}) {
     return Response.json(body, { status })
   }
   if (route === '/api/analyst-reports') {
-    const { runAnalystReportsPipeline, writeAnalystReportsSnapshot } =
-      await import('../../api/analyst-reports.js')
+    const {
+      assertAnalystSourcesAvailable,
+      runAnalystReportsPipeline,
+      writeAnalystReportsSnapshot,
+    } = await import('../../api/analyst-reports.js')
     const stock = JSON.parse(init.body)
     const payload = await runAnalystReportsPipeline(stock)
+    assertAnalystSourcesAvailable(payload, stock.code)
     init.signal?.throwIfAborted()
     await writeAnalystReportsSnapshot(stock.code, payload)
     return Response.json(payload)

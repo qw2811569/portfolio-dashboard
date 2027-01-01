@@ -108,32 +108,23 @@ function findPublishedDate(html) {
 }
 
 export function extractCmoneyArticles(html) {
-  const rawList = String(html || '').match(
-    /var\s+notedatalist\s*=\s*(\[[\s\S]*?\])\s*\|\|\s*\[\];/i
-  )?.[1]
-  if (!rawList) {
-    throw new Error('CMoney tag page missing notedatalist')
-  }
+  const rawList = html.match(/var\s+notedatalist\s*=\s*(\[[\s\S]*?\])\s*\|\|\s*\[\];/i)?.[1]
+  if (!rawList) return []
 
-  let parsed
   try {
-    parsed = JSON.parse(rawList)
+    const parsed = JSON.parse(rawList)
+    return parsed
+      .filter((item) => Array.isArray(item) && item.length >= 2)
+      .map(([url, title]) => ({
+        url: String(url || '').trim(),
+        title: String(title || '')
+          .replace(/^\d+：/, '')
+          .trim(),
+      }))
+      .filter((item) => item.url && item.title)
   } catch {
-    throw new Error('CMoney notedatalist is not valid JSON')
+    return []
   }
-  if (!Array.isArray(parsed)) {
-    throw new Error('CMoney notedatalist is not an array')
-  }
-
-  return parsed
-    .filter((item) => Array.isArray(item) && item.length >= 2)
-    .map(([url, title]) => ({
-      url: String(url || '').trim(),
-      title: String(title || '')
-        .replace(/^\d+：/, '')
-        .trim(),
-    }))
-    .filter((item) => item.url && item.title)
 }
 
 export function filterCmoneyArticles(articles, { code, name }) {

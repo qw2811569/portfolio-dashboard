@@ -3,6 +3,7 @@ import { dedupeTargetObservations, targetFirmIdentity } from '../src/lib/targetR
 import { parseTargetReportDay } from '../src/lib/targetEligibility.js'
 import { withApiAuth } from './_lib/auth-middleware.js'
 import { normalizeAnalystTargetItems, parseAnalystSourceUrl } from './_lib/analyst-target-report.js'
+import { hasUsableTargetPrice } from './_lib/target-price-snapshot.js'
 import { createHash } from 'crypto'
 import { SaxesParser } from 'saxes'
 import { CHAR, NAME_CHAR, NAME_START_CHAR, S as XML_S } from 'xmlchars/xml/1.0/ed5.js'
@@ -289,40 +290,28 @@ export function mergeLatestReportsByFirm(sourceEntries = []) {
 }
 
 export function parseGeminiGroundedReports(payload) {
-  const normalized = normalizeGeminiJsonText(payload)
-  if (!normalized) {
-    throw new Error('Gemini grounding returned empty payload')
-  }
-  let parsed
   try {
-    parsed = JSON.parse(normalized)
+    const parsed = JSON.parse(normalizeGeminiJsonText(payload))
+    const reports = Array.isArray(parsed?.reports) ? parsed.reports : []
+    return dedupeLatestGeminiReports(
+      reports.map((report) => {
+        const rawReportDate = typeof report?.date === 'string' ? report.date.trim() : ''
+        return {
+          firm: report?.firm,
+          target: report?.target,
+          stance: report?.stance,
+          source_url: report?.source_url || report?.sourceUrl || report?.url,
+          evidence: report?.evidence,
+          // Keep distinct date candidates for tracing without treating them as report days.
+          date: null,
+          ...(rawReportDate ? { rawReportDate, observationId: rawReportDate } : {}),
+          provenance: { evidenceKind: 'unknown', ingestionChannel: 'gemini' },
+        }
+      })
+    )
   } catch {
-    throw new Error('Gemini grounding returned invalid JSON')
+    return []
   }
-  if (
-    !parsed ||
-    typeof parsed !== 'object' ||
-    Array.isArray(parsed) ||
-    !Array.isArray(parsed.reports)
-  ) {
-    throw new Error('Gemini grounding payload missing reports array')
-  }
-  return dedupeLatestGeminiReports(
-    parsed.reports.map((report) => {
-      const rawReportDate = typeof report?.date === 'string' ? report.date.trim() : ''
-      return {
-        firm: report?.firm,
-        target: report?.target,
-        stance: report?.stance,
-        source_url: report?.source_url || report?.sourceUrl || report?.url,
-        evidence: report?.evidence,
-        // Keep distinct date candidates for tracing without treating them as report days.
-        date: null,
-        ...(rawReportDate ? { rawReportDate, observationId: rawReportDate } : {}),
-        provenance: { evidenceKind: 'unknown', ingestionChannel: 'gemini' },
-      }
-    })
-  )
 }
 
 export function extractExplicitTarget(value) {
@@ -578,7 +567,6 @@ async function collectGeminiGroundedReports(stock) {
     totalFound: items.length,
     newCount: items.length,
     items,
-    sourceHealthy: true,
     targetPriceSource: items.length > 0 ? 'gemini' : 'rss',
     targetPriceCount: items.length,
   }
@@ -674,7 +662,6 @@ async function collectCmoneyReports(stock) {
     items,
     reports: payload.reports,
     aggregate: payload.aggregate,
-    sourceHealthy: true,
     targetPriceSource: items.length > 0 ? 'cmoney' : 'per-band',
     targetPriceCount: payload.reports.length,
   }
@@ -692,8 +679,6 @@ async function collectCnyesReports(stock) {
     items,
     aggregate: payload.aggregate,
     reason: payload.reason || null,
-    provenance: payload.provenance || null,
-    sourceHealthy: payload.provenance?.freshness === 'live',
     targetPriceSource: payload.aggregate ? 'cnyes' : 'per-band',
     targetPriceCount: 0,
   }
@@ -827,6 +812,20 @@ export function hasHealthyRssSource(rssSourceHealth) {
   return sources.length > 0 && failed.length < sources.length
 }
 
+// When every RSS query fails (or throws), only an actual positive target price (report or aggregate)
+// proves the refresh succeeded — never trust an empty answer from other sources without RSS corroboration.
+export function assertAnalystSourcesAvailable(payload, code = '') {
+  if (!payload?.rssSourceHealth) return payload
+  if (hasHealthyRssSource(payload.rssSourceHealth)) return payload
+  if (hasUsableTargetPrice(payload)) return payload
+  const stockCode = String(code || payload?.query?.code || '').trim() || 'unknown'
+  const error = new Error(`[analyst-reports] ${stockCode} all target-price sources failed`)
+  error.code = ALL_TARGET_SOURCES_FAILED_CODE
+  error.status = 503
+  error.rssSourceHealth = payload.rssSourceHealth
+  throw error
+}
+
 // `options` is not reachable from the HTTP body (the handler and the VM worker pass `input` only); tests use
 // `rssSources` to replay retired feeds through the real fetch path.
 export async function runAnalystReportsPipeline(input = {}, { rssSources = null } = {}) {
@@ -905,16 +904,6 @@ export async function runAnalystReportsPipeline(input = {}, { rssSources = null 
   const rssSourceHealth = rssPayload
     ? rssPayload.rssSourceHealth
     : { status: 'skipped', sources: [], failed: [] }
-  const anySourceSucceeded =
-    hasHealthyRssSource(rssSourceHealth) ||
-    [geminiPayload, cmoneyPayload, cnyesPayload].some((result) => result?.sourceHealthy === true)
-  if (!anySourceSucceeded) {
-    const error = new Error(`[analyst-reports] ${stock.code} all target-price sources failed`)
-    error.code = ALL_TARGET_SOURCES_FAILED_CODE
-    error.status = 503
-    error.rssSourceHealth = rssSourceHealth
-    throw error
-  }
 
   const rssTargets = (rssPayload?.items || []).filter(
     (item) => Number.isFinite(item.target) && item.target > 0
@@ -1295,6 +1284,7 @@ async function handler(req, res) {
         // A genuine VM failure (job status 'failed', or the VM was unreachable so no job was created) — local
         // fallback is correct here and does NOT duplicate, because the VM will not produce a result.
         payload = await runAnalystReportsPipeline({ ...input, code, name, portfolio })
+        assertAnalystSourcesAvailable(payload, code)
         try {
           await writeAnalystReportsSnapshot(code, payload)
         } catch {
@@ -1305,6 +1295,7 @@ async function handler(req, res) {
       }
     } else {
       payload = await runAnalystReportsPipeline({ ...input, code, name, portfolio })
+      assertAnalystSourcesAvailable(payload, code)
       if (refresh && portfolio?.compliance_mode === 'insider') {
         res.setHeader('x-analyst-reports-policy', 'insider-local')
       }

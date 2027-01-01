@@ -443,11 +443,6 @@ export function AnomaliesSection({ anomalies, viewMode = 'retail' }) {
 export function EventCorrelations({ correlations, viewMode = 'retail' }) {
   if (!correlations || correlations.length === 0) return null
   if (!isViewModeEnabled('showPerStockDiff', viewMode)) {
-    const relatedStocks = new Set(
-      correlations.flatMap((item) =>
-        Array.isArray(item?.relatedStocks) ? item.relatedStocks.map((stock) => stock?.code) : []
-      )
-    )
     const relatedStockMap = new Map()
     let anonIndex = 0
     for (const item of correlations) {
@@ -459,23 +454,16 @@ export function EventCorrelations({ correlations, viewMode = 'retail' }) {
         }
       }
     }
-    const { missingCount: missingChangeCount } = countChangeDirections(
-      Array.from(relatedStockMap.values()),
-      (stock) => stock?.changePct
-    )
-    let positiveCount = 0
-    let negativeCount = 0
-    let flatCount = 0
-    for (const item of correlations) {
-      const counts = countChangeDirections(item?.relatedStocks, (stock) => stock?.changePct)
-      if (counts.upCount > 0) positiveCount += 1
-      if (counts.downCount > 0) negativeCount += 1
-      if (counts.flatCount > 0) flatCount += 1
-    }
+    const {
+      upCount: positiveCount,
+      downCount: negativeCount,
+      flatCount,
+      missingCount: missingChangeCount,
+    } = countChangeDirections(Array.from(relatedStockMap.values()), (stock) => stock?.changePct)
     return h(AggregateDailySummary, {
       title: '事件連動分析',
       subtitle: '事件關聯已壓縮為組合層級摘要。',
-      totalStocks: relatedStocks.size,
+      totalStocks: relatedStockMap.size,
       positiveCount,
       negativeCount,
       flatCount,

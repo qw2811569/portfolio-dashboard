@@ -1341,13 +1341,17 @@ export default function Header(props) {
           cursor: portfolioSwitching ? 'progress' : 'pointer',
         },
       },
-      safePortfolioSummaries.map((portfolio) =>
-        h(
+      safePortfolioSummaries.map((portfolio) => {
+        const leftOutNote = formatLeftOutNote(
+          portfolio.missingPriceCount,
+          portfolio.invalidQtyCount
+        )
+        return h(
           'option',
           { key: portfolio.id, value: portfolio.id },
-          `${displayPortfolioName(portfolio)} · ${portfolio.holdingCount}檔 · ${formatPortfolioReturnPct(portfolio)}`
+          `${displayPortfolioName(portfolio)} · ${portfolio.holdingCount}檔 · ${formatPortfolioReturnPct(portfolio)}${leftOutNote ? `（${leftOutNote}）` : ''}`
         )
-      )
+      })
     ),
     h(
       'button',

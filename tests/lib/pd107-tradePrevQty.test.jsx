@@ -76,4 +76,17 @@ describe('PD-107 Group E · trade preview reads comma-formatted prev.qty without
     expect(row.textContent).toContain('前：0 股')
     expect(screen.getByTestId('trade-diff-new').textContent).toBe('新標的')
   })
+
+  it('aggregateOnly preview lists only traded codes and never leaks untraded holdings repriced by marketQuotes', () => {
+    const input = {
+      holdings: [{ code: '2330', name: '台積電', qty: 100, price: 10, value: 1000 }],
+      marketQuotes: { 2330: { price: 11 } },
+      trades: [{ code: '2317', action: '買進', qty: 100, price: 100, fee: 0, tax: 0 }],
+    }
+    const aggregatePreview = previewTradeApply({ ...input, aggregateOnly: true })
+    expect(aggregatePreview.changes.map((c) => c.code)).toEqual(['2317'])
+
+    const normalPreview = previewTradeApply({ ...input, aggregateOnly: false })
+    expect(normalPreview.changes.map((c) => c.code)).toEqual(['2317', '2330'])
+  })
 })

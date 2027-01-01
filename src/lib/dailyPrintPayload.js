@@ -301,14 +301,37 @@ function pickTopContributors(changes, count = 3) {
     }))
 }
 
+function resolveConfirmedHoldingQty(holding) {
+  if (isInvalidQtyLike(holding)) return null
+  const parsedQty = parseFormattedNumber(holding?.qty)
+  if (parsedQty != null) return parsedQty
+  if (
+    holding != null &&
+    typeof holding === 'object' &&
+    !Object.prototype.hasOwnProperty.call(holding, 'qty')
+  ) {
+    return 0
+  }
+  return null
+}
+
 function holdingMarketValue(holding) {
   if (isInvalidQtyLike(holding) || isMissingPriceLike(holding)) return null
+  const hasExplicitValue =
+    holding != null &&
+    typeof holding === 'object' &&
+    Object.prototype.hasOwnProperty.call(holding, 'value') &&
+    holding.value !== undefined &&
+    holding.value !== null
   const explicit = parseFormattedNumber(holding?.value)
   if (explicit != null && explicit > 0) return explicit
+  if (hasExplicitValue && explicit == null) return null
+  const confirmedQty = resolveConfirmedHoldingQty(holding)
+  if (confirmedQty == null) return null
+  if (confirmedQty <= 0) return 0
   const price = parseFormattedNumber(holding?.price)
-  const qty = parseFormattedNumber(holding?.qty)
-  if (price != null && qty != null && price > 0 && qty > 0) {
-    return calculateHoldingMarketValue(price, qty)
+  if (price != null && price > 0) {
+    return calculateHoldingMarketValue(price, confirmedQty)
   }
   return null
 }
@@ -892,8 +915,12 @@ function quotedHoldingMarketValue(holding) {
     return null
   }
   if (holding?.dayQuote?.current && holding.dayQuote.price != null) {
-    const qty = parseFormattedNumber(holding?.qty)
-    return qty != null && qty > 0 ? calculateHoldingMarketValue(holding.dayQuote.price, qty) : null
+    const dayPrice = parseFormattedNumber(holding.dayQuote.price)
+    if (dayPrice == null || !(dayPrice > 0)) return null
+    const confirmedQty = resolveConfirmedHoldingQty(holding)
+    if (confirmedQty == null) return null
+    if (confirmedQty <= 0) return 0
+    return calculateHoldingMarketValue(dayPrice, confirmedQty)
   }
   return holdingMarketValue(holding)
 }

@@ -1,5 +1,7 @@
 // @ts-check
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import TradeWizardStep3Preview from '../../src/components/trade/TradeWizardStep3Preview.jsx'
@@ -102,5 +104,10 @@ describe('PD-107 Group D · buy fee & tax omission notice on TradeWizardStep3Pre
     })
     render(<TradeWizardStep3Preview preview={preview} />)
     expect(screen.queryByTestId('trade-preview-buy-fee-tax-note')).toBeNull()
+  })
+
+  it('known list retains zero 會印錯 occurrences anywhere in reason text', () => {
+    const raw = readFileSync(resolve(process.cwd(), 'config/missing-as-zero-known.json'), 'utf8')
+    expect(raw).not.toContain('會印錯')
   })
 })

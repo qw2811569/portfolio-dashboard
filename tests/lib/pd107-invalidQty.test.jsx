@@ -6,6 +6,7 @@ import { buildPortfolioSnapshot } from '../../api/cron/snapshot-portfolios.js'
 import { normalizePortfolioSnapshot } from '../../api/_lib/portfolio-snapshots.js'
 import { QuoteCoverageLine } from '../../src/components/common/QuoteCoverageLine.jsx'
 import Header from '../../src/components/Header.jsx'
+import HoldingsPanelChunk from '../../src/components/holdings/HoldingsPanelChunk.jsx'
 import { HoldingsTable } from '../../src/components/holdings/HoldingsTable.jsx'
 import { OverviewPanel } from '../../src/components/overview/OverviewPanel.jsx'
 import { buildConcentrationRiskContext } from '../../src/lib/dailyAnalysisRuntime.js'
@@ -155,6 +156,34 @@ describe('PD-107 Group A · unreadable qty & snapshot cost basis', () => {
       }
     )
 
+    it('dailyPrintPayload preserves value=0, pricedCount=1, weightPct=0 for confirmed 0-share and legacy cleared rows', () => {
+      const holdings = [
+        { code: '2330', name: '台積電', industry: '半導體', qty: 0, price: 10, cost: 8 },
+        { code: '2454', name: '聯發科', industry: 'IC設計', price: 10, cost: 8 },
+        {
+          code: '2308',
+          name: '台達電',
+          industry: '電源',
+          qty: 0,
+          price: 10,
+          cost: 8,
+          dayQuote: { current: true, price: 10, day: '2026-12-30' },
+        },
+        { code: '2317', name: '鴻海', industry: '電子代工', qty: 100, price: 200, cost: 150 },
+      ]
+      const payload = normalizeDailyPrintPayload({
+        dailyReport: { id: 'pd107-m1', date: '2026/12/30', changes: [] },
+        holdings,
+        totalVal: 20000,
+      })
+      for (const industry of ['半導體', 'IC設計', '電源']) {
+        const row = payload.industryAllocation.find((item) => item.industry === industry)
+        expect(row).toMatchObject({ value: 0, pricedCount: 1, weightPct: 0 })
+      }
+      const normal = payload.industryAllocation.find((item) => item.industry === '電子代工')
+      expect(normal).toMatchObject({ value: 20000, pricedCount: 1, weightPct: 100 })
+    })
+
     it.each(INVALID_QTY_CASES)(
       'dossierUtils.buildDailyHoldingDossierContext emits unreadable qty note instead of 數量:0 for $label',
       ({ row }) => {
@@ -172,8 +201,31 @@ describe('PD-107 Group A · unreadable qty & snapshot cost basis', () => {
         const fullText = buildDailyHoldingDossierContext(dossier, null, { compact: false })
         expect(fullText).toContain('股數讀不到')
         expect(fullText).toContain(INVALID_QTY_PROMPT_NOTE)
+        if (row.price === 0) {
+          expect(fullText).toContain('收盤價: 無收盤價（資料缺失）')
+          expect(fullText).not.toContain('收盤價: 0')
+          expect(compactText).toContain('收盤:無收盤價')
+        }
       }
     )
+
+    it('dossierUtils full mode reports missing close price instead of 收盤價: 0 when qty is unreadable and price is missing', () => {
+      for (const badPrice of [0, '', '—', true, undefined]) {
+        const position = {
+          cost: 8,
+          integrityIssue: 'missing-price',
+          ...(badPrice !== undefined ? { price: badPrice } : {}),
+        }
+        const fullText = buildDailyHoldingDossierContext(
+          { code: '2330', name: '台積電', position },
+          null,
+          { compact: false }
+        )
+        expect(fullText).toContain('持股數量: 股數讀不到')
+        expect(fullText).toContain('收盤價: 無收盤價（資料缺失）')
+        expect(fullText).not.toContain('收盤價: 0')
+      }
+    })
 
     it.each(INVALID_QTY_CASES)(
       'holdingsFilters returns null weight and reports excluded concentration count for $label',
@@ -212,6 +264,82 @@ describe('PD-107 Group A · unreadable qty & snapshot cost basis', () => {
         missingPriceCount: 0,
       })
       expect(model.rows.find((r) => r.code === '2330')?.weight).toBeCloseTo(0.5, 6)
+    })
+
+    it('holdingsFilters keeps per-row weights distinct when two rows share the same code', () => {
+      const model = buildHoldingsFilterModel({
+        holdings: [
+          { code: '2330', name: '台積電', industry: '半導體', qty: 100, cost: 900, price: 1000 },
+          { code: '2330', name: '台積電', industry: '半導體', qty: '—', cost: 900, price: 1000 },
+        ],
+      })
+      expect(model.rows).toHaveLength(2)
+      expect(model.rows[0]?.weight).toBe(1)
+      expect(model.rows[0]?.riskFlags).toContain('singleOver20')
+      expect(model.rows[1]?.weight).toBeNull()
+      expect(model.rows[1]?.riskFlags).not.toContain('singleOver20')
+      expect(model.concentrationCoverage).toMatchObject({
+        coveredCount: 1,
+        excludedCount: 1,
+        invalidQtyCount: 1,
+      })
+    })
+
+    it('HoldingsPanelChunk renders concentrationCoverage.note on the filter bar when excludedCount > 0 and omits it when 0', () => {
+      const prevMatchMedia = window.matchMedia
+      window.matchMedia = () => ({
+        matches: true,
+        media: '(max-width: 767px)',
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      })
+      try {
+        const holdingsWithInvalid = [
+          { code: '2330', name: '台積電', industry: '半導體', qty: '—', cost: 900, price: 950 },
+          { code: '2317', name: '鴻海', industry: '電子代工', qty: 100, cost: 150, price: 200 },
+        ]
+        const { unmount } = render(
+          <HoldingsPanelChunk
+            panelProps={{
+              activePortfolioId: 'me',
+              holdings: holdingsWithInvalid,
+              totalVal: 20000,
+            }}
+            tableProps={{
+              holdings: holdingsWithInvalid,
+              viewMode: 'retail',
+            }}
+          />
+        )
+        const note = screen.getByTestId('holdings-concentration-coverage-note')
+        expect(note.textContent).toBe('集中度少算 1 檔（1 檔股數讀不到）')
+        unmount()
+
+        const validHoldings = [
+          { code: '2330', name: '台積電', industry: '半導體', qty: 100, cost: 900, price: 1000 },
+          { code: '2317', name: '鴻海', industry: '電子代工', qty: 100, cost: 150, price: 200 },
+        ]
+        render(
+          <HoldingsPanelChunk
+            panelProps={{
+              activePortfolioId: 'me',
+              holdings: validHoldings,
+              totalVal: 120000,
+            }}
+            tableProps={{
+              holdings: validHoldings,
+              viewMode: 'retail',
+            }}
+          />
+        )
+        expect(screen.queryByTestId('holdings-concentration-coverage-note')).toBeNull()
+      } finally {
+        window.matchMedia = prevMatchMedia
+      }
     })
   })
 
@@ -363,6 +491,11 @@ describe('PD-107 Group A · unreadable qty & snapshot cost basis', () => {
         const contextLabel = screen.getByTestId('portfolio-context-label')
         expect(contextLabel.textContent).toContain('總市值 100,000')
         expect(contextLabel.textContent).toContain('2 檔股數讀不到，沒算在裡面')
+
+        const select = screen.getByTestId('portfolio-select')
+        const options = Array.from(select.querySelectorAll('option')).map((opt) => opt.textContent)
+        expect(options[0]).not.toContain('沒算在裡面')
+        expect(options[1]).toContain('（2 檔股數讀不到，沒算在裡面）')
       } finally {
         window.matchMedia = prevMatchMedia
       }

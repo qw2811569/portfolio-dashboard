@@ -824,6 +824,7 @@ describe('usePortfolioDerivedData', () => {
         percentCoverage: { complete: true, zeroCostCount: 1 },
       })
       expect(result.current.portfolioHeadlineEnvelope.percent).toBeCloseTo(20, 5)
+      expect(result.current.overviewPortfolios[0].retPct).toBeCloseTo(20, 5)
       expect(result.current.overviewTotalPnl).toBe(1020)
     })
 
@@ -880,6 +881,7 @@ describe('usePortfolioDerivedData', () => {
         percent: null,
         percentCoverage: { reason: 'no-return-basis' },
       })
+      expect(result.current.overviewPortfolios[0].retPct).toBeNull()
       expect(result.current.overviewTotalPnl).toBe(1000)
     })
 

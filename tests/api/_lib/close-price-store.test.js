@@ -146,6 +146,40 @@ describe('api/_lib/close-price-store', () => {
     expect((await readClosePrices(legacy.date)).meta.closeEvidence).toBeUndefined()
   })
 
+  it('PD-101 S2: rerun with different meta.collectedAt returns sealed_noop while preserving first-sealed bytes and sourceRecordHash', async () => {
+    useGcsPrimary()
+    const firstPayload = validPayload()
+    firstPayload.meta.universeCoverage = COVERAGE
+    firstPayload.meta.collectedAt = '2026-06-18T14:00:00.000Z'
+
+    const first = await writeClosePricesCreateOnly(firstPayload.date, firstPayload)
+    expect(first.outcome).toBe('sealed')
+
+    const rerunPayload = structuredClone(firstPayload)
+    rerunPayload.meta.collectedAt = '2026-06-18T14:05:30.000Z'
+    const rerun = await writeClosePricesCreateOnly(rerunPayload.date, rerunPayload)
+
+    expect(rerun.outcome).toBe('sealed_noop')
+    expect(rerun.sourceRecordHash).toBe(first.sourceRecordHash)
+    expect(rerun.existingSourceRecordHash).toBe(first.sourceRecordHash)
+    expect(rerun.attemptedSourceRecordHash).toBe(hashRecord(rerunPayload))
+    expect(rerun.attemptedSourceRecordHash).not.toBe(first.sourceRecordHash)
+
+    // Stored bytes and hash stay pinned to the first-sealed snapshot.
+    const stored = await readClosePricesWithHash(firstPayload.date)
+    expect(stored.sourceRecordHash).toBe(first.sourceRecordHash)
+    expect(stored.payload.meta.collectedAt).toBe('2026-06-18T14:00:00.000Z')
+
+    // A genuine price change still produces sealed_conflict and never overwrites.
+    const differentPrice = structuredClone(firstPayload)
+    differentPrice.meta.collectedAt = '2026-06-18T14:06:00.000Z'
+    differentPrice.prices['1503'].close = 242.0
+    const conflict = await writeClosePricesCreateOnly(differentPrice.date, differentPrice)
+    expect(conflict.outcome).toBe('sealed_conflict')
+    expect(conflict.sourceRecordHash).toBe(first.sourceRecordHash)
+    expect((await readClosePrices(firstPayload.date)).prices['1503'].close).toBe(241.5)
+  })
+
   it('uses the close-price remote key format', () => {
     expect(getClosePriceKey('2026-06-18')).toBe('close-price/2026-06-18.json')
   })

@@ -112,6 +112,7 @@ export default function TradeWizardStep3Preview({
         ? '$0'
         : `${realizedRaw < 0 ? '−' : '+'}$${Math.abs(realizedRaw).toLocaleString()}`
   const realizedUnknownCount = toNullableNumber(preview?.realizedUnknownCount)
+  const missingBuyFeeCount = toNullableNumber(preview?.missingBuyFeeCount) ?? 0
   const hasSale = (preview?.trades || []).some((trade) => trade?.action === '賣出')
   const realizedSub =
     realizedRaw == null || Number.isNaN(realizedRaw)
@@ -168,6 +169,11 @@ export default function TradeWizardStep3Preview({
       {preview?.lateBackfillNote ? (
         <div data-testid="trade-preview-late-backfill-note" className="trade-action-warning">
           {preview.lateBackfillNote}
+        </div>
+      ) : null}
+      {missingBuyFeeCount > 0 ? (
+        <div data-testid="trade-preview-missing-buy-fee-note" className="trade-action-warning">
+          {`有 ${missingBuyFeeCount} 筆買進沒填手續費，均價沒算進去`}
         </div>
       ) : null}
 

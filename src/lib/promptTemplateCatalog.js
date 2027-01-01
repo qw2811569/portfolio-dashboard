@@ -7,6 +7,7 @@ import { isViewModeEnabled } from './viewModeContract.js'
 // prompt builders are deferred until template-specific schema settles.
 // See docs/decisions/2026-06-03-daily-surface-selector.md §7 + Section 1.
 import { selectLatestDailyReport } from './dailyReportContract.js'
+import { readReportTodayPnl } from './dailyPnlAggregate.js'
 import { FIXED_NO_AI_COPY, isFixedFormatDailyReport } from './fixedClosingReport.js'
 import { summarizeFixedMarketNote } from './fixedMarketNote.js'
 import { roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
@@ -66,13 +67,16 @@ function formatHoldingLine({
 }
 
 function formatRecentAnalysisLine(entry) {
+  const todayPnl = readReportTodayPnl(entry)
+  const pnlText =
+    todayPnl.totalTodayPnl == null
+      ? `資料缺失${todayPnl.isUnavailable ? todayPnl.coverageSuffix : ''}`
+      : `${formatSignedPrefix(todayPnl.totalTodayPnl)}${todayPnl.totalTodayPnl}${todayPnl.coverageSuffix}`
   if (isFixedFormatDailyReport(entry)) {
     const fixedSummary =
       String(entry?.summary || '').trim() ||
       summarizeFixedMarketNote(entry?.fixedMarketNote).summary ||
       FIXED_NO_AI_COPY
-    const pnl = toNullableNumber(entry?.totalTodayPnl)
-    const pnlText = pnl == null ? '資料缺失' : `${formatSignedPrefix(pnl)}${pnl}`
     return `【${entry.date} ${entry.time}】（${FIXED_NO_AI_COPY}）損益${pnlText}\n${fixedSummary}`
   }
   const summary = entry.aiInsight
@@ -80,8 +84,6 @@ function formatRecentAnalysisLine(entry) {
     : '（無 AI 分析）'
   // SWEEP-2 (#22): a missing/NaN totalTodayPnl used to leak '損益undefined'/'損益null'/'損益NaN'
   // straight into the AI prompt. Guard it so an absent field reads as honest missing data.
-  const pnl = toNullableNumber(entry.totalTodayPnl)
-  const pnlText = pnl == null ? '資料缺失' : `${formatSignedPrefix(pnl)}${pnl}`
   return `【${entry.date} ${entry.time}】損益${pnlText}\n${summary}`
 }
 

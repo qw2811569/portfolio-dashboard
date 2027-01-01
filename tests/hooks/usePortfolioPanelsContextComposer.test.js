@@ -696,6 +696,29 @@ describe('hooks/usePortfolioPanelsContextComposer.js', () => {
     expect(result.current.portfolioPanelsData.daily.marketSnapshot.portfolioFloatPct).toBe(0)
   })
 
+  it('PD-93 A1: ignores report totalTodayPnlPct when legacy report has all-missing todayPnl rows', () => {
+    const { result } = renderComposer({
+      portfolioReadings: null,
+      dailyReport: {
+        id: 'daily-2026-05-07',
+        totalTodayPnl: 0,
+        totalTodayPnlPct: 0,
+        changes: Array.from({ length: 20 }, (_, i) => ({
+          code: String(2300 + i),
+          todayPnl: null,
+        })),
+      },
+      todayTotalPnl: null,
+      todayRetPct: 1.5,
+      totalVal: 20000,
+    })
+
+    expect(result.current.portfolioPanelsData.daily.portfolioFloatPct).toBe(1.5)
+    expect(result.current.portfolioPanelsData.daily.marketSnapshot.portfolioFloatCoverageNote).toBe(
+      '20 檔今日無報價，未計入'
+    )
+  })
+
   it('uses todayRetPct or null (never pnl/totalVal) before holdings are confirmed', () => {
     const withoutPct = renderComposer({
       portfolioReadings: null,

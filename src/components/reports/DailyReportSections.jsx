@@ -5,6 +5,7 @@ import { Card } from '../common'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
 import { pc, formatSignedPct, summarizeDailyChanges } from '../../lib/dailyReportHelpers.js'
 import { roundForSignedDisplay, toNullableNumber } from '../../lib/numericUtils.js'
+import { readReportTodayPnl } from '../../lib/dailyPnlAggregate.js'
 import { deriveDailyHoldingTone, isAlertTone } from '../../lib/dailyHoldingTone.js'
 import { AggregateDailySummary } from './AggregateDailySummary.jsx'
 
@@ -180,9 +181,9 @@ function renderMatchCard(c, isLast) {
  * collapsed "others" affordance — handoff §3.3 progressive-disclosure
  * pattern so 20-holding portfolios don't drown the alerts.
  *
- * @param {{ changes?: any[], viewMode?: string }} props
+ * @param {{ changes?: any[], viewMode?: string, report?: Record<string, any> | null }} props
  */
-export function HoldingsChanges({ changes, viewMode = 'retail' }) {
+export function HoldingsChanges({ changes, viewMode = 'retail', report = null }) {
   const showPerStockDiff = isViewModeEnabled('showPerStockDiff', viewMode)
   const safeChanges = useMemo(() => (Array.isArray(changes) ? changes : []), [changes])
 
@@ -219,11 +220,21 @@ export function HoldingsChanges({ changes, viewMode = 'retail' }) {
 
   if (!showPerStockDiff) {
     const summary = summarizeDailyChanges(safeChanges)
+    const reportTodayPnl = report ? readReportTodayPnl(report) : null
     return h(AggregateDailySummary, {
       title: '持倉今日變化',
       subtitle: '合規壓縮模式下只保留組合層級漲跌摘要。',
       ...summary,
-      totalTodayPnl: summary.totalTodayPnl,
+      ...(reportTodayPnl
+        ? {
+            totalTodayPnl: reportTodayPnl.totalTodayPnl,
+            pricedTodayPnlCount: reportTodayPnl.pricedTodayPnlCount ?? 0,
+            missingTodayPnlCount: reportTodayPnl.missingTodayPnlCount ?? 0,
+            todayPnlCoverageNote: reportTodayPnl.coverageNote,
+          }
+        : {
+            totalTodayPnl: summary.totalTodayPnl,
+          }),
     })
   }
 

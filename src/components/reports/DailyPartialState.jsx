@@ -427,6 +427,13 @@ function resolveSnapshotRows(marketSnapshot) {
   const anomalyCount = toNullableNumber(snapshot.anomalyCount)
   const anomalySummary = normalizeText(snapshot.anomalySummary)
   const portfolioFloatPct = formatPct(snapshot.portfolioFloatPct)
+  const portfolioFloatCoverageNote = normalizeText(snapshot.portfolioFloatCoverageNote)
+  const portfolioFloatChange =
+    marketSnapshot == null
+      ? ''
+      : [portfolioFloatPct === DASH ? '' : portfolioFloatPct, portfolioFloatCoverageNote]
+          .filter(Boolean)
+          .join(' · ')
   const anomalyChange =
     anomalySummary || (anomalyCount === 0 && marketSnapshot != null ? '無異常' : '')
 
@@ -462,7 +469,7 @@ function resolveSnapshotRows(marketSnapshot) {
       label: snapshot.portfolioFloatIsIntraday ? '你的今日浮動 盤中' : '你的今日浮動',
       value:
         marketSnapshot == null ? DASH : formatNumber(snapshot.portfolioFloat, { signed: true }),
-      change: marketSnapshot == null || portfolioFloatPct === DASH ? '' : portfolioFloatPct,
+      change: portfolioFloatChange,
       tone: /** @type {'pos' | 'neg' | 'neutral'} */ (resolveTone(snapshot.portfolioFloat)),
     },
     {

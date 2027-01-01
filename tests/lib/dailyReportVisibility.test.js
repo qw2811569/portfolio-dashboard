@@ -72,4 +72,33 @@ describe('dailyReportVisibility', () => {
     expect(report.tomorrowActionCard.notes[0]).not.toContain('台積電')
     expect(report.tomorrowActionCard.notes[0]).not.toContain('2330')
   })
+
+  it('PD-93 fix-1 M1: records pre-filter todayPnl coverage counts on display copy without mutating original', () => {
+    const original = {
+      id: 'legacy-m1',
+      totalTodayPnl: 1700,
+      changes: [
+        ...Array.from({ length: 15 }, (_, i) => ({
+          code: String(2300 + i),
+          name: `股${i}`,
+          change: 1,
+          changePct: 1,
+          todayPnl: 110,
+        })),
+        ...Array.from({ length: 5 }, (_, i) => ({
+          code: String(2400 + i),
+          name: `缺${i}`,
+          change: null,
+          changePct: null,
+          todayPnl: 0,
+        })),
+      ],
+    }
+    const before = structuredClone(original)
+    const sanitized = sanitizeDailyReportForHoldings(original, [{ code: '2400', name: '缺0' }])
+    expect(sanitized.changes).toHaveLength(1)
+    expect(sanitized.pricedTodayPnlCount).toBe(15)
+    expect(sanitized.missingTodayPnlCount).toBe(5)
+    expect(original).toEqual(before)
+  })
 })

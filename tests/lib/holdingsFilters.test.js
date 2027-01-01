@@ -712,4 +712,101 @@ describe('lib/holdingsFilters', () => {
     expect(positiveChip?.count).toBe(1)
     expect(negativeChip?.count).toBe(3)
   })
+
+  describe('PD-96 B2: formatted and missing stopLoss / cost in buildHoldingsFilterModel', () => {
+    function evaluateWithStopLoss(stopLossValue, { hasStopLossField = true, price = 1050 } = {}) {
+      const holding = {
+        code: '2330',
+        name: '台積電',
+        qty: 1000,
+        cost: '1,000',
+        price,
+      }
+      const thesis = {
+        pillars: [{ id: 'p1', label: '先進製程', status: 'on_track' }],
+        ...(hasStopLossField ? { stopLoss: stopLossValue } : {}),
+      }
+      const model = buildHoldingsFilterModel({
+        holdings: [holding],
+        holdingDossiers: [
+          {
+            code: '2330',
+            stockMeta: { industry: '半導體', strategy: '成長股' },
+            thesis,
+            freshness: { fundamentals: 'fresh', targets: 'fresh' },
+          },
+        ],
+      })
+      return model.rows.find((row) => row.code === '2330')
+    }
+
+    it('reads formatted stopLoss "1,080" identically to numeric 1080', () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2026-12-24T07:00:00Z'))
+      try {
+        const formattedRow = evaluateWithStopLoss('1,080', { price: 1050 })
+        const numericRow = evaluateWithStopLoss(1080, { price: 1050 })
+        expect(formattedRow.intentKey).toBe(numericRow.intentKey)
+        expect(formattedRow.riskFlags).toEqual(numericRow.riskFlags)
+        expect(formattedRow.riskFlags).toContain('nearStopLoss')
+        expect(formattedRow.intentKey).toBe('attention')
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it.each([
+      ['missing field', undefined, false],
+      ['null', null, true],
+      ['empty string', '', true],
+      ['em-dash', '—', true],
+      ['genuine 0', 0, true],
+    ])(
+      'falls back to 90%% of cost when stopLoss is %s (breached at 890, safe at 1050)',
+      (_label, rawStopLoss, hasStopLossField) => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(new Date('2026-12-24T07:00:00Z'))
+        try {
+          const safeRow = evaluateWithStopLoss(rawStopLoss, { hasStopLossField, price: 1050 })
+          expect(safeRow.riskFlags).not.toContain('nearStopLoss')
+
+          const breachedRow = evaluateWithStopLoss(rawStopLoss, { hasStopLossField, price: 890 })
+          expect(breachedRow.riskFlags).toContain('nearStopLoss')
+          expect(breachedRow.intentKey).toBe('attention')
+        } finally {
+          vi.useRealTimers()
+        }
+      }
+    )
+
+    it('treats missing/unreadable cost as null rather than coercing to zero', () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2026-12-24T07:00:00Z'))
+      try {
+        for (const badCost of [undefined, null, '', '—']) {
+          const holding = {
+            code: '2454',
+            name: '聯發科',
+            qty: 1000,
+            price: 1000,
+            ...(badCost !== undefined ? { cost: badCost } : {}),
+          }
+          const model = buildHoldingsFilterModel({
+            holdings: [holding],
+            holdingDossiers: [
+              {
+                code: '2454',
+                stockMeta: { industry: 'IC設計', strategy: '成長股' },
+                thesis: { pillars: [{ id: 'p1', label: 'AI晶片', status: 'on_track' }] },
+                freshness: { fundamentals: 'fresh', targets: 'fresh' },
+              },
+            ],
+          })
+          expect(model.rows[0].riskFlags).not.toContain('nearStopLoss')
+        }
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
 })

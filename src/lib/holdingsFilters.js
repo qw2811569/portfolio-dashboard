@@ -13,7 +13,7 @@ import { getHoldingDisplayMetric, isMissingPriceLike } from './holdingDisplayMet
 import { getInstrumentTypeLabel } from './instrumentTypes.js'
 import { getRelevantCases } from './knowledgeBase.js'
 import { inferRowKind } from './dailyReportContract.js'
-import { toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
 import {
   normalizeStockSignalRow,
   readStockSignalConvictionGateState,
@@ -889,21 +889,20 @@ export function deriveRetailIntent(holding, portfolio, dossier = null) {
   // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
   const sectorWeight = Number(portfolio?.sectorWeights?.get(sectorLabel)) || 0
   const price = resolveHoldingPrice(holding, dossier?.position?.price || null)
-  const cost = Number(holding?.cost ?? dossier?.position?.cost)
-  const explicitStopLoss = Number(dossier?.thesis?.stopLoss ?? holding?.stopLoss)
+  const cost =
+    parseFormattedNumber(holding?.cost) ?? parseFormattedNumber(dossier?.position?.cost)
+  const explicitStopLoss =
+    parseFormattedNumber(dossier?.thesis?.stopLoss) ?? parseFormattedNumber(holding?.stopLoss)
   const urgentStopPrice =
-    Number.isFinite(explicitStopLoss) && explicitStopLoss > 0
+    explicitStopLoss != null && explicitStopLoss > 0
       ? explicitStopLoss
-      : Number.isFinite(cost) && cost > 0
+      : cost != null && cost > 0
         ? cost * 0.9
         : null
   const warningStopPrice =
-    Number.isFinite(explicitStopLoss) && explicitStopLoss > 0
-      ? Math.max(
-          explicitStopLoss,
-          Number.isFinite(cost) && cost > 0 ? cost * 0.95 : explicitStopLoss
-        )
-      : Number.isFinite(cost) && cost > 0
+    explicitStopLoss != null && explicitStopLoss > 0
+      ? Math.max(explicitStopLoss, cost != null && cost > 0 ? cost * 0.95 : explicitStopLoss)
+      : cost != null && cost > 0
         ? cost * 0.95
         : null
   // C1: a missing-price holding has price=0, which would read as "at/below the stop" and

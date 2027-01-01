@@ -63,8 +63,8 @@ function readLargeHolderPct(row) {
 }
 
 /**
- * Sum (foreign + investment + dealer) net over the most recent N rows,
- * normalized to 張 (lots, 1 張 = 1000 股).
+ * Sum institutional net over the canonical trailing N trading-day window
+ * (via `isTradingDay`), normalized to 張 (lots, 1 張 = 1000 股).
  *
  * Both upstreams (TWSE T86, FinMind TaiwanStockInstitutionalInvestorsBuySell)
  * return values in 股. The verdict module's thresholds
@@ -72,10 +72,11 @@ function readLargeHolderPct(row) {
  * conversion lives here once at aggregation time. Mirrors the convention
  * in `scripts/lib/podcast-finmind-fetcher.mjs` (`(buy - sell) / 1000`).
  *
- * Completeness (#1109 residual 1): a day counts only when all three actors are
- * known. One unknown actor on ANY day inside the window makes the window's
- * total unknown (null) — never a partial sum labeled as the N-day 法人 total,
- * and never a skipped day that still occupies a window slot.
+ * Completeness: delegates to `resolveInstitutionalTradingWindow` and
+ * `institutionalRowNetShares` — official `total` is used when present;
+ * otherwise all three actors must be known for each trading day. A missing,
+ * duplicate, or incomplete trading day inside the N-day window returns null
+ * rather than extending to an older day or returning a partial sum.
  *
  * @param {Array<Record<string, any>>} rows
  * @param {number} [days]
@@ -86,12 +87,14 @@ export function aggregateInstitutionalNet(rows, days = TRAILING_INST_DAYS) {
 }
 
 /**
- * Sum each institutional actor over the most recent N rows, normalized to 張.
- * `total` IS aggregateInstitutionalNet(rows, days) (the net delegates here).
+ * Sum each institutional actor over the canonical trailing N trading-day
+ * window, normalized to 張. `total` IS aggregateInstitutionalNet(rows, days)
+ * (the net delegates here).
  *
- * Each actor sum is null unless that actor is known on every row in the window;
- * `total` is null unless every row in the window is complete. Returns null when
- * nothing at all is known.
+ * Delegates window completeness to `sumInstitutionalWindowEntries`: each actor
+ * sum is null unless that actor is known on every trading day in the window;
+ * `total` honors official `total` when present or requires all three actors
+ * on every trading day. Returns null when nothing is known.
  *
  * @param {Array<Record<string, any>>} rows
  * @param {number} [days]
@@ -99,7 +102,6 @@ export function aggregateInstitutionalNet(rows, days = TRAILING_INST_DAYS) {
  */
 export function aggregateInstitutionalBreakdown(rows, days = TRAILING_INST_DAYS) {
   const window = resolveInstitutionalTradingWindow(rows, days)
-  if (window.expectedDates.length === 0 || window.missingDates.length > 0) return null
   const foreign = sumInstitutionalWindowEntries(window, (row) =>
     institutionalComponentShares(row, 'foreign')
   )
@@ -173,10 +175,11 @@ export function aggregateMarginChangePct(rows, days = TRAILING_MARGIN_DAYS) {
 }
 
 /**
- * The trading dates `aggregateInstitutionalNet` actually draws from: the dates of
- * the most-recent `days` rows (newest→oldest). Used by the cross-source reconcile
- * to prove the FinMind 5-day window covers the SAME dates as the TWSE snapshot's —
- * two windows with the same latest date can still differ on an interior day, which
+ * The trading dates actually present inside the canonical trailing N
+ * trading-day window (newest→oldest, never extending to day N+1 when an
+ * interior trading day is missing). Used by the cross-source reconcile to prove
+ * the FinMind 5-day window covers the SAME dates as the TWSE snapshot's — two
+ * windows with the same latest date can still differ on an interior day, which
  * would otherwise read as a (false) cross-source mismatch.
  *
  * @param {Array<Record<string, any>>} rows

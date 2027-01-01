@@ -1,6 +1,9 @@
 // @ts-check
 // @vitest-environment node
 
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createSourceResult } from '../../../../src/lib/dataAdapters/sourceAdapter.js'
 import { chipsRowDayCompleteness } from '../../../../src/lib/chipsDayCompleteness.js'
@@ -97,9 +100,15 @@ import {
 import { collectChipsSnapshots } from '../../../../api/cron/collect-chips.js'
 import {
   createCoreBudget,
+  isDayCompleteForRequest,
   readHoldingsDays,
   resetDayBuildAttemptsForTest,
 } from '../../../../api/_lib/chips/holdings-day-reader.js'
+import {
+  buildTrackedStocksSnapshot,
+  writeTrackedStocksSnapshot,
+} from '../../../../api/_lib/tracked-stocks.js'
+import { runCollectChips } from '../../../../scripts/cron/run-collect-chips.mjs'
 
 const DAY = '2026-11-12'
 const COMPLETE_DATES = ['2026-11-12', '2026-11-11', '2026-11-10', '2026-11-09', '2026-11-06']
@@ -228,5 +237,93 @@ describe('PD-92 chips single-stock missing day isolation', () => {
     expect(readerResult.dayCompleteness.rowDays['2317']).toBeUndefined()
     expect(readerResult.dayCompleteness.codes['2317'].terminal).toBe('unresolved')
     expect(stored.holdings['2330'].status).toBe('ok')
+  })
+})
+
+describe('PD-92 fix-2 · runCollectChips real runner threshold behavior', () => {
+  const RUN_NOW = new Date('2026-11-12T22:00:00+08:00')
+
+  async function runScenario({ totalStocks, missingCount }) {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'pd-chips-92-'))
+    const lines = []
+    const codes = Array.from({ length: totalStocks }, (_, idx) => String(9001 + idx))
+    const missingCodes = new Set(codes.slice(-missingCount))
+    io.instByCode.clear()
+    io.marginByCode.clear()
+    for (const code of codes) {
+      io.instByCode.set(
+        code,
+        makeInstRows(missingCodes.has(code) ? GAPPED_DATES : COMPLETE_DATES, 200_000)
+      )
+      io.marginByCode.set(code, makeMarginRows(COMPLETE_DATES))
+    }
+
+    vi.stubEnv('PD_STORAGE_LOCAL_ONLY', '1')
+    vi.stubEnv('STORAGE_LOCAL_DATA_DIR', root)
+    vi.stubEnv('CRON_LOCK_DIR', '')
+    try {
+      await writeTrackedStocksSnapshot(
+        'me',
+        buildTrackedStocksSnapshot({
+          portfolioId: 'me',
+          stocks: codes.map((code, idx) => ({
+            code,
+            name: `測試${String(idx + 1).padStart(2, '0')}`,
+          })),
+          now: RUN_NOW,
+        })
+      )
+      const exitCode = await runCollectChips(['--date', DAY], {
+        now: RUN_NOW,
+        report: (line) => lines.push(line),
+        deps: {
+          buildRecord: (code, opts) => buildHoldingChipRecord(code, { ...opts, market: 'otc' }),
+          computeFocus: async () => ({}),
+          buildSectorFlow: async () => ({ rows: [] }),
+          pauseMs: 0,
+        },
+      })
+      const entries = await readdir(root)
+      const snapshotFile = path.join(root, 'chips-snapshot', `${DAY}.json`)
+      const saved = entries.includes('chips-snapshot')
+        ? JSON.parse(await readFile(snapshotFile, 'utf8'))
+        : null
+      return { exitCode, lines, codes, missingCodes, saved }
+    } finally {
+      vi.unstubAllEnvs()
+      await rm(root, { recursive: true, force: true })
+    }
+  }
+
+  it('20 stocks with 1 missing day exits 0, saves degraded snapshot, and keeps 19 complete on DAY', async () => {
+    const { exitCode, codes, missingCodes, saved } = await runScenario({
+      totalStocks: 20,
+      missingCount: 1,
+    })
+    expect(exitCode).toBe(0)
+    expect(saved).not.toBeNull()
+    expect(saved.meta.localCollection).toBe('degraded')
+    for (const code of codes) {
+      if (missingCodes.has(code)) {
+        expect(saved.holdings[code].inst).toBeNull()
+        expect(isDayCompleteForRequest(saved.holdings[code], code, DAY)).toBe(false)
+      } else {
+        expect(saved.holdings[code].asOf.inst).toBe(DAY)
+        expect(Number.isFinite(saved.holdings[code].inst)).toBe(true)
+        expect(isDayCompleteForRequest(saved.holdings[code], code, DAY)).toBe(true)
+      }
+    }
+  })
+
+  it('18 stocks with 4 missing days exits 3 and does not save the snapshot', async () => {
+    const { exitCode, saved, lines } = await runScenario({
+      totalStocks: 18,
+      missingCount: 4,
+    })
+    expect(exitCode).toBe(3)
+    expect(saved).toBeNull()
+    // 4/18 coreDegraded exceeds maxCoreDegraded=3, so runCollectChipsJob rejects with 500
+    // and runCollectChips maps it to exit 3 without publishing a snapshot.
+    expect(lines.join('\n')).toContain('tracked stocks or upstream unavailable')
   })
 })

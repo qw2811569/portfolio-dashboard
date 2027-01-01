@@ -267,4 +267,19 @@ describe('PD-92 institutional 5 trading-day window contract', () => {
       '2027-01-26',
     ])
   })
+
+  it('fix-2 m1: returns empty window and null sum when fewer than N trading days exist', () => {
+    const boundaryRows = [
+      { date: '1900-01-03', foreign: 100_000, investment: 0, dealer: 0 },
+      { date: '1900-01-02', foreign: 100_000, investment: 0, dealer: 0 },
+      { date: '1900-01-01', foreign: 100_000, investment: 0, dealer: 0 },
+    ]
+    expect(resolveInstitutionalTradingWindow(boundaryRows, 5)).toEqual({
+      expectedDates: [],
+      entries: [],
+      missingDates: [],
+      duplicateDates: [],
+    })
+    expect(sumInstitutionalNetShares(boundaryRows, 'total', 5)).toBeNull()
+  })
 })

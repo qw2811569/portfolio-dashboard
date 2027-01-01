@@ -118,14 +118,11 @@ function sameWindow(a, b) {
  * @returns {{ value: number|null, reason: 'checked'|'no_finmind'|'asof_mismatch'|'window_gap' }}
  */
 function metricCheck(value, finmindAsOf, finmindWindow, recAsOf, recWindow) {
-  if (!Number.isFinite(value)) {
-    if (!finmindAsOf) return { value: null, reason: 'no_finmind' }
-    if (finmindAsOf !== recAsOf) return { value: null, reason: 'asof_mismatch' }
-    if (!sameWindow(finmindWindow, recWindow)) return { value: null, reason: 'window_gap' }
-    return { value: null, reason: 'no_finmind' }
-  }
+  const hasValue = Number.isFinite(value)
+  if (!finmindAsOf && !hasValue) return { value: null, reason: 'no_finmind' }
   if (!finmindAsOf || finmindAsOf !== recAsOf) return { value: null, reason: 'asof_mismatch' }
   if (!sameWindow(finmindWindow, recWindow)) return { value: null, reason: 'window_gap' }
+  if (!hasValue) return { value: null, reason: 'no_finmind' }
   return { value, reason: 'checked' }
 }
 

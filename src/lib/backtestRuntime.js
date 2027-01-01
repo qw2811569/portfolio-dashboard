@@ -4,6 +4,7 @@ import { INIT_HOLDINGS, STOCK_META } from '../seedData.js'
 import { buildDailyAnalysisRequest } from './dailyAnalysisRuntime.js'
 import { findHistoricalAnalogs } from './brainRuntime.js'
 import { toNullableNumber } from './numericUtils.js'
+import { firstFiniteNumber } from './numberSelection.js'
 import {
   createFinMindMethodRegistry,
   fetchCustomFinMindRawDataset,
@@ -227,14 +228,6 @@ export function pickRowNumber(...candidates) {
   return 0
 }
 
-function pickNullableRowNumber(...candidates) {
-  for (const candidate of candidates) {
-    const value = toNullableNumber(candidate)
-    if (value != null) return value
-  }
-  return null
-}
-
 /**
  * @param {ReadonlyArray<BacktestRawInstitutionalRow>} rows
  * @returns {Array<BacktestInstitutionalRow>}
@@ -243,13 +236,13 @@ function normalizeInstitutionalRows(rows = []) {
   return rows
     .map((row) => ({
       date: row.date,
-      foreign: pickNullableRowNumber(row.buy_sell_balance, row.Foreign_Investor_buy_sell),
-      investmentTrust: pickNullableRowNumber(row.Investment_Trust_buy_sell, row.Investment_Trust),
-      dealer: pickNullableRowNumber(
+      foreign: firstFiniteNumber([row.buy_sell_balance, row.Foreign_Investor_buy_sell]),
+      investmentTrust: firstFiniteNumber([row.Investment_Trust_buy_sell, row.Investment_Trust]),
+      dealer: firstFiniteNumber([
         row.Dealer_self_buy_sell,
         row.Dealer_Hedging_buy_sell,
-        row.Dealer
-      ),
+        row.Dealer,
+      ]),
     }))
     .sort((a, b) => String(b.date).localeCompare(String(a.date)))
 }

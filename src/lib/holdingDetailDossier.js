@@ -22,6 +22,7 @@ import {
   institutionalRowNetShares,
   resolveInstitutionalTradingWindow,
   sharesToLots,
+  sumInstitutionalWindowEntries,
 } from './institutionalUnits.js'
 import { buildDossierCompleteness } from './dossierCompleteness.js'
 import {
@@ -823,14 +824,14 @@ function buildInstitutionalFlow(dossier = null) {
 
   if (series.length === 0) return null
   const windowDays = window.expectedDates.length
-  const isComplete = missingDates.length === 0 && series.length === windowDays
   // total5d MUST equal the sum of the displayed series bars, not a separate
   // sum-then-round of the raw shares — otherwise per-day rounding makes the
   // headline (e.g. +3 張) disagree with the bars the user can add up (+5 張)
   // on the same 5-day window (Codex 股張 adversarial R1 #3). Same rows, one number.
-  // When any trading day in the 5-day window is missing, duplicate, or incomplete,
-  // total5d is null — never sum fewer than 5 days into a 5-day total.
-  const total5d = isComplete ? series.reduce((sum, row) => sum + (row.value || 0), 0) : null
+  // Delegate completeness checking and summing to the canonical helper.
+  const total5d = sumInstitutionalWindowEntries(window, (row) =>
+    sharesToLots(institutionalRowNetShares(row))
+  )
 
   return {
     lastUpdated: series[series.length - 1]?.date || null,

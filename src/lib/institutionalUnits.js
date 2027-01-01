@@ -90,6 +90,7 @@ export function resolveInstitutionalTradingWindow(rows, days = INSTITUTIONAL_WIN
   if (!latestDate) return empty
 
   const expectedDates = collectTrailingTradingDates(latestDate, normalizedDays)
+  if (expectedDates.length < normalizedDays) return empty
   const entries = expectedDates.map((date) => {
     const hit = byDate.get(date)
     return { date, row: hit && hit.count === 1 ? hit.row : null }

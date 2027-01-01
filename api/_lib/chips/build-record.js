@@ -30,7 +30,13 @@ import {
 } from './aggregate.js'
 import { fetchChipPriceSeries } from './focus-series.js'
 import { classifyChipSourceResult, failedChipSource } from '../../../src/lib/chipsSourceResult.js'
-import { createChipsCoreDomain, chipsCoreDomainState } from '../../../src/lib/chipsCoreWinner.js'
+import {
+  createChipsCoreDomain,
+  chipsCoreDomainState,
+  isChipsCoreDate,
+} from '../../../src/lib/chipsCoreWinner.js'
+import { isTradingDay } from '../../../src/lib/market.js'
+import { hasCalendarCoverage } from '../../../src/lib/twse-holidays.js'
 import {
   normalizeOfficialDate,
   resolveQueryDate,
@@ -47,11 +53,19 @@ export const CRON_FETCH_TIMEOUT_MS = 30_000
 // shared TWSE 1s retry spacing only serializes institutional vs margin here.
 const CHIPS_OFFICIAL_RETRY_PROFILE = 'range'
 
+// Canonical 5-trading-day chips window (法人 / 融資). Nine calendar days covers
+// ordinary weeks unchanged; long holidays extend back to the 5th trading day.
+export const CHIPS_WINDOW_CALENDAR_DAYS_BACK = 9
+export const CHIPS_WINDOW_MIN_TRADING_DAYS = 5
+
 // ROOT-B: the canonical price-sanity window — calendar days trailing the snapshot
 // date. SINGLE source of truth: both the cron (collect-chips) and the live cache-miss
 // path (chips-overview → buildHoldingChipRecord) resolve the SAME window from this, so
 // the price-window delta (and therefore the 集中/觀察 verdict downgrade) can't drift.
 export const PRICE_SANITY_CALENDAR_DAYS_BACK = 14
+// Cron focus shares this exact price window (`code|start|end` cache key) and
+// requires minPoints=6 aligned trading days (`evaluateFocusHolding`).
+export const PRICE_SANITY_MIN_TRADING_DAYS = 6
 
 // ROOT-B: the price-sanity fetch's OWN timeout, shared by both paths. Decoupled from
 // the caller's chip-data timeoutMs — the cron passes CRON_FETCH_TIMEOUT_MS (30s) for
@@ -92,6 +106,83 @@ export function computeStartDateForTrailingWindow(endIso, calendarDaysBack) {
   const base = new Date(Date.UTC(y, m - 1, d))
   base.setUTCDate(base.getUTCDate() - calendarDaysBack)
   return base.toISOString().slice(0, 10)
+}
+
+/**
+ * Earliest of (a) `calendarDaysBack` calendar days before `endIso` and (b) the
+ * `minTradingDays`-th trading day counting back from `endIso` (inclusive) via
+ * the canonical market calendar (`isTradingDay`).
+ *
+ * Ordinary weeks keep the exact calendar trail (preserving stored snapshot
+ * domain keys). Long holidays extend back to the N-th trading day. When the
+ * holiday calendar lacks coverage for that year, fall back to the pure
+ * calendar trail so callers follow the existing incomplete-data path.
+ *
+ * @param {string} endIso — YYYY-MM-DD
+ * @param {number} calendarDaysBack
+ * @param {number} minTradingDays
+ * @returns {string}
+ */
+export function computeStartDateForTrailingTradingWindow(
+  endIso,
+  calendarDaysBack,
+  minTradingDays
+) {
+  const calendarStart = computeStartDateForTrailingWindow(endIso, calendarDaysBack)
+  if (!isChipsCoreDate(endIso) || !Number.isInteger(minTradingDays) || minTradingDays <= 0) {
+    return calendarStart
+  }
+  if (!hasCalendarCoverage(endIso)) return calendarStart
+
+  const cursor = new Date(`${endIso}T00:00:00Z`)
+  const maxScanDays = Math.max(
+    Number.isFinite(calendarDaysBack) ? calendarDaysBack : 0,
+    minTradingDays * 10
+  )
+  let tradingDays = 0
+  for (let step = 0; step <= maxScanDays; step += 1) {
+    const iso = cursor.toISOString().slice(0, 10)
+    if (!hasCalendarCoverage(iso)) return calendarStart
+    if (isTradingDay(iso)) {
+      tradingDays += 1
+      if (tradingDays >= minTradingDays) {
+        return iso < calendarStart ? iso : calendarStart
+      }
+    }
+    cursor.setUTCDate(cursor.getUTCDate() - 1)
+  }
+  return calendarStart
+}
+
+/**
+ * Canonical start date for the 5-trading-day chips window (institutional +
+ * margin). Single authority shared across collect-chips, chips-overview,
+ * holdings-day-reader, retarget-day, and chips-correctness-cron.
+ *
+ * @param {string} endIso — YYYY-MM-DD
+ * @returns {string}
+ */
+export function computeChipsWindowStartDate(endIso) {
+  return computeStartDateForTrailingTradingWindow(
+    endIso,
+    CHIPS_WINDOW_CALENDAR_DAYS_BACK,
+    CHIPS_WINDOW_MIN_TRADING_DAYS
+  )
+}
+
+/**
+ * Canonical start date for the shared price-sanity + focus window (14 calendar
+ * days, extended only across long holidays when needed to cover 6 trading days).
+ *
+ * @param {string} endIso — YYYY-MM-DD
+ * @returns {string}
+ */
+export function computeChipsPriceWindowStartDate(endIso) {
+  return computeStartDateForTrailingTradingWindow(
+    endIso,
+    PRICE_SANITY_CALENDAR_DAYS_BACK,
+    PRICE_SANITY_MIN_TRADING_DAYS
+  )
 }
 
 /**
@@ -225,9 +316,7 @@ export function buildHoldingChipDomain(code, options = {}) {
     includePriceSanity,
     priceStartDate:
       options.priceStartDate ||
-      (options.date
-        ? computeStartDateForTrailingWindow(options.date, PRICE_SANITY_CALENDAR_DAYS_BACK)
-        : options.startDate) ||
+      (options.date ? computeChipsPriceWindowStartDate(options.date) : options.startDate) ||
       '',
     priceEndDate: options.priceEndDate || options.endDate || options.date || '',
   })
@@ -275,9 +364,7 @@ export async function buildHoldingChipRecord(code, options = {}) {
         // pre-existing startDate behavior.
         priceStartDate:
           options.priceStartDate ||
-          (options.date
-            ? computeStartDateForTrailingWindow(options.date, PRICE_SANITY_CALENDAR_DAYS_BACK)
-            : options.startDate),
+          (options.date ? computeChipsPriceWindowStartDate(options.date) : options.startDate),
         // Pin the price-sanity timeout to the shared budget so it can't inherit the
         // caller's differing chip-data timeoutMs (cron 30s vs live 8s).
         priceTimeoutMs: options.priceTimeoutMs ?? PRICE_SANITY_TIMEOUT_MS,

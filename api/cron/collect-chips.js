@@ -11,11 +11,11 @@ import { classifyMarketDateFor } from '../../src/lib/twse-holidays.js'
 
 import {
   buildHoldingChipRecord,
-  computeStartDateForTrailingWindow,
+  computeChipsWindowStartDate,
+  computeChipsPriceWindowStartDate,
   recordHasUsableCoreSignals,
   todayTaipeiIso,
   CRON_FETCH_TIMEOUT_MS,
-  PRICE_SANITY_CALENDAR_DAYS_BACK,
 } from '../_lib/chips/build-record.js'
 import {
   CHIPS_BASELINE_CALENDAR_DAYS,
@@ -336,11 +336,9 @@ export async function collectChipsSnapshots({
   // today-date key paired with a yesterday generatedAt).
   const runNow = now ? new Date(now) : new Date()
   const snapshotDate = date || todayTaipeiIso(runNow)
-  const windowStart = startDate || computeStartDateForTrailingWindow(snapshotDate, 9)
+  const windowStart = startDate || computeChipsWindowStartDate(snapshotDate)
   const windowEnd = endDate || snapshotDate
-  const priceWindowStart =
-    priceStartDate ||
-    computeStartDateForTrailingWindow(snapshotDate, PRICE_SANITY_CALENDAR_DAYS_BACK)
+  const priceWindowStart = priceStartDate || computeChipsPriceWindowStartDate(snapshotDate)
   const priceWindowEnd = snapshotDate
   const generatedAt = runNow.toISOString()
 
@@ -589,9 +587,7 @@ export async function runCollectChipsJob(options = {}) {
             )
           }
           if (records.length > 0) {
-            const focusStart =
-              options.priceStartDate ||
-              computeStartDateForTrailingWindow(focusDate, PRICE_SANITY_CALENDAR_DAYS_BACK)
+            const focusStart = options.priceStartDate || computeChipsPriceWindowStartDate(focusDate)
             const portfolios = records.map((record) => {
               const deduped = dedupeTrackedStocks(record.trackedStocks)
               return {

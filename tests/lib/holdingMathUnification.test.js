@@ -2062,3 +2062,26 @@ describe('PD-98 Rule 8: buy weighted-average cost canonicalization', () => {
     expect(diffs).toBe(0)
   })
 })
+
+describe('Fix-CI-1: non-finite unrealized P&L preservation', () => {
+  it('preserves Infinity when subtracting cost from an infinite market value while keeping NaN/boolean/null/unreadable as null', () => {
+    expect(calculateUnrealizedPnlFromValueAndCost(Infinity, 0)).toBe(Infinity)
+    expect(calculateUnrealizedPnlFromValueAndCost(Infinity, 100)).toBe(Infinity)
+    expect(calculateUnrealizedPnlFromValueAndCost(-Infinity, 100)).toBe(-Infinity)
+    expect(calculateHoldingUnrealizedPnl(100, 1e308, 0)).toBe(Infinity)
+    expect(Object.is(calculateUnrealizedPnlFromValueAndCost(-0, 0), 0)).toBe(true)
+    expect(calculateUnrealizedPnlFromValueAndCost('1,080', '1,000')).toBe(80)
+    expect(calculateUnrealizedPnlFromValueAndCost(NaN, 100)).toBeNull()
+    expect(calculateUnrealizedPnlFromValueAndCost(true, 100)).toBeNull()
+    expect(calculateUnrealizedPnlFromValueAndCost(null, 100)).toBeNull()
+    expect(calculateUnrealizedPnlFromValueAndCost('', 100)).toBeNull()
+  })
+
+  it('aggregateHoldingMetrics does not produce a finite pnl when one holding overflows to Infinity', () => {
+    const aggregate = aggregateHoldingMetrics([
+      { code: '2330', qty: 2, cost: 100, price: 110, type: '股票' },
+      { code: '2317', qty: 1e308, cost: 0, price: 100, type: '股票' },
+    ])
+    expect(Number.isFinite(aggregate.pnl)).toBe(false)
+  })
+})

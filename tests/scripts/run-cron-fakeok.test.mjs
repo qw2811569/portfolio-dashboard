@@ -752,13 +752,14 @@ describe('PD-102 T6: finmind-health failure marker replaces stale healthy and re
   const holidayNow = new Date('2027-01-01T07:05:00+08:00')
   let root = ''
 
-  function installUserInfoFetch({ fail = false } = {}) {
+  function installUserInfoFetch({ fail = false, customBody = undefined } = {}) {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input) => {
         const url = String(input || '')
         if (!url.includes('finmindtrade.com/v2/user_info')) return jsonResponse({}, 503)
         if (fail) return jsonResponse({ error: 'upstream down' }, 503)
+        if (customBody !== undefined) return jsonResponse(customBody)
         return jsonResponse({
           status: 200,
           level_title: 'Backer',
@@ -851,5 +852,37 @@ describe('PD-102 T6: finmind-health failure marker replaces stale healthy and re
       readJson(root, 'finmind-health/finmind-tier-health.json').markers['finmind-tier-status']
         .status
     ).toBe('healthy')
+  })
+
+  it('PD-102 M5: HTTP 200 without tier fails (exit 4, clears stale healthy), while low tier Free still completes (exit 0)', async () => {
+    // Yesterday healthy
+    installUserInfoFetch({ fail: false })
+    vi.setSystemTime(yesterdayNow)
+    expect(await runCron(['finmind-health'], { now: yesterdayNow, execute: executeJob })).toBe(0)
+
+    // Today HTTP 200 with {} (no level_title/level) → exit 4, failed marker, no cron-runs, stale healthy cleared
+    vi.setSystemTime(now)
+    installUserInfoFetch({ customBody: {} })
+    expect(await runCron(['finmind-health'], { now, execute: executeJob })).toBe(4)
+    expect(fs.existsSync(path.join(root, 'cron-runs/finmind-health', `${DAY}.json`))).toBe(false)
+    const afterEmpty = readJson(root, 'finmind-health/finmind-tier-health.json')
+    expect(afterEmpty.markers['finmind-tier-status']).toBeUndefined()
+    expect(afterEmpty.markers['finmind-health-check-failed']).toMatchObject({
+      key: 'finmind-health-check-failed',
+      severity: 'critical',
+      checkedAt: now.toISOString(),
+    })
+
+    // Same-day retry returns a real low tier (Free) → completes (exit 0, cron-runs written, degraded marker)
+    vi.setSystemTime(retryNow)
+    installUserInfoFetch({ customBody: { status: 200, level_title: 'Free' } })
+    expect(await runCron(['finmind-health'], { now: retryNow, execute: executeJob })).toBe(0)
+    expect(fs.existsSync(path.join(root, 'cron-runs/finmind-health', `${DAY}.json`))).toBe(true)
+    const afterFree = readJson(root, 'finmind-health/finmind-tier-health.json')
+    expect(afterFree.markers['finmind-health-check-failed']).toBeUndefined()
+    expect(afterFree.markers['finmind-tier-degraded']).toMatchObject({
+      key: 'finmind-tier-degraded',
+      tier: 'Free',
+    })
   })
 })

@@ -51,15 +51,20 @@ export function calculateHoldingMarketValue(price, qty) {
 
 /**
  * Compute unrealized P&L from an already-resolved market value and cost basis (`marketValue - costBasis`).
- * Returns `null` when either input cannot be parsed as a finite number. Does not round.
+ * Numeric inputs (including `Infinity` / `-Infinity` from overflowed positions, excluding `NaN`)
+ * subtract verbatim so downstream aggregates detect non-finite money instead of treating it as `null`/0.
+ * String inputs are parsed via `parseFormattedNumber`. Returns `null` for `NaN`, booleans, `null`,
+ * or unreadable inputs. Does not round.
  *
  * @param {unknown} marketValue
  * @param {unknown} costBasis
  * @returns {number | null}
  */
 export function calculateUnrealizedPnlFromValueAndCost(marketValue, costBasis) {
-  const parsedValue = parseFormattedNumber(marketValue)
-  const parsedCostBasis = parseFormattedNumber(costBasis)
+  const read = (value) =>
+    typeof value === 'number' && !Number.isNaN(value) ? value : parseFormattedNumber(value)
+  const parsedValue = read(marketValue)
+  const parsedCostBasis = read(costBasis)
   if (parsedValue == null || parsedCostBasis == null) return null
   const pnl = parsedValue - parsedCostBasis
   return pnl === 0 ? 0 : pnl

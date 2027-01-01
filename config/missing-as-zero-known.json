@@ -672,12 +672,6 @@
     "reason": "畫面已經會講：〔src/components/holdings/HoldingsTable.jsx｜return raw == null || String(raw).trim() === '' ? '股數讀不到' : `股數讀不到（${raw}）`〕 L49/L91/L117（原 L34 calculateHoldingCostBasis 已改為回傳 null）：所有呼叫入口均已先守 isInvalidQtyLike 攔截無法判讀股數並回 null，異常股數顯示「股數讀不到」與「—」；L94 亦守 normalizedQty > 0 && cost == null 回 null，且 costBasis <= 0 時對 qty > 0 回 null（僅空倉回 0）。"
   },
   {
-    "file": "src/lib/holdingMath.js",
-    "expression": "toNullableNumber(roundedBps.toString()) ?? 0",
-    "count": 1,
-    "reason": "真的就是 0：roundReturnPct（holdingMath.js）以 BigInt 精確計算基點數，輸入缺值或 costBasis <= 0 已於函式入口直接回傳 null；正常有限數值範圍內均可解析出有限數，僅在極端溢位（超過 JS Number 上限變 Infinity）才可能落入 ?? 0，不會將缺資料當 0。"
-  },
-  {
     "file": "src/lib/holdings.js",
     "expression": "existingQty = 0",
     "count": 1,
@@ -1143,7 +1137,7 @@
     "file": "src/lib/weeklyPdfBuilder.js",
     "expression": "toNullableNumber(value) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：〔src/lib/weeklyExportAdapters.js｜const money = (value) => toNullableNumber(value)?.toLocaleString('zh-TW') ?? '資料缺失'〕 私有函式 money（weeklyPdfBuilder.js:43-46）所有呼叫點皆有缺失守衛（L294-305,397-415 遇 allMissing／pnlUnknown 改印「無法計算」，topByPnl 於 L93 過濾 Number.isFinite），且唯一正式呼叫鏈 weeklyExportAdapters.js:29,50-71,291-371 覆寫 KPI、排名與敘事，缺值明確顯示「資料缺失／無法計算／不適用」。"
+    "reason": "畫面已經會講：〔src/lib/weeklyExportAdapters.js｜return rounded == null ? '資料缺失' : rounded.toLocaleString('zh-TW')〕 weeklyExportAdapters.js:30-33 的 money 會標示缺值，估值摘要、KPI、排名與敘事見 L58-78、298-379。weeklyPdfBuilder.js:47-50 的 money 用於總額與排名，L298-309、403-417 在 allMissing／pnlUnknown 時標示無法計算，topByPnl 於 L98 排除非有限損益。"
   },
   {
     "file": "src/lib/weeklyPdfBuilder.js",

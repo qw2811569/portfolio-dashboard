@@ -119,12 +119,14 @@ describe('PD-108 wiring canary: Group A unrounded holding getters & A9 resolveHo
       { calculateAnnualizedReturnFromHoldings },
       { aggregateHoldingMetrics },
       { buildHoldingGlanceRows },
+      { getPortfolioValue },
       { useHoldingsStore },
     ] = await Promise.all([
       import('../../src/lib/concentrationMetrics.js'),
       import('../../src/lib/portfolioMetrics.js'),
       import('../../src/lib/holdingDisplayMetrics.js'),
       import('../../src/lib/holdingsGlanceMetrics.js'),
+      import('../../src/lib/holdings.js'),
       import('../../src/stores/holdingsStore.js'),
     ])
 
@@ -137,23 +139,40 @@ describe('PD-108 wiring canary: Group A unrounded holding getters & A9 resolveHo
     const conc = calculateConcentration(rows)
     expect(conc.top1Weight).toBeCloseTo(SENTINEL_BIG / (SENTINEL_BIG + SENTINEL_SMALL), 8)
 
-    // 2. portfolioMetrics (terminal value = 99000 over cost 10000 => simpleReturn = 8.9)
+    // 2. portfolioMetrics (terminal cashFlow amount reflects mocked resolveHoldingMarketValue)
     const ann = calculateAnnualizedReturnFromHoldings([rows[0]], {
       now: '2026-12-23',
       tradeLog: [
-        { code: '2330', action: '買進', qty: 11, price: 10, amount: 10000, date: '2026-01-02' },
+        {
+          code: '2330',
+          action: '買進',
+          qty: 11,
+          price: 10,
+          amount: 110,
+          fee: 0,
+          tax: 0,
+          date: '2026-01-02',
+        },
       ],
     })
-    expect(ann.simpleReturn).toBeCloseTo((SENTINEL_BIG - 10000) / 10000, 6)
+    expect(ann.status).toBe('ok')
+    expect(ann.cashFlows.at(-1)?.amount).toBe(SENTINEL_BIG)
 
     // 3. holdingDisplayMetrics.aggregateHoldingMetrics
     expect(aggregateHoldingMetrics(rows).pricedValue).toBe(SENTINEL_BIG + SENTINEL_SMALL)
 
-    // 4. holdingsGlanceMetrics.buildHoldingGlanceRows
+    // 4. holdingsGlanceMetrics.buildHoldingGlanceRows (both marketValue and weightPct denominator)
     const glanceRows = buildHoldingGlanceRows({ holdings: rows, metricMode: 'cumulative' })
     expect(glanceRows.find((r) => r.code === '2330')?.marketValue).toBe(SENTINEL_BIG)
+    expect(glanceRows.find((r) => r.code === '2330')?.weightPct).toBeCloseTo(
+      (SENTINEL_BIG / (SENTINEL_BIG + SENTINEL_SMALL)) * 100,
+      6
+    )
 
-    // 5. holdingsStore.getHoldingsSummary
+    // 5. holdings.getPortfolioValue
+    expect(getPortfolioValue(rows)).toBe(SENTINEL_BIG + SENTINEL_SMALL)
+
+    // 6. holdingsStore.getHoldingsSummary
     useHoldingsStore.setState({ holdings: rows })
     expect(useHoldingsStore.getState().getHoldingsSummary().totalValue).toBe(
       SENTINEL_BIG + SENTINEL_SMALL

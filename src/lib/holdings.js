@@ -140,9 +140,7 @@ export function resolveHoldingMarketValue(item, options = {}) {
   if (hasDirectPrice && hasQty) {
     return getHoldingMarketValue(item, overridePrice)
   }
-  const fallbackFields = Array.isArray(options?.fallbackFields)
-    ? options.fallbackFields
-    : ['value']
+  const fallbackFields = Array.isArray(options?.fallbackFields) ? options.fallbackFields : ['value']
   const minFallbackValue =
     typeof options?.minFallbackValue === 'number' ? options.minFallbackValue : null
   for (const field of fallbackFields) {
@@ -568,7 +566,7 @@ export function buildHoldingPriceHints({ analysisHistory = [], fallbackRows = []
 export function getPortfolioValue(holdings, overridePrice = null) {
   if (!Array.isArray(holdings)) return 0
   return holdings.reduce((sum, item) => {
-    const val = getHoldingMarketValue(item, overridePrice)
+    const val = resolveHoldingMarketValue(item, { overridePrice })
     return sum + (val == null ? 0 : val)
   }, 0)
 }

@@ -3,6 +3,7 @@ import { resolveOperationalTarget } from './targetConsensus.js'
 import { targetCompositionLabel } from './targetEligibility.js'
 import { getHoldingDisplayMetric, isMissingPriceLike } from './holdingDisplayMetrics.js'
 import { roundReturnPctForThreshold } from './holdingMath.js'
+import { roundForSignedDisplay } from './numericUtils.js'
 
 function toFiniteNumber(value) {
   const number = Number(value)
@@ -150,12 +151,14 @@ export function buildTodayActions({
       })
     }
 
+    const pctText = roundForSignedDisplay(pct, 1)?.toFixed(1) ?? '—'
+
     if (thresholdPct >= 10) {
       dontItems.push({
         tone: 'mute',
         code,
         title: name,
-        body: `報酬 ${pct.toFixed(1)}%，剛漲多先不要追價。`,
+        body: `報酬 ${pctText}%，剛漲多先不要追價。`,
       })
     } else if (
       isRecentDate(holding?.createdAt || holding?.tradeDate || holding?.updatedAt, now, 2)
@@ -190,7 +193,7 @@ export function buildTodayActions({
         tone: 'alert',
         code,
         title: name,
-        body: `回撤 ${pct.toFixed(1)}%，確認停損或投資理由是否仍成立。`,
+        body: `回撤 ${pctText}%，確認停損或投資理由是否仍成立。`,
       })
     }
 

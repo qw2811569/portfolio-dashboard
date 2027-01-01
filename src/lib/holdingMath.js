@@ -142,7 +142,7 @@ export function calculateHoldingReturnPct(price, qty, cost) {
  * Note: values whose scaled magnitude exceeds `2^53` (約 9,000 億元) can lose precision when
  * multiplying before `BigInt`; even below `2^53`, upstream floating-point multiplication or
  * subtraction in `pnl` / `costBasis` can already carry rounding noise before reaching this helper.
- * Returns `null` when `pnl` or `costBasis` is unreadable or `costBasis <= 0`.
+ * Returns `null` for unreadable inputs, non-positive cost, or overflow during scaling.
  *
  * @param {unknown} pnl
  * @param {unknown} costBasis
@@ -152,10 +152,11 @@ export function roundReturnPct(pnl, costBasis) {
   const parsedPnl = parseFormattedNumber(pnl)
   const parsedCostBasis = parseFormattedNumber(costBasis)
   if (parsedPnl == null || parsedCostBasis == null || !(parsedCostBasis > 0)) return null
-  const costScaled = BigInt(Math.round(parsedCostBasis * 10000))
-  if (costScaled <= 0n) return null
-  const pnlScaled = BigInt(Math.round(parsedPnl * 10000))
-  const numerator = pnlScaled * 10000n
+  const costUnits = Math.round(parsedCostBasis * 10000)
+  const pnlUnits = Math.round(parsedPnl * 10000)
+  if (!Number.isFinite(costUnits) || !Number.isFinite(pnlUnits) || costUnits <= 0) return null
+  const costScaled = BigInt(costUnits)
+  const numerator = BigInt(pnlUnits) * 10000n
   let quotient = numerator / costScaled
   let remainder = numerator % costScaled
   if (remainder < 0n) {
@@ -163,7 +164,9 @@ export function roundReturnPct(pnl, costBasis) {
     remainder += costScaled
   }
   const roundedBps = remainder * 2n >= costScaled ? quotient + 1n : quotient
-  const result = (toNullableNumber(roundedBps.toString()) ?? 0) / 100
+  const bps = toNullableNumber(roundedBps.toString())
+  if (bps == null) return null
+  const result = bps / 100
   return result === 0 ? 0 : result
 }
 

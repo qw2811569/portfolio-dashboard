@@ -453,7 +453,7 @@ export function DailyReportEvidenceSections({
       h(
         'div',
         { key: `${variant}-expanded` },
-        h(HoldingsChanges, { changes: report.changes, viewMode }),
+        h(HoldingsChanges, { changes: report.changes, viewMode, report }),
         h(AnomaliesSection, { anomalies: report.anomalies, viewMode }),
         h(EventCorrelations, { correlations: report.eventCorrelations, viewMode }),
         h(EventAssessments, {

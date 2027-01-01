@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { useState } from 'react'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DailyReportPanel } from '../../src/components/reports/DailyReportPanel.jsx'
@@ -463,5 +464,151 @@ describe('components/DailyReportPanel viewMode', () => {
     expect(screen.getByTestId('accuracy-gate-block')).toHaveAttribute('data-reason', 'stale-data')
     expect(screen.getByTestId('accuracy-gate-block')).toHaveTextContent('資料不足以支持完整分析')
     expect(screen.getByTestId('accuracy-gate-block')).not.toHaveTextContent('missing')
+  })
+
+  it('PD-93 fix-2: insider-compressed expanded HoldingsChanges matches DailyReportSummary for partial missing coverage without leaking codes', () => {
+    const partialReport = {
+      ...buildDailyReport(),
+      date: '2026/05/12',
+      finmindConfirmation: {
+        expectedMarketDate: '2026-05-12',
+        status: 'confirmed',
+        pendingCodes: [],
+      },
+      totalTodayPnl: 1700,
+      changes: Array.from({ length: 20 }, (_, i) =>
+        i < 15
+          ? { code: String(2300 + i), name: `股${i}`, price: 100, change: 1, changePct: 1, todayPnl: 110 }
+          : { code: String(2300 + i), name: `股${i}`, price: 100, change: null, changePct: null, todayPnl: 0 }
+      ),
+      stockSignalMeta: {
+        contractEnabled: true,
+        source: 'ai-stock-signals',
+        targetCount: 2,
+        validCount: 2,
+      },
+      stockBreakdownRows: [
+        {
+          code: '2300',
+          name: '股0',
+          todayPct: 1,
+          signal: '順風 · 加碼有理',
+          rowKind: 'ai',
+          aiStatus: 'ok',
+        },
+        {
+          code: '2301',
+          name: '股1',
+          todayPct: 1,
+          signal: '順風 · 加碼有理',
+          rowKind: 'ai',
+          aiStatus: 'ok',
+        },
+      ],
+      aiInsight: '組合層級觀察。',
+    }
+    delete partialReport.pricedTodayPnlCount
+    delete partialReport.missingTodayPnlCount
+
+    function Wrapper() {
+      const [expanded, setExpanded] = useState(false)
+      return (
+        <DailyReportPanel
+          {...baseProps}
+          viewMode="insider-compressed"
+          dailyExpanded={expanded}
+          setDailyExpanded={setExpanded}
+          dailyReport={partialReport}
+          holdings={partialReport.changes.map((c) => ({ code: c.code, name: c.name }))}
+        />
+      )
+    }
+
+    const { container } = render(<Wrapper />)
+    expect(screen.queryByText('持倉今日變化')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByText('2026/05/12 收盤分析'))
+
+    const text = container.textContent || ''
+    expect(text).toContain('+1,700（5 檔今日無報價，未計入）')
+    const expandedCard = screen.getByText('持倉今日變化').closest('[data-testid="aggregate-daily-summary"]')
+    expect(expandedCard).toBeTruthy()
+    expect(expandedCard?.textContent).toContain('組合今日損益 +1,700（5 檔今日無報價，未計入）')
+    expect(text).not.toContain('2300')
+    expect(text).not.toContain('2319')
+    expect(text).not.toContain('股0')
+  })
+
+  it('PD-93 fix-2: insider-compressed expanded HoldingsChanges shows dash (not +0) for all-missing legacy fake-zero report', () => {
+    const allMissingReport = {
+      ...buildDailyReport(),
+      date: '2026/05/12',
+      finmindConfirmation: {
+        expectedMarketDate: '2026-05-12',
+        status: 'confirmed',
+        pendingCodes: [],
+      },
+      totalTodayPnl: 0,
+      changes: Array.from({ length: 20 }, (_, i) => ({
+        code: String(2300 + i),
+        name: `股${i}`,
+        price: 100,
+        change: null,
+        changePct: null,
+        todayPnl: 0,
+      })),
+      stockSignalMeta: {
+        contractEnabled: true,
+        source: 'ai-stock-signals',
+        targetCount: 2,
+        validCount: 2,
+      },
+      stockBreakdownRows: [
+        {
+          code: '2300',
+          name: '股0',
+          todayPct: 0,
+          signal: '順風 · 加碼有理',
+          rowKind: 'ai',
+          aiStatus: 'ok',
+        },
+        {
+          code: '2301',
+          name: '股1',
+          todayPct: 0,
+          signal: '逆風 · 留意停損',
+          rowKind: 'ai',
+          aiStatus: 'ok',
+        },
+      ],
+      aiInsight: '組合層級觀察。',
+    }
+    delete allMissingReport.pricedTodayPnlCount
+    delete allMissingReport.missingTodayPnlCount
+
+    function Wrapper() {
+      const [expanded, setExpanded] = useState(false)
+      return (
+        <DailyReportPanel
+          {...baseProps}
+          viewMode="insider-compressed"
+          dailyExpanded={expanded}
+          setDailyExpanded={setExpanded}
+          dailyReport={allMissingReport}
+          holdings={allMissingReport.changes.map((c) => ({ code: c.code, name: c.name }))}
+        />
+      )
+    }
+
+    const { container } = render(<Wrapper />)
+    fireEvent.click(screen.getByText('2026/05/12 收盤分析'))
+
+    const text = container.textContent || ''
+    expect(text).toContain('無法計算（20 檔今日無報價，未計入）')
+    const expandedCard = screen.getByText('持倉今日變化').closest('[data-testid="aggregate-daily-summary"]')
+    expect(expandedCard).toBeTruthy()
+    expect(expandedCard?.textContent).toContain('組合今日損益 —（20 檔今日無報價，未計入）')
+    expect(expandedCard?.textContent).not.toContain('組合今日損益 +0')
+    expect(text).not.toContain('2300')
+    expect(text).not.toContain('股0')
   })
 })

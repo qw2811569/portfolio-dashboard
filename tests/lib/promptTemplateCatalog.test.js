@@ -193,6 +193,69 @@ describe('lib/promptTemplateCatalog', () => {
     expect(report).not.toContain('損益NaN')
   })
 
+  it('PD-93 A1: surfaces missing todayPnl coverage and parses formatted "1,080" in weekly report prompt', () => {
+    const report = buildWeeklyReportTemplate({
+      portfolioName: '主組合',
+      complianceMode: 'retail',
+      today: '2026/05/07',
+      holdings: [{ code: '2330', name: '台積電', cost: 900, qty: 1000, type: '股票', price: 950 }],
+      watchlist: [],
+      analysisHistory: [
+        {
+          date: '2026/05/07',
+          time: '15:00',
+          totalTodayPnl: 0,
+          changes: Array.from({ length: 20 }, (_, i) => ({
+            code: String(2300 + i),
+            todayPnl: null,
+          })),
+          aiInsight: '全缺',
+        },
+        {
+          date: '2026/05/06',
+          time: '15:00',
+          totalTodayPnl: 1700,
+          changes: Array.from({ length: 20 }, (_, i) => ({
+            code: String(2300 + i),
+            todayPnl: i < 5 ? null : 110,
+          })),
+          aiInsight: '部分缺',
+        },
+        {
+          date: '2026/05/05',
+          time: '15:00',
+          totalTodayPnl: '1,080',
+          pricedTodayPnlCount: 2,
+          missingTodayPnlCount: 0,
+          aiInsight: '千分位',
+        },
+      ],
+      newsEvents: [],
+      strategyBrain: {
+        rules: [],
+        candidateRules: [],
+        checklists: { preEntry: [], preAdd: [], preExit: [] },
+        commonMistakes: [],
+        stats: {},
+        lessons: [],
+      },
+      totalCost: 900000,
+      totalVal: 950000,
+      totalPnl: 50000,
+      retPct: 5.56,
+      isClosedEvent: (event) => event.status === 'closed',
+      resolveHoldingPrice: (holding) => holding.price,
+      getHoldingUnrealizedPnl: (holding) => (holding.price - holding.cost) * holding.qty,
+      getHoldingReturnPct: (holding) =>
+        Math.round((holding.price / holding.cost - 1) * 10000) / 100,
+      brainRuleSummary: (rule) => rule.text,
+    })
+
+    expect(report).toContain('【2026/05/07 15:00】損益資料缺失（20 檔今日無報價，未計入）')
+    expect(report).toContain('【2026/05/06 15:00】損益+1700（5 檔今日無報價，未計入）')
+    expect(report).toContain('【2026/05/05 15:00】損益+1080')
+  })
+
   it('SWEEP-38c: weekly header signed values use rounded display values for the prefix', () => {
     const report = buildWeeklyReportTemplate({
       portfolioName: '主組合',

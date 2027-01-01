@@ -32,6 +32,7 @@ function formatSignedRoundedLocale(value) {
  *   totalTodayPnl?: number | null,
  *   pricedTodayPnlCount?: number,
  *   missingTodayPnlCount?: number,
+ *   todayPnlCoverageNote?: string,
  *   compact?: boolean,
  *   testId?: string,
  * }} props
@@ -49,11 +50,18 @@ export function AggregateDailySummary({
   totalTodayPnl = null,
   pricedTodayPnlCount = 0,
   missingTodayPnlCount = 0,
+  todayPnlCoverageNote = '',
   compact = false,
   testId = 'aggregate-daily-summary',
 }) {
+  const resolvedCoverageNote =
+    String(todayPnlCoverageNote || '').trim() ||
+    (missingTodayPnlCount > 0 ? `${missingTodayPnlCount} 檔今日無報價，未計入` : '')
   const hasTodayPnlSummary =
-    totalTodayPnl != null || pricedTodayPnlCount > 0 || missingTodayPnlCount > 0
+    totalTodayPnl != null ||
+    pricedTodayPnlCount > 0 ||
+    missingTodayPnlCount > 0 ||
+    Boolean(resolvedCoverageNote)
   const Container = compact ? 'div' : Card
   const containerStyle = compact
     ? {
@@ -143,7 +151,7 @@ export function AggregateDailySummary({
           },
         },
         `組合今日損益 ${totalTodayPnl == null ? '—' : formatSignedRoundedLocale(totalTodayPnl)}${
-          missingTodayPnlCount > 0 ? `（${missingTodayPnlCount} 檔今日無報價，未計入）` : ''
+          resolvedCoverageNote ? `（${resolvedCoverageNote}）` : ''
         }`
       )
   )

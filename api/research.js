@@ -253,12 +253,16 @@ export function formatDossierPositionLine(position) {
   if (isZeroCostHolding(safePosition)) {
     return `持倉：${safePosition.type || '股票'} | 現價 ${formatPromptNumber(safePosition.price)} 成本 ${formatPromptCost(safePosition.cost)} | ${ZERO_COST_PROMPT_NOTE} | ${qtyText} | ${PRICE_BASIS_PROMPT_NOTE}`
   }
+  const priceNum = parseFormattedNumber(safePosition.price)
+  const costNum = parseFormattedNumber(safePosition.cost)
+  const priceText = priceNum == null ? '資料缺失' : formatPromptNumber(priceNum)
+  const costText = costNum == null ? '資料缺失' : formatPromptCost(costNum)
   const pctNum = parseFormattedNumber(safePosition.pct)
   const pctText =
     pctNum == null
       ? '累計 無法計算'
       : `累計 ${pctNum >= 0 ? '+' : ''}${formatPromptNumber(pctNum, 2)}%`
-  return `持倉：${safePosition.type || '股票'} | 現價 ${formatPromptNumber(safePosition.price)} 成本 ${formatPromptCost(safePosition.cost)} | ${pctText} | ${qtyText} | ${PRICE_BASIS_PROMPT_NOTE}`
+  return `持倉：${safePosition.type || '股票'} | 現價 ${priceText} 成本 ${costText} | ${pctText} | ${qtyText} | ${PRICE_BASIS_PROMPT_NOTE}`
 }
 
 export function formatRound2HoldingLine(s, holdingRow) {
@@ -284,19 +288,23 @@ export function formatStockPnlSummary(s) {
   }
   if (missingCost)
     return `現價：${s.price} | 成本：資料缺失 | 損益：資料缺失 | ${MISSING_COST_PROMPT_NOTE} | ${PRICE_BASIS_PROMPT_NOTE}`
+  const priceNum = parseFormattedNumber(s?.price)
+  const costNum = parseFormattedNumber(s?.cost)
+  const priceText = priceNum == null ? '資料缺失' : String(priceNum)
+  const costText = costNum == null ? '資料缺失' : formatUnitCostForText(costNum)
   const pnlNum = parseFormattedNumber(s?.pnl)
   const pctNum = parseFormattedNumber(s?.pct)
   // SWEEP-44: explicit zero cost basis — 損益 is known, but the return % is undefined; don't
   // emit `(0%)`/`(null%)` which reads as breakeven for a pure-profit gifted holding.
   if (isZeroCostHolding(s))
-    return `現價：${s.price} | 成本：${formatUnitCostForText(s.cost)} | ${
+    return `現價：${priceText} | 成本：${costText} | ${
       pnlNum == null ? UNKNOWN_RESEARCH_PNL_LABEL : `損益：${pnlNum >= 0 ? '+' : ''}${pnlNum}`
     } | ${ZERO_COST_PROMPT_NOTE} | ${PRICE_BASIS_PROMPT_NOTE}`
   if (pnlNum == null)
-    return `現價：${s.price} | 成本：${formatUnitCostForText(s.cost)} | ${UNKNOWN_RESEARCH_PNL_LABEL} | ${PRICE_BASIS_PROMPT_NOTE}`
+    return `現價：${priceText} | 成本：${costText} | ${UNKNOWN_RESEARCH_PNL_LABEL} | ${PRICE_BASIS_PROMPT_NOTE}`
   if (pctNum == null)
-    return `現價：${s.price} | 成本：${formatUnitCostForText(s.cost)} | 損益：${pnlNum >= 0 ? '+' : ''}${pnlNum} | ${PRICE_BASIS_PROMPT_NOTE}`
-  return `現價：${s.price} | 成本：${formatUnitCostForText(s.cost)} | 損益：${pnlNum >= 0 ? '+' : ''}${pnlNum}(${pctNum}%) | ${PRICE_BASIS_PROMPT_NOTE}`
+    return `現價：${priceText} | 成本：${costText} | 損益：${pnlNum >= 0 ? '+' : ''}${pnlNum} | ${PRICE_BASIS_PROMPT_NOTE}`
+  return `現價：${priceText} | 成本：${costText} | 損益：${pnlNum >= 0 ? '+' : ''}${pnlNum}(${pctNum}%) | ${PRICE_BASIS_PROMPT_NOTE}`
 }
 
 export function formatFreshnessLabel(status) {

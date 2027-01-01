@@ -5,6 +5,8 @@ import { parseFormattedNumber } from './numericUtils.js'
  *   1. Market value (`value`)
  *   2. Price × qty (`price * qty`)
  *   3. Cost × qty (`cost * qty`) — FOR SORTING ONLY; never display cost as market value.
+ * In this project `price === 0` means no market quote, so falling back to `cost * qty` when
+ * `value === 0` and `price === 0` is intentional.
  * Preserves genuine `0` when inputs cleanly evaluate to 0, and returns `null` when all three
  * sources are unavailable so callers sort those holdings strictly last.
  *

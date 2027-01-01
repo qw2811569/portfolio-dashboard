@@ -263,4 +263,43 @@ describe('lib/researchRequestRuntime', () => {
       '現價：950 | 成本：950 | 損益：+0(0%) | 【部位價格由請求端提供·截至日未知】'
     )
   })
+
+  it('PD-96 M4: preserves null price/cost/qty/value instead of coercing to 0 when fields are missing or unheld', () => {
+    const missingHeld = normalizeResearchRequestInput({
+      stocks: [{ code: '2330', name: '台積電', qty: 10 }],
+    })
+    expect(missingHeld.stocks[0]).toMatchObject({
+      price: null,
+      cost: null,
+      qty: 10,
+      value: null,
+      pnl: null,
+      pct: null,
+    })
+
+    const unheld = normalizeResearchRequestInput({
+      stocks: [{ code: '2317', name: '鴻海', qty: 0 }],
+    })
+    expect(unheld.stocks[0]).toMatchObject({
+      price: null,
+      cost: null,
+      qty: 0,
+      value: null,
+      pnl: null,
+      pct: null,
+    })
+    expect(formatStockPnlSummary(unheld.stocks[0])).toBe(
+      '現價：資料缺失 | 成本：資料缺失 | 損益未知 | 【部位價格由請求端提供·截至日未知】'
+    )
+
+    const missingQty = normalizeResearchRequestInput({
+      stocks: [{ code: '2454', name: '聯發科', price: 1000 }],
+    })
+    expect(missingQty.stocks[0]).toMatchObject({
+      price: 1000,
+      cost: null,
+      qty: null,
+      value: null,
+    })
+  })
 })

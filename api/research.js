@@ -37,7 +37,9 @@ import { buildKnowledgeDataAvailability } from '../src/lib/knowledgeAvailability
 import {
   buildBudgetedBrainContext,
   buildBudgetedHoldingSummary,
+  comparePromptWeightDesc,
   formatRecentLessons,
+  resolveHoldingPromptWeight,
 } from '../src/lib/promptBudget.js'
 import { evaluateBrainProposal } from '../src/lib/researchProposalRuntime.js'
 import {
@@ -972,11 +974,12 @@ async function handler(req, res) {
             code: s.code,
             name: s.name,
             text: buildResearchDossierContext(dossier),
-            weight:
-              // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-              Number(holdingRow?.qty || dossier?.position?.qty || 0) *
-              // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-              Number(s.price || dossier?.position?.price || 0),
+            weight: resolveHoldingPromptWeight({
+              value: s?.value ?? dossier?.position?.value,
+              price: parseFormattedNumber(s?.price) ?? dossier?.position?.price,
+              cost: parseFormattedNumber(s?.cost) ?? dossier?.position?.cost,
+              qty: parseFormattedNumber(holdingRow?.qty) ?? dossier?.position?.qty ?? s?.qty,
+            }),
           },
         ],
         { maxChars: 3000, maxEntries: 1 }
@@ -1159,9 +1162,35 @@ ${TYPE_AWARE_FRAMEWORK_GUIDE}`,
       let stockSummaries = []
       let stockSummaryText = '目前沒有持股摘要。'
 
+      const selectTopResearchStocks = (list, limit = 20) => {
+        if (list.length <= limit) return { selected: list, omittedCount: 0 }
+        const ranked = list
+          .map((s, index) => {
+            const dossier = dossierByCode.get(s.code) || null
+            return {
+              stock: s,
+              index,
+              weight: resolveHoldingPromptWeight({
+                value: s?.value ?? dossier?.position?.value,
+                price: parseFormattedNumber(s?.price) ?? dossier?.position?.price,
+                cost: parseFormattedNumber(s?.cost) ?? dossier?.position?.cost,
+                qty: parseFormattedNumber(s?.qty) ?? dossier?.position?.qty,
+              }),
+            }
+          })
+          .sort((a, b) => comparePromptWeightDesc(a.weight, b.weight) || a.index - b.index)
+        return {
+          selected: ranked.slice(0, limit).map((item) => item.stock),
+          omittedCount: list.length - limit,
+        }
+      }
+
       if (portfolioRoundMode === 'local-fast') {
-        const scanStocks = researchUniverseStocks.slice(0, 20)
-        const portfolioScanContext =
+        const { selected: scanStocks, omittedCount: scanOmittedCount } = selectTopResearchStocks(
+          researchUniverseStocks,
+          20
+        )
+        const basePortfolioScanContext =
           buildBudgetedHoldingSummary(
             scanStocks.map((s) => {
               const dossier = dossierByCode.get(s.code) || null
@@ -1169,13 +1198,21 @@ ${TYPE_AWARE_FRAMEWORK_GUIDE}`,
                 key: s.code,
                 code: s.code,
                 name: s.name,
-                // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-                weight: Number(s?.value) || Number(s?.price || 0) * Number(s?.qty || 0),
+                weight: resolveHoldingPromptWeight({
+                  value: s?.value ?? dossier?.position?.value,
+                  price: parseFormattedNumber(s?.price) ?? dossier?.position?.price,
+                  cost: parseFormattedNumber(s?.cost) ?? dossier?.position?.cost,
+                  qty: parseFormattedNumber(s?.qty) ?? dossier?.position?.qty,
+                }),
                 text: buildResearchDossierContext(dossier, { compact: true }),
               }
             }),
             { maxChars: 12000, maxEntries: 25, joiner: '\n\n' }
           ).text || '目前沒有持股摘要。'
+        const portfolioScanContext =
+          scanOmittedCount > 0
+            ? `${basePortfolioScanContext}\n\n（另有 ${scanOmittedCount} 檔沒列出）`
+            : basePortfolioScanContext
         // 多股一次 select（涵蓋這輪掃到的全部 codes）＋固定總預算，不再逐檔各打一次
         // selectSharedResearchForCode 塞進每檔 dossier text 再一起被上面 12000 字/25
         // 檔的 buildBudgetedHoldingSummary 依權重砍——那樣 receipt 記的是「選了什麼」
@@ -1219,7 +1256,9 @@ ${portfolioScanContext}${sharedResearchScanSection}
             )
             .join('\n\n') || '目前沒有持股摘要。'
       } else {
-        for (const s of researchUniverseStocks.slice(0, 20)) {
+        const { selected: multiRoundStocks, omittedCount: multiRoundOmittedCount } =
+          selectTopResearchStocks(researchUniverseStocks, 20)
+        for (const s of multiRoundStocks) {
           const m = meta?.[s.code] || {}
           const dossier = dossierByCode.get(s.code) || null
           const dossierContext = buildResearchDossierContext(dossier, {
@@ -1243,20 +1282,26 @@ ${dossierContext}
           )
           stockSummaries.push({ code: s.code, name: s.name, summary, meta: m, stock: s })
         }
-        stockSummaryText =
+        const baseStockSummaryText =
           buildBudgetedHoldingSummary(
             stockSummaries.map((item) => ({
               key: item.code,
               code: item.code,
               name: item.name,
-              weight:
-                Number(item?.stock?.value) ||
-                // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-                Number(item?.stock?.price || 0) * Number(item?.stock?.qty || 0),
+              weight: resolveHoldingPromptWeight({
+                value: item?.stock?.value,
+                price: item?.stock?.price,
+                cost: item?.stock?.cost,
+                qty: item?.stock?.qty,
+              }),
               text: `${item.name}(${item.code})[${item.meta.industry || ''}/${item.meta.position || ''}]: ${item.summary}`,
             })),
             { maxChars: 3000, maxEntries: 5, joiner: '\n\n' }
           ).text || '目前沒有持股摘要。'
+        stockSummaryText =
+          multiRoundOmittedCount > 0
+            ? `${baseStockSummaryText}\n\n（另有 ${multiRoundOmittedCount} 檔沒列出）`
+            : baseStockSummaryText
       }
 
       console.debug('[research] portfolio prompt ready', {

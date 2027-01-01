@@ -1359,4 +1359,66 @@ describe('api/research', () => {
       vi.useRealTimers()
     }
   })
+
+  it('PD-96 B7: portfolio local-fast ranks cost*qty above missing and discloses >20 omitted holdings', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-24T07:00:00Z'))
+    try {
+      // 22 holdings: 2454 (all 3 missing) at index 0, 20 mid-size holdings, and 2330 (cost*qty=1,080,000,
+      // no value/price) at index 21. With >20 holdings, 2330 must be kept, 2454 omitted, and the prompt
+      // must disclose 「另有 2 檔沒列出」.
+      const holdings = [
+        { code: '2454', name: '聯發科', qty: '—', cost: '—', price: '—', value: '—' },
+        ...Array.from({ length: 20 }, (_, i) => ({
+          code: String(3001 + i),
+          name: `測試股${i + 1}`,
+          qty: 100,
+          cost: 50,
+          price: 50 + i,
+          value: (50 + i) * 100,
+        })),
+        { code: '2330', name: '台積電', qty: 1000, cost: '1,080', price: null, value: '' },
+      ]
+      callAiText
+        .mockResolvedValueOnce(
+          JSON.stringify(
+            holdings.map((h) => ({
+              code: h.code,
+              name: h.name,
+              thesisStatus: 'ok',
+              actionBias: 'hold',
+              validationPoint: 'rev',
+              confidence: 7,
+            }))
+          )
+        )
+        .mockResolvedValueOnce('系統診斷')
+        .mockResolvedValueOnce('規則建議')
+
+      const req = {
+        method: 'POST',
+        body: {
+          mode: 'portfolio',
+          holdings,
+          holdingDossiers: holdings.map((h) => ({
+            code: h.code,
+            name: h.name,
+            position: { type: '股票', qty: h.qty, cost: h.cost, price: h.price, value: h.value },
+          })),
+          persist: false,
+        },
+      }
+      const res = createMockResponse()
+      await handler(req, res)
+
+      expect(res.statusCode).toBe(200)
+      const round1Prompt = String(callAiText.mock.calls[0]?.[0]?.user || '')
+      expect(round1Prompt).toContain('2330')
+      expect(round1Prompt).toContain('另有 2 檔沒列出')
+      expect(round1Prompt).not.toContain('市值:1080000')
+      expect(round1Prompt).not.toContain('市值: 1080000')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

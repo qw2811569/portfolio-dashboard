@@ -126,11 +126,14 @@ import {
 import { formatPersonaContext } from '../../src/lib/personaEngine.js'
 import { formatPortfolioNotesContext, pfKey } from '../../src/lib/portfolioUtils.js'
 import { projectStoredPortfolioTargetDates } from '../../src/lib/portfolioReadings.js'
+import { parseFormattedNumber } from '../../src/lib/numericUtils.js'
 import {
   buildBudgetedBrainContext,
   buildBudgetedCoverageContext,
   buildBudgetedHoldingSummary,
+  comparePromptWeightDesc,
   formatRecentLessons,
+  resolveHoldingPromptWeight,
 } from '../../src/lib/promptBudget.js'
 import { normalizeDailyReportEntry } from '../../src/lib/reportUtils.js'
 import {
@@ -652,8 +655,7 @@ function createDossierByCode({
         qty: holding.qty,
         cost: holding.cost,
         price: resolveHoldingPrice(holding),
-        // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-        value: Number(holding.value) || 0,
+        value: parseFormattedNumber(holding.value),
         pnl: getHoldingUnrealizedPnl(holding),
         pct: getHoldingReturnPct(holding),
       },
@@ -2380,10 +2382,12 @@ function buildHoldingPrompt({
       key: dossier.code,
       code: dossier.code,
       name: dossier.name,
-      weight:
-        Number(dossier?.position?.value) ||
-        // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-        Number(change?.price || 0) * Number(dossier?.position?.qty || 0),
+      weight: resolveHoldingPromptWeight({
+        value: dossier?.position?.value,
+        price: parseFormattedNumber(change?.price) ?? dossier?.position?.price,
+        cost: dossier?.position?.cost,
+        qty: dossier?.position?.qty,
+      }),
       text,
     }
   })
@@ -2400,10 +2404,12 @@ function buildCoverageContext({ dossiers = [], changes = [] } = {}) {
         key: dossier.code,
         code: dossier.code,
         name: dossier.name,
-        weight:
-          Number(dossier?.position?.value) ||
-          // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-          Number(change?.price || 0) * Number(dossier?.position?.qty || 0),
+        weight: resolveHoldingPromptWeight({
+          value: dossier?.position?.value,
+          price: parseFormattedNumber(change?.price) ?? dossier?.position?.price,
+          cost: dossier?.position?.cost,
+          qty: dossier?.position?.qty,
+        }),
         text: [
           dossier?.freshness?.fundamentals ? `財報:${dossier.freshness.fundamentals}` : '',
           dossier?.freshness?.targets ? `目標價:${dossier.freshness.targets}` : '',
@@ -2831,11 +2837,19 @@ export async function generateDailyAnalysisForPortfolio(
     ])
   )
   const orderedCodes = dailyDossiers
-    // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-    .map((dossier) => ({ code: dossier.code, weight: Number(dossier?.position?.value) || 0 }))
+    .map((dossier) => ({
+      code: dossier.code,
+      weight: resolveHoldingPromptWeight({
+        value: dossier?.position?.value,
+        price: dossier?.position?.price,
+        cost: dossier?.position?.cost,
+        qty: dossier?.position?.qty,
+      }),
+    }))
     .sort(
       (left, right) =>
-        right.weight - left.weight || String(left.code).localeCompare(String(right.code))
+        comparePromptWeightDesc(left.weight, right.weight) ||
+        String(left.code).localeCompare(String(right.code))
     )
     .map((entry) => entry.code)
   const crossPortfolioEvents = buildCrossPortfolioEventMatrix({

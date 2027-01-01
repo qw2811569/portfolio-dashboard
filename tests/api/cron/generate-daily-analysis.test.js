@@ -4137,4 +4137,64 @@ describe('daily-holdings-corrupt/local-production', () => {
       }
     }
   )
+
+  it('PD-96 B7: ranks cost-only holding above smaller priced holdings without printing cost as 市值', async () => {
+    const { generateDailyAnalysisForPortfolio } =
+      await import('../../../api/cron/generate-daily-analysis.js')
+    const requestAnalyze = vi.fn(async () => ({ rawText: createAiText(), mode: 'non-stream' }))
+    const saveReport = vi.fn()
+    // 6 holdings so buildHoldingPrompt (maxEntries=5) must rank and drop the smallest/missing one.
+    // 2330 has NO market value and NO price, only cost='1,080' * qty=1000 = 1,080,000 -> MUST survive!
+    // 2454 has NO value, NO price, NO cost -> all three missing -> MUST be dropped last!
+    const holdings = [
+      { code: '2454', name: '聯發科', qty: 10, cost: '—', price: '—', value: '—' },
+      { code: '2317', name: '鴻海', qty: 100, cost: 100, price: 110, value: 11000 },
+      { code: '2308', name: '台達電', qty: 100, cost: 200, price: 210, value: 21000 },
+      { code: '2382', name: '廣達', qty: 100, cost: 150, price: 160, value: 16000 },
+      { code: '3017', name: '奇鋐', qty: 100, cost: 120, price: 130, value: 13000 },
+      { code: '2330', name: '台積電', qty: 1000, cost: '1,080', price: null, value: '' },
+    ]
+    const longNotes = Object.fromEntries(
+      holdings.map((h) => [
+        h.code,
+        {
+          code: h.code,
+          name: h.name,
+          thesis: { summary: `${h.name} 測試論點 ${'詳細背景說明'.repeat(45)}` },
+        },
+      ])
+    )
+    const storage = createStorage({
+      'pf-me-holdings-v1': holdings,
+      'pf-me-holding-dossiers-v1': Object.values(longNotes),
+    })
+
+    await generateDailyAnalysisForPortfolio('me', {
+      now: RUN_AT_1430_TPE,
+      storage,
+      history: [],
+      loadMarketQuotes: vi.fn(async () => ({
+        2317: { price: 110, change: 1 },
+        2308: { price: 210, change: 2 },
+        2382: { price: 160, change: 1 },
+        3017: { price: 130, change: 1 },
+      })),
+      loadMarketContext: vi.fn(async () => ''),
+      requestAnalyze,
+      saveReport,
+      fetchDossierData: createFinMindDossierLoader(),
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    })
+
+    expect(requestAnalyze).toHaveBeenCalled()
+    const userPrompt = String(requestAnalyze.mock.calls[0]?.[0]?.userPrompt || '')
+    // 2330 ranked high by cost*qty=1,080,000 and kept in the prompt
+    expect(userPrompt).toContain('<holding code="2330" name="台積電"')
+    // MUST NOT print cost*qty (1080000) as 市值
+    expect(userPrompt).not.toContain('市值:1080000')
+    expect(userPrompt).not.toContain('市值: 1080000')
+    // 2454 (all 3 missing) is omitted and disclosed in prompt budget note
+    expect(userPrompt).toContain('【prompt budget】')
+    expect(userPrompt).toContain('略過：聯發科')
+  })
 })

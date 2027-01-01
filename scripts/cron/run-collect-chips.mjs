@@ -77,9 +77,11 @@ async function collect(day, now, deps, { historical = false } = {}) {
             readLastSuccessImpl: deps.readLastSuccessImpl || readLastSuccess,
             logger: { info() {}, warn() {}, error() {} },
           })
-          const existingDay = existing?.lastSuccessAt
-            ? formatTaipeiDate(new Date(existing.lastSuccessAt))
-            : null
+          const lastSuccess = existing?.lastSuccessAt ? new Date(existing.lastSuccessAt) : null
+          const existingDay =
+            lastSuccess && !Number.isNaN(lastSuccess.getTime())
+              ? formatTaipeiDate(lastSuccess)
+              : null
           if (!existing || existing.lastAttemptStatus !== 'success' || existingDay !== day) {
             await recordMarker(true)
           }

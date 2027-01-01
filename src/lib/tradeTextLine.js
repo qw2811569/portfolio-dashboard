@@ -779,16 +779,17 @@ export function readTradeTextLine(
     }
   }
 
+  const shares = qty == null ? null : positiveOrNull(Math.abs(qty))
+
   // Two different money figures: the one whose total matches another figure is the price.
   const priceChoices = statedPrices.length > 1 ? statedPrices : otherMoney
   if (price == null && priceChoices.length > 1) {
-    const knownShares = qty == null ? null : positiveOrNull(Math.abs(qty))
-    if (knownShares == null) {
+    if (shares == null) {
       notes.push('有好幾個金額，看不出哪個是成交價')
     } else {
       const totals = [...amounts, ...otherMoney]
       const matching = priceChoices.filter((choice) =>
-        totals.some((total) => total !== choice && isSameAmount(total, choice * knownShares))
+        totals.some((total) => total !== choice && isSameAmount(total, choice * shares))
       )
       if (matching.length === 1) price = matching[0]
       else notes.push('有好幾個金額，看不出哪個是成交價')
@@ -799,7 +800,6 @@ export function readTradeTextLine(
   if (isSignedSell && direction.action === '買進') {
     return unreadable('寫了買進，股數卻是負的，請改寫買進或賣出')
   }
-  const shares = qty == null ? null : positiveOrNull(Math.abs(qty))
   const unitPrice = price == null ? null : positiveOrNull(price)
 
   if (shares == null && unitPrice == null) return unreadable('讀不出股數和成交價')

@@ -716,13 +716,14 @@ export async function runChipsCorrectnessCron(options = {}) {
     await writeArtifact(report)
 
     if (!isChipsCorrectnessGateComplete(report)) {
+      const reason = report.skipReason || 'gate_incomplete'
       const failure =
         downgrade ??
         (report.status === 'degraded'
           ? { reason: 'baseline_degraded', message: 'chips baseline reads degraded' }
           : {
-              reason: report.skipReason || 'gate_incomplete',
-              message: `chips correctness gate incomplete: ${report.skipReason || 'gate_incomplete'}`,
+              reason,
+              message: `chips correctness gate incomplete: ${reason}`,
             })
       await markFailure(
         Object.assign(new Error(failure.message), { reason: failure.reason, report })

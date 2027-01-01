@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { INIT_HOLDINGS, STOCK_META } from '../seedData.js'
 import { buildDailyAnalysisRequest } from './dailyAnalysisRuntime.js'
 import { findHistoricalAnalogs } from './brainRuntime.js'
-import { toNullableNumber } from './numericUtils.js'
+import { roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
 import { firstFiniteNumber } from './numberSelection.js'
 import {
   createFinMindMethodRegistry,
@@ -397,13 +397,16 @@ export async function buildBacktestDossier(code, date, deps = {}) {
  */
 export function runBacktestAnalysis(dossier, date, framework = null) {
   const brain = loadStrategyBrainSnapshot()
+  const foreignLotsText = roundForSignedDisplay(dossier.signals.institutional5d.foreign, 0) ?? 'NA'
+  const trustLotsText =
+    roundForSignedDisplay(dossier.signals.institutional5d.investmentTrust, 0) ?? 'NA'
   /** @type {Array<BacktestHistoricalAnalog>} */
   const analogs = /** @type {Array<BacktestHistoricalAnalog>} */ (
     findHistoricalAnalogs(
       { code: dossier.code, name: dossier.name, sector: dossier.meta?.industry },
       {
         title: `${dossier.meta?.strategy || ''} ${dossier.meta?.industry || ''}`,
-        thesis: `營收YoY ${dossier.signals.revenueYoY ?? 'NA'} / 外資5日 ${dossier.signals.institutional5d.foreign ?? 'NA'}`,
+        thesis: `營收YoY ${dossier.signals.revenueYoY ?? 'NA'} / 外資5日 ${foreignLotsText}`,
         outcomePattern:
           (toNullableNumber(dossier.signals.revenueYoY) ?? 0) > 15 ||
           (toNullableNumber(dossier.signals.institutional5d.foreign) ?? 0) > 0
@@ -528,7 +531,7 @@ export function runBacktestAnalysis(dossier, date, framework = null) {
     holdingSummary: `${dossier.name}(${dossier.code}) strategy=${dossier.meta?.strategy || '未分類'} industry=${dossier.meta?.industry || '未分類'}`,
     coverageContext: reasons.join('；'),
     eventSummary: `歷史類比 ${analogs.length} 筆`,
-    taiwanMarketSignals: `營收YoY=${dossier.signals.revenueYoY ?? 'NA'}；外資5日=${dossier.signals.institutional5d.foreign ?? 'NA'}；投信5日=${dossier.signals.institutional5d.investmentTrust ?? 'NA'}；融資變化=${dossier.signals.marginDelta ?? 'NA'}；PER=${dossier.signals.per > 0 ? dossier.signals.per : 'NA'}`,
+    taiwanMarketSignals: `營收YoY=${dossier.signals.revenueYoY ?? 'NA'}；外資5日=${foreignLotsText}；投信5日=${trustLotsText}；融資變化=${dossier.signals.marginDelta ?? 'NA'}；PER=${dossier.signals.per > 0 ? dossier.signals.per : 'NA'}`,
     historicalAnalogs:
       analogs
         .map(

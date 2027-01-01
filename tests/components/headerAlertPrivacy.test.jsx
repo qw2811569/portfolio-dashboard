@@ -21,8 +21,6 @@ function buildProps(overrides = {}) {
     activePriceSyncAt: null,
     lastUpdate: null,
     pc: (value) => (value >= 0 ? '#0f0' : '#f00'),
-    displayedTotalPnl: 12,
-    displayedRetPct: 1.5,
     activePortfolioId: 'me',
     switchPortfolio: vi.fn(),
     ready: true,

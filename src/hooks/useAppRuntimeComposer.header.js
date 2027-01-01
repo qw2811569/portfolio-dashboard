@@ -30,8 +30,6 @@ export function composeAppHeaderProps({
     priceSyncLoading: sync.priceSyncLoading,
     activePriceSyncAt: sync.activePriceSyncAt,
     lastUpdate: sync.lastUpdate,
-    displayedTotalPnl: pnl.displayedTotalPnl,
-    displayedRetPct: pnl.displayedRetPct,
     activePortfolioId: portfolio.activePortfolioId,
     switchPortfolio: portfolio.switchPortfolio,
     ready: portfolio.ready,

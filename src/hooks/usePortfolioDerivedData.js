@@ -44,6 +44,7 @@ import { formatStaleBadgeRelativeLabel } from '../lib/staleBadge.js'
 import { resolveViewMode, isViewModeEnabled } from '../lib/viewModeContract.js'
 import { normalizeWatchlist, projectWatchlistQuote } from '../lib/watchlistUtils.js'
 import { getHoldingDisplayMetric } from '../lib/holdingDisplayMetrics.js'
+import { calculateHoldingCostBasis, calculateHoldingMarketValue } from '../lib/holdingMath.js'
 import { readHoldingRowCode } from '../lib/holdings.js'
 import { parseFormattedNumber, toNullableNumber } from '../lib/numericUtils.js'
 import {
@@ -273,7 +274,9 @@ function getHoldingValueForCode(D, code) {
   const qty = Number(row.qty) || 0
   // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
   const price = Number(row.price ?? row.cost) || 0
-  return qty * price
+  return row.price != null
+    ? calculateHoldingMarketValue(price, qty)
+    : calculateHoldingCostBasis(price, qty)
 }
 
 export function sortCodesByHoldingValueDesc(D, codes) {
@@ -1399,6 +1402,16 @@ export function usePortfolioDerivedData({
       !isActiveMarketDateToday ||
       missingTrackedQuoteCodes.length > 0)
 
+  const overviewTargetSession = useMemo(
+    () =>
+      headlineTargetSession(
+        todayMarketClock,
+        marketPriceSync?.serverToday,
+        POST_CLOSE_SYNC_MINUTES
+      ),
+    [todayMarketClock, marketPriceSync?.serverToday]
+  )
+
   const overviewPortfolios = useMemo(() => {
     const getPortfolioSnapshot = (portfolioId) => {
       const projection = projectPortfolioOverviewSnapshot(
@@ -1545,43 +1558,6 @@ export function usePortfolioDerivedData({
           : 0,
     [overviewHasMissingPrices, overviewHasPricedValue, overviewPortfolios]
   )
-  const overviewTotalPnl = useMemo(
-    () =>
-      overviewHasKnownPnl
-        ? overviewPortfolios.reduce(
-            (sum, portfolio) => sum + (portfolio.totalPnl == null ? 0 : portfolio.totalPnl),
-            0
-          )
-        : overviewHasMissingPrices || overviewHasIncompletePnl
-          ? null
-          : 0,
-    [overviewHasIncompletePnl, overviewHasKnownPnl, overviewHasMissingPrices, overviewPortfolios]
-  )
-  // SWEEP-44: the overview return denominator is the Σ costed cost basis (each portfolio's totalCost
-  // already excludes zero-cost). Deriving it from (totalValue - totalPnl) put a zero-cost holding's
-  // full P&L into the numerator over a denominator that excluded its 0 cost → the same +1020%
-  // inflation fixed per-portfolio. Sum the matched costed numerator (costedPnl) instead.
-  // A portfolio with an unknown P&L stays out of both sides, or its cash cost would read as 0%.
-  const overviewCostBasis = useMemo(
-    () =>
-      overviewPortfolios.reduce(
-        (sum, portfolio) => sum + (portfolio.totalPnl == null ? 0 : portfolio.totalCost || 0),
-        0
-      ),
-    [overviewPortfolios]
-  )
-  const overviewCostedPnl = useMemo(
-    () =>
-      overviewPortfolios.reduce(
-        (sum, portfolio) => sum + (portfolio.totalPnl == null ? 0 : portfolio.costedPnl || 0),
-        0
-      ),
-    [overviewPortfolios]
-  )
-  // SWEEP-41/44: the overview return is UNKNOWN (null → '—'), not a fabricated 0, when there is no
-  // costed cost basis — an empty overview, an all-unpriced overview, or an all-zero-cost overview.
-  const overviewRetPct =
-    overviewCostBasis > 0 ? (overviewCostedPnl / overviewCostBasis) * 100 : null
   const portfolioHeadlineEnvelope = useMemo(
     () =>
       buildPortfolioHeadlineDisplay({
@@ -1591,11 +1567,7 @@ export function usePortfolioDerivedData({
         overview: appViewMode === OVERVIEW_VIEW_MODE,
         marketPriceCache,
         marketPriceSync,
-        targetSession: headlineTargetSession(
-          todayMarketClock,
-          marketPriceSync?.serverToday,
-          POST_CLOSE_SYNC_MINUTES
-        ),
+        targetSession: overviewTargetSession,
         valuationClock,
       }),
     [
@@ -1604,14 +1576,66 @@ export function usePortfolioDerivedData({
       portfolioSummaries,
       appViewMode,
       OVERVIEW_VIEW_MODE,
-      todayMarketClock,
+      overviewTargetSession,
       marketPriceCache,
       marketPriceSync,
       valuationClock,
     ]
   )
-  const displayedTotalPnl = appViewMode === OVERVIEW_VIEW_MODE ? overviewTotalPnl : totalPnl
-  const displayedRetPct = appViewMode === OVERVIEW_VIEW_MODE ? overviewRetPct : retPct
+  const overviewHeadlineEnvelope = useMemo(
+    () =>
+      appViewMode === OVERVIEW_VIEW_MODE
+        ? portfolioHeadlineEnvelope
+        : buildPortfolioHeadlineDisplay({
+            readings: portfolioReadings,
+            activePortfolioId,
+            portfolioIds: (portfolioSummaries || []).map((portfolio) => portfolio.id),
+            overview: true,
+            marketPriceCache,
+            marketPriceSync,
+            targetSession: overviewTargetSession,
+            valuationClock,
+          }),
+    [
+      appViewMode,
+      OVERVIEW_VIEW_MODE,
+      portfolioHeadlineEnvelope,
+      portfolioReadings,
+      activePortfolioId,
+      portfolioSummaries,
+      marketPriceCache,
+      marketPriceSync,
+      overviewTargetSession,
+      valuationClock,
+    ]
+  )
+  const overviewIsDifferentDates =
+    overviewHeadlineEnvelope?.state === 'different-dates' ||
+    overviewHeadlineEnvelope?.moneyCoverage?.reason === 'different-dates'
+  const overviewPnlReason = overviewIsDifferentDates ? 'different-dates' : null
+  const overviewQuoteDates = overviewIsDifferentDates
+    ? overviewHeadlineEnvelope.quoteDates || []
+    : []
+  const overviewTotalPnl = useMemo(
+    () =>
+      overviewIsDifferentDates
+        ? null
+        : overviewHasKnownPnl
+          ? overviewPortfolios.reduce(
+              (sum, portfolio) => sum + (portfolio.totalPnl == null ? 0 : portfolio.totalPnl),
+              0
+            )
+          : overviewHasMissingPrices || overviewHasIncompletePnl
+            ? null
+            : 0,
+    [
+      overviewIsDifferentDates,
+      overviewHasIncompletePnl,
+      overviewHasKnownPnl,
+      overviewHasMissingPrices,
+      overviewPortfolios,
+    ]
+  )
   const overviewMissingPriceCount = useMemo(
     () =>
       overviewPortfolios.reduce((sum, portfolio) => sum + (portfolio.missingPriceCount || 0), 0),
@@ -2095,13 +2119,12 @@ export function usePortfolioDerivedData({
     overviewPortfolios,
     overviewTotalValue,
     overviewTotalPnl,
-    overviewRetPct,
+    overviewPnlReason,
+    overviewQuoteDates,
     overviewMissingPriceCount,
     overviewUnpricedHoldings,
     overviewHasIncompleteMetrics,
     portfolioHeadlineEnvelope,
-    displayedTotalPnl,
-    displayedRetPct,
     displayedMissingPriceCount,
     displayedHasIncompleteMetrics,
     overviewDuplicateHoldings,

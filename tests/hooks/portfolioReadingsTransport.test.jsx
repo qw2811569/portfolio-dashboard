@@ -21,11 +21,12 @@ describe('shadow transport contracts', () => {
       priceEvidence: { dataVersion: 8 },
     }
   )
-  it('header carries exact readings while preserving legacy P&L', () => {
+  it('header carries exact readings and portfolioHeadlineEnvelope without dead legacy P&L props', () => {
+    const envelope = { money: 12, percent: 3, asOf: '2026-10-07', state: 'available' }
     const props = composeAppHeaderProps({
       theme: {},
       sync: {},
-      pnl: { displayedTotalPnl: 12, displayedRetPct: 3 },
+      pnl: { portfolioHeadlineEnvelope: envelope },
       portfolio: { readings },
       overview: {},
       notes: {},
@@ -34,8 +35,9 @@ describe('shadow transport contracts', () => {
       constants: {},
     })
     expect(props.portfolioReadings).toBe(readings)
-    expect(props.displayedTotalPnl).toBe(12)
-    expect(props.displayedRetPct).toBe(3)
+    expect(props.portfolioHeadlineEnvelope).toBe(envelope)
+    expect('displayedTotalPnl' in props).toBe(false)
+    expect('displayedRetPct' in props).toBe(false)
   })
   it('derived and panel composers carry identities without inventing confirmation', () => {
     expect(

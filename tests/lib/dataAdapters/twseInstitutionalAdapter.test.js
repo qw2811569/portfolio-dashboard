@@ -2,9 +2,14 @@ import { T86_FIELDS } from '../../fixtures/twse-t86.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  _resetTpexInstiCacheForTest,
   fetchInstitutionalFromOfficial,
   fetchInstitutionalWithFallback,
 } from '../../../src/lib/dataAdapters/twseInstitutionalAdapter.js'
+import {
+  aggregateInstitutionalBreakdown,
+  aggregateInstitutionalNet,
+} from '../../../api/_lib/chips/aggregate.js'
 
 const originalFetch = global.fetch
 
@@ -249,5 +254,83 @@ describe('twseInstitutionalAdapter', () => {
     })
 
     expect(rows[0].foreign).toBe(150)
+  })
+
+  it('G1: TPEx OTC institutional preserves null for missing/blank/dash fields, parses "1,080" as 1080, keeps genuine 0, and propagates null to aggregators', async () => {
+    const missingTokens = [undefined, null, '', '—', '--']
+    for (const token of missingTokens) {
+      _resetTpexInstiCacheForTest()
+      const raw = [
+        '6488',
+        '環球晶',
+        '0',
+        '0',
+        token,
+        '0',
+        '0',
+        '0',
+        token,
+        '0',
+        token,
+        '1,080',
+        '0',
+        '1,080',
+        '0',
+        '0',
+        '0',
+        '0',
+        '0',
+        '0',
+        '0',
+        '0',
+        '0',
+        token,
+      ]
+      global.fetch = vi.fn().mockResolvedValue(
+        mockJsonResponse({
+          stat: 'ok',
+          tables: [{ date: '115/06/12', data: [raw] }],
+        })
+      )
+      const rows = await fetchInstitutionalFromOfficial('6488', {
+        startDate: '2026-06-12',
+        endDate: '2026-06-12',
+        market: 'otc',
+      })
+      expect(rows[0], `token=${String(token)}`).toMatchObject({
+        foreign: null,
+        foreignBuy: null,
+        foreignSell: 0,
+        foreignExDealerNet: null,
+        investment: 1080,
+        investmentBuy: 1080,
+        dealer: 0,
+        total: null,
+      })
+      expect(aggregateInstitutionalNet(rows, 1), `token=${String(token)}`).toBeNull()
+      expect(aggregateInstitutionalBreakdown(rows, 1), `token=${String(token)}`).toEqual({
+        foreign: null,
+        investment: 1.08,
+        dealer: 0,
+        total: null,
+      })
+    }
+
+    // Genuine 0 stays 0 end-to-end
+    _resetTpexInstiCacheForTest()
+    const zeroRow = ['6488', '環球晶', ...Array(22).fill('0')]
+    global.fetch = vi.fn().mockResolvedValue(
+      mockJsonResponse({
+        stat: 'ok',
+        tables: [{ date: '115/06/12', data: [zeroRow] }],
+      })
+    )
+    const zeroRows = await fetchInstitutionalFromOfficial('6488', {
+      startDate: '2026-06-12',
+      endDate: '2026-06-12',
+      market: 'otc',
+    })
+    expect(zeroRows[0]).toMatchObject({ foreign: 0, investment: 0, dealer: 0, total: 0 })
+    expect(aggregateInstitutionalNet(zeroRows, 1)).toBe(0)
   })
 })

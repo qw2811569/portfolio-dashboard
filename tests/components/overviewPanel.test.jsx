@@ -435,4 +435,64 @@ describe('OverviewPanel · DuplicateHoldings per-portfolio badge (family B 缺�
     expect(text).toContain('合計已知市值 950,000')
     expect(text).toContain('1 檔缺價未計入')
   })
+
+  it('PD-105 D2: different quote dates renders 總損益 — with real data dates, never today or aggregate-only codes/qty', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-01-09T15:00:00+08:00'))
+    try {
+      const props = buildProps({
+        totalPnl: null,
+        pnlReason: 'different-dates',
+        quoteDates: ['2026-01-05', '2026-01-04'],
+        portfolios: [
+          {
+            id: 'me',
+            name: '我',
+            holdingCount: 1,
+            pendingEventsCount: 0,
+            retPct: 10,
+            totalPnl: 200,
+            quoteDay: '2026-01-05',
+            quotableCount: 1,
+            quotedCount: 1,
+            holdings: [{ code: '2330', name: '台積電', qty: 2, cost: 100, price: 200 }],
+            notes: {},
+          },
+          {
+            id: '9990',
+            name: '示範乙',
+            viewMode: 'insider-compressed',
+            holdingCount: 1,
+            pendingEventsCount: 0,
+            retPct: 5,
+            totalPnl: 50,
+            quoteDay: '2026-01-04',
+            quotableCount: 1,
+            quotedCount: 1,
+            holdings: [{ code: '2317', name: '鴻海', qty: 777, cost: 100, price: 150 }],
+            notes: {},
+          },
+        ],
+      })
+      render(<OverviewPanel {...props} />)
+
+      const grid = screen.getByTestId('overview-summary-metrics-grid').textContent || ''
+      expect(grid).toContain('總損益')
+      expect(grid).toContain('—')
+      expect(grid).not.toContain('+250')
+
+      const note = screen.getByTestId('overview-different-dates-note').textContent || ''
+      expect(note).toBe('各組合的報價不是同一天（1/4、1/5），先不合計')
+      expect(note).not.toContain('1/9')
+      expect(note).not.toContain('2317')
+      expect(note).not.toContain('777')
+      expect(note).not.toContain('股')
+
+      const coverage = screen.getByTestId('overview-quote-coverage').textContent || ''
+      expect(coverage).not.toContain('截至 1/4')
+      expect(coverage).not.toContain('截至 1/5')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

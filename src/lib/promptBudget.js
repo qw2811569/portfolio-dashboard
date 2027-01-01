@@ -1,3 +1,4 @@
+import { calculateHoldingCostBasis, calculateHoldingMarketValue } from './holdingMath.js'
 import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
 
 /**
@@ -20,12 +21,12 @@ export function resolveHoldingPromptWeight({ value, price, cost, qty } = {}) {
   const parsedQty = parseFormattedNumber(qty)
   const parsedPrice = parseFormattedNumber(price)
   if (parsedPrice != null && parsedPrice > 0 && parsedQty != null && parsedQty > 0) {
-    return parsedPrice * parsedQty
+    return calculateHoldingMarketValue(parsedPrice, parsedQty)
   }
 
   const parsedCost = parseFormattedNumber(cost)
   if (parsedCost != null && parsedCost > 0 && parsedQty != null && parsedQty > 0) {
-    return parsedCost * parsedQty
+    return calculateHoldingCostBasis(parsedCost, parsedQty)
   }
 
   // Genuine zero position:

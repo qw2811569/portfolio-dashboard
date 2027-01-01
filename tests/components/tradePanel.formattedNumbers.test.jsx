@@ -290,4 +290,26 @@ describe('Trade formatted number parsing and invalid input blocking', () => {
     const savedHoldings = JSON.parse(window.localStorage.getItem('pf-me-holdings-v2') || '[]')
     expect(savedHoldings[0]).toMatchObject({ code: '9901', qty: 1080, cost: 1.08 })
   })
+
+  it('G5: TradeWizard pasted text with missing qty and two money figures stays unreadable instead of fabricating a price', () => {
+    render(
+      <TradeWizard
+        portfolioId="me"
+        holdings={[]}
+        tradeLog={[]}
+        setHoldings={() => {}}
+        setTradeLog={() => {}}
+        toSlashDate={() => '2026/12/24'}
+        disclaimerAckedAt={ACKED_AT}
+      />
+    )
+
+    fireEvent.change(screen.getByTestId('trade-wizard-text-input'), {
+      target: { value: '2330 買進 0.5元 100元' },
+    })
+    fireEvent.click(screen.getByTestId('trade-wizard-parse-text-btn'))
+
+    expect(screen.queryByTestId('trade-row-price-input')).not.toBeInTheDocument()
+    expect(document.body.textContent || '').toContain('讀不出股數和成交價')
+  })
 })

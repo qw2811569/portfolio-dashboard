@@ -252,9 +252,8 @@ describe('usePortfolioDerivedData', () => {
         'overviewPortfolios',
         'overviewTotalValue',
         'overviewTotalPnl',
-        'overviewRetPct',
-        'displayedTotalPnl',
-        'displayedRetPct',
+        'overviewPnlReason',
+        'overviewQuoteDates',
         'overviewDuplicateHoldings',
         'overviewPendingItems',
         'urgentCount',
@@ -568,19 +567,22 @@ describe('usePortfolioDerivedData', () => {
     })
   })
 
-  describe('displayedTotalPnl in portfolio vs overview mode', () => {
-    it('in portfolio mode, displayedTotalPnl equals totalPnl', () => {
+  describe('portfolioHeadlineEnvelope scope and removal of dead displayed* fields', () => {
+    it('in portfolio mode, portfolioHeadlineEnvelope scope is portfolio and dead fields are absent', () => {
       const { result } = renderHook(() =>
         usePortfolioDerivedData(defaultProps({ viewMode: 'portfolio' }))
       )
-      expect(result.current.displayedTotalPnl).toBe(result.current.totalPnl)
+      expect(result.current.portfolioHeadlineEnvelope.scope).toBe('portfolio')
+      expect('displayedTotalPnl' in result.current).toBe(false)
+      expect('displayedRetPct' in result.current).toBe(false)
+      expect('overviewRetPct' in result.current).toBe(false)
     })
 
-    it('in overview mode, displayedTotalPnl equals overviewTotalPnl', () => {
+    it('in overview mode, portfolioHeadlineEnvelope scope is overview', () => {
       const { result } = renderHook(() =>
         usePortfolioDerivedData(defaultProps({ viewMode: 'overview' }))
       )
-      expect(result.current.displayedTotalPnl).toBe(result.current.overviewTotalPnl)
+      expect(result.current.portfolioHeadlineEnvelope.scope).toBe('overview')
     })
   })
 
@@ -764,33 +766,121 @@ describe('usePortfolioDerivedData', () => {
       expect(result.current.overviewPortfolios[0].todayRetPct).toBeCloseTo(1.9417, 2)
     })
 
-    it('SWEEP-44: overviewRetPct uses the costed subset — a gifted holding does not inflate it', () => {
+    it('SWEEP-44: overview headline percent uses the costed subset — a gifted holding does not inflate it', () => {
+      const rows = [
+        { code: '2330', name: '台積電', qty: 1, cost: 100, price: 120 },
+        { code: 'GIFT', name: '贈股', qty: 1, cost: 0, price: 1000 },
+      ]
+      const helpers = stubHelpers()
+      helpers.getTaipeiClock.mockReturnValue({
+        marketDate: '2026-01-05',
+        minutes: 900,
+        isWeekend: false,
+      })
       const { result } = renderHook(() =>
         usePortfolioDerivedData(
           defaultProps({
-            holdings: [
-              { code: '2330', name: '台積電', qty: 1, cost: 100, price: 120 },
-              { code: 'GIFT', name: '贈股', qty: 1, cost: 0, price: 1000 },
-            ],
-            marketPriceCache: { prices: { 2330: { price: 120 }, GIFT: { price: 1000 } } },
+            viewMode: 'overview',
+            holdings: rows,
+            portfolioReadings: {
+              activePortfolioId: 'me',
+              byPortfolio: {
+                me: {
+                  portfolioId: 'me',
+                  effectiveHoldings: rows,
+                  fields: {
+                    holdings: {
+                      selected: { status: 'confirmed', portfolioId: 'me', value: rows },
+                    },
+                  },
+                  legacy: { holdings: rows, newsEvents: [], portfolioNotes: {} },
+                },
+              },
+            },
+            marketPriceCache: {
+              marketDate: '2026-01-05',
+              syncedAt: '2026-01-05T14:00:00+08:00',
+              prices: {
+                2330: { price: 120, asOf: '2026-01-05', fetchedAt: '2026-01-05T14:00:00+08:00' },
+                GIFT: { price: 1000, asOf: '2026-01-05', fetchedAt: '2026-01-05T14:00:00+08:00' },
+              },
+            },
+            marketPriceSync: {
+              marketDate: '2026-01-05',
+              status: 'success',
+              serverToday: '2026-01-05',
+            },
             portfolioSummaries: [{ id: 'me', name: '我', totalValue: 1120, totalPnl: 1020 }],
+            helpers,
           })
         )
       )
-      // return on invested capital: 20/100 = 20%, NOT (20+1000)/100 = 1020%.
-      expect(result.current.overviewRetPct).toBeCloseTo(20, 5)
+      // Return on invested capital: 20/100 = 20%, NOT (20+1000)/100 = 1020%; total money stays 1020.
+      expect(result.current.portfolioHeadlineEnvelope).toMatchObject({
+        scope: 'overview',
+        state: 'available',
+        asOf: '2026-01-05',
+        money: 1020,
+        percentCoverage: { complete: true, zeroCostCount: 1 },
+      })
+      expect(result.current.portfolioHeadlineEnvelope.percent).toBeCloseTo(20, 5)
+      expect(result.current.overviewTotalPnl).toBe(1020)
     })
 
-    it('SWEEP-44: overviewRetPct is null (undefined) for an all-zero-cost overview, not 0', () => {
+    it('SWEEP-44: overview headline percent is null (undefined) for an all-zero-cost overview, not 0', () => {
+      const rows = [{ code: 'GIFT', name: '贈股', qty: 1, cost: 0, price: 1000 }]
+      const helpers = stubHelpers()
+      helpers.getTaipeiClock.mockReturnValue({
+        marketDate: '2026-01-05',
+        minutes: 900,
+        isWeekend: false,
+      })
       const { result } = renderHook(() =>
         usePortfolioDerivedData(
           defaultProps({
-            holdings: [{ code: 'GIFT', name: '贈股', qty: 1, cost: 0, price: 1000 }],
+            viewMode: 'overview',
+            holdings: rows,
+            portfolioReadings: {
+              activePortfolioId: 'me',
+              byPortfolio: {
+                me: {
+                  portfolioId: 'me',
+                  effectiveHoldings: rows,
+                  fields: {
+                    holdings: {
+                      selected: { status: 'confirmed', portfolioId: 'me', value: rows },
+                    },
+                  },
+                  legacy: { holdings: rows, newsEvents: [], portfolioNotes: {} },
+                },
+              },
+            },
+            marketPriceCache: {
+              marketDate: '2026-01-05',
+              syncedAt: '2026-01-05T14:00:00+08:00',
+              prices: {
+                GIFT: { price: 1000, asOf: '2026-01-05', fetchedAt: '2026-01-05T14:00:00+08:00' },
+              },
+            },
+            marketPriceSync: {
+              marketDate: '2026-01-05',
+              status: 'success',
+              serverToday: '2026-01-05',
+            },
             portfolioSummaries: [{ id: 'me', name: '我', totalValue: 1000, totalPnl: 1000 }],
+            helpers,
           })
         )
       )
-      expect(result.current.overviewRetPct).toBeNull()
+      expect(result.current.portfolioHeadlineEnvelope).toMatchObject({
+        scope: 'overview',
+        state: 'available',
+        asOf: '2026-01-05',
+        money: 1000,
+        percent: null,
+        percentCoverage: { reason: 'no-return-basis' },
+      })
+      expect(result.current.overviewTotalPnl).toBe(1000)
     })
 
     it('returns null overview value/pnl/return when every holding in every portfolio is unpriced', () => {
@@ -831,8 +921,8 @@ describe('usePortfolioDerivedData', () => {
       })
       expect(result.current.overviewTotalValue).toBeNull()
       expect(result.current.overviewTotalPnl).toBeNull()
-      expect(result.current.overviewRetPct).toBeNull()
-      expect(result.current.displayedTotalPnl).toBeNull()
+      expect(result.current.portfolioHeadlineEnvelope.money).toBeNull()
+      expect(result.current.portfolioHeadlineEnvelope.percent).toBeNull()
     })
   })
 

@@ -1,12 +1,12 @@
 import { PORTFOLIO_ALIAS_TO_SUFFIX } from '../constants.js'
 import { API_ENDPOINTS } from './apiEndpoints.js'
 import { isInvalidQtyLike } from './holdingDisplayMetrics.js'
-import { applyTradeEntryToHoldings } from './holdings.js'
+import { applyTradeEntryToHoldings, calculateBuyWeightedAverageCost } from './holdings.js'
 import {
   recordUnsavedHoldingsTradeBatch,
   requestImmediateHoldingsCloudSave,
 } from './holdingsSync.js'
-import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber, roundDecimal, toNullableNumber } from './numericUtils.js'
 import { isHostSyncedPortfolio, readMeLists } from './portfolioListsLocal.js'
 import {
   EMPTY_PORTFOLIO_LISTS,
@@ -471,7 +471,7 @@ function withSaleResult(rows, trade, exactAverageCost) {
   if (averageCost == null) return { ...rest, realized: null, realizedNote: 'cost-unknown' }
   return {
     ...rest,
-    realized: Math.round(rest.qty * (rest.price - averageCost) * 100) / 100,
+    realized: roundDecimal(rest.qty * (rest.price - averageCost), 2),
     realizedCost: Math.round(averageCost * 10000) / 10000,
   }
 }
@@ -481,7 +481,7 @@ function summarizeSaleResults(trades) {
   const known = sales.filter((trade) => trade.realized != null)
   const total = known.reduce((sum, trade) => sum + trade.realized, 0)
   return {
-    realizedPnl: sales.length > 0 && known.length === 0 ? null : Math.round(total * 100) / 100,
+    realizedPnl: sales.length > 0 && known.length === 0 ? null : roundDecimal(total, 2),
     realizedUnknownCount: sales.length - known.length,
   }
 }
@@ -559,8 +559,8 @@ export function previewTradeApply({
     before.map((holding) => [
       normalizeCodeKey(holding?.code),
       {
-        qty: toNullableNumber(holding?.qty) ?? 0,
-        cost: toNullableNumber(holding?.cost),
+        qty: parseFormattedNumber(holding?.qty) ?? 0,
+        cost: parseFormattedNumber(holding?.cost),
       },
     ])
   )
@@ -568,8 +568,8 @@ export function previewTradeApply({
   const after = normalizedTrades.reduce((rows, trade) => {
     const code = normalizeCodeKey(trade?.code)
     const current = exactBook.get(code) ?? { qty: 0, cost: null }
-    const qty = toNullableNumber(trade?.qty) ?? 0
-    const price = toNullableNumber(trade?.price) ?? 0
+    const qty = parseFormattedNumber(trade?.qty) ?? 0
+    const price = parseFormattedNumber(trade?.price) ?? 0
     const fee = Math.max(0, parseFormattedNumber(trade?.fee) ?? 0)
     const tax = Math.max(0, parseFormattedNumber(trade?.tax) ?? 0)
     if (trade.action === '賣出') {
@@ -580,11 +580,19 @@ export function previewTradeApply({
     } else {
       appliedTrades.push(withSaleResult(rows, trade, undefined))
       const nextQty = current.qty + qty
-      const hasUnknownExistingCost = current.qty > 0 && current.cost == null
       const nextCost =
-        nextQty <= 0 || hasUnknownExistingCost
-          ? null
-          : ((current.cost ?? 0) * current.qty + price * qty + fee + tax) / nextQty
+        qty > 0
+          ? calculateBuyWeightedAverageCost({
+              existingQty: current.qty,
+              existingCost: current.cost,
+              buyQty: qty,
+              buyPrice: price,
+              fee,
+              tax,
+            })
+          : current.qty > 0
+            ? current.cost
+            : null
       exactBook.set(code, { qty: nextQty, cost: nextCost })
     }
     return applyTradeEntryToHoldings(rows, trade, marketQuotes)

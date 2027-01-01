@@ -15,10 +15,8 @@ import {
   resolveTargetPriceAsOf,
 } from '../lib/targetEligibility.js'
 import {
-  aggregateOverviewTotals,
   buildPortfolioHeadlineDisplay,
   headlineTargetSession,
-  resolveHeadlinePriceAsOf,
 } from '../lib/portfolioHeadlineEnvelope.js'
 import { projectPortfolioOverviewSnapshot } from './usePortfolioReadingsRuntime.js'
 import { useMemo, useEffect, useRef, useState } from 'react'
@@ -1466,19 +1464,6 @@ export function usePortfolioDerivedData({
         marketPriceSync,
         valuationClock
       )
-      const fallbackQuoteDay =
-        valuation.quotedCount === 0 && portfolioReadings?.priceEvidence
-          ? resolveHeadlinePriceAsOf({
-              holdings: snapshot.holdings,
-              priceEvidence: portfolioReadings.priceEvidence,
-              marketPriceCache,
-              marketPriceSync,
-              targetSession: overviewTargetSession,
-              valuationClock,
-            })
-          : null
-      const effectiveQuoteDay =
-        valuation.quotedCount > 0 ? valuation.day : fallbackQuoteDay || valuation.day
       const todayMetrics = valuation.today
       return {
         ...portfolio,
@@ -1497,8 +1482,7 @@ export function usePortfolioDerivedData({
         costedPnl: valuation.costedPnl,
         // Null means unknown (nothing quoted, or no costed basis), never a fabricated +0%.
         retPct: valuation.totalRetPct,
-        quoteDay: effectiveQuoteDay,
-        fallbackQuoteDay,
+        quoteDay: valuation.day,
         quotedCount: valuation.quotedCount,
         quotableCount: valuation.quotableCount,
         missingPriceCount: valuation.missingPriceCount,
@@ -1530,7 +1514,6 @@ export function usePortfolioDerivedData({
     portfolioNotes,
     marketPriceCache,
     marketPriceSync,
-    overviewTargetSession,
     valuationClock,
     applyMarketQuotesToHoldings,
     normalizeNewsEvents,
@@ -1552,6 +1535,10 @@ export function usePortfolioDerivedData({
     () => overviewPortfolios.some((portfolio) => (portfolio.missingPriceCount || 0) > 0),
     [overviewPortfolios]
   )
+  const overviewHasKnownPnl = useMemo(
+    () => overviewPortfolios.some((portfolio) => portfolio.totalPnl != null),
+    [overviewPortfolios]
+  )
   const overviewHasIncompletePnl = useMemo(
     () => overviewPortfolios.some((portfolio) => portfolio.hasIncompletePnl),
     [overviewPortfolios]
@@ -1568,34 +1555,6 @@ export function usePortfolioDerivedData({
           : 0,
     [overviewHasMissingPrices, overviewHasPricedValue, overviewPortfolios]
   )
-  const overviewTotals = useMemo(
-    () =>
-      aggregateOverviewTotals(
-        overviewPortfolios.map((portfolio) => {
-          const isEmpty = !Array.isArray(portfolio.holdings) || portfolio.holdings.length === 0
-          const hasFallbackDay = Boolean(portfolio.fallbackQuoteDay)
-          const isUnquoted = !isEmpty && portfolio.totalPnl == null && !hasFallbackDay
-          return {
-            quoteDay: portfolio.quoteDay,
-            money: portfolio.totalPnl,
-            costBasis: portfolio.totalCost,
-            costedPnl: portfolio.costedPnl,
-            isEmpty,
-            isUnquoted,
-            moneyComplete: portfolio.totalPnl != null,
-            percentComplete: portfolio.totalPnl != null,
-          }
-        })
-      ),
-    [overviewPortfolios]
-  )
-  const overviewTotalPnl = useMemo(() => {
-    if (overviewTotals.differentDates) return null
-    if (overviewTotals.dated.length > 0) return overviewTotals.money
-    return overviewHasMissingPrices || overviewHasIncompletePnl ? null : 0
-  }, [overviewHasIncompletePnl, overviewHasMissingPrices, overviewTotals])
-  const overviewPnlReason = overviewTotals.differentDates ? 'different-dates' : null
-  const overviewQuoteDates = overviewTotals.quoteDates
   const portfolioHeadlineEnvelope = useMemo(
     () =>
       buildPortfolioHeadlineDisplay({
@@ -1618,6 +1577,60 @@ export function usePortfolioDerivedData({
       marketPriceCache,
       marketPriceSync,
       valuationClock,
+    ]
+  )
+  const overviewHeadlineEnvelope = useMemo(
+    () =>
+      appViewMode === OVERVIEW_VIEW_MODE
+        ? portfolioHeadlineEnvelope
+        : buildPortfolioHeadlineDisplay({
+            readings: portfolioReadings,
+            activePortfolioId,
+            portfolioIds: (portfolioSummaries || []).map((portfolio) => portfolio.id),
+            overview: true,
+            marketPriceCache,
+            marketPriceSync,
+            targetSession: overviewTargetSession,
+            valuationClock,
+          }),
+    [
+      appViewMode,
+      OVERVIEW_VIEW_MODE,
+      portfolioHeadlineEnvelope,
+      portfolioReadings,
+      activePortfolioId,
+      portfolioSummaries,
+      marketPriceCache,
+      marketPriceSync,
+      overviewTargetSession,
+      valuationClock,
+    ]
+  )
+  const overviewIsDifferentDates =
+    overviewHeadlineEnvelope?.state === 'different-dates' ||
+    overviewHeadlineEnvelope?.moneyCoverage?.reason === 'different-dates'
+  const overviewPnlReason = overviewIsDifferentDates ? 'different-dates' : null
+  const overviewQuoteDates = overviewIsDifferentDates
+    ? overviewHeadlineEnvelope.quoteDates || []
+    : []
+  const overviewTotalPnl = useMemo(
+    () =>
+      overviewIsDifferentDates
+        ? null
+        : overviewHasKnownPnl
+          ? overviewPortfolios.reduce(
+              (sum, portfolio) => sum + (portfolio.totalPnl == null ? 0 : portfolio.totalPnl),
+              0
+            )
+          : overviewHasMissingPrices || overviewHasIncompletePnl
+            ? null
+            : 0,
+    [
+      overviewIsDifferentDates,
+      overviewHasIncompletePnl,
+      overviewHasKnownPnl,
+      overviewHasMissingPrices,
+      overviewPortfolios,
     ]
   )
   const overviewMissingPriceCount = useMemo(

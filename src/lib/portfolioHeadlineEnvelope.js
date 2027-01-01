@@ -314,9 +314,9 @@ export function aggregateOverviewTotals(items = [], { complete = true } = {}) {
   const dated = list.filter((item) => !item?.isEmpty && !item?.isUnquoted)
   const normalizedDates = dated.map((item) => normalizeTradingDayKey(item?.quoteDay))
   const quoteDates = [...new Set(normalizedDates.filter(Boolean))].sort()
-  const distinctKeys = new Set(normalizedDates)
-  const sameDay = dated.length > 0 && distinctKeys.size === 1
-  const differentDates = dated.length > 1 && !sameDay
+  // At least two distinct valid trading dates are required for different-dates; null is not a date.
+  const differentDates = quoteDates.length >= 2
+  const sameDay = dated.length > 0 && !differentDates && normalizedDates.every(Boolean)
 
   const canSumMoney =
     complete &&
@@ -534,7 +534,7 @@ export function buildPortfolioHeadlineDisplay({
                 : components.some((item) => item.state === 'unconfirmed')
                   ? 'unconfirmed'
                   : 'incomplete'
-            : !sameDay
+            : totals.differentDates
               ? 'different-dates'
               : finiteMoney !== null || finitePercent !== null
                 ? 'available'

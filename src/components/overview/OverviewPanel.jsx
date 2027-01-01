@@ -2,11 +2,7 @@ import { createElement as h } from 'react'
 import { displayPortfolioName } from '../../lib/portfolioDisplay.js'
 import { formatPortfolioReturnPct, isUnpricedAggregate } from '../../lib/holdingDisplayMetrics.js'
 import { formatLeftOutNote } from '../../lib/dayValuation.js'
-import {
-  aggregateOverviewTotals,
-  formatDifferentQuoteDatesReason,
-} from '../../lib/portfolioHeadlineEnvelope.js'
-import { normalizeTradingDayKey } from '../../lib/datetime.js'
+import { formatDifferentQuoteDatesReason } from '../../lib/portfolioHeadlineEnvelope.js'
 import {
   parseFormattedNumber,
   roundForSignedDisplay,
@@ -103,21 +99,10 @@ function formatTotalValue(value) {
 function sumQuoteCoverage(portfolios) {
   const rows = portfolios.filter((portfolio) => Number.isFinite(portfolio?.quotableCount))
   if (rows.length === 0) return null
-  const uniqueDays = [
-    ...new Set(
-      rows
-        .filter((portfolio) => (portfolio.quotedCount || 0) > 0 || portfolio.fallbackQuoteDay)
-        .map((portfolio) => normalizeTradingDayKey(portfolio.quoteDay))
-        .filter(Boolean)
-    ),
-  ]
   return {
     coveredCount: rows.reduce((sum, portfolio) => sum + (portfolio.quotedCount || 0), 0),
     expectedCount: rows.reduce((sum, portfolio) => sum + portfolio.quotableCount, 0),
-    day:
-      uniqueDays.length > 1
-        ? null
-        : uniqueDays[0] || rows.find((portfolio) => portfolio.quoteDay)?.quoteDay || null,
+    day: rows.find((portfolio) => portfolio.quoteDay)?.quoteDay || null,
   }
 }
 
@@ -894,39 +879,23 @@ export function OverviewPanel({
     (sum, portfolio) => sum + (portfolio?.invalidQtyCount || 0),
     0
   )
-  const derivedTotals = aggregateOverviewTotals(
-    portfolioList.map((portfolio) => {
-      const isEmpty = Array.isArray(portfolio?.holdings)
-        ? portfolio.holdings.length === 0
-        : (portfolio?.holdingCount ?? 0) === 0
-      const hasFallbackDay = Boolean(portfolio?.fallbackQuoteDay)
-      const isUnquoted = !isEmpty && portfolio?.totalPnl == null && !hasFallbackDay
-      return {
-        quoteDay: portfolio?.quoteDay ?? null,
-        money: portfolio?.totalPnl ?? null,
-        isEmpty,
-        isUnquoted,
-        moneyComplete: portfolio?.totalPnl != null,
-      }
-    })
-  )
-  const effectivePnlReason = pnlReason ?? (derivedTotals.differentDates ? 'different-dates' : null)
-  const effectiveQuoteDates =
-    Array.isArray(quoteDates) && quoteDates.length > 0 ? quoteDates : derivedTotals.quoteDates
-  const effectiveTotalPnl = effectivePnlReason === 'different-dates' ? null : totalPnl
+  const isDifferentDates = pnlReason === 'different-dates'
+  const rawQuoteCoverage = sumQuoteCoverage(portfolioList)
+  const effectiveQuoteCoverage =
+    isDifferentDates && rawQuoteCoverage ? { ...rawQuoteCoverage, day: null } : rawQuoteCoverage
   return h(
     'div',
     null,
     h(OverviewHeader, {
       portfolioCount,
       totalValue,
-      totalPnl: effectiveTotalPnl,
-      pnlReason: effectivePnlReason,
-      quoteDates: effectiveQuoteDates,
+      totalPnl: isDifferentDates ? null : totalPnl,
+      pnlReason: isDifferentDates ? 'different-dates' : null,
+      quoteDates: isDifferentDates ? quoteDates : [],
       allUnpriced: overviewAllUnpriced,
       missingCostCount: totalMissingCostCount,
       invalidQtyCount: totalInvalidQtyCount,
-      quoteCoverage: sumQuoteCoverage(portfolioList),
+      quoteCoverage: effectiveQuoteCoverage,
       watchlistCount,
       staleStatus,
       missingTargetCount,

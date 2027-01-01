@@ -118,6 +118,11 @@ vi.mock('../../api/analyst-reports.js', async (original) => ({
     fetchedAt: now.toISOString(),
     reports: [],
     items: [],
+    rssSourceHealth: {
+      status: 'fetched',
+      sources: [{ url: 'mock://rss', outcome: 'empty', itemCount: 0 }],
+      failed: [],
+    },
   })),
 }))
 vi.mock('../../src/lib/dataAdapters/finmindValuationAdapter.js', async (original) => ({

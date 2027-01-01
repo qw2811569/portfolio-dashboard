@@ -7,17 +7,17 @@
 //   - the same URL (provider, dataset, data_id, start/end, token as before);
 //   - the same concurrency cap (6 in flight) and `retryWithBackoff` policy (3 attempts on throttle / 5xx /
 //     timeout, never on abort);
-//   - the same response checks: custom datasets (PER / price) throw `upstream_schema_error` when `data` is not
-//     an array or the payload names another stock; the registry datasets (financials / revenue) yield no rows
-//     on that mismatch, exactly like the client's degraded upstream state;
+//   - response checks: both custom datasets (PER / price) and registry datasets (financials / revenue) throw
+//     `upstream_schema_error` when `data` is not an array, any row is not a plain object, or the payload/row
+//     names another stock; a genuine empty `data: []` still passes so missing history stays `insufficient-data`;
 //   - NO shared governor state: a 429 here never sets the governor's account / dataset cooldown, so it cannot
 //     block unrelated routes (news, /api/finmind) — as before.
 // What is new: every dispatch — first attempt, every retry, and an attempt that waited for a slot — goes
 // through the single FinMind transport (`sendFinMindRequest`), which refuses inside Sun [00:00, 07:00)
 // Asia/Taipei right before calling fetch. A maintenance refusal is never retried.
-// Added (stricter than before): for the custom datasets (PER / price) the payload and EVERY row are checked
-// on both `code` and `stock_id` (R4) and every row must be an object; any identity naming another stock
-// rejects the whole response. Registry datasets keep the R3 behaviour (another stock's rows → no rows).
+// Added (stricter than before): for all valuation datasets (PER / price / financials / revenue) the payload
+// and EVERY row are checked on both `code` and `stock_id` (R4 + PD-104) and every row must be an object; any
+// identity naming another stock rejects the whole response.
 // So another stock's price / PER / statements can never be written as this stock's valuation.
 
 import { anySignal } from './abort-signals.js'
@@ -125,6 +125,31 @@ const schemaError = () =>
   })
 
 /**
+ * Validate FinMind valuation payload shape and stock identity (payload + every row, both `code` and `stock_id`).
+ * Rejects non-array `data`, non-plain rows, or any identity naming another stock with `upstream_schema_error`.
+ * Legal empty `data: []` passes so callers still distinguish upstream contract errors from genuinely missing history.
+ * @param {any} json
+ * @param {string | number | null | undefined} code
+ */
+function validateValuationRows(json, code) {
+  if (!Array.isArray(json?.data)) throw schemaError()
+  // PD-8 R4 + PD-104 U2: one bad identity anywhere rejects the whole response — never "first truthy value",
+  // never only the first row, never drop-the-bad-rows-and-succeed. The payload AND every row are checked, each
+  // on both `code` and `stock_id`; every identity that is present must name the requested stock (so two present
+  // identities can never contradict each other). A row that is not a plain object cannot be checked.
+  if (!json.data.every(isPlainRow)) throw schemaError()
+  if (code != null) {
+    const expected = String(code).trim()
+    if (
+      identityConflicts(json, expected) ||
+      json.data.some((row) => identityConflicts(row, expected))
+    )
+      throw schemaError()
+  }
+  return json.data
+}
+
+/**
  * `perFetcher` for the valuation adapter (TaiwanStockPER / TaiwanStockPrice).
  * @param {string} finmindDataset
  * @param {{ code?: string, startDate?: string, endDate?: string }} [params]
@@ -144,21 +169,7 @@ export async function fetchValuationCustomDataset(
   if (!response.ok)
     throw httpError(`FinMind ${finmindDataset} failed (${response.status})`, response.status)
   const json = await response.json()
-  if (!Array.isArray(json?.data)) throw schemaError()
-  // PD-8 R4: one bad identity anywhere rejects the whole response — never "first truthy value", never only
-  // the first row, never drop-the-bad-rows-and-succeed. The payload AND every row are checked, each on both
-  // `code` and `stock_id`; every identity that is present must name the requested stock (so two present
-  // identities can never contradict each other). A row that is not a plain object cannot be checked.
-  if (!json.data.every(isPlainRow)) throw schemaError()
-  if (code != null) {
-    const expected = String(code).trim()
-    if (
-      identityConflicts(json, expected) ||
-      json.data.some((row) => identityConflicts(row, expected))
-    )
-      throw schemaError()
-  }
-  return json.data
+  return validateValuationRows(json, code)
 }
 
 const IDENTITY_FIELDS = Object.freeze(['code', 'stock_id'])
@@ -205,11 +216,5 @@ export async function fetchValuationRegistryDataset(datasetKey, code, request = 
   if (!response.ok)
     throw httpError(`FinMind ${finmindDataset} failed (${response.status})`, response.status)
   const json = await response.json()
-  // the client's upstream scope turned this into a degraded state with no rows (not a throw)
-  if (!Array.isArray(json?.data) || (json.code != null && String(json.code) !== String(code)))
-    return []
-  // stricter than before: rows that name another stock are not this stock's statements
-  if (json.data.some((row) => row?.stock_id != null && String(row.stock_id) !== String(code)))
-    return []
-  return json.data
+  return validateValuationRows(json, code)
 }

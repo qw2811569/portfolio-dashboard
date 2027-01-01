@@ -18,7 +18,6 @@ import {
   normalizeOfficialDate,
   normalizeStockCode,
   officialFallbackReason,
-  parseNumberValue,
   parseNullableNumber,
   postTpexJson,
   resolveQueryDate,
@@ -252,9 +251,12 @@ function normalizeTpexInstitutionalRow(row = [], date = '') {
   const code = normalizeStockCode(row?.[0])
   if (!normalizedDate || !code) return null
 
-  const foreign = parseNumberValue(row[10])
-  const investment = parseNumberValue(row[13])
-  const dealer = parseNumberValue(row[22])
+  // Raw TPEx insti/dailyTrade probe (2026-11-10, 12-23, 12-30, 12-31) showed 0
+  // blank/'--' numeric cells and '0' for untraded sides; blank/'--'/'—' stays
+  // null for downstream completeness checks in institutionalUnits.js / aggregate.js.
+  const foreign = parseNullableNumber(row[10])
+  const investment = parseNullableNumber(row[13])
+  const dealer = parseNullableNumber(row[22])
 
   return attachChipsRawObservation(
     {
@@ -263,20 +265,20 @@ function normalizeTpexInstitutionalRow(row = [], date = '') {
       stock_id: code,
       stockName: String(row[1] || '').trim() || null,
       foreign,
-      foreignBuy: parseNumberValue(row[8]),
-      foreignSell: parseNumberValue(row[9]),
-      foreignExDealerNet: parseNumberValue(row[4]),
-      foreignDealerNet: parseNumberValue(row[7]),
+      foreignBuy: parseNullableNumber(row[8]),
+      foreignSell: parseNullableNumber(row[9]),
+      foreignExDealerNet: parseNullableNumber(row[4]),
+      foreignDealerNet: parseNullableNumber(row[7]),
       investment,
       investmentTrust: investment,
-      investmentBuy: parseNumberValue(row[11]),
-      investmentSell: parseNumberValue(row[12]),
+      investmentBuy: parseNullableNumber(row[11]),
+      investmentSell: parseNullableNumber(row[12]),
       dealer,
-      dealerBuy: parseNumberValue(row[20]),
-      dealerSell: parseNumberValue(row[21]),
-      dealerSelfNet: parseNumberValue(row[16]),
-      dealerHedgeNet: parseNumberValue(row[19]),
-      total: parseNumberValue(row[23]),
+      dealerBuy: parseNullableNumber(row[20]),
+      dealerSell: parseNullableNumber(row[21]),
+      dealerSelfNet: parseNullableNumber(row[16]),
+      dealerHedgeNet: parseNullableNumber(row[19]),
+      total: parseNullableNumber(row[23]),
     },
     row.coreObservation
   )

@@ -3,7 +3,6 @@ import { FIXED_NO_AI_COPY, isFixedFormatDailyReport } from './fixedClosingReport
 import { summarizeFixedMarketNote } from './fixedMarketNote.js'
 import { readReportTodayPnl } from './dailyPnlAggregate.js'
 import { parseFormattedNumber } from './numericUtils.js'
-
 export const UNKNOWN_RESEARCH_PNL_LABEL = '損益未知'
 
 /**

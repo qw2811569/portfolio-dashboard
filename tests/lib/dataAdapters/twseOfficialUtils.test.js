@@ -7,6 +7,8 @@ import { _resetRetrySpacingForTest } from '../../../api/_lib/retry-with-backoff.
 import {
   enumerateCalendarDaysIso,
   fetchJsonWithTimeout,
+  parseNullableNumber,
+  parseNumberValue,
   postTpexJson,
 } from '../../../src/lib/dataAdapters/twseOfficialUtils.js'
 
@@ -92,5 +94,27 @@ describe('twseOfficialUtils retry/logging boundary', () => {
     expect(source).not.toContain('api/_lib/silentDropLog')
     expect(source).not.toContain('_lib/silentDropLog')
     expect(source).not.toContain('recordSilentDrop')
+  })
+
+  it('G1: parseNumberValue and parseNullableNumber return null for missing/blank/dash/unreadable, 1080 for "1,080", and 0 for genuine zero', () => {
+    for (const parse of [parseNumberValue, parseNullableNumber]) {
+      expect(parse(undefined)).toBeNull()
+      expect(parse(null)).toBeNull()
+      expect(parse('')).toBeNull()
+      expect(parse('   ')).toBeNull()
+      expect(parse('—')).toBeNull()
+      expect(parse('--')).toBeNull()
+      expect(parse('---')).toBeNull()
+      expect(parse('-')).toBeNull()
+      expect(parse('N/A')).toBeNull()
+      expect(parse(true)).toBeNull()
+      expect(parse([1080])).toBeNull()
+      expect(parse('12.3%%')).toBeNull()
+      expect(parse('1,080')).toBe(1080)
+      expect(parse('-1,080')).toBe(-1080)
+      expect(parse('12.3%')).toBe(12.3)
+      expect(parse(0)).toBe(0)
+      expect(parse('0')).toBe(0)
+    }
   })
 })

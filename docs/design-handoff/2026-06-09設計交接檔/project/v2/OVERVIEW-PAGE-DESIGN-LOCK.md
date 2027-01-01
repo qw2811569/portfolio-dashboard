@@ -8,7 +8,7 @@
 - `docs/decisions/2026-10-01-overview-cross-portfolio-today-verdict-withheld.md`（契約 5）
 - `docs/decisions/2026-08-29-redesign-owner-decisions.md` D8（契約 5 的填位句禁令）
 
-**Last reconciled**: 2026-12-23(Wed)（新增契約 7 合計的涵蓋檔數）； 2026-10-10(Sat)（#1170 目標日期／來源目標契約，後續 PR 落地）； 2026-10-01（#1099 PR-b：契約 5 生效，compare strip 退役）；2026-09-30（PR-HPI-6a：契約 4 生效，依其生效範圍刪除舊 `最大回撤` 卡的契約 1–3 與紅線 1–3）
+**Last reconciled**: 2027-01-02(Sat) by agy（PD-105：契約 7 補各組合報價日不同時總損益印「—」並於摘要格旁以真實資料日顯示「各組合的報價不是同一天（M/D、M/D），先不合計」，不露出只看合計組合的代號或股數）； 2026-12-23(Wed)（新增契約 7 合計的涵蓋檔數）； 2026-10-10(Sat)（#1170 目標日期／來源目標契約，後續 PR 落地）； 2026-10-01（#1099 PR-b：契約 5 生效，compare strip 退役）；2026-09-30（PR-HPI-6a：契約 4 生效，依其生效範圍刪除舊 `最大回撤` 卡的契約 1–3 與紅線 1–3）
 **Test**: `tests/design-fidelity/overview.test.jsx`
 **Trigger**（歷史）：舊 MDD 只以 `totalValue` 跨越減倉邊界，會把 100k/100k 平價減倉為 50k/50k 顯示成「最大回撤 -50.0%」；2026-08-21 起 fail closed，PR-HPI-6a 以持股價格指數取代。
 
@@ -119,6 +119,7 @@
 - 合計旁必有 `[data-testid="overview-quote-coverage"]`：「17/20 檔有報價 · 截至 12/22 · 3 檔沒有當天報價，沒算在裡面」。
 - 組合列有排除時附 `[data-testid="overview-left-out-<portfolioId>"]`：「3 檔沒有當天報價，沒算在裡面」。
 - 沒有任何報價時合計印「—」，不印 0。
+- 各組合報價日不同時，總損益印「—」（不把不同日的損益加總），並在摘要格旁以 `[data-testid="overview-different-dates-note"]` 顯示「各組合的報價不是同一天（M/D、M/D），先不合計」（沿用 `moneyCoverage.reason === 'different-dates'` 同一理由機制，日期取自各組合真實資料日、不准用今天、不在 `[data-testid="overview-quote-coverage"]` 硬押單一共同日期；只看合計的組合不准因此露出代號或股數）。
 - 不放「本週損益」「本月損益」兩格：前端沒有算得出來的資料，永遠印「未提供」等於沒有內容。要放回來，得先有每個組合逐日的總市值、當日損益與進出金額，至少涵蓋一個月。
 
 **Test**：`tests/hooks/dayValuationFourPlaces.test.jsx`、`tests/components/overviewPanel.test.jsx`。

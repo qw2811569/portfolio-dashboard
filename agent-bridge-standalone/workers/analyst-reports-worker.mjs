@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import {
+  assertAnalystSourcesAvailable,
   resolveStockInput,
   runAnalystReportsPipeline,
   writeAnalystReportsSnapshot,
@@ -89,6 +90,7 @@ export function createAnalystReportsWorker({
           `[analyst-reports-worker] job for ${job.code} deadline elapsed before publish`
         )
       }
+      assertAnalystSourcesAvailable(result, job.code)
 
       // Publish the analyst-reports snapshot (the primary authority). The store guard may SKIP this write when a
       // newer refresh already published a fresher generation — in which case THIS result was NOT accepted as the
@@ -151,8 +153,7 @@ export function createAnalystReportsWorker({
     // observes the in-flight job.)
     const inflight = [...jobs.values()].find(
       (existing) =>
-        existing.code === code &&
-        (existing.status === 'queued' || existing.status === 'running')
+        existing.code === code && (existing.status === 'queued' || existing.status === 'running')
     )
     if (inflight) {
       if (wait) await inflight.promise

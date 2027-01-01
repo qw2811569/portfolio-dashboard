@@ -17,12 +17,11 @@ import { pairDailyChanges } from '../../lib/dailyPnlAggregate.js'
 import { resolveHoldingGlanceMetric } from '../../lib/holdingsGlanceMetrics.js'
 import {
   calculateHoldingCostBasis,
-  calculateHoldingMarketValue,
-  calculateHoldingUnrealizedPnl,
   calculateUnrealizedPnlFromValueAndCost,
 } from '../../lib/holdingMath.js'
 import {
   aggregateHoldingMetrics,
+  getHoldingDisplayMetric,
   hasMissingHoldingCost,
   isInvalidQtyLike,
   isMissingPriceLike,
@@ -104,11 +103,20 @@ export function computeHoldingsAggregate(holdings, options = {}) {
     const rawCost = parseFormattedNumber(h0?.cost)
     const cost = rawCost ?? 0
     const price = parseFormattedNumber(h0?.price) ?? 0
+    const dayQuotePrice = h0?.dayQuote?.current ? parseFormattedNumber(h0?.dayQuote?.price) : null
+    const overridePrice = dayQuotePrice != null && dayQuotePrice > 0 ? dayQuotePrice : null
+    const hasPriceAndQty =
+      (overridePrice != null || price > 0) && parseFormattedNumber(h0?.qty) != null
     const value = parseFormattedNumber(h0?.value)
     const pnl = parseFormattedNumber(h0?.pnl)
-    // Explicit zero `value` is preserved; only null (missing) falls
-    // through to the canonical market-value derivation.
-    const resolvedValue = value != null ? value : calculateHoldingMarketValue(price, qty)
+    const displayMetric = getHoldingDisplayMetric(h0, { overridePrice })
+    // Recompute unrounded market value via canonical getters whenever price and qty are readable;
+    // keep stored value for aggregate-only rows without price (e.g. partner summary rows).
+    const resolvedValue = hasPriceAndQty
+      ? displayMetric.value
+      : value != null
+        ? value
+        : displayMetric.value
     const resolvedCost = calculateHoldingCostBasis(cost, qty)
     const metric = useTodayMetrics
       ? resolveHoldingGlanceMetric(h0, dailyReport, 'today', {
@@ -137,17 +145,17 @@ export function computeHoldingsAggregate(holdings, options = {}) {
         dualMissingCount += 1
       }
     } else if (missingCost) {
-      pricedValue += resolvedValue
+      if (resolvedValue != null) pricedValue += resolvedValue
       missingCostCount += 1
     } else if (zeroCost) {
       // SWEEP-44: exclude a zero-cost row from the return denominator entirely. cost 0 adds 0, but a
       // NEGATIVE-cost corruption (which isZeroCostHolding also treats as zero-cost) has a negative
       // resolvedCost that would shrink totalCost and re-inflate the return — so skip it here, not
       // just rely on "0 adds nothing". Its value/$P&L are still counted in the dollar tallies below.
-      pricedValue += resolvedValue
+      if (resolvedValue != null) pricedValue += resolvedValue
       zeroCostCount += 1
     } else {
-      pricedValue += resolvedValue
+      if (resolvedValue != null) pricedValue += resolvedValue
       // SWEEP-43: the cumulative return denominator must EXCLUDE a missing holding's cost — its
       // P&L is already excluded (resolvedPnl null below), so adding its cost here diluted
       // (totalPnl_priced / totalCost_all) into a self-contradictory 報酬率 sitting next to a
@@ -160,12 +168,14 @@ export function computeHoldingsAggregate(holdings, options = {}) {
         ? null
         : useTodayMetrics
           ? metricPnl
-          : pnl != null
-            ? pnl
-            : value != null
-              ? calculateUnrealizedPnlFromValueAndCost(resolvedValue, resolvedCost)
-              : calculateHoldingUnrealizedPnl(price, qty, rawCost)
-    if (!missing) totalValue += resolvedValue
+          : hasPriceAndQty
+            ? displayMetric.pnl
+            : pnl != null
+              ? displayMetric.pnl
+              : value != null
+                ? calculateUnrealizedPnlFromValueAndCost(resolvedValue, resolvedCost)
+                : displayMetric.pnl
+    if (!missing && resolvedValue != null) totalValue += resolvedValue
     if (!missing && !isCashHolding(h0)) quotedCount += 1
     if (resolvedPnl != null) {
       totalPnl += resolvedPnl
@@ -181,15 +191,21 @@ export function computeHoldingsAggregate(holdings, options = {}) {
         cumulativeReturnRows.push({ ...h0, price: null, integrityIssue: 'missing-price' })
       } else if (missingCost) {
         cumulativeReturnRows.push(h0)
-      } else if (pnl != null) {
-        cumulativeReturnRows.push({ ...h0, pnl })
-      } else if (value != null) {
+      } else if (overridePrice != null) {
+        cumulativeReturnRows.push({ ...h0, price: overridePrice })
+      } else if (!hasPriceAndQty && value != null && pnl == null) {
         cumulativeReturnRows.push({ ...h0, pnl: resolvedPnl })
       } else {
         cumulativeReturnRows.push(h0)
       }
     }
-    if (useTodayMetrics && metricPnl != null && metricPct != null && resolvedValue > 0) {
+    if (
+      useTodayMetrics &&
+      metricPnl != null &&
+      metricPct != null &&
+      resolvedValue != null &&
+      resolvedValue > 0
+    ) {
       todayRetPnlSum += metricPnl
       todayPriorValueSum += resolvedValue - metricPnl
     }

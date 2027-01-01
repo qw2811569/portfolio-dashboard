@@ -218,16 +218,18 @@ describe('lib HoldingsAggregateOnlyPanel · computeHoldingsAggregate', () => {
     expect(aggregate.totalPnl).toBe(0)
   })
 
-  // B-019 R2 (Codex R1 P2 #2): explicit `value: 0` (e.g. position
-  // sold to zero) is a legitimate state and must NOT be overwritten
-  // by `qty * price` fallback. Pre-R2 `value === 0` was treated as
-  // missing.
-  it('R2: explicit value:0 preserved, not overwritten by qty*price fallback', () => {
-    const aggregate = computeHoldingsAggregate([
+  // PD-108 A2: when price/qty/cost are readable, recompute unrounded via canonical getters;
+  // explicit stored value:0 / pnl is preserved for aggregate-only rows without price.
+  it('R2 / PD-108: recomputes priced rows and preserves explicit value:0 for rows without price', () => {
+    const pricedAggregate = computeHoldingsAggregate([
       { qty: 10, cost: 90, price: 100, value: 0, pnl: -900 },
     ])
-    expect(aggregate.totalValue).toBe(0)
-    expect(aggregate.totalPnl).toBe(-900)
+    expect(pricedAggregate.totalValue).toBe(1000)
+    expect(pricedAggregate.totalPnl).toBe(100)
+
+    const valueOnlyAggregate = computeHoldingsAggregate([{ value: 0, pnl: -900 }])
+    expect(valueOnlyAggregate.totalValue).toBe(0)
+    expect(valueOnlyAggregate.totalPnl).toBe(-900)
   })
 })
 

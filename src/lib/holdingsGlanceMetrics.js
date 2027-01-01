@@ -100,6 +100,11 @@ function pickFiniteNumber(row, keys = []) {
 }
 
 function resolveHoldingMarketValue(holding = {}) {
+  const rawPrice = parseFormattedNumber(holding?.price)
+  const rawQty = parseFormattedNumber(holding?.qty)
+  if (rawPrice != null && rawPrice > 0 && rawQty != null) {
+    return getHoldingMarketValue(holding)
+  }
   const explicit = pickFiniteNumber(holding, ['marketValue', 'market', 'value'])
   if (explicit != null && explicit >= 0) return explicit
   return getHoldingMarketValue(holding)

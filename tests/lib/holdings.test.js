@@ -56,9 +56,10 @@ describe('lib/holdings.js', () => {
       expect(getHoldingUnrealizedPnl(mockHolding)).toBe(100000)
     })
 
-    it('應該使用預計算的 pnl 如果存在', () => {
+    it('股價、股數、成本都讀得到時重算未實現損益，僅在缺欄位時才用預計算的 pnl', () => {
       const holding = { ...mockHolding, pnl: 150000 }
-      expect(getHoldingUnrealizedPnl(holding)).toBe(150000)
+      expect(getHoldingUnrealizedPnl(holding)).toBe(100000)
+      expect(getHoldingUnrealizedPnl({ code: '2330', value: 600000, pnl: 150000 })).toBe(150000)
     })
 
     it('missing cost 的 held position 即使帶舊 pnl 也必須回 null', () => {
@@ -77,9 +78,10 @@ describe('lib/holdings.js', () => {
       expect(getHoldingReturnPct(mockHolding)).toBe(20)
     })
 
-    it('應該使用預計算的 pct 如果存在', () => {
+    it('股價、股數、成本都讀得到時重算報酬率，僅在缺欄位時才用預計算的 pct', () => {
       const holding = { ...mockHolding, pct: 25 }
-      expect(getHoldingReturnPct(holding)).toBe(25)
+      expect(getHoldingReturnPct(holding)).toBe(20)
+      expect(getHoldingReturnPct({ code: '2330', value: 600000, pct: 25 })).toBe(25)
     })
 
     it('SWEEP-44: 持有的零成本部位（qty>0, price>0, cost 0）報酬率無定義 → null（非假 0）', () => {

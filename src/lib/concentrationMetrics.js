@@ -3,7 +3,7 @@ import companyProfiles from '../data/companyProfiles.json'
 import { STOCK_META } from '../seedData.js'
 import { isMissingPriceLike } from './holdingDisplayMetrics.js'
 import { getHoldingMarketValue } from './holdings.js'
-import { toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
 
 function normalizeCode(value) {
   return String(value || '').trim()
@@ -18,6 +18,11 @@ function resolveHoldingValue(holding) {
   // Number(null)===0 mint a finite 0 weight. Return null so calculateConcentration's
   // `!Number.isFinite || value<=0` guard excludes it explicitly (getHoldingMarketValue also
   // returns null for missing-price now).
+  const rawPrice = parseFormattedNumber(holding?.price)
+  const rawQty = parseFormattedNumber(holding?.qty)
+  if (rawPrice != null && rawPrice > 0 && rawQty != null) {
+    return getHoldingMarketValue(holding)
+  }
   if (holding?.value == null) return getHoldingMarketValue(holding)
   const explicitValue = toNullableNumber(holding.value)
   if (explicitValue != null) return explicitValue

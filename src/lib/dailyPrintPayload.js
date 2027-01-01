@@ -1334,19 +1334,14 @@ export function normalizeDailyPrintPayload(ctx) {
       ? (toNullableNumber(fixedDayPnlItem?.rawValue) ?? reportTodayPnl)
       : reportTodayPnl
   // Legacy reports saved totalTodayPnl as the sum of per-row rounded integers. Never alter a
-  // previously published cover total: when the stored cover total differs from the unrounded sum
-  // AND equals the sum of stored row integers, use each row's stored integer todayPnl so industry,
-  // theme sections, and roll-call group totals reconcile with the cover.
-  const exactRowsTotal = sumExactTodayPnl(baseRollCallRows.map(rowExactTodayPnl)).total
+  // previously published cover total: whenever the stored cover total equals the sum of stored
+  // row integers, use each row's stored integer todayPnl so industry, theme sections, and
+  // roll-call group totals reconcile with the cover. Otherwise keep unrounded exactTodayPnl.
   const storedRowsTotal = sumExactTodayPnl(
     baseRollCallRows.map((row) => toNullableNumber(row.todayPnl))
   ).total
   const rollCallRows =
-    totalTodayPnl != null &&
-    exactRowsTotal != null &&
-    storedRowsTotal != null &&
-    totalTodayPnl !== exactRowsTotal &&
-    totalTodayPnl === storedRowsTotal
+    totalTodayPnl != null && storedRowsTotal != null && totalTodayPnl === storedRowsTotal
       ? baseRollCallRows.map((row) => ({ ...row, exactTodayPnl: toNullableNumber(row.todayPnl) }))
       : baseRollCallRows
   // Fixed reports copy the report's own saved return % directly without touching live holdings.

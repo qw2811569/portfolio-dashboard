@@ -23,7 +23,9 @@ export function normalizeHoldingCode(value) {
  *   2. Match remaining holdings for that code in order against remaining unused change rows.
  *
  * Resolving all exact-qty matches before FIFO fallback guarantees an earlier holding never steals
- * a later holding's exact-qty change row and keeps exact matches independent of holding order.
+ * a later holding's exact-qty change row. Order-independence is guaranteed ONLY for holdings that
+ * match by exact `(code, qty)`; remaining holdings without an exact qty match are paired in
+ * holding order (FIFO).
  *
  * @param {Array<Record<string, any>> | null | undefined} holdings
  * @param {Array<Record<string, any>> | null | undefined} changes

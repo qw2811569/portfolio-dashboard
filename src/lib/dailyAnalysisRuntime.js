@@ -41,9 +41,10 @@ import { calculateHoldingDayPnl } from './dayValuation.js'
 import { normalizeEventType } from './eventTypeMeta.js'
 import { buildValuationSlice } from './holdingDetailDossier.js'
 import {
+  calculateHoldingCostBasis,
   calculateHoldingMarketValue,
-  calculateHoldingReturnPct,
   calculateHoldingUnrealizedPnl,
+  roundReturnPct,
 } from './holdingMath.js'
 import { isInvalidQtyLike, isMissingCostLike, isMissingPriceLike } from './holdingDisplayMetrics.js'
 import { computeTargetConsensus } from './targetConsensus.js'
@@ -466,10 +467,16 @@ export function buildDailyChanges({
         invalidQty || hasMissingCost || usableMarketPrice == null
           ? null
           : calculateHoldingUnrealizedPnl(usableMarketPrice, qty, cost)
-      const rawLiveTotalPct =
+      const liveCostBasis =
+        invalidQty || hasMissingCost || usableMarketPrice == null
+          ? null
+          : calculateHoldingCostBasis(cost, qty)
+      const liveTotalPct =
         invalidQty || usableMarketPrice == null
           ? null
-          : calculateHoldingReturnPct(usableMarketPrice, qty, cost)
+          : !(qty > 0)
+            ? 0
+            : roundReturnPct(rawLiveTotalPnl, liveCostBasis)
       return {
         code: holding.code,
         name: holding.name,
@@ -494,15 +501,13 @@ export function buildDailyChanges({
                 ? null
                 : roundDecimal(rawLiveTotalPnl, 0)
               : getHoldingUnrealizedPnl(holding),
-        // SWEEP-44 (zero/missing cost-basis): delegate to canonical calculateHoldingReturnPct.
+        // SWEEP-44 (zero/missing cost-basis): delegate to canonical exact BigInt roundReturnPct.
         // An EMPTY position (qty<=0, fully sold) has a legitimate 0 return. A HELD position (qty>0)
         // with cost<=0 (gifted/配股, missing, or corrupt) has an UNDEFINED return → null.
         totalPct: invalidQty
           ? null
           : usableMarketPrice != null
-            ? rawLiveTotalPct == null
-              ? null
-              : roundDecimal(rawLiveTotalPct, 2)
+            ? liveTotalPct
             : !(qty > 0)
               ? 0
               : !(cost != null && cost > 0)

@@ -15,9 +15,10 @@ import { API_ENDPOINTS } from '../lib/apiEndpoints.js'
 import { summarizeTodayPnlCoverage } from '../lib/dailyPnlAggregate.js'
 import { formatHoldingDisplayValue, getHoldingDisplayMetric } from '../lib/holdingDisplayMetrics.js'
 import {
+  calculateHoldingCostBasis,
   calculateHoldingMarketValue,
-  calculateHoldingReturnPct,
   calculateHoldingUnrealizedPnl,
+  roundReturnPct,
 } from '../lib/holdingMath.js'
 import {
   parseFormattedNumber,
@@ -456,9 +457,17 @@ export function mergeDailyQuoteIntoHolding(holding, marketPrice, resolveHoldingP
   const newValue = roundDecimal(calculateHoldingMarketValue(price, qty), 0) ?? 0
   const rawPnl = cost == null ? null : calculateHoldingUnrealizedPnl(price, qty, cost)
   const newPnl = rawPnl == null ? null : roundDecimal(rawPnl, 0)
-  const rawPct =
-    cost != null && cost > 0 ? calculateHoldingReturnPct(price, qty > 0 ? qty : 1, cost) : null
-  const newPct = rawPct == null ? null : roundDecimal(rawPct, 2)
+  const pctQty = qty > 0 ? qty : 1
+  const pctPnl =
+    cost != null && cost > 0
+      ? qty > 0
+        ? rawPnl
+        : calculateHoldingUnrealizedPnl(price, pctQty, cost)
+      : null
+  const newPct =
+    cost != null && cost > 0
+      ? roundReturnPct(pctPnl, calculateHoldingCostBasis(cost, pctQty))
+      : null
   return {
     ...holding,
     price,

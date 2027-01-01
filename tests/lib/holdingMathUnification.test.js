@@ -12,6 +12,7 @@ import {
   calculateHoldingUnrealizedPnl,
   calculateReturnPctFromPnlAndCost,
   calculateUnrealizedPnlFromValueAndCost,
+  roundReturnPct,
 } from '../../src/lib/holdingMath.js'
 import { aggregateHoldingMetrics } from '../../src/lib/holdingDisplayMetrics.js'
 import { computePricePositionSummary } from '../../src/components/holdings/PricePositionBar.jsx'
@@ -914,7 +915,7 @@ describe('PD-98 Rule 6: holding day P&L canonicalization & unrounded-sum consist
     expect(rowQty2?.metric.pnl).toBe(2)
   })
 
-  it('Fix-4 Major 3: pairDailyChanges resolves all exact-qty matches before FIFO regardless of holding order', () => {
+  it('Fix-4/Fix-5 Major 3 & Minor 2: pairDailyChanges resolves exact-qty matches order-independently and pairs non-matching rows FIFO in holding order', () => {
     const mkH = (qty) => ({
       code: '2330',
       name: '台積電',
@@ -934,7 +935,7 @@ describe('PD-98 Rule 6: holding day P&L canonicalization & unrounded-sum consist
       todayPnl: qty,
     })
 
-    // Full report-M-3.md Section 4 table on [1, 2]
+    // Full report-M-3.md Section 4 / report-M-4.md Section 3 table on [1, 2] and reversed [2, 1]
     const forwardHoldings = [mkH(1), mkH(2)]
     const reversedHoldings = [mkH(2), mkH(1)]
     const byQty = (paired) =>
@@ -946,79 +947,82 @@ describe('PD-98 Rule 6: holding day P&L canonicalization & unrounded-sum consist
       {
         label: '[2, 1]',
         changes: [mkC(2), mkC(1)],
-        expected: { 1: 1, 2: 2 },
+        expectedForward: { 1: 1, 2: 2 },
+        expectedReversed: { 1: 1, 2: 2 },
         unmatched: [],
-        orderInvariant: true,
       },
       {
         label: '[3, 4]',
         changes: [mkC(3), mkC(4)],
-        expected: { 1: 3, 2: 4 },
+        // No exact qty match -> FIFO follows holding order: [1,2] gets [3,4], [2,1] gets [3,4] => {2:3, 1:4}
+        expectedForward: { 1: 3, 2: 4 },
+        expectedReversed: { 1: 4, 2: 3 },
         unmatched: [],
-        orderInvariant: false, // no exact qty match -> FIFO follows holding order
       },
       {
         label: '[2, 3]',
         changes: [mkC(2), mkC(3)],
-        expected: { 1: 3, 2: 2 },
+        expectedForward: { 1: 3, 2: 2 },
+        expectedReversed: { 1: 3, 2: 2 },
         unmatched: [],
-        orderInvariant: true,
       },
       {
         label: '[2]',
         changes: [mkC(2)],
-        expected: { 1: null, 2: 2 },
+        expectedForward: { 1: null, 2: 2 },
+        expectedReversed: { 1: null, 2: 2 },
         unmatched: [],
-        orderInvariant: true,
       },
       {
         label: '[2, 3, 1]',
         changes: [mkC(2), mkC(3), mkC(1)],
-        expected: { 1: 1, 2: 2 },
+        expectedForward: { 1: 1, 2: 2 },
+        expectedReversed: { 1: 1, 2: 2 },
         unmatched: [3],
-        orderInvariant: true,
       },
     ]
 
     for (const tc of cases) {
       const fwd = pairDailyChanges(forwardHoldings, tc.changes)
-      expect(byQty(fwd.paired), `${tc.label} forward`).toEqual(tc.expected)
+      expect(byQty(fwd.paired), `${tc.label} forward`).toEqual(tc.expectedForward)
       expect(
         fwd.unmatchedChanges.map((c) => c.todayPnl),
-        `${tc.label} unmatched`
+        `${tc.label} forward unmatched`
       ).toEqual(tc.unmatched)
 
-      if (tc.orderInvariant) {
-        const rev = pairDailyChanges(reversedHoldings, tc.changes)
-        expect(byQty(rev.paired), `${tc.label} reversed`).toEqual(tc.expected)
-        expect(
-          rev.unmatchedChanges.map((c) => c.todayPnl),
-          `${tc.label} reversed unmatched`
-        ).toEqual(tc.unmatched)
+      const rev = pairDailyChanges(reversedHoldings, tc.changes)
+      expect(byQty(rev.paired), `${tc.label} reversed`).toEqual(tc.expectedReversed)
+      expect(
+        rev.unmatchedChanges.map((c) => c.todayPnl),
+        `${tc.label} reversed unmatched`
+      ).toEqual(tc.unmatched)
 
-        // End-to-end PDF + holdings page parity for both orders
-        const rcFwd = buildRollCallRows(forwardHoldings, tc.changes)
-        const rcRev = buildRollCallRows(reversedHoldings, tc.changes)
-        expect(rcFwd[0]?.todayPnl).toBe(tc.expected[1])
-        expect(rcFwd[1]?.todayPnl).toBe(tc.expected[2])
-        expect(rcRev[0]?.todayPnl).toBe(tc.expected[2])
-        expect(rcRev[1]?.todayPnl).toBe(tc.expected[1])
+      // End-to-end PDF + holdings page parity for BOTH orders
+      const rcFwd = buildRollCallRows(forwardHoldings, tc.changes)
+      const rcRev = buildRollCallRows(reversedHoldings, tc.changes)
+      expect(rcFwd[0]?.todayPnl, `${tc.label} rcFwd[0]`).toBe(tc.expectedForward[1])
+      expect(rcFwd[1]?.todayPnl, `${tc.label} rcFwd[1]`).toBe(tc.expectedForward[2])
+      expect(rcRev[0]?.todayPnl, `${tc.label} rcRev[0]`).toBe(tc.expectedReversed[2])
+      expect(rcRev[1]?.todayPnl, `${tc.label} rcRev[1]`).toBe(tc.expectedReversed[1])
 
-        const glFwd = buildHoldingGlanceRows({
-          holdings: forwardHoldings,
-          dailyReport: { changes: tc.changes },
-          metricMode: 'today',
-        })
-        const glRev = buildHoldingGlanceRows({
-          holdings: reversedHoldings,
-          dailyReport: { changes: tc.changes },
-          metricMode: 'today',
-        })
-        expect(glFwd.find((r) => r.holding.qty === 1)?.metric.pnl ?? null).toBe(tc.expected[1])
-        expect(glFwd.find((r) => r.holding.qty === 2)?.metric.pnl ?? null).toBe(tc.expected[2])
-        expect(glRev.find((r) => r.holding.qty === 1)?.metric.pnl ?? null).toBe(tc.expected[1])
-        expect(glRev.find((r) => r.holding.qty === 2)?.metric.pnl ?? null).toBe(tc.expected[2])
-      }
+      const glFwd = buildHoldingGlanceRows({
+        holdings: forwardHoldings,
+        dailyReport: { changes: tc.changes },
+        metricMode: 'today',
+      })
+      const glRev = buildHoldingGlanceRows({
+        holdings: reversedHoldings,
+        dailyReport: { changes: tc.changes },
+        metricMode: 'today',
+      })
+      expect(glFwd.find((r) => r.holding.qty === 1)?.metric.pnl ?? null).toBe(tc.expectedForward[1])
+      expect(glFwd.find((r) => r.holding.qty === 2)?.metric.pnl ?? null).toBe(tc.expectedForward[2])
+      expect(glRev.find((r) => r.holding.qty === 1)?.metric.pnl ?? null).toBe(
+        tc.expectedReversed[1]
+      )
+      expect(glRev.find((r) => r.holding.qty === 2)?.metric.pnl ?? null).toBe(
+        tc.expectedReversed[2]
+      )
     }
   })
 
@@ -1152,6 +1156,94 @@ describe('PD-98 Rule 6: holding day P&L canonicalization & unrounded-sum consist
     expect(partialLegacy.rollCallGroupTotals?.ai_semi).toBe(0)
     expect(partialLegacy.rollCallRows.find((r) => r.code === '2454')?.exactTodayPnl).toBeNull()
     expect(partialLegacy.missingPriceCount).toBe(1)
+
+    // Legacy report D (Fix-5 Minor 1 / report-M-4.md §2 cross-group case):
+    // Group 1 (半導體): +0.4, +0.4 (stored 0, 0); Group 2 (金融): -0.4 (stored 0); cover stored 0.
+    // Both grand totals equal 0, yet unrounded per-group totals would sum to +1 + 0 = +1 != 0.
+    // Single condition (storedRowsTotal === totalTodayPnl) uses stored row integers so all inner sums = 0.
+    const crossGroupLegacy = normalizeDailyPrintPayload({
+      dailyReport: {
+        id: 'legacy-cross-group-0',
+        date: '2026/05/07',
+        marketDate: '2026-05-07',
+        analysisStage: 't1-confirmed',
+        analysisStatus: 'succeeded',
+        totalTodayPnl: 0,
+        pricedTodayPnlCount: 3,
+        missingTodayPnlCount: 0,
+        changes: [
+          {
+            code: '2330',
+            name: '台積電',
+            qty: 1,
+            price: 10.4,
+            change: 0.4,
+            changePct: 4,
+            todayPnl: 0,
+          },
+          {
+            code: '2317',
+            name: '鴻海',
+            qty: 1,
+            price: 10.4,
+            change: 0.4,
+            changePct: 4,
+            todayPnl: 0,
+          },
+          {
+            code: '2454',
+            name: '聯發科',
+            qty: 1,
+            price: 9.6,
+            change: -0.4,
+            changePct: -4,
+            todayPnl: 0,
+          },
+        ],
+      },
+      holdings: [
+        {
+          code: '2330',
+          name: '台積電',
+          industry: '半導體',
+          qty: 1,
+          cost: 10,
+          price: 10.4,
+          type: '股票',
+        },
+        {
+          code: '2317',
+          name: '鴻海',
+          industry: '半導體',
+          qty: 1,
+          cost: 10,
+          price: 10.4,
+          type: '股票',
+        },
+        {
+          code: '2454',
+          name: '聯發科',
+          industry: '金融',
+          qty: 1,
+          cost: 10,
+          price: 9.6,
+          type: '股票',
+        },
+      ],
+    })
+    expect(crossGroupLegacy.totalTodayPnl).toBe(0)
+    expect(crossGroupLegacy.industryAllocation.reduce((sum, r) => sum + (r.todayPnl ?? 0), 0)).toBe(
+      0
+    )
+    expect(
+      crossGroupLegacy.themeSections.reduce((sum, s) => sum + (s.groupContribution ?? 0), 0)
+    ).toBe(0)
+    expect(
+      Object.values(crossGroupLegacy.rollCallGroupTotals || {}).reduce(
+        (sum, v) => sum + (typeof v === 'number' ? v : 0),
+        0
+      )
+    ).toBe(0)
 
     // New reports with unrounded cover (+1 / -1) stay +1 / -1 across all 4 PDF areas
     const newPos = normalizeDailyPrintPayload({
@@ -1298,30 +1390,51 @@ describe('PD-98 Major 3 & 4: decimal rounding boundary noise stripping (positive
     ).toBe(-7)
     expect(normalizeHoldingMetrics({ code: '2330', qty: 3, cost: 10.7, price: 8.2 }).pnl).toBe(-7)
 
-    // 2. Return % (digits !== 0 matches 46475f14 Math.round(x * 100) / 100 exactly):
+    // 2. Return % (Fix-5 Major 1: exact BigInt roundReturnPct across all 3 persisted entry points):
+    // 1,000 shares, cost 8, price 10.05 => exact 25.625% -> 25.63%; price 5.95 => -25.625% -> -25.62%
     const posPctChanges = buildDailyChanges({
       holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 8, price: 8, type: '股票' }],
       priceMap: { 2330: { price: 10.05, yesterday: 10, change: 0.05, changePct: 0.5 } },
     })
-    expect(posPctChanges[0]?.totalPct).toBe(25.62)
+    expect(posPctChanges[0]?.totalPct).toBe(25.63)
     expect(
       mergeDailyQuoteIntoHolding({ code: '2330', qty: 1000, cost: 8 }, { price: 10.05 }).pct
-    ).toBe(25.62)
+    ).toBe(25.63)
     expect(normalizeHoldingMetrics({ code: '2330', qty: 1000, cost: 8, price: 10.05 }).pct).toBe(
-      25.62
+      25.63
     )
+    expect(roundReturnPct(2050, 8000)).toBe(25.63)
+    expect(roundReturnPct(-2050, 8000)).toBe(-25.62)
+    expect(Object.is(roundReturnPct(-0.0001, 1000), 0)).toBe(true)
+    expect(roundReturnPct(10, 0)).toBeNull()
+    expect(roundReturnPct(10, -100)).toBeNull()
+    expect(roundReturnPct(10, null)).toBeNull()
+    expect(roundReturnPct(null, 100)).toBeNull()
     expect(roundDecimal(25.625, 2)).toBe(25.63)
     expect(roundDecimal(-25.625, 2)).toBe(-25.62)
     expect(Object.is(roundDecimal(-0.00001, 2), 0)).toBe(true)
 
-    // Report-M-3 Major 1 counterexamples (digits !== 0 must NOT apply 1e-6 half-epsilon):
+    // Report-M-3 Major 1 counterexamples:
     // (1) 1,000 shares, cost 99.9491, price 108 -> exact 8.054999994997...% -> 8.05% (not 8.06%)
-    expect(roundDecimal(calculateHoldingReturnPct(108, 1000, 99.9491), 2)).toBe(8.05)
+    expect(
+      roundReturnPct(
+        calculateHoldingUnrealizedPnl(108, 1000, 99.9491),
+        calculateHoldingCostBasis(99.9491, 1000)
+      )
+    ).toBe(8.05)
     expect(
       normalizeHoldingMetrics({ code: '2330', qty: 1000, cost: 99.9491, price: 108 }).pct
     ).toBe(8.05)
     expect(
       mergeDailyQuoteIntoHolding({ code: '2330', qty: 1000, cost: 99.9491 }, { price: 108 }).pct
+    ).toBe(8.05)
+    expect(
+      buildDailyChanges({
+        holdings: [
+          { code: '2330', name: '台積電', qty: 1000, cost: 99.9491, price: 99.9491, type: '股票' },
+        ],
+        priceMap: { 2330: { price: 108, yesterday: 100, change: 8, changePct: 8 } },
+      })[0]?.totalPct
     ).toBe(8.05)
 
     // (2) 9,487 shares @ 98.5173 + buy 1,000 @ 100 fee 60, sell 101 @ 100 -> exact 134.89499999... -> 134.89
@@ -1552,8 +1665,38 @@ describe('PD-98 Major 3 & 4: decimal rounding boundary noise stripping (positive
     expect(mismatches).toBe(0)
   })
 
-  it('Fix-4 Major 1: digits !== 0 matches 46475f14 Math.round(x * 100) / 100 with 0 diffs across 200,000 return % and 200,000 realized P&L cases', () => {
-    // 鎖住 digits !== 0 與 46475f14 相同，不是第二份規則
+  it('Fix-5 Major 1: exact BigInt roundReturnPct matches independent BigInt fraction across 200,000 cases (0 diffs) and beats all 3 legacy formulas on every discrepancy; realized P&L stays 0 diffs vs 46475f14', () => {
+    // Independent exact BigInt fraction from integer (priceScaled2dp, costScaled4dp):
+    // returnPct = ((price - cost) / cost) * 100 = ((priceScaled * 100 - costScaled) * 10000) / costScaled / 100
+    const exactReturnPctFromScaled = (priceScaled, costScaled) => {
+      const num = (BigInt(priceScaled) * 100n - BigInt(costScaled)) * 10000n
+      const den = BigInt(costScaled)
+      let q = num / den
+      let r = num % den
+      if (r < 0n) {
+        q -= 1n
+        r += den
+      }
+      const bps = r * 2n >= den ? q + 1n : q
+      const val = parseInt(bps.toString(), 10) / 100
+      return val === 0 ? 0 : val
+    }
+
+    // 鎖住對照用（46475f14 三個入口各自原本的寫法，不是第二份規則）
+    const legacyNormalize = (price, qty, cost) => {
+      const val = price * qty
+      const cb = cost * qty
+      const r = Math.round(((val - cb) / cb) * 10000) / 100
+      return r === 0 ? 0 : r
+    }
+    const legacyMergeQuote = (price, cost) => {
+      const r = Math.round((price / cost - 1) * 10000) / 100
+      return r === 0 ? 0 : r
+    }
+    const legacyDailyChanges = (price, cost) => {
+      const r = Math.round(((price - cost) / cost) * 10000) / 100
+      return r === 0 ? 0 : r
+    }
     const legacyRound2 = (x) => {
       const r = Math.round(x * 100) / 100
       return r === 0 ? 0 : r
@@ -1565,17 +1708,44 @@ describe('PD-98 Major 3 & 4: decimal rounding boundary noise stripping (positive
       return seed
     }
 
-    let retDiffs = 0
+    let exactDiffs = 0
+    let diffVsLegacyNormalize = 0
+    let diffVsLegacyMerge = 0
+    let diffVsLegacyDaily = 0
+    let newWrongOnLegacyDiff = 0
     for (let i = 0; i < 200000; i += 1) {
       const qty = (nextRand() % 50000) + 1
-      const cost = ((nextRand() % 5000000) + 100) / 10000
-      const price = ((nextRand() % 50000) + 10) / 100
-      const rawRet = calculateHoldingReturnPct(price, qty, cost)
-      const actual = roundDecimal(rawRet, 2)
-      const expected = legacyRound2(rawRet)
-      if (!Object.is(actual, expected)) retDiffs += 1
+      const costScaled = (nextRand() % 5000000) + 100 // 0.0100 .. 500.0099 (4dp)
+      const priceScaled = (nextRand() % 50000) + 10 // 0.10 .. 500.09 (2dp)
+      const cost = costScaled / 10000
+      const price = priceScaled / 100
+
+      const pnl = calculateHoldingUnrealizedPnl(price, qty, cost)
+      const cb = calculateHoldingCostBasis(cost, qty)
+      const actual = roundReturnPct(pnl, cb)
+      const exact = exactReturnPctFromScaled(priceScaled, costScaled)
+      if (!Object.is(actual, exact)) exactDiffs += 1
+
+      const lNorm = legacyNormalize(price, qty, cost)
+      const lMerge = legacyMergeQuote(price, cost)
+      const lDaily = legacyDailyChanges(price, cost)
+      if (!Object.is(actual, lNorm)) {
+        diffVsLegacyNormalize += 1
+        if (!Object.is(actual, exact) || Object.is(lNorm, exact)) newWrongOnLegacyDiff += 1
+      }
+      if (!Object.is(actual, lMerge)) {
+        diffVsLegacyMerge += 1
+        if (!Object.is(actual, exact) || Object.is(lMerge, exact)) newWrongOnLegacyDiff += 1
+      }
+      if (!Object.is(actual, lDaily)) {
+        diffVsLegacyDaily += 1
+        if (!Object.is(actual, exact) || Object.is(lDaily, exact)) newWrongOnLegacyDiff += 1
+      }
     }
-    expect(retDiffs).toBe(0)
+    expect(exactDiffs).toBe(0)
+    expect(newWrongOnLegacyDiff).toBe(0)
+    // Confirm the 200,000 sample actually exercises float discrepancies where legacy was wrong
+    expect(diffVsLegacyNormalize + diffVsLegacyMerge + diffVsLegacyDaily).toBeGreaterThan(0)
 
     let realizedDiffs = 0
     for (let i = 0; i < 200000; i += 1) {

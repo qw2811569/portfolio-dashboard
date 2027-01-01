@@ -312,9 +312,10 @@ describe('PD-98 wiring canary: Rule 2 unrealized P&L', () => {
 })
 
 describe('PD-98 wiring canary: Rule 3 single-holding return pct', () => {
-  it('routes all 4 return-pct call sites through holdingMath canonical helpers', async () => {
+  it('routes all 5 return-pct call sites through holdingMath canonical helpers', async () => {
     const PCT_SENTINEL = 42.42
     const PNL_COST_PCT_SENTINEL = 43.43
+    const ROUNDED_PCT_SENTINEL = 44.44
     vi.resetModules()
     vi.doMock('../../src/lib/holdingMath.js', async (importOriginal) => {
       const actual = /** @type {Record<string, any>} */ (await importOriginal())
@@ -322,39 +323,47 @@ describe('PD-98 wiring canary: Rule 3 single-holding return pct', () => {
         ...actual,
         calculateHoldingReturnPct: vi.fn(() => PCT_SENTINEL),
         calculateReturnPctFromPnlAndCost: vi.fn(() => PNL_COST_PCT_SENTINEL),
+        roundReturnPct: vi.fn(() => ROUNDED_PCT_SENTINEL),
       }
     })
 
     const [
+      { normalizeHoldingMetrics },
       { mergeDailyQuoteIntoHolding },
       { buildDailyChanges },
       { computePricePositionSummary },
       { resolveDrawerPositionMetrics },
     ] = await Promise.all([
+      import('../../src/lib/holdings.js'),
       import('../../src/hooks/useDailyAnalysisWorkflow.js'),
       import('../../src/lib/dailyAnalysisRuntime.js'),
       import('../../src/components/holdings/PricePositionBar.jsx'),
       import('../../src/components/holdings/HoldingDetailPane.jsx'),
     ])
 
-    // 1. useDailyAnalysisWorkflow.mergeDailyQuoteIntoHolding
-    expect(mergeDailyQuoteIntoHolding({ code: '2330', qty: 1, cost: 10 }, { price: 11 }).pct).toBe(
-      PCT_SENTINEL
+    // 1. holdings.normalizeHoldingMetrics (persisted 2dp exact BigInt roundReturnPct)
+    expect(normalizeHoldingMetrics({ code: '2330', qty: 1, cost: 10, price: 11 }).pct).toBe(
+      ROUNDED_PCT_SENTINEL
     )
 
-    // 2. dailyAnalysisRuntime.buildDailyChanges
+    // 2. useDailyAnalysisWorkflow.mergeDailyQuoteIntoHolding
+    expect(mergeDailyQuoteIntoHolding({ code: '2330', qty: 1, cost: 10 }, { price: 11 }).pct).toBe(
+      ROUNDED_PCT_SENTINEL
+    )
+
+    // 3. dailyAnalysisRuntime.buildDailyChanges
     const changes = buildDailyChanges({
       holdings: [{ code: '2330', name: '台積電', qty: 1, cost: 10, price: 10, type: '股票' }],
       priceMap: { 2330: { price: 11, yesterday: 10, change: 1, changePct: 10 } },
     })
-    expect(changes[0]?.totalPct).toBe(PCT_SENTINEL)
+    expect(changes[0]?.totalPct).toBe(ROUNDED_PCT_SENTINEL)
 
-    // 3. PricePositionBar.computePricePositionSummary
+    // 4. PricePositionBar.computePricePositionSummary
     expect(
       computePricePositionSummary({ cost: 10, currentPrice: 11, targetPrice: null }).gainPct
     ).toBe(PCT_SENTINEL)
 
-    // 4. HoldingDetailPane.resolveDrawerPositionMetrics
+    // 5. HoldingDetailPane.resolveDrawerPositionMetrics
     expect(
       resolveDrawerPositionMetrics({ position: { code: '2330', qty: 1, cost: 10, price: 11 } }, 100)
         .pnlPct

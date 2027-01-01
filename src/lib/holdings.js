@@ -10,6 +10,7 @@ import {
   calculateHoldingMarketValue,
   calculateHoldingReturnPct,
   calculateHoldingUnrealizedPnl,
+  roundReturnPct,
 } from './holdingMath.js'
 // CIRCULAR-OK: holdingDisplayMetrics.js imports arithmetic getters back from this module, so this
 // is a bidirectional ESM cycle. Safe ONLY because isMissingPriceLike is a pure function called at
@@ -184,8 +185,9 @@ export function normalizeHoldingMetrics(item, overridePrice = null) {
       pct: null,
     }
   }
+  const costBasis = calculateHoldingCostBasis(cost, qty)
   const pnl = calculateHoldingUnrealizedPnl(price, qty, cost)
-  const pct = calculateHoldingReturnPct(price, qty, cost)
+  const pct = qty > 0 ? roundReturnPct(pnl, costBasis) : 0
 
   return {
     ...item,
@@ -195,7 +197,7 @@ export function normalizeHoldingMetrics(item, overridePrice = null) {
     // SWEEP-44: preserve a null return (zero/missing cost basis — undefined, not 0). Rounding
     // `null` here would silently coerce it back to 0 (Math.round(null*100)/100 === 0) and re-
     // fabricate a +0.00% breakeven for a gifted/pure-profit holding.
-    pct: pct == null ? null : roundDecimal(pct, 2),
+    pct,
   }
 }
 

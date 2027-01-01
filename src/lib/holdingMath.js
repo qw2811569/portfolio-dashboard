@@ -1,5 +1,5 @@
 // @ts-check
-import { parseFormattedNumber } from './numericUtils.js'
+import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
 
 /**
  * @typedef {object} HoldingLike
@@ -112,4 +112,36 @@ export function calculateHoldingReturnPct(price, qty, cost) {
   }
   const pnl = calculateHoldingUnrealizedPnl(price, qty, cost)
   return calculateReturnPctFromPnlAndCost(pnl, costBasis)
+}
+
+/**
+ * Exact integer (`BigInt`) 2-decimal rounding for single-holding return % (`(pnl / costBasis) * 100`).
+ *
+ * Prices have at most 2dp, average costs have at most 4dp, and share counts are integers, so
+ * scaling both `pnl` and `costBasis` by `10,000` produces exact integers without precision loss.
+ * Computes `pnl * 10000 / costBasis` in `BigInt` with half-toward-+Infinity rounding (matching JS
+ * `Math.round`: `25.625 -> 25.63`, `-25.625 -> -25.62`), then divides by 100 and normalizes `-0`
+ * to `0`. Returns `null` when `pnl` or `costBasis` is unreadable or `costBasis <= 0`.
+ *
+ * @param {unknown} pnl
+ * @param {unknown} costBasis
+ * @returns {number | null}
+ */
+export function roundReturnPct(pnl, costBasis) {
+  const parsedPnl = parseFormattedNumber(pnl)
+  const parsedCostBasis = parseFormattedNumber(costBasis)
+  if (parsedPnl == null || parsedCostBasis == null || !(parsedCostBasis > 0)) return null
+  const costScaled = BigInt(Math.round(parsedCostBasis * 10000))
+  if (costScaled <= 0n) return null
+  const pnlScaled = BigInt(Math.round(parsedPnl * 10000))
+  const numerator = pnlScaled * 10000n
+  let quotient = numerator / costScaled
+  let remainder = numerator % costScaled
+  if (remainder < 0n) {
+    quotient -= 1n
+    remainder += costScaled
+  }
+  const roundedBps = remainder * 2n >= costScaled ? quotient + 1n : quotient
+  const result = (toNullableNumber(roundedBps.toString()) ?? 0) / 100
+  return result === 0 ? 0 : result
 }

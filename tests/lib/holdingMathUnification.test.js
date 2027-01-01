@@ -440,8 +440,8 @@ describe('PD-98 Rule 4: holding cost basis canonicalization', () => {
   it('routes HoldingsAggregateOnlyPanel cost basis through calculateHoldingCostBasis across boundaries', () => {
     expect(calculateHoldingCostBasis(10.4, 1)).toBeCloseTo(10.4, 10)
     expect(calculateHoldingCostBasis(0, 1000)).toBe(0)
-    expect(calculateHoldingCostBasis(null, 1000)).toBe(0)
-    expect(calculateHoldingCostBasis(100, null)).toBe(0)
+    expect(calculateHoldingCostBasis(null, 1000)).toBeNull()
+    expect(calculateHoldingCostBasis(100, null)).toBeNull()
     expect(calculateHoldingCostBasis('1,080', '1,000')).toBe(1080000)
     expect(calculateHoldingCostBasis(0.4, 500)).toBeCloseTo(200, 10)
 

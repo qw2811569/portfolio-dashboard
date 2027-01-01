@@ -10,6 +10,7 @@
 // allow-list.
 
 import { toNullableNumber } from '../../lib/numericUtils.js'
+import { isBuyTradeMissingFee, isBuyTradeMissingTax } from '../../lib/tradeApply.js'
 
 function buildPreviewCards(preview) {
   return (preview?.changes || []).map((change) => ({
@@ -113,7 +114,24 @@ export default function TradeWizardStep3Preview({
         : `${realizedRaw < 0 ? '−' : '+'}$${Math.abs(realizedRaw).toLocaleString()}`
   const realizedUnknownCount = toNullableNumber(preview?.realizedUnknownCount)
   const missingBuyFeeCount = toNullableNumber(preview?.missingBuyFeeCount) ?? 0
-  const hasSale = (preview?.trades || []).some((trade) => trade?.action === '賣出')
+  const previewTrades = Array.isArray(preview?.trades) ? preview.trades : []
+  const missingBuyTaxCount =
+    toNullableNumber(preview?.missingBuyTaxCount) ??
+    previewTrades.filter((trade) => isBuyTradeMissingTax(trade)).length
+  const hasMissingBuyFee =
+    missingBuyFeeCount > 0 ||
+    (preview?.missingBuyFeeCount == null &&
+      previewTrades.some((trade) => isBuyTradeMissingFee(trade)))
+  const hasMissingBuyTax = missingBuyTaxCount > 0
+  const buyFeeTaxNote =
+    hasMissingBuyFee && hasMissingBuyTax
+      ? '手續費、交易稅沒填，均價沒算進去'
+      : hasMissingBuyFee
+        ? '手續費沒填，均價沒算進去'
+        : hasMissingBuyTax
+          ? '交易稅沒填，均價沒算進去'
+          : ''
+  const hasSale = previewTrades.some((trade) => trade?.action === '賣出')
   const realizedSub =
     realizedRaw == null || Number.isNaN(realizedRaw)
       ? preview?.blockReasons?.length
@@ -234,6 +252,11 @@ export default function TradeWizardStep3Preview({
               <div className="num trade-summary-sub">{realizedSub}</div>
             </>
           )}
+          {buyFeeTaxNote ? (
+            <div data-testid="trade-preview-buy-fee-tax-note" className="num trade-summary-sub">
+              {buyFeeTaxNote}
+            </div>
+          ) : null}
         </div>
         <div>
           <div className="caps">新總部位</div>

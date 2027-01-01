@@ -453,9 +453,10 @@ describe('lib/holdings.js', () => {
         price: true,
       })
       expect(row?.integrityIssue).toBe('invalid-numeric-field')
-      // Boolean qty must NOT mint a 1-share position.
-      expect(row?.qty).toBe(0)
-      expect(row?.cost).toBe(0)
+      // Boolean qty must NOT mint a 1-share or fake 0-share position; preserve raw boolean so isInvalidQtyLike catches it.
+      expect(row?.qty).toBe(true)
+      expect(row?.cost).toBeNull()
+      expect(row?.value).toBeNull()
     })
 
     it('rejects boolean targetPrice (was minting 1)', () => {

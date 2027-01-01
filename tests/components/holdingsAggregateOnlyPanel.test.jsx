@@ -209,13 +209,14 @@ describe('lib HoldingsAggregateOnlyPanel · computeHoldingsAggregate', () => {
   // `cost: true`) MUST reject to null/0, not coerce to 1. Pre-R2
   // `Number(true) === 1` reintroduced the Phase 3A R3 class of bug
   // where corrupted backups silently fabricated `$1` aggregate value.
-  it('R2: boolean numeric inputs collapse to 0, not 1 (no fake $1k aggregate)', () => {
+  it('R2: boolean numeric inputs are flagged as invalid qty instead of fabricating $1k aggregate', () => {
     const aggregate = computeHoldingsAggregate([
       /** @type {any} */ ({ qty: true, cost: true, price: 1000 }),
     ])
     expect(aggregate.totalValue).toBe(0)
     expect(aggregate.totalCost).toBe(0)
-    expect(aggregate.totalPnl).toBe(0)
+    expect(aggregate.totalPnl).toBeNull()
+    expect(aggregate.invalidQtyCount).toBe(1)
   })
 
   // B-019 R2 (Codex R1 P2 #2): explicit `value: 0` (e.g. position

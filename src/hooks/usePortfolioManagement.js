@@ -224,6 +224,8 @@ export const usePortfolioManagement = ({
         unpricedHoldings: aggregate.unpricedHoldings,
         missingCostCount: aggregate.missingCostCount,
         missingCostHoldings: aggregate.missingCostHoldings,
+        invalidQtyCount: aggregate.invalidQtyCount,
+        invalidQtyHoldings: aggregate.invalidQtyHoldings,
         hasIncompletePnl: aggregate.hasIncompletePnl,
         hasIncompleteMetrics: aggregate.hasIncompleteMetrics,
       }

@@ -28,10 +28,16 @@ import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
  *
  * @param {unknown} cost
  * @param {unknown} qty
- * @returns {number}
+ * @returns {number | null}
  */
 export function calculateHoldingCostBasis(cost, qty) {
-  return (parseFormattedNumber(cost) ?? 0) * (parseFormattedNumber(qty) ?? 0)
+  const parsedQty = parseFormattedNumber(qty)
+  if (parsedQty == null) return null
+  if (parsedQty <= 0) return 0
+  const parsedCost = parseFormattedNumber(cost)
+  if (parsedCost == null) return null
+  const result = parsedCost * parsedQty
+  return result === 0 ? 0 : result
 }
 
 /**
@@ -88,7 +94,7 @@ export function calculateHoldingUnrealizedPnl(price, qty, cost) {
   if (normalizedQty > 0 && parseFormattedNumber(cost) == null) return null
   return calculateUnrealizedPnlFromValueAndCost(
     calculateHoldingMarketValue(price, qty),
-    calculateHoldingCostBasis(cost, qty)
+    calculateHoldingCostBasis(cost, normalizedQty)
   )
 }
 
@@ -100,7 +106,7 @@ export function calculateHoldingUnrealizedPnl(price, qty, cost) {
  */
 export function calculateHoldingReturnPct(price, qty, cost) {
   const costBasis = calculateHoldingCostBasis(cost, qty)
-  if (costBasis <= 0) {
+  if (costBasis == null || costBasis <= 0) {
     // SWEEP-44 (zero/missing cost-basis boundary): a HELD position (qty>0) with a non-positive
     // or absent cost basis — gifted/stock-dividend shares (cost 0), missing cost data, or negative-cost
     // corruption — has an UNDEFINED return (gain ÷ 0), NOT a 0% breakeven. Return null so the

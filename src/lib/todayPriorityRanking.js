@@ -4,8 +4,10 @@ import {
   calculateChangePctFromPriceAndChange,
   calculateHoldingDayPnl,
   hasDayQuote,
+  isCashHolding,
   quoteDayWord,
 } from './dayValuation.js'
+import { isInvalidQtyLike } from './holdingDisplayMetrics.js'
 import { resolveOperationalTarget } from './targetConsensus.js'
 import { readTargetEligibility, targetCompositionLabel } from './targetEligibility.js'
 /**
@@ -117,6 +119,7 @@ import { readTargetEligibility, targetCompositionLabel } from './targetEligibili
  *   aggregateCounts?: Readonly<Partial<Record<PrioritySignalKind, number>>>,
  *   staleDataSummary?: StaleDataSummary | null,
  *   overflowSummary?: OverflowSummary | null,
+ *   missingDailyMoveCount?: number,
  *   generatedAt: string,
  * }} PrioritySnapshot
  */
@@ -216,6 +219,32 @@ function isInsiderCompressed(viewMode) {
   return value === 'insider-compressed' || value === 'insider'
 }
 
+function resolveDailyMovePct(holding) {
+  const direct = parseFormattedNumber(
+    holding?.dayQuote?.changePct ?? holding?.changePct ?? holding?.todayPct
+  )
+  if (direct != null) return direct
+  return calculateChangePctFromPriceAndChange(holding?.dayQuote?.price, holding?.dayQuote?.change)
+}
+
+function hasMissingDailyMoveData(holding, { allQuotesStale = false } = {}) {
+  if (allQuotesStale || !holding || typeof holding !== 'object') return false
+  if (isCashHolding(holding) || isInvalidQtyLike(holding)) return false
+  const qty = parseFormattedNumber(holding.qty)
+  if (!(qty != null && qty > 0)) return false
+  if (holding.dayQuote) {
+    if (!hasDayQuote(holding)) return true
+    if (!normalizeTradingDayKey(holding.dayQuote.day)) return false
+    return resolveDailyMovePct(holding) == null
+  }
+  const hasExplicitChangeField =
+    Object.prototype.hasOwnProperty.call(holding, 'changePct') ||
+    Object.prototype.hasOwnProperty.call(holding, 'todayPct') ||
+    Object.prototype.hasOwnProperty.call(holding, 'change')
+  if (!hasExplicitChangeField) return false
+  return resolveDailyMovePct(holding) == null
+}
+
 /**
  * Resolve date-qualified daily move info when a holding has a current, dated quote exceeding ±5%.
  * @param {*} holding
@@ -226,15 +255,7 @@ function resolveDailyMoveInfo(holding, { allQuotesStale = false, todayDay = null
   if (allQuotesStale || !hasDayQuote(holding)) return null
   const quoteDay = normalizeTradingDayKey(holding?.dayQuote?.day)
   if (!quoteDay) return null
-  let dailyPct = toNullableNumber(
-    holding?.dayQuote?.changePct ?? holding?.changePct ?? holding?.todayPct
-  )
-  if (dailyPct == null) {
-    dailyPct = calculateChangePctFromPriceAndChange(
-      holding?.dayQuote?.price,
-      holding?.dayQuote?.change
-    )
-  }
+  const dailyPct = resolveDailyMovePct(holding)
   if (dailyPct == null || Math.abs(dailyPct) < DAILY_MOVE_THRESHOLD_PCT) return null
   const resolvedToday = todayDay || formatTaipeiDate(new Date())
   const dayWord = quoteDayWord(quoteDay, '今天', resolvedToday)
@@ -590,9 +611,13 @@ export function rankTodayPriority({
   const urgentCandidates = []
   /** @type {Array<PriorityItem>} */
   const staleCandidates = []
+  let missingDailyMoveCount = 0
   for (const holding of Array.isArray(holdings) ? holdings : []) {
     const code = normalizeCode(holding?.code)
     if (!code) continue
+    if (hasMissingDailyMoveData(holding, { allQuotesStale })) {
+      missingDailyMoveCount += 1
+    }
     const dossier = dossierByCode.get(code) || {}
     const weight = positionWeight(holding, totalVal)
     const urgent = [
@@ -654,6 +679,7 @@ export function rankTodayPriority({
       aggregateCounts,
       staleDataSummary: staleCandidates.length > 0 ? { count: staleCandidates.length } : null,
       overflowSummary: null,
+      missingDailyMoveCount,
       generatedAt,
     }
   }
@@ -683,6 +709,7 @@ export function rankTodayPriority({
             totalCount: overflowTotalCount,
           }
         : null,
+    missingDailyMoveCount,
     generatedAt,
   }
 }

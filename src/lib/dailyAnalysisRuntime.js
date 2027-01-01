@@ -1516,17 +1516,23 @@ export function buildConcentrationRiskContext({
   const industryGroups = new Map()
   let totalValue = 0
   let missingPriceCount = 0
+  let invalidQtyCount = 0
 
   for (const h of items) {
+    if (isInvalidQtyLike(h)) {
+      invalidQtyCount += 1
+      continue
+    }
     const price = parseFormattedNumber(h.price ?? resolveHoldingPrice(h))
-    const qty = parseFormattedNumber(h.qty) ?? 0
+    const qty = parseFormattedNumber(h.qty)
     // ROOT (missing-price boundary): an unpriced held position has unknown market value —
     // exclude it from the weighting and disclose the count instead.
-    if (qty > 0 && !(price != null && price > 0)) {
+    if (qty != null && qty > 0 && !(price != null && price > 0)) {
       missingPriceCount += 1
       continue
     }
     const industry = String(h.industry || '').trim() || '其他'
+    if (qty == null) continue
     const value = calculateHoldingMarketValue(price, qty)
     totalValue += value
 
@@ -1539,9 +1545,17 @@ export function buildConcentrationRiskContext({
     group.value += value
   }
 
-  const missingNote = missingPriceCount > 0 ? ` · ${missingPriceCount} 檔缺收盤價未納入` : ''
+  const omittedParts = []
+  if (missingPriceCount > 0) omittedParts.push(`${missingPriceCount} 檔缺收盤價未納入`)
+  if (invalidQtyCount > 0) omittedParts.push(`${invalidQtyCount} 檔股數讀不到未納入`)
+  const missingNote = omittedParts.length > 0 ? ` · ${omittedParts.join('、')}` : ''
   if (totalValue === 0) {
-    return missingPriceCount > 0 ? `${missingPriceCount} 檔持股無收盤價，集中度無法計算` : ''
+    if (missingPriceCount > 0 && invalidQtyCount > 0) {
+      return `${missingPriceCount} 檔持股無收盤價、${invalidQtyCount} 檔股數讀不到，集中度無法計算`
+    }
+    if (missingPriceCount > 0) return `${missingPriceCount} 檔持股無收盤價，集中度無法計算`
+    if (invalidQtyCount > 0) return `${invalidQtyCount} 檔股數讀不到，集中度無法計算`
+    return ''
   }
 
   // Sort by raw value (not rounded percent) descending, with a stable

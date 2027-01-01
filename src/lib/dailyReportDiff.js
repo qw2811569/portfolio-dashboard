@@ -287,10 +287,27 @@ export function buildSameDayDailyReportDiff({ currentReport, analysisHistory = [
     })
   }
 
+  const oneSidedMissingTodayPnl = (previousPnl == null) !== (currentPnl == null)
+  const uncomparableItems = oneSidedMissingTodayPnl
+    ? [
+        {
+          key: 'totalTodayPnl',
+          label: '今日損益',
+          message: '今日損益：有一版沒有資料，沒辦法比',
+        },
+      ]
+    : []
+  const uncomparableSuffix =
+    uncomparableItems.length > 0
+      ? ` ${uncomparableItems.map((item) => item.message).join('；')}。`
+      : ''
+
   const summary =
     changes.length > 0
-      ? `同日已從 ${previousStageLabel} 升級到 ${currentStageLabel}，共有 ${changes.length} 項可感知更新。`
-      : `同日已從 ${previousStageLabel} 升級到 ${currentStageLabel}，但目前沒有偵測到實質差異。`
+      ? `同日已從 ${previousStageLabel} 升級到 ${currentStageLabel}，共有 ${changes.length} 項可感知更新。${uncomparableSuffix}`
+      : uncomparableItems.length > 0
+        ? `同日已從 ${previousStageLabel} 升級到 ${currentStageLabel}。${uncomparableItems.map((item) => item.message).join('；')}。`
+        : `同日已從 ${previousStageLabel} 升級到 ${currentStageLabel}，但目前沒有偵測到實質差異。`
 
   return {
     currentReport: resolvedCurrentReport,
@@ -298,6 +315,7 @@ export function buildSameDayDailyReportDiff({ currentReport, analysisHistory = [
     currentStageLabel,
     previousStageLabel,
     changes,
+    uncomparableItems,
     changeCount: changes.length,
     summary,
     rerunReason: resolvedCurrentReport?.rerunReason || null,

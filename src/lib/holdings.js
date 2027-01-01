@@ -59,7 +59,10 @@ export function resolveHoldingPrice(item, overridePrice = null) {
  */
 export function getHoldingCostBasis(item) {
   if (!item || typeof item !== 'object') return 0
-  return calculateHoldingCostBasis(item?.cost, item?.qty)
+  if (isInvalidQtyLike(item)) return null
+  const parsedQty = parseFormattedNumber(item?.qty)
+  if (parsedQty == null) return 0
+  return calculateHoldingCostBasis(item?.cost, parsedQty)
 }
 
 /**
@@ -224,8 +227,8 @@ export function normalizeHoldingRow(item, overridePrice = null) {
   const hasBooleanQty = typeof item.qty === 'boolean'
   const hasBooleanCost = typeof item.cost === 'boolean'
   const hasBooleanField = hasBooleanQty || hasBooleanCost
-  const hasInvalidQty = !hasBooleanQty && isInvalidQtyLike(item)
-  const rawQty = hasBooleanQty ? null : parseFormattedNumber(item.qty)
+  const hasInvalidQty = isInvalidQtyLike(item)
+  const rawQty = parseFormattedNumber(item.qty)
   const rawCost = hasBooleanCost ? null : parseFormattedNumber(item.cost)
   const qty = hasInvalidQty ? item.qty : (rawQty ?? 0)
   const hasUnreadableCost = typeof item.cost === 'string' && rawCost == null
@@ -511,7 +514,13 @@ export function getPortfolioValue(holdings, overridePrice = null) {
  */
 export function getPortfolioCost(holdings) {
   if (!Array.isArray(holdings)) return 0
-  return holdings.reduce((sum, item) => sum + getHoldingCostBasis(item), 0)
+  let total = 0
+  for (const item of holdings) {
+    const basis = getHoldingCostBasis(item)
+    if (basis == null) return null
+    total += basis
+  }
+  return total
 }
 
 /**

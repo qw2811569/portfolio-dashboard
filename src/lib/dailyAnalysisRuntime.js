@@ -34,7 +34,10 @@ import { getDailyPromptNewsKey } from './dailyPromptEventSelector.js'
 import { inferRowKind } from './dailyReportContract.js'
 import { normalizeEventType } from './eventTypeMeta.js'
 import { buildValuationSlice } from './holdingDetailDossier.js'
-import { calculateHoldingUnrealizedPnl } from './holdingMath.js'
+import {
+  calculateHoldingReturnPct,
+  calculateHoldingUnrealizedPnl,
+} from './holdingMath.js'
 import { isInvalidQtyLike, isMissingCostLike, isMissingPriceLike } from './holdingDisplayMetrics.js'
 import { computeTargetConsensus } from './targetConsensus.js'
 import { computeInstitutionalStreak } from './institutionalStreak.js'
@@ -456,6 +459,12 @@ export function buildDailyChanges({
           ? null
           : calculateHoldingUnrealizedPnl(usableMarketPrice, qty, cost)
       const roundedLiveTotalPnl = rawLiveTotalPnl == null ? null : Math.round(rawLiveTotalPnl)
+      const rawLiveTotalPct =
+        invalidQty || usableMarketPrice == null
+          ? null
+          : calculateHoldingReturnPct(usableMarketPrice, qty, cost)
+      const roundedLiveTotalPct =
+        rawLiveTotalPct == null ? null : Math.round(rawLiveTotalPct * 100) / 100
       return {
         code: holding.code,
         name: holding.name,
@@ -480,19 +489,19 @@ export function buildDailyChanges({
                 ? 0
                 : roundedLiveTotalPnl
               : getHoldingUnrealizedPnl(holding),
-        // SWEEP-44 (zero/missing cost-basis): mirror calculateHoldingReturnPct's contract exactly.
+        // SWEEP-44 (zero/missing cost-basis): delegate to canonical calculateHoldingReturnPct.
         // An EMPTY position (qty<=0, fully sold) has a legitimate 0 return. A HELD position (qty>0)
-        // with cost<=0 (gifted/配股, missing, or corrupt) has an UNDEFINED return → null: the
-        // marketPrice branch's `price / cost` would divide by 0 → Infinity (bonus P0), and the
-        // getter branch is already null. Only a held, costed position gets a real %.
+        // with cost<=0 (gifted/配股, missing, or corrupt) has an UNDEFINED return → null.
         totalPct: invalidQty
           ? null
-          : !(qty > 0)
-            ? 0
-            : !(cost != null && cost > 0)
-              ? null
-              : usableMarketPrice != null
-                ? Math.round((usableMarketPrice / cost - 1) * 10000) / 100
+          : usableMarketPrice != null
+            ? roundedLiveTotalPct === 0
+              ? 0
+              : roundedLiveTotalPct
+            : !(qty > 0)
+              ? 0
+              : !(cost != null && cost > 0)
+                ? null
                 : getHoldingReturnPct(holding),
       }
     })

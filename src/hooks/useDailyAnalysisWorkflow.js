@@ -16,6 +16,7 @@ import { summarizeTodayPnlCoverage } from '../lib/dailyPnlAggregate.js'
 import { formatHoldingDisplayValue, getHoldingDisplayMetric } from '../lib/holdingDisplayMetrics.js'
 import {
   calculateHoldingMarketValue,
+  calculateHoldingReturnPct,
   calculateHoldingUnrealizedPnl,
 } from '../lib/holdingMath.js'
 import {
@@ -455,7 +456,10 @@ export function mergeDailyQuoteIntoHolding(holding, marketPrice, resolveHoldingP
   const rawPnl = cost == null ? null : calculateHoldingUnrealizedPnl(price, qty, cost)
   const roundedPnl = rawPnl == null ? null : Math.round(rawPnl)
   const newPnl = roundedPnl === 0 ? 0 : roundedPnl
-  const newPct = cost != null && cost > 0 ? Math.round((price / cost - 1) * 10000) / 100 : null
+  const rawPct =
+    cost != null && cost > 0 ? calculateHoldingReturnPct(price, qty > 0 ? qty : 1, cost) : null
+  const roundedPct = rawPct == null ? null : Math.round(rawPct * 100) / 100
+  const newPct = roundedPct === 0 ? 0 : roundedPct
   return {
     ...holding,
     price,

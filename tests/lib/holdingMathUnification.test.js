@@ -2,8 +2,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   calculateHoldingMarketValue,
+  calculateHoldingReturnPct,
   calculateHoldingUnrealizedPnl,
 } from '../../src/lib/holdingMath.js'
+import { computePricePositionSummary } from '../../src/components/holdings/PricePositionBar.jsx'
 import { mergeDailyQuoteIntoHolding } from '../../src/hooks/useDailyAnalysisWorkflow.js'
 import { buildDailyChanges } from '../../src/lib/dailyAnalysisRuntime.js'
 import { buildStressTestSnapshot } from '../../src/lib/stressTestRuntime.js'
@@ -224,5 +226,63 @@ describe('PD-98 Rule 2: holding unrealized P&L canonicalization', () => {
       todayDay: '2026-12-23',
     })
     expect(ranked.items[0]?.sortValue).toBe(21600)
+  })
+})
+
+describe('PD-98 Rule 3: single-holding return pct canonicalization', () => {
+  it('routes mergeDailyQuoteIntoHolding, buildDailyChanges, and PricePositionBar through calculateHoldingReturnPct', () => {
+    // Canonical unrounded
+    expect(calculateHoldingReturnPct(4, 1, 3)).toBeCloseTo(33.3333333333, 6)
+    expect(calculateHoldingReturnPct(10.4, 1, 10)).toBeCloseTo(4, 10)
+    expect(calculateHoldingReturnPct(10, 1, 0)).toBeNull()
+    expect(calculateHoldingReturnPct(10, 1, null)).toBeNull()
+    expect(calculateHoldingReturnPct(10, null, 10)).toBe(0)
+    expect(calculateHoldingReturnPct('1,080', '1,000', '1,000')).toBeCloseTo(8, 10)
+    expect(calculateHoldingReturnPct(0.45, 500, 0.4)).toBeCloseTo(12.5, 10)
+
+    // mergeDailyQuoteIntoHolding rounds at write boundary to 2dp
+    const merged = mergeDailyQuoteIntoHolding({ code: '2330', qty: 1, cost: 3, price: 3 }, { price: 4 })
+    expect(merged.pct).toBe(33.33)
+    expect(
+      mergeDailyQuoteIntoHolding({ code: '2330', qty: 1, cost: 0, price: 3 }, { price: 4 }).pct
+    ).toBeNull()
+    expect(
+      mergeDailyQuoteIntoHolding(
+        { code: '2330', qty: '1,080', cost: '1,000', price: 1000 },
+        { price: '1,080' }
+      ).pct
+    ).toBe(8)
+
+    // buildDailyChanges rounds at saved-row boundary to 2dp
+    const changes = buildDailyChanges({
+      holdings: [
+        { code: '2330', name: '台積電', qty: 1, cost: 3, price: 3, type: '股票' },
+        { code: '2317', name: '鴻海', qty: 1, cost: 0, price: 3, type: '股票' },
+        { code: '2454', name: '聯發科', qty: 1, cost: null, price: 3, type: '股票' },
+        { code: '030001', name: '權證', qty: 500, cost: 0.4, price: 0.4, type: '權證' },
+      ],
+      priceMap: {
+        2330: { price: 4, yesterday: 3.6, change: 0.4, changePct: 11.11 },
+        2317: { price: 4, yesterday: 3.6, change: 0.4, changePct: 11.11 },
+        2454: { price: 4, yesterday: 3.6, change: 0.4, changePct: 11.11 },
+        '030001': { price: 0.45, yesterday: 0.4, change: 0.05, changePct: 12.5 },
+      },
+    })
+    expect(changes.find((c) => c.code === '2330')?.totalPct).toBe(33.33)
+    expect(changes.find((c) => c.code === '2317')?.totalPct).toBeNull()
+    expect(changes.find((c) => c.code === '2454')?.totalPct).toBeNull()
+    expect(changes.find((c) => c.code === '030001')?.totalPct).toBe(12.5)
+
+    // PricePositionBar keeps unrounded gainPct and rounds only display copy
+    const summary = computePricePositionSummary({ cost: 3, currentPrice: 4, targetPrice: null })
+    expect(summary.gainPct).toBeCloseTo(33.3333333333, 6)
+    expect(summary.text).toBe('+33.3% 超過成本')
+    const commaSummary = computePricePositionSummary({
+      cost: '1,000',
+      currentPrice: '1,080',
+      targetPrice: null,
+    })
+    expect(commaSummary.gainPct).toBeCloseTo(8, 10)
+    expect(computePricePositionSummary({ cost: 0, currentPrice: 4, targetPrice: null }).gainPct).toBeNull()
   })
 })

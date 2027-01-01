@@ -2,6 +2,8 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import {
   calculateHoldingCostBasis,
@@ -21,7 +23,10 @@ import {
   buildDailyChanges,
 } from '../../src/lib/dailyAnalysisRuntime.js'
 import { buildStressTestSnapshot } from '../../src/lib/stressTestRuntime.js'
-import { computeHoldingsAggregate } from '../../src/components/holdings/HoldingsAggregateOnlyPanel.jsx'
+import {
+  HoldingsAggregateOnlyPanel,
+  computeHoldingsAggregate,
+} from '../../src/components/holdings/HoldingsAggregateOnlyPanel.jsx'
 import {
   buildIndustryAllocation,
   buildRollCallGroupTotals,
@@ -848,6 +853,84 @@ describe('PD-98 Rule 6: holding day P&L canonicalization & unrounded-sum consist
       metricMode: 'today',
     })
     expect(legacyAgg.totalPnl).toBe(1)
+  })
+
+  it('Fix-2 Major 2: three 1-share -0.5 rows (-1.5 total) display -1 consistently across PDF, holdings page, and aggregate-only panel while keeping sub-1-yuan 2dp format', () => {
+    const negHoldings = [
+      {
+        code: '2330',
+        name: '台積電',
+        industry: '半導體',
+        qty: 1,
+        cost: 10,
+        price: 9.5,
+        type: '股票',
+      },
+      {
+        code: '2317',
+        name: '鴻海',
+        industry: '半導體',
+        qty: 1,
+        cost: 10,
+        price: 9.5,
+        type: '股票',
+      },
+      {
+        code: '2454',
+        name: '聯發科',
+        industry: '半導體',
+        qty: 1,
+        cost: 10,
+        price: 9.5,
+        type: '股票',
+      },
+    ]
+    const negPriceMap = {
+      2330: { price: 9.5, yesterday: 10, change: -0.5, changePct: -5 },
+      2317: { price: 9.5, yesterday: 10, change: -0.5, changePct: -5 },
+      2454: { price: 9.5, yesterday: 10, change: -0.5, changePct: -5 },
+    }
+    const negChanges = buildDailyChanges({ holdings: negHoldings, priceMap: negPriceMap })
+    const negCoverage = summarizeTodayPnlCoverage(negChanges)
+    expect(negCoverage.totalTodayPnl).toBe(-1)
+
+    const negReport = {
+      id: 'neg-half-report',
+      date: '2026/12/23',
+      marketDate: '2026-12-23',
+      analysisStage: 't1-confirmed',
+      analysisStatus: 'succeeded',
+      aiInsight: '摘要',
+      totalTodayPnl: negCoverage.totalTodayPnl,
+      pricedTodayPnlCount: negCoverage.pricedTodayPnlCount,
+      missingTodayPnlCount: negCoverage.missingTodayPnlCount,
+      changes: negChanges,
+    }
+
+    // PDF: cover, industry, theme group, roll-call group totals all -1
+    const negPayload = normalizeDailyPrintPayload({ dailyReport: negReport, holdings: negHoldings })
+    expect(negPayload.totalTodayPnl).toBe(-1)
+    expect(negPayload.industryAllocation[0]?.todayPnl).toBe(-1)
+    expect(negPayload.themeSections[0]?.groupContribution).toBe(-1)
+    expect(negPayload.rollCallGroupTotals?.ai_semi).toBe(-1)
+
+    // Standard holdings page header: -$1 (not -$2); sub-1-yuan row keeps 2dp (-$0.50)
+    const negGlance = summarizeHoldingsGlance(negHoldings, negReport, 'today')
+    expect(negGlance.netPnl).toBeCloseTo(-1.5, 10)
+    expect(formatSignedMoney(negGlance.netPnl)).toBe('-$1')
+    expect(formatSignedMoney(-0.5)).toBe('-$0.50')
+
+    // Aggregate-only panel renders −$1
+    const markup = renderToStaticMarkup(
+      createElement(HoldingsAggregateOnlyPanel, {
+        holdings: negHoldings,
+        dailyReport: negReport,
+        metricMode: 'today',
+      })
+    )
+    expect(markup).toContain('data-testid="aggregate-total-pnl"')
+    expect(markup).toContain('−$1')
+    expect(markup).not.toContain('−$2')
   })
 })
 

@@ -3,7 +3,12 @@ import { getHoldingMarketValue, getHoldingReturnPct, getHoldingUnrealizedPnl } f
 import { resolveRowExactTodayPnl } from './dailyPnlAggregate.js'
 import { hasDayQuote, summarizeDayValuation } from './dayValuation.js'
 import { isMissingPriceLike } from './holdingDisplayMetrics.js'
-import { parseFormattedNumber, roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
+import {
+  parseFormattedNumber,
+  roundDecimal,
+  roundForSignedDisplay,
+  toNullableNumber,
+} from './numericUtils.js'
 import { collectStopLossTriggered, isStopLossTriggered } from './stopLossState.js'
 
 export const HOLDINGS_GLANCE_METRIC_MODES = Object.freeze({
@@ -456,17 +461,22 @@ export function formatSignedMoney(value) {
   // 2026-06-02 W1-D-sign: 0 should display as `+$0`, matching canonical
   // formatSignedPct semantic in dailyReportHelpers.js (zero is
   // non-negative; bare `$0` without sign read as "unknown" to users).
-  // Sign from the display-rounded value so a fractionally-negative amount that rounds to $0 renders "+$0",
-  // never a misleading "-$0" (SCAN-R4 signed-zero root cause). 2dp is the finest money precision used below,
-  // so it flags zero exactly when the shown magnitude would be zero; abs>=1 never rounds to 0.
-  const rounded = roundForSignedDisplay(number, 2) ?? 0
-  const sign = rounded >= 0 ? '+' : '-'
+  // Sub-1-yuan amounts keep 2dp display with sign from roundForSignedDisplay(number, 2);
+  // whole-yuan amounts (>= 1 or 0) round WITH sign via roundDecimal(number, 0) first so
+  // negative half-yuan totals (-1.5 -> -$1) match PDF and aggregate-only surfaces.
   const abs = Math.abs(number)
-  const formatted =
-    abs > 0 && abs < 1
-      ? abs.toLocaleString('zh-TW', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-      : Math.round(abs).toLocaleString('zh-TW')
-  return `${sign}$${formatted}`
+  if (abs > 0 && abs < 1) {
+    const rounded = roundForSignedDisplay(number, 2) ?? 0
+    const sign = rounded >= 0 ? '+' : '-'
+    const formatted = abs.toLocaleString('zh-TW', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })
+    return `${sign}$${formatted}`
+  }
+  const roundedWhole = roundDecimal(number, 0) ?? 0
+  const sign = roundedWhole >= 0 ? '+' : '-'
+  return `${sign}$${Math.abs(roundedWhole).toLocaleString('zh-TW')}`
 }
 
 export function formatSignedPct(value) {

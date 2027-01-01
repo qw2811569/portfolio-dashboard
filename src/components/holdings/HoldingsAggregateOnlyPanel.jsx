@@ -2,7 +2,11 @@
 import { createElement as h } from 'react'
 import { C, alpha } from '../../theme.js'
 import { Card } from '../common'
-import { parseFormattedNumber, roundForSignedDisplay } from '../../lib/numericUtils.js'
+import {
+  parseFormattedNumber,
+  roundDecimal,
+  roundForSignedDisplay,
+} from '../../lib/numericUtils.js'
 import {
   hasDayQuote,
   isCashHolding,
@@ -229,15 +233,15 @@ export function computeHoldingsAggregate(holdings, options = {}) {
 
 function formatCurrency(value) {
   if (!Number.isFinite(value)) return '—'
-  const rounded = Math.round(value)
+  const rounded = roundDecimal(value, 0) ?? 0
   return `$${Math.abs(rounded).toLocaleString()}`
 }
 
 function formatSignedCurrency(value) {
   if (!Number.isFinite(value)) return '—'
-  const rounded = Math.round(value)
+  const rounded = roundDecimal(value, 0) ?? 0
   if (rounded === 0) return '$0'
-  return `${rounded > 0 ? '+' : '−'}${formatCurrency(value)}`
+  return `${rounded > 0 ? '+' : '−'}$${Math.abs(rounded).toLocaleString()}`
 }
 
 function formatSignedPct(value) {

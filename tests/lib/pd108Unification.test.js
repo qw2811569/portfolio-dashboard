@@ -64,6 +64,7 @@ import { buildWeeklyPdfData, buildWeeklyPdfDefinition } from '../../src/lib/week
 import { buildWeeklyPdfDataFromViewModel } from '../../src/lib/weeklyExportAdapters.js'
 import { formatDashboardSignedPct } from '../../src/components/overview/DashboardPanel.jsx'
 import { resolveStopLossState } from '../../src/lib/stopLossState.js'
+import { roundReturnPct } from '../../src/lib/holdingMath.js'
 import { buildTodayActions } from '../../src/lib/holdingsActionRail.js'
 import { pnlBand } from '../../src/lib/brainRuntime.js'
 
@@ -741,6 +742,14 @@ describe('PD-108 Group D: unified win/loss classification', () => {
 })
 
 describe('PD-108 fix-1b: threshold return-pct rounding parity (no missed stop-loss)', () => {
+  it('returns null on overflow and preserves normal half-step rounding', () => {
+    expect(roundReturnPct(1e308, 100)).toBeNull()
+    expect(roundReturnPct(100, 1e308)).toBeNull()
+    expect(roundReturnPct(1e304, 0.0001)).toBeNull()
+    expect(roundReturnPct(2050, 8000)).toBe(25.63)
+    expect(roundReturnPct(-2050, 8000)).toBe(-25.62)
+  })
+
   it('repro: exact -12% drawdowns (18.5->16.28, 36.75->32.34, 37->32.56, 73.5->64.68) always trigger stop-loss', () => {
     const cases = [
       { cost: 18.5, price: 16.28 },

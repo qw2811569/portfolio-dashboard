@@ -5,6 +5,10 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  buildEmptyTpexExRightsPayload,
+  buildEmptyTwseExRightsPayload,
+} from '../../fixtures/tpex-ex-rights-empty.js'
 
 const { queryFinMindDatasetMock } = vi.hoisted(() => ({
   queryFinMindDatasetMock: vi.fn(),
@@ -72,6 +76,7 @@ function scrubProductionIsolationEnv(env) {
     'TELEGRAM_API_BASE',
     'OPS_ALERT_DEDUPE_DIR',
     'STORAGE_PRIMARY_DAILY_EVENTS',
+    'STORAGE_PRIMARY_EX_RIGHTS',
     'STORAGE_PRIMARY_OPS_LAST_SUCCESS_PUBLIC',
     'STORAGE_PRIMARY_OPS_LAST_SUCCESS_PRIVATE',
     'STORAGE_PRIMARY_PORTFOLIO_HOLDINGS',
@@ -163,6 +168,7 @@ describe('W2-4 production isolation (no BLOB_READ_WRITE_TOKEN, no GITHUB_TOKEN, 
     process.env.STORAGE_LOCAL_DATA_DIR = dataDir
     process.env.CRON_LOCK_DIR = lockDir
     process.env.STORAGE_PRIMARY_DAILY_EVENTS = 'local'
+    process.env.STORAGE_PRIMARY_EX_RIGHTS = 'local'
     process.env.STORAGE_PRIMARY_OPS_LAST_SUCCESS_PUBLIC = 'local'
     process.env.STORAGE_PRIMARY_OPS_LAST_SUCCESS_PRIVATE = 'local'
 
@@ -189,6 +195,26 @@ describe('W2-4 production isolation (no BLOB_READ_WRITE_TOKEN, no GITHUB_TOKEN, 
       const href = String(url || '')
       if (/^https?:\/\/(127\.0\.0\.1|localhost)(:|\/)/i.test(href)) {
         return origFetch(url, init)
+      }
+      if (href.includes('TWT49U')) {
+        const payload = buildEmptyTwseExRightsPayload()
+        const raw = JSON.stringify(payload)
+        return {
+          ok: true,
+          status: 200,
+          text: async () => raw,
+          json: async () => payload,
+        }
+      }
+      if (href.includes('exDailyQ')) {
+        const payload = buildEmptyTpexExRightsPayload(href)
+        const raw = JSON.stringify(payload)
+        return {
+          ok: true,
+          status: 200,
+          text: async () => raw,
+          json: async () => payload,
+        }
       }
       if (href.includes('twse.com.tw')) {
         return {

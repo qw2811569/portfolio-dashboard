@@ -1,9 +1,14 @@
 // @ts-check
 /**
- * Shared test fixture helper for TPEx `exDailyQ` empty-OK responses.
- * Echoes the requested `startDate`~`endDate` ROC window as `YYYYMMDD~YYYYMMDD`
- * so `parseTpexBulletin` accepts the fixture under its strict range-echo contract.
+ * Shared test fixture helpers for official TWSE (`TWT49U`) and TPEx (`exDailyQ`)
+ * ex-rights empty-OK responses. TPEx echoes the requested `startDate`~`endDate`
+ * ROC window as `YYYYMMDD~YYYYMMDD` so `parseTpexBulletin` accepts the fixture
+ * under its strict range-echo contract.
  */
+
+export function buildEmptyTwseExRightsPayload() {
+  return { stat: '很抱歉，沒有符合條件的資料!' }
+}
 
 const TPEX_EX_RIGHTS_FIELDS = Object.freeze([
   '除權息日期',

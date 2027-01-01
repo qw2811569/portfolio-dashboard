@@ -57,7 +57,7 @@ import {
   normalizeHoldingMetrics,
 } from '../../src/lib/holdings.js'
 import { formatSignedMoney, summarizeHoldingsGlance } from '../../src/lib/holdingsGlanceMetrics.js'
-import { roundDecimal, roundForSignedDisplay } from '../../src/lib/numericUtils.js'
+import { roundDecimal } from '../../src/lib/numericUtils.js'
 import { buildResearchDossiers, buildResearchStocks } from '../../src/lib/researchRuntime.js'
 import { previewTradeApply } from '../../src/lib/tradeApply.js'
 import { rankTodayPriority } from '../../src/lib/todayPriorityRanking.js'
@@ -767,7 +767,72 @@ describe('PD-98 Major 3 & 4: decimal rounding boundary noise stripping (positive
     expect(normalizeHoldingMetrics({ code: '2330', qty: 1000, cost: 8, price: 10.05 }).pct).toBe(
       25.63
     )
-    expect(roundForSignedDisplay(calculateHoldingReturnPct(10.05, 1000, 8), 2)).toBe(25.63)
+    expect(roundDecimal(25.625, 2)).toBe(25.63)
+    expect(roundDecimal(-25.625, 2)).toBe(-25.62)
+    expect(Object.is(roundDecimal(-0.00001, 2), 0)).toBe(true)
+
+    // Report Major 3 counterexamples (must NOT lose 13th significant digit via toPrecision(12)):
+    // (a) 25,283 shares, cost 1000.4947, price 5000 -> exact 101,119,492.4999 -> 101,119,492
+    expect(roundDecimal(calculateHoldingUnrealizedPnl(5000, 25283, 1000.4947), 0)).toBe(101119492)
+    expect(
+      mergeDailyQuoteIntoHolding({ code: '2330', qty: 25283, cost: 1000.4947 }, { price: 5000 }).pnl
+    ).toBe(101119492)
+    expect(
+      normalizeHoldingMetrics({ code: '2330', qty: 25283, cost: 1000.4947, price: 5000 }).pnl
+    ).toBe(101119492)
+
+    // (b) 3,114 shares @ 1278.5927 + buy 9,707 @ 1450 fee 35 -> exact 1408.370849996... -> 1408.3708
+    expect(
+      roundDecimal(
+        calculateBuyWeightedAverageCost({
+          existingQty: 3114,
+          existingCost: 1278.5927,
+          buyQty: 9707,
+          buyPrice: 1450,
+          fee: 35,
+          tax: 0,
+        }),
+        4
+      )
+    ).toBe(1408.3708)
+
+    // (c) 7,854 shares @ 617.6124 + buy 470 @ 1925 fee 905, sell 6,010 @ 1915 -> realized 7,352,991.83
+    const counterexample3 = previewTradeApply({
+      holdings: [
+        { code: '2330', name: '台積電', qty: 7854, cost: 617.6124, price: 1915, type: '股票' },
+      ],
+      trades: [
+        {
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 470,
+          price: 1925,
+          fee: 905,
+          tax: 0,
+          date: '2026-12-23',
+          time: '09:05',
+        },
+        {
+          code: '2330',
+          name: '台積電',
+          action: '賣出',
+          qty: 6010,
+          price: 1915,
+          fee: 0,
+          tax: 0,
+          date: '2026-12-23',
+          time: '10:05',
+        },
+      ],
+    })
+    expect(counterexample3.realizedPnl).toBe(7352991.83)
+
+    // (d) 1,250 shares, cost 49.9956, price 50 -> exact 5.5 -> 6
+    expect(roundDecimal(calculateHoldingUnrealizedPnl(50, 1250, 49.9956), 0)).toBe(6)
+    expect(
+      mergeDailyQuoteIntoHolding({ code: '2330', qty: 1250, cost: 49.9956 }, { price: 50 }).pnl
+    ).toBe(6)
 
     const negPctChanges = buildDailyChanges({
       holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 8, price: 8, type: '股票' }],
@@ -843,6 +908,63 @@ describe('PD-98 Major 3 & 4: decimal rounding boundary noise stripping (positive
     })
     expect(negBatch.after[0]?.cost).toBe(13.075)
     expect(negBatch.realizedPnl).toBe(-2.07)
+  })
+
+  it('matches exact BigInt decimal rounding across 3,000 fixed-seed randomized P&L cases including exact half-yuan boundaries', () => {
+    // Exact half-toward-+Infinity for rational num / den (den > 0n)
+    const roundHalfUpBigInt = (num, den) => {
+      let q = num / den
+      let r = num % den
+      if (r < 0n) {
+        q -= 1n
+        r += den
+      }
+      return r * 2n >= den ? q + 1n : q
+    }
+
+    let seed = 0x20270102
+    const nextRand = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      return seed
+    }
+
+    let mismatches = 0
+    for (let i = 0; i < 3000; i += 1) {
+      let qty
+      let priceScaled // price * 100 (2dp)
+      let costScaled // cost * 10000 (4dp)
+      if (i % 3 === 0) {
+        // Construct exact half-yuan P&L: e.g. odd qty * (0.5 + integer) or 1250 * 0.0044 etc.
+        qty = (nextRand() % 500000) * 2 + 1
+        const baseCent = (nextRand() % 400000) + 100
+        const sign = i % 2 === 0 ? 1 : -1
+        priceScaled = baseCent
+        costScaled = baseCent * 100 - sign * 5000 // diff = +/-0.5 exactly
+        if (costScaled <= 0) costScaled = 5000
+      } else if (i % 3 === 1) {
+        // Near half-yuan (4dp cost +/- 0.0001) on large quantities up to 999,999
+        qty = (nextRand() % 999999) + 1
+        const baseCent = (nextRand() % 500000) + 100
+        priceScaled = baseCent
+        costScaled = baseCent * 100 + ((nextRand() % 20001) - 10000)
+        if (costScaled <= 0) costScaled = 1
+      } else {
+        // General wide range
+        qty = (nextRand() % 999999) + 1
+        priceScaled = (nextRand() % 500000) + 1
+        costScaled = (nextRand() % 50000000) + 1
+      }
+
+      const price = priceScaled / 100
+      const cost = costScaled / 10000
+      const actual = roundDecimal(calculateHoldingUnrealizedPnl(price, qty, cost), 0)
+      const exactNum = BigInt(qty) * (BigInt(priceScaled) * 100n - BigInt(costScaled))
+      const expected = roundHalfUpBigInt(exactNum, 10000n)
+      if (actual == null || BigInt(actual) !== expected) {
+        mismatches += 1
+      }
+    }
+    expect(mismatches).toBe(0)
   })
 })
 
@@ -1032,5 +1154,117 @@ describe('PD-98 Rule 8: buy weighted-average cost canonicalization', () => {
       ],
     })
     expect(preview.realizedPnl).toBe(2000)
+  })
+
+  it('Rule 4 persisted 4dp average-cost parity: matches legacy Math.round(x * 10000) / 10000 on report examples and 3,000 fixed-seed trades', () => {
+    // Report Major 4 counterexamples: must persist 10.0087 and 100.0501 verbatim
+    const ex1 = applyTradeEntryToHoldings([], {
+      code: '2330',
+      name: '台積電',
+      action: '買進',
+      qty: 800,
+      price: 10,
+      fee: 7,
+      tax: 0,
+      date: '2026-12-23',
+    })
+    expect(ex1[0]?.cost).toBe(10.0087)
+
+    const ex2 = applyTradeEntryToHoldings(
+      [{ code: '2330', name: '台積電', qty: 1000, cost: 100.0003, price: 100, type: '股票' }],
+      {
+        code: '2330',
+        name: '台積電',
+        action: '買進',
+        qty: 1000,
+        price: 100,
+        fee: 100,
+        tax: 0,
+        date: '2026-12-23',
+      }
+    )
+    expect(ex2[0]?.cost).toBe(100.0501)
+
+    const ex2Preview = previewTradeApply({
+      holdings: [
+        { code: '2330', name: '台積電', qty: 1000, cost: 100.0003, price: 100, type: '股票' },
+      ],
+      trades: [
+        {
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 1000,
+          price: 100,
+          fee: 100,
+          tax: 0,
+          date: '2026-12-23',
+          time: '09:05',
+        },
+        {
+          code: '2330',
+          name: '台積電',
+          action: '賣出',
+          qty: 500,
+          price: 105,
+          fee: 0,
+          tax: 0,
+          date: '2026-12-23',
+          time: '10:05',
+        },
+      ],
+    })
+    expect(ex2Preview.after[0]?.cost).toBe(100.0501)
+    expect(ex2Preview.trades[1]?.realizedCost).toBe(100.0501)
+
+    // 鎖住存檔相容，不是第二份規則
+    const legacyRoundMoney = (value) => Math.round(value * 10000) / 10000
+    const legacyApplyTrade = (currentQty, currentCost, trade) => {
+      if (trade.action === '買進') {
+        const nextQty = currentQty + trade.qty
+        const totalCost = currentQty * currentCost + (trade.qty * trade.price + trade.fee)
+        return { qty: nextQty, cost: legacyRoundMoney(totalCost / nextQty) }
+      }
+      const nextQty = Math.max(0, currentQty - trade.qty)
+      return { qty: nextQty, cost: nextQty > 0 ? currentCost : 0 }
+    }
+
+    let seed = 0x51a7c0de
+    const nextRand = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      return seed
+    }
+
+    let holdings = []
+    let legacyQty = 0
+    let legacyCost = 0
+    let diffs = 0
+    for (let i = 0; i < 3000; i += 1) {
+      const canSell = legacyQty > 0 && nextRand() % 3 === 0
+      const qty = canSell ? (nextRand() % legacyQty) + 1 : (nextRand() % 5000) + 1
+      const price = ((nextRand() % 200000) + 10) / 100
+      const fee = nextRand() % 500
+      const trade = {
+        code: '2330',
+        name: '台積電',
+        action: canSell ? '賣出' : '買進',
+        qty,
+        price,
+        fee,
+        tax: 0,
+        date: '2026-12-23',
+      }
+      holdings = applyTradeEntryToHoldings(holdings, trade)
+      const legacyNext = legacyApplyTrade(legacyQty, legacyCost, trade)
+      legacyQty = legacyNext.qty
+      legacyCost = legacyNext.cost
+      const actualRow = holdings.find((h) => h.code === '2330')
+      const actualCost = actualRow ? actualRow.cost : 0
+      const actualQty = actualRow ? actualRow.qty : 0
+      if (actualQty !== legacyQty || actualCost !== legacyCost) {
+        diffs += 1
+      }
+    }
+    expect(diffs).toBe(0)
   })
 })

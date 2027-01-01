@@ -133,9 +133,10 @@ export function roundDecimal(value, digits = 0) {
   if (number == null) return null
   const factor = 10 ** digits
   const scaled = number * factor
-  const cleaned =
-    Math.abs(scaled) < 1e12 ? (toNullableNumber(scaled.toPrecision(12)) ?? scaled) : scaled
-  const rounded = Math.round(cleaned) / factor
+  const floor = Math.floor(scaled)
+  // 價格最多兩位、成本最多四位小數，真的金額離半元不是 0 就至少萬分之一；百萬分之一以內只會是浮點誤差。
+  const rounded =
+    (Math.abs(scaled - (floor + 0.5)) < 1e-6 ? floor + 1 : Math.round(scaled)) / factor
   return rounded === 0 ? 0 : rounded
 }
 
@@ -153,12 +154,8 @@ export function roundDecimal(value, digits = 0) {
  * @returns {number | null}
  */
 export function roundForSignedDisplay(value, digits = 1) {
-  const rawNumber = toNullableNumber(value)
-  if (rawNumber == null) return null
-  const number =
-    Math.abs(rawNumber) < 1e12
-      ? (toNullableNumber(rawNumber.toPrecision(12)) ?? rawNumber)
-      : rawNumber
+  const number = toNullableNumber(value)
+  if (number == null) return null
   const rounded = Number(number.toFixed(digits))
   // `-0 === 0` is true, so this returns a positive zero and normalizes the sign for the -0 case.
   return rounded === 0 ? 0 : rounded

@@ -472,7 +472,7 @@ function withSaleResult(rows, trade, exactAverageCost) {
   return {
     ...rest,
     realized: roundDecimal(rest.qty * (rest.price - averageCost), 2),
-    realizedCost: roundDecimal(averageCost, 4),
+    realizedCost: Math.round(averageCost * 10000) / 10000,
   }
 }
 

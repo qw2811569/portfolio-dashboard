@@ -309,7 +309,7 @@ function inferHoldingTypeFromTrade(trade = {}) {
 }
 
 function roundMoney(value) {
-  return roundDecimal(value, 4) ?? 0
+  return Math.round(value * 10000) / 10000
 }
 
 function normalizeCodeKey(code) {

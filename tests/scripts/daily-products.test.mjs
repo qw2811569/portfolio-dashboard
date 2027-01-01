@@ -23,6 +23,36 @@ const twt48uFixture = fs.readFileSync(
 function stubOfficialTwseFetch() {
   fetch.mockImplementation(async (input) => {
     const href = String(input || '')
+    if (href.includes('TWT49U')) {
+      return new Response(JSON.stringify({ stat: '很抱歉，沒有符合條件的資料!' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    if (href.includes('exDailyQ')) {
+      return new Response(
+        JSON.stringify({
+          stat: 'ok',
+          tables: [
+            {
+              totalCount: 0,
+              fields: [
+                '除權息日期',
+                '代號',
+                '名稱',
+                '現金股利',
+                '每仟股無償配股',
+                '現金增資股數',
+                '按持股比例仟股認購',
+                '權/息',
+              ],
+              data: [],
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      )
+    }
     if (href.includes('twse.com.tw')) {
       return new Response(twt48uFixture, {
         status: 200,

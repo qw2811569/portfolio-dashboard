@@ -1,0 +1,286 @@
+// @vitest-environment node
+// PD-102: end-to-end scheduler honesty tests (run-cron / executeJob).
+// Fixed clock: 2026-12-30 (Wed) for trading-day runs; 2027-01-01 (Fri) for market holiday.
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { runCron } from '../../scripts/cron/run-cron.mjs'
+import { executeJob } from '../../scripts/cron/jobs.mjs'
+import {
+  buildTrackedStocksSnapshot,
+  writeTrackedStocksSnapshot,
+} from '../../api/_lib/tracked-stocks.js'
+import { clearCache } from '../../api/_lib/cache.js'
+
+const DAY = '2026-12-30'
+const HOLIDAY = '2027-01-01'
+const TWT48U_FIXTURE = fs.readFileSync(
+  path.resolve(process.cwd(), 'tests/fixtures/event-calendar/twt48u-20261223.json'),
+  'utf8'
+)
+const TWT49U_FIELDS = [
+  '資料日期',
+  '股票代號',
+  '除權息前收盤價',
+  '除權息參考價',
+  '權/息',
+  '權值+息值',
+  '詳細資料',
+]
+const TPEX_EX_FIELDS = [
+  '除權息日期',
+  '代號',
+  '名稱',
+  '現金股利',
+  '每仟股無償配股',
+  '現金增資股數',
+  '按持股比例仟股認購',
+  '權/息',
+]
+
+function jsonResponse(payload, status = 200) {
+  const body = typeof payload === 'string' ? payload : JSON.stringify(payload)
+  return new Response(body, {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
+}
+
+function readJson(root, rel) {
+  return JSON.parse(fs.readFileSync(path.join(root, rel), 'utf8'))
+}
+
+function stripTimestamps(value) {
+  if (Array.isArray(value)) return value.map(stripTimestamps)
+  if (value && typeof value === 'object') {
+    const out = {}
+    for (const [k, v] of Object.entries(value)) {
+      if (
+        k === 'generatedAt' ||
+        k === 'fetchedAt' ||
+        k === 'checkedAt' ||
+        k === 'finishedAt' ||
+        k === 'lastSuccessAt' ||
+        k === 'lastAttemptAt' ||
+        k === 'updatedAt'
+      ) {
+        continue
+      }
+      out[k] = stripTimestamps(v)
+    }
+    return out
+  }
+  return value
+}
+
+describe('PD-102 T1: collect-daily-events ex-rights & cursor honesty', () => {
+  let root = ''
+  const now = new Date('2026-12-30T16:10:00+08:00')
+  const holidayNow = new Date('2027-01-01T16:10:00+08:00')
+
+  beforeEach(async () => {
+    clearCache()
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'pd102-t1-'))
+    vi.stubEnv('PD_STORAGE_LOCAL_ONLY', '1')
+    vi.stubEnv('STORAGE_LOCAL_DATA_DIR', root)
+    vi.stubEnv('WORKSPACE_ROOT', root)
+    vi.stubEnv('CRON_LOCK_DIR', '')
+    vi.stubEnv('EVENT_COLLECTION_CODES', '')
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(now)
+    fs.writeFileSync(
+      path.join(root, 'holdings.json'),
+      JSON.stringify([{ code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' }]),
+      'utf8'
+    )
+    await writeTrackedStocksSnapshot(
+      'me',
+      buildTrackedStocksSnapshot({
+        portfolioId: 'me',
+        stocks: [{ code: '2330', name: '台積電', type: '股票' }],
+        now,
+      })
+    )
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+    fs.rmSync(root, { recursive: true, force: true })
+  })
+
+  function installFetch({ twseExMode = 'ok', tpexExMode = 'ok' } = {}) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input) => {
+        const url = String(input || '')
+        if (url.includes('TWT48U')) return jsonResponse(TWT48U_FIXTURE)
+        if (url.includes('TWT49U')) {
+          if (twseExMode === 'fail') return jsonResponse({ error: 'down' }, 503)
+          if (twseExMode === 'empty') {
+            return jsonResponse({ stat: '很抱歉，沒有符合條件的資料!' })
+          }
+          return jsonResponse({
+            stat: 'OK',
+            strDate: '20261220',
+            endDate: '20261230',
+            fields: TWT49U_FIELDS,
+            data: [['115年12月24日', '2330', '1000', '996', '息', '4.0', '2330,20261224']],
+          })
+        }
+        if (url.includes('exDailyQ')) {
+          if (tpexExMode === 'fail') return jsonResponse({ error: 'down' }, 503)
+          if (tpexExMode === 'empty') {
+            return jsonResponse({
+              date: '20261220~20261230',
+              stat: 'ok',
+              tables: [{ totalCount: 0, fields: TPEX_EX_FIELDS, data: [] }],
+            })
+          }
+          return jsonResponse({
+            date: '20261220~20261230',
+            stat: 'ok',
+            tables: [
+              {
+                totalCount: 1,
+                fields: TPEX_EX_FIELDS,
+                data: [['115/12/28', '2454', '聯發科', '2.5', '0', '0', '0', '除息']],
+              },
+            ],
+          })
+        }
+        if (url.includes('api.finmindtrade.com')) {
+          const parsed = new URL(url)
+          const dataset = parsed.searchParams.get('dataset')
+          const startDate = parsed.searchParams.get('start_date')
+          if (dataset === 'TaiwanStockNews' && startDate === '2026-12-22') {
+            return jsonResponse({
+              status: 200,
+              msg: 'success',
+              data: [
+                {
+                  date: '2026-12-22 10:00:00',
+                  title: '台積電1/14法說會登場',
+                  link: 'https://example.com/tsmc-2026-12-22',
+                },
+              ],
+            })
+          }
+          return jsonResponse({ status: 200, msg: 'success', data: [] })
+        }
+        return jsonResponse({}, 503)
+      })
+    )
+  }
+
+  it('fails without cron-runs when TPEX ex-rights fails, saves events & TWSE, and retry matches a clean single run', async () => {
+    // Baseline: clean single run in an isolated root
+    const cleanRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pd102-t1-clean-'))
+    try {
+      vi.stubEnv('STORAGE_LOCAL_DATA_DIR', cleanRoot)
+      vi.stubEnv('WORKSPACE_ROOT', cleanRoot)
+      fs.writeFileSync(
+        path.join(cleanRoot, 'holdings.json'),
+        JSON.stringify([{ code: '2330', name: '台積電', qty: 1000, cost: 900, type: '股票' }]),
+        'utf8'
+      )
+      await writeTrackedStocksSnapshot(
+        'me',
+        buildTrackedStocksSnapshot({
+          portfolioId: 'me',
+          stocks: [{ code: '2330', name: '台積電', type: '股票' }],
+          now,
+        })
+      )
+      installFetch({ twseExMode: 'ok', tpexExMode: 'ok' })
+      expect(await runCron(['collect-daily-events'], { now, execute: executeJob })).toBe(0)
+      const cleanEvents = stripTimestamps(readJson(cleanRoot, 'daily-events/latest.json'))
+      const cleanExRights = stripTimestamps(readJson(cleanRoot, 'ex-rights/latest.json'))
+
+      // Real test root: attempt 1 fails TPEX ex-rights, attempt 2 succeeds
+      vi.stubEnv('STORAGE_LOCAL_DATA_DIR', root)
+      vi.stubEnv('WORKSPACE_ROOT', root)
+      clearCache()
+      installFetch({ twseExMode: 'ok', tpexExMode: 'fail' })
+
+      const firstExit = await runCron(['collect-daily-events'], { now, execute: executeJob })
+      expect(firstExit).toBe(3)
+      expect(fs.existsSync(path.join(root, 'cron-runs/collect-daily-events', `${DAY}.json`))).toBe(
+        false
+      )
+      expect(readJson(root, 'last-success-collect-daily-events.json').lastAttemptStatus).toBe(
+        'failed'
+      )
+      // Events and the successful TWSE ex-rights side are still saved on disk
+      const eventsAfterFail = readJson(root, 'daily-events/latest.json')
+      expect(
+        eventsAfterFail.events.some(
+          (e) => e.source === 'finmind-news' && e.date === '2027-01-14'
+        )
+      ).toBe(true)
+      const exAfterFail = readJson(root, 'ex-rights/latest.json')
+      expect(exAfterFail.sources.twse.ok).toBe(true)
+      expect(exAfterFail.sources.tpex.ok).toBe(false)
+      expect(exAfterFail.results.some((r) => r.market === 'twse' && r.code === '2330')).toBe(true)
+
+      // Same-day retry after TPEX recovers
+      clearCache()
+      vi.setSystemTime(new Date('2026-12-30T16:40:00+08:00'))
+      installFetch({ twseExMode: 'ok', tpexExMode: 'ok' })
+      const secondExit = await runCron(['collect-daily-events'], {
+        now: new Date('2026-12-30T16:40:00+08:00'),
+        execute: executeJob,
+      })
+      expect(secondExit).toBe(0)
+      expect(fs.existsSync(path.join(root, 'cron-runs/collect-daily-events', `${DAY}.json`))).toBe(
+        true
+      )
+      expect(readJson(root, 'last-success-collect-daily-events.json').lastAttemptStatus).toBe(
+        'success'
+      )
+      expect(stripTimestamps(readJson(root, 'daily-events/latest.json'))).toEqual(cleanEvents)
+      expect(stripTimestamps(readJson(root, 'ex-rights/latest.json'))).toEqual(cleanExRights)
+    } finally {
+      fs.rmSync(cleanRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('succeeds when both TWSE and TPEX honestly report empty ex-rights (no data that day)', async () => {
+    installFetch({ twseExMode: 'empty', tpexExMode: 'empty' })
+    const exitCode = await runCron(['collect-daily-events'], { now, execute: executeJob })
+    expect(exitCode).toBe(0)
+    expect(fs.existsSync(path.join(root, 'cron-runs/collect-daily-events', `${DAY}.json`))).toBe(
+      true
+    )
+    expect(readJson(root, 'last-success-collect-daily-events.json').lastAttemptStatus).toBe(
+      'success'
+    )
+  })
+
+  it('fails when TWSE ex-rights fails even if TPEX succeeds', async () => {
+    installFetch({ twseExMode: 'fail', tpexExMode: 'ok' })
+    const exitCode = await runCron(['collect-daily-events'], { now, execute: executeJob })
+    expect(exitCode).toBe(3)
+    expect(fs.existsSync(path.join(root, 'cron-runs/collect-daily-events', `${DAY}.json`))).toBe(
+      false
+    )
+    expect(readJson(root, 'last-success-collect-daily-events.json').lastAttemptStatus).toBe(
+      'failed'
+    )
+  })
+
+  it('skips cleanly (exit 0) on 2027-01-01 market holiday', async () => {
+    vi.setSystemTime(holidayNow)
+    installFetch({ twseExMode: 'fail', tpexExMode: 'fail' })
+    const reports = []
+    const exitCode = await runCron(['collect-daily-events'], {
+      now: holidayNow,
+      execute: executeJob,
+      report: (line) => reports.push(line),
+    })
+    expect(exitCode).toBe(0)
+    expect(reports).toEqual([`collect-daily-events ${HOLIDAY} skipped`])
+  })
+})

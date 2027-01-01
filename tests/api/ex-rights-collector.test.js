@@ -393,7 +393,8 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
     expect(saved.results.find((r) => r.market === 'twse' && r.code === '2330')).toBeTruthy()
     expect(saved.results.find((r) => r.market === 'tpex' && r.code === '5314')).toBeTruthy()
 
-    // runDailyEventsJob stays 200 even when collectExRights throws
+    // PD-102 T1: runDailyEventsJob fails (500 / ok:false) when collectExRights throws,
+    // while still persisting the collected daily-events snapshot for same-day retry.
     globalThis.fetch = vi.fn(async (input) => {
       if (String(input).includes('TWT48U')) return jsonResponse(twt48uRaw)
       return jsonResponse({}, 503)
@@ -407,8 +408,8 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
         throw new Error('ex-rights boom')
       },
     })
-    expect(dailyRes.status).toBe(200)
-    expect(dailyRes.body.ok).toBe(true)
+    expect(dailyRes.status).toBe(500)
+    expect(dailyRes.body.ok).toBe(false)
     expect(dailyRes.body.exRights.twse.ok).toBe(false)
     expect(dailyRes.body.exRights.tpex.ok).toBe(false)
   })

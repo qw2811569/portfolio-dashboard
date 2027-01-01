@@ -105,6 +105,32 @@ describe('E7 daily 16:10 meeting event persistence', () => {
           json: async () => JSON.parse(twt48uBody),
         }
       }
+      if (url.includes('TWT49U')) {
+        const body = JSON.stringify({ stat: '很抱歉，沒有符合條件的資料!' })
+        return { ok: true, status: 200, text: async () => body, json: async () => JSON.parse(body) }
+      }
+      if (url.includes('exDailyQ')) {
+        const body = JSON.stringify({
+          stat: 'ok',
+          tables: [
+            {
+              totalCount: 0,
+              fields: [
+                '除權息日期',
+                '代號',
+                '名稱',
+                '現金股利',
+                '每仟股無償配股',
+                '現金增資股數',
+                '按持股比例仟股認購',
+                '權/息',
+              ],
+              data: [],
+            },
+          ],
+        })
+        return { ok: true, status: 200, text: async () => body, json: async () => JSON.parse(body) }
+      }
       return { ok: false, status: 503, text: async () => '', json: async () => ({}) }
     })
   })

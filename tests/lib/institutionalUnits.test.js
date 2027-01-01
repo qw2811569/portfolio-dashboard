@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import {
   INSTITUTIONAL_WINDOW_DAYS,
+  institutionalComponentShares,
   institutionalRowNetShares,
   resolveInstitutionalTradingWindow,
   sharesToLots,
   sumInstitutionalLots,
   sumInstitutionalNetShares,
 } from '../../src/lib/institutionalUnits.js'
+import { computeInstitutionalStreak } from '../../src/lib/institutionalStreak.js'
+import { buildHoldingDetailDossier } from '../../src/lib/holdingDetailDossier.js'
+import {
+  buildTaiwanMarketSignals,
+  formatTaiwanMarketSignals,
+} from '../../src/lib/dailyAnalysisRuntime.js'
 
 const COMPLETE_5D_ROWS = [
   { date: '2026-11-12', foreign: 1_000_000, investment: 200_000, dealer: -50_000 },
@@ -310,5 +317,89 @@ describe('PD-92 institutional 5 trading-day window contract', () => {
       duplicateDates: [],
     })
     expect(sumInstitutionalNetShares(boundaryRows, 'total', 5)).toBeNull()
+  })
+})
+
+describe('Fix-10 Major 3 · formatted institutional flow consistency across every surface', () => {
+  const buildRows = (latestForeign) => [
+    { date: '2026-05-04', foreign: 100, investment: 0, dealer: 0 },
+    { date: '2026-05-05', foreign: 100, investment: 0, dealer: 0 },
+    { date: '2026-05-06', foreign: 100, investment: 0, dealer: 0 },
+    { date: '2026-05-07', foreign: 100, investment: 0, dealer: 0 },
+    { date: '2026-05-08', foreign: latestForeign, investment: 0, dealer: 0 },
+  ]
+
+  const evaluateAllSurfaces = (rows) => {
+    const streak = computeInstitutionalStreak(rows)
+    const foreign5dLots = sumInstitutionalLots(rows, 'foreign', 5)
+    const total5dLots = sumInstitutionalLots(rows, 'total', 5)
+    const holdings = [
+      { code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950, type: '股票' },
+    ]
+    const rawDossier = {
+      code: '2330',
+      name: '台積電',
+      position: { price: 950 },
+      finmind: { institutional: rows },
+    }
+    const detail = buildHoldingDetailDossier({
+      now: new Date('2026-05-08T12:00:00Z'),
+      code: '2330',
+      holdings,
+      holdingDossiers: [rawDossier],
+      dailyReport: null,
+      researchHistory: [],
+    })
+    const signals = buildTaiwanMarketSignals({
+      holdings,
+      dossiers: [rawDossier],
+      newsEvents: [],
+      today: '2026-05-08',
+    })
+    const promptText = formatTaiwanMarketSignals(signals, {
+      now: new Date('2026-05-08T12:00:00Z'),
+    })
+    return {
+      foreignStreakDays: streak.foreignStreakDays,
+      foreign5dLots,
+      total5dLots,
+      dossierFlowCount: detail.institutionalFlow?.series?.length ?? 0,
+      dossierPresentDays: detail.institutionalFlow?.presentDays ?? 0,
+      dossierTotal5d: detail.institutionalFlow?.total5d ?? null,
+      signalForeign5d: signals[0]?.institutionalFlow5d?.foreign ?? null,
+      promptText,
+    }
+  }
+
+  it('reads comma-formatted foreign "1,080" identically to 1080 across streak, 5d lots, dossier, and AI prompt', () => {
+    const formattedOut = evaluateAllSurfaces(buildRows('1,080'))
+    const numericOut = evaluateAllSurfaces(buildRows(1080))
+
+    expect(formattedOut).toEqual(numericOut)
+    expect(formattedOut.foreignStreakDays).toBe(5)
+    expect(formattedOut.foreign5dLots).toBe(1.48)
+    expect(formattedOut.total5dLots).toBe(1.48)
+    expect(formattedOut.dossierFlowCount).toBe(5)
+    expect(formattedOut.dossierTotal5d).toBe(1.48)
+    expect(formattedOut.signalForeign5d).toBe(1.48)
+    expect(formattedOut.promptText).toContain('外資 1')
+    expect(formattedOut.promptText).toContain('外資連 5 買')
+    expect(formattedOut.promptText).not.toContain('外資 NA')
+  })
+
+  it('reads formatted trust, dealer, and explicit total while keeping boolean/—/"" as null', () => {
+    expect(
+      institutionalComponentShares({ investment: '1,080', dealer: '-2,040' }, 'investment')
+    ).toBe(1080)
+    expect(institutionalComponentShares({ investment: '1,080', dealer: '-2,040' }, 'dealer')).toBe(
+      -2040
+    )
+    expect(institutionalRowNetShares({ total: '1,480' })).toBe(1480)
+
+    for (const bad of [true, false, '—', '']) {
+      expect(institutionalComponentShares({ foreign: bad }, 'foreign')).toBeNull()
+      expect(institutionalRowNetShares({ total: bad })).toBeNull()
+      expect(sumInstitutionalLots(buildRows(bad), 'foreign', 5)).toBeNull()
+    }
   })
 })

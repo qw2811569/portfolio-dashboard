@@ -2,7 +2,7 @@
 
 import { storageDateDaysAgo } from './datetime.js'
 import { isTradingDay, normalizeTradingDayKey, resolveLastTradingDayKey } from './market.js'
-import { toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
 
 export const INSTITUTIONAL_WINDOW_DAYS = 5
 
@@ -152,7 +152,7 @@ export function sharesToLots(shares) {
 export function institutionalComponentShares(row = {}, component) {
   const aliases = COMPONENT_ALIASES[component] || []
   for (const key of aliases) {
-    const value = toNullableNumber(row?.[key])
+    const value = parseFormattedNumber(row?.[key])
     if (value != null) return value
   }
   return null
@@ -163,7 +163,7 @@ export function institutionalComponentShares(row = {}, component) {
  * @returns {number | null}
  */
 export function institutionalRowNetShares(row = {}) {
-  const explicitTotal = toNullableNumber(row?.total)
+  const explicitTotal = parseFormattedNumber(row?.total)
   if (explicitTotal != null) return explicitTotal
 
   const foreign = institutionalComponentShares(row, 'foreign')

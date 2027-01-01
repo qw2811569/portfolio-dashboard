@@ -23,9 +23,9 @@
 // isMissingPriceLike free of any holdings.js dependency so the cycle stays load-time inert.
 import {
   getHoldingCostBasis,
-  getHoldingMarketValue,
   getHoldingReturnPct,
   getHoldingUnrealizedPnl,
+  resolveHoldingMarketValue,
 } from './holdings.js'
 import { parseFormattedNumber, toNullableNumber, roundForSignedDisplay } from './numericUtils.js'
 
@@ -190,7 +190,7 @@ export function getHoldingDisplayMetric(holding, options = {}) {
   }
 
   const overridePrice = options?.overridePrice ?? null
-  const marketValue = getHoldingMarketValue(holding, overridePrice)
+  const marketValue = resolveHoldingMarketValue(holding, { overridePrice })
   if (isMissingCostLike(holding)) {
     return {
       hasMissingPrice: false,
@@ -282,6 +282,7 @@ export function formatPortfolioReturnPct(portfolio) {
 
 /**
  * @typedef {object} HoldingMetricsAggregate
+ * @property {number} pricedCount        how many holdings were valued into pricedValue
  * @property {number} pricedValue        Σ market value of holdings that HAVE a price
  * @property {number} costBasis          Σ cost basis of the priced holdings
  * @property {number | null} pnl         Σ known unrealized P&L (null when every priced held row is missing-cost)
@@ -312,6 +313,7 @@ export function formatPortfolioReturnPct(portfolio) {
  */
 export function aggregateHoldingMetrics(holdings) {
   const rows = Array.isArray(holdings) ? holdings : []
+  let pricedCount = 0
   let pricedValue = 0
   let costBasis = 0
   let pnl = 0
@@ -349,7 +351,11 @@ export function aggregateHoldingMetrics(holdings) {
       continue
     }
     // Market value remains known for missing-cost rows, but P&L and return basis do not.
-    pricedValue += getHoldingMarketValue(holding)
+    const rowValue = resolveHoldingMarketValue(holding)
+    if (rowValue != null) {
+      pricedValue += rowValue
+      pricedCount += 1
+    }
     if (missingCost) {
       missingCostCount += 1
       missingCostHoldings.push(holding)
@@ -372,6 +378,7 @@ export function aggregateHoldingMetrics(holdings) {
   const retPct = costBasis > 0 ? (costedPnl / costBasis) * 100 : null
 
   return {
+    pricedCount,
     pricedValue,
     costBasis,
     pnl: knownPnlCount > 0 || (missingCostCount === 0 && invalidQtyCount === 0) ? pnl : null,

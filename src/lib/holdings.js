@@ -120,9 +120,41 @@ function canRecomputeHoldingMetrics(item, overridePrice = null) {
 }
 
 /**
+ * Resolve market value preferring unrounded `price * qty` whenever both direct price and qty
+ * are readable; fall back to stored `value` (or optional extra field names such as
+ * `marketValue` / `market`) only when price or qty cannot be read (e.g. aggregate-only rows).
+ *
+ * @param {unknown} item
+ * @param {{ overridePrice?: unknown, fallbackFields?: string[], minFallbackValue?: number }} [options]
+ * @returns {number | null}
+ */
+export function resolveHoldingMarketValue(item, options = {}) {
+  if (!item || typeof item !== 'object') return 0
+  if (isInvalidQtyLike(item)) return null
+  const overridePrice = options?.overridePrice ?? null
+  const hasDirectPrice = resolveDirectHoldingPrice(item, overridePrice) != null
+  const hasQty = parseFormattedNumber(item?.qty) != null
+  if (hasDirectPrice && hasQty) {
+    return getHoldingMarketValue(item, overridePrice)
+  }
+  const fallbackFields = Array.isArray(options?.fallbackFields)
+    ? options.fallbackFields
+    : ['value']
+  const minFallbackValue =
+    typeof options?.minFallbackValue === 'number' ? options.minFallbackValue : null
+  for (const field of fallbackFields) {
+    const stored = parseFormattedNumber(item?.[field])
+    if (stored != null && (minFallbackValue == null || stored >= minFallbackValue)) {
+      return stored
+    }
+  }
+  return getHoldingMarketValue(item, overridePrice)
+}
+
+/**
  * Get unrealized P&L for a holding. Returns null for a missing-price held position.
  * Always recomputes unrounded when price, qty, and cost are readable; falls back to
- * stored pnl only when one of those inputs is unreadable.
+ * stored pnl (including formatted strings like '1,000') only when one of those inputs is unreadable.
  */
 export function getHoldingUnrealizedPnl(item, overridePrice = null) {
   if (!item || typeof item !== 'object') return 0
@@ -137,7 +169,8 @@ export function getHoldingUnrealizedPnl(item, overridePrice = null) {
   }
 
   // Fall back to pre-calculated pnl only when price, qty, or cost is unreadable
-  if (typeof item.pnl === 'number') return item.pnl
+  const storedPnl = parseFormattedNumber(item.pnl)
+  if (storedPnl != null) return storedPnl
 
   return calculateHoldingUnrealizedPnl(price, item?.qty, item?.cost)
 }
@@ -145,7 +178,7 @@ export function getHoldingUnrealizedPnl(item, overridePrice = null) {
 /**
  * Get return percentage for a holding. Returns null for a missing-price held position.
  * Always recomputes unrounded when price, qty, and cost are readable; falls back to
- * stored pct only when one of those inputs is unreadable.
+ * stored pct (including formatted strings) only when one of those inputs is unreadable.
  */
 export function getHoldingReturnPct(item, overridePrice = null) {
   if (!item || typeof item !== 'object') return 0
@@ -160,7 +193,8 @@ export function getHoldingReturnPct(item, overridePrice = null) {
   }
 
   // Fall back to pre-calculated pct only when price, qty, or cost is unreadable
-  if (typeof item.pct === 'number') return item.pct
+  const storedPct = parseFormattedNumber(item.pct)
+  if (storedPct != null) return storedPct
 
   return calculateHoldingReturnPct(price, item?.qty, item?.cost)
 }
@@ -649,11 +683,7 @@ export function groupHoldingsByStrategy(holdings, stockMeta = {}) {
       continue
     }
 
-    const canRecomputeValue =
-      resolveDirectHoldingPrice(holding) != null && parseFormattedNumber(holding?.qty) != null
-    const value = canRecomputeValue
-      ? getHoldingMarketValue(holding)
-      : Number(holding?.value) || getHoldingMarketValue(holding)
+    const value = resolveHoldingMarketValue(holding)
     if (!Number.isFinite(value) || value <= 0) continue
 
     const bucket = normalizeStrategyBucket(resolveHoldingStrategy(holding, stockMeta), holding)

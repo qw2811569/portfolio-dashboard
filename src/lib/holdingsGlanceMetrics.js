@@ -1,5 +1,10 @@
 // @ts-check
-import { getHoldingMarketValue, getHoldingReturnPct, getHoldingUnrealizedPnl } from './holdings.js'
+import {
+  getHoldingMarketValue,
+  getHoldingReturnPct,
+  getHoldingUnrealizedPnl,
+  resolveHoldingMarketValue as resolveCanonicalHoldingMarketValue,
+} from './holdings.js'
 import {
   normalizeHoldingCode,
   pairDailyChanges,
@@ -94,20 +99,11 @@ function pickNullableNumber(row, keys = []) {
   return null
 }
 
-function pickFiniteNumber(row, keys = []) {
-  const number = pickNullableNumber(row, keys)
-  return Number.isFinite(number) ? number : null
-}
-
 function resolveHoldingMarketValue(holding = {}) {
-  const rawPrice = parseFormattedNumber(holding?.price)
-  const rawQty = parseFormattedNumber(holding?.qty)
-  if (rawPrice != null && rawPrice > 0 && rawQty != null) {
-    return getHoldingMarketValue(holding)
-  }
-  const explicit = pickFiniteNumber(holding, ['marketValue', 'market', 'value'])
-  if (explicit != null && explicit >= 0) return explicit
-  return getHoldingMarketValue(holding)
+  return resolveCanonicalHoldingMarketValue(holding, {
+    fallbackFields: ['marketValue', 'market', 'value'],
+    minFallbackValue: 0,
+  })
 }
 
 function isIntradayHolding(holding = {}) {

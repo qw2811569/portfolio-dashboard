@@ -10,9 +10,10 @@ import { create } from 'zustand'
 // both surfaces, so this selector and the hook can never diverge on "N 檔缺價".
 import {
   aggregateHoldingMetrics,
-  getHoldingDisplayMetric,
+  isInvalidQtyLike,
   isMissingPriceLike,
 } from '../lib/holdingDisplayMetrics.js'
+import { resolveHoldingMarketValue } from '../lib/holdings.js'
 import {
   calculateHoldingCostBasis,
   calculateUnrealizedPnlFromValueAndCost,
@@ -123,21 +124,34 @@ export const useHoldingsStore = create((set, get) => ({
 
   getHoldingsSummary: () => {
     const { holdings } = get()
-    const resolveStoreHoldingValue = (h) => {
-      const explicitPrice = parseFormattedNumber(h?.price)
-      if (explicitPrice != null && explicitPrice > 0 && parseFormattedNumber(h?.qty) != null) {
-        const computed = getHoldingDisplayMetric(h).value
-        if (computed != null) return computed
+    const safeHoldings = Array.isArray(holdings) ? holdings : []
+    // Legacy value-only store rows (no `price` key at all, positive `value` & `qty`) derive price
+    // from `value / qty`; explicit `price: null` / `price: 0` / `integrityIssue: 'missing-price'`
+    // stay missing-price so they are excluded instead of manufacturing a -cost wipeout (m2).
+    const normalizedRows = safeHoldings.map((h) => {
+      if (!h || typeof h !== 'object') return h
+      if (h.integrityIssue === 'missing-price' || Object.prototype.hasOwnProperty.call(h, 'price')) {
+        return h
       }
-      return h.value || 0
+      const q = parseFormattedNumber(h.qty)
+      const v = parseFormattedNumber(h.value)
+      if (q != null && q > 0 && v != null && v > 0) {
+        return { ...h, price: v / q }
+      }
+      return h
+    })
+    const eligible = normalizedRows.filter((h) => !isInvalidQtyLike(h) && !isMissingPriceLike(h))
+    const resolveStoreHoldingValue = (h) => {
+      const resolved = resolveHoldingMarketValue(h)
+      return resolved != null ? resolved : h.value || 0
     }
-    const totalValue = holdings.reduce((sum, h) => sum + resolveStoreHoldingValue(h), 0)
+    const totalValue = eligible.reduce((sum, h) => sum + resolveStoreHoldingValue(h), 0)
     let totalCost = 0
     let totalPnl = 0
     let knownPnlCount = 0
     let missingCostCount = 0
     const aggregateRows = []
-    for (const h of holdings) {
+    for (const h of eligible) {
       const qty = parseFormattedNumber(h?.qty) ?? 0
       const cost = parseFormattedNumber(h?.cost)
       if (qty > 0 && cost == null) {
@@ -145,16 +159,13 @@ export const useHoldingsStore = create((set, get) => ({
         continue
       }
       const basis = calculateHoldingCostBasis(cost ?? 0, qty)
-      const explicitPrice = parseFormattedNumber(h?.price)
-      const computedVal =
-        explicitPrice != null && explicitPrice > 0 && parseFormattedNumber(h?.qty) != null
-          ? getHoldingDisplayMetric(h).value
-          : null
+      const computedVal = resolveHoldingMarketValue(h)
       const val = computedVal != null ? computedVal : (parseFormattedNumber(h?.value) ?? 0)
       const rowPnl = calculateUnrealizedPnlFromValueAndCost(val, basis) ?? 0
       totalCost += basis
       totalPnl += rowPnl
       knownPnlCount += 1
+      const explicitPrice = parseFormattedNumber(h?.price)
       const resolvedPrice =
         explicitPrice != null && explicitPrice > 0
           ? explicitPrice
@@ -170,14 +181,22 @@ export const useHoldingsStore = create((set, get) => ({
       })
     }
     const totalRetPct = aggregateHoldingMetrics(aggregateRows).retPct
+    const missingPriceCount = normalizedRows.filter((h) => isMissingPriceLike(h)).length
+    const invalidQtyCount = normalizedRows.filter((h) => isInvalidQtyLike(h)).length
+    const nothingValued =
+      (missingPriceCount > 0 || invalidQtyCount > 0) && eligible.length === 0
 
     return {
       totalValue,
       totalCost,
-      totalPnl: knownPnlCount > 0 || missingCostCount === 0 ? totalPnl : null,
-      totalRetPct,
+      totalPnl: nothingValued
+        ? null
+        : knownPnlCount > 0 || missingCostCount === 0
+          ? totalPnl
+          : null,
+      totalRetPct: nothingValued ? null : totalRetPct,
       missingCostCount,
-      count: holdings.length,
+      count: safeHoldings.length,
     }
   },
 

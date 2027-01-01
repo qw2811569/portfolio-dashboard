@@ -113,13 +113,7 @@ export function computeHoldingsAggregate(holdings, options = {}) {
     const value = parseFormattedNumber(h0?.value)
     const pnl = parseFormattedNumber(h0?.pnl)
     const displayMetric = getHoldingDisplayMetric(h0, { overridePrice })
-    // Recompute unrounded market value via canonical getters whenever price and qty are readable;
-    // keep stored value for aggregate-only rows without price (e.g. partner summary rows).
-    const resolvedValue = hasPriceAndQty
-      ? displayMetric.value
-      : value != null
-        ? value
-        : displayMetric.value
+    const resolvedValue = displayMetric.value
     const resolvedCost = calculateHoldingCostBasis(cost, qty)
     const metric = useTodayMetrics
       ? resolveHoldingGlanceMetric(h0, dailyReport, 'today', {

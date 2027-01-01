@@ -58,3 +58,4 @@ OCR 目標只走 broker observation／共用 writer，不呼叫 `updateTargetPri
 ## 契約 6 · 估計成交金額與買進未填手續費揭露（PD-93 · 2027-01-01）
 
 - **估計成交金額（A2）**：`summarizeTradeBatch` 計算每筆成交金額時，先讀大於 0 的 `amount`，否則用大於 0 的股數 × 大於 0 的價格；支援千分位字串（如 `1,080`）。讀不到或小於等於 0 的列不當作 0 加總，改計入未知筆數；整批皆讀不到時合計為 `null`（空陣列維持 `0`）。`TradePanel` 顯示：全部讀得到時維持原樣；有部分讀不到時於金額下方以既有 `trade-summary-sub` 樣式加註「另有 N 筆讀不到股數或價格，沒算進去」；全部讀不到時主值印「—」，下方加註「讀不到股數或價格」。
+- **買進未填手續費揭露（A3）**：`isBuyTradeMissingFee`（`src/lib/tradeApply.js`）判斷「買進且 `fee` 無法由 `parseFormattedNumber` 讀出（缺欄、`null`、空字串、「—」）或小於 0」；填 `0` 或「1,353」皆視為有填（且 `previewTradeApply` 的 `fee`／`tax` 解析改用 `parseFormattedNumber`，與 `holdings.js` 一致）。第三步預覽（`TradeWizardStep3Preview`）於「部位變動預覽」上方、`lateBackfillNote` 之後以既有 `.trade-action-warning` 樣式顯示 `有 N 筆買進沒填手續費，均價沒算進去`（`aggregateOnly` 組合與被擋下批次亦顯示，只印筆數不印代號）。不改均價公式，不在持股資料或日誌多存任何欄位。

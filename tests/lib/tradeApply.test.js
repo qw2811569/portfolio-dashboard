@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { persistTradeApply, previewTradeApply } from '../../src/lib/tradeApply.js'
+import {
+  isBuyTradeMissingFee,
+  persistTradeApply,
+  previewTradeApply,
+} from '../../src/lib/tradeApply.js'
+import { buildTradeLogEntries } from '../../src/lib/tradeParseUtils.js'
 import { createReportStorage } from '../support/dailyReportStorage.mjs'
 import { arbitrateHoldingsBootstrap } from '../../src/lib/holdingsSync.js'
 import {
@@ -1516,5 +1521,195 @@ describe('PD-63: A-1 audit timeout, A-2 same-day ordering, A-3 warrant precision
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  describe('PD-93 A3 · buy missing fee detection and comma fee parity', () => {
+    it.each([
+      ['missing', undefined],
+      ['null', null],
+      ['empty string', ''],
+      ['em-dash', '—'],
+    ])('isBuyTradeMissingFee returns true for %s buy fee', (_label, badFee) => {
+      const trade = { action: '買進', code: '2330', qty: 1000, price: 950 }
+      if (badFee !== undefined) trade.fee = badFee
+      expect(isBuyTradeMissingFee(trade)).toBe(true)
+    })
+
+    it('isBuyTradeMissingFee handles BUY, 0, "0", "1,353", and sells accurately', () => {
+      expect(isBuyTradeMissingFee({ action: 'BUY', code: '2330', qty: 1000, price: 950 })).toBe(
+        true
+      )
+      expect(
+        isBuyTradeMissingFee({ action: '買進', code: '2330', qty: 1000, price: 950, fee: 0 })
+      ).toBe(false)
+      expect(
+        isBuyTradeMissingFee({ action: '買進', code: '2330', qty: 1000, price: 950, fee: '0' })
+      ).toBe(false)
+      expect(
+        isBuyTradeMissingFee({ action: '買進', code: '2330', qty: 1000, price: 950, fee: '1,353' })
+      ).toBe(false)
+      expect(isBuyTradeMissingFee({ action: '賣出', code: '2330', qty: 1000, price: 950 })).toBe(
+        false
+      )
+      expect(isBuyTradeMissingFee({ action: 'SELL', code: '2330', qty: 1000, price: 950 })).toBe(
+        false
+      )
+    })
+
+    it('counts missingBuyFeeCount for 3 buys (2 missing), sells only, and blocked batches', () => {
+      const threeBuys = previewTradeApply({
+        holdings: [],
+        trades: [
+          { code: '2330', name: '台積電', action: '買進', qty: 100, price: 950 },
+          { code: '2317', name: '鴻海', action: '買進', qty: 100, price: 180, fee: '—' },
+          { code: '2454', name: '聯發科', action: '買進', qty: 100, price: 1200, fee: 0 },
+        ],
+      })
+      expect(threeBuys.missingBuyFeeCount).toBe(2)
+
+      const sellsOnly = previewTradeApply({
+        holdings: [{ code: '2330', name: '台積電', qty: 100, cost: 900, price: 950, value: 95000 }],
+        trades: [{ code: '2330', name: '台積電', action: '賣出', qty: 50, price: 960 }],
+      })
+      expect(sellsOnly.missingBuyFeeCount).toBe(0)
+
+      const blocked = previewTradeApply({
+        holdings: [{ code: '2330', name: '台積電', qty: 50, cost: 900, price: 950, value: 47500 }],
+        trades: [
+          { code: '2317', name: '鴻海', action: '買進', qty: 100, price: 180 },
+          { code: '2330', name: '台積電', action: '賣出', qty: 100, price: 960 },
+        ],
+      })
+      expect(blocked.blockReasons.length).toBeGreaterThan(0)
+      expect(blocked.missingBuyFeeCount).toBe(1)
+    })
+
+    it('parses "1,353" buy fee in both preview.after and same-batch realizedCost', () => {
+      const preview = previewTradeApply({
+        holdings: [],
+        trades: [
+          {
+            code: '2330',
+            name: '台積電',
+            action: '買進',
+            qty: 1000,
+            price: 950,
+            fee: '1,353',
+            date: '2026/05/07',
+            time: '09:10',
+          },
+          {
+            code: '2330',
+            name: '台積電',
+            action: '賣出',
+            qty: 500,
+            price: 960,
+            date: '2026/05/07',
+            time: '10:00',
+          },
+        ],
+      })
+      const expectedCost = (1000 * 950 + 1353) / 1000 // 951.353
+      expect(preview.missingBuyFeeCount).toBe(0)
+      expect(preview.after[0].cost).toBeCloseTo(expectedCost, 4)
+      expect(preview.trades[1].realizedCost).toBeCloseTo(expectedCost, 4)
+      expect(preview.trades[1].realized).toBeCloseTo((960 - expectedCost) * 500, 2)
+    })
+
+    it('preserves preview.after and persisted tradeLog entries with no extra stored fields', () => {
+      const trades = [
+        {
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 100,
+          price: 950,
+          date: '2026/05/07',
+          time: '09:10',
+        },
+        {
+          code: '2317',
+          name: '鴻海',
+          action: '買進',
+          qty: 100,
+          price: 180,
+          fee: 0,
+          date: '2026/05/07',
+          time: '09:15',
+        },
+        {
+          code: '2454',
+          name: '聯發科',
+          action: '買進',
+          qty: 100,
+          price: 1200,
+          fee: 1353,
+          date: '2026/05/07',
+          time: '09:20',
+        },
+      ]
+      const preview = previewTradeApply({ holdings: [], trades })
+      expect(preview.after).toEqual([
+        {
+          alert: '',
+          alertUpdatedAt: null,
+          code: '2330',
+          name: '台積電',
+          qty: 100,
+          price: 950,
+          cost: 950,
+          expire: null,
+          integrityIssue: null,
+          targetPrice: null,
+          type: '股票',
+          value: 95000,
+          pnl: 0,
+          pct: 0,
+        },
+        {
+          alert: '',
+          alertUpdatedAt: null,
+          code: '2317',
+          name: '鴻海',
+          qty: 100,
+          price: 180,
+          cost: 180,
+          expire: null,
+          integrityIssue: null,
+          targetPrice: null,
+          type: '股票',
+          value: 18000,
+          pnl: 0,
+          pct: 0,
+        },
+        {
+          alert: '',
+          alertUpdatedAt: null,
+          code: '2454',
+          name: '聯發科',
+          qty: 100,
+          price: 1200,
+          cost: 1213.53,
+          expire: null,
+          integrityIssue: null,
+          targetPrice: null,
+          type: '股票',
+          value: 120000,
+          pnl: -1353,
+          pct: -1.11,
+        },
+      ])
+      const entries = buildTradeLogEntries(
+        { trades: preview.trades },
+        { idBase: 1000, loggedAt: '2026-05-07T02:00:00.000Z' }
+      )
+      for (const entry of entries) {
+        expect('missingBuyFee' in entry).toBe(false)
+        expect('missingBuyFeeCount' in entry).toBe(false)
+      }
+      for (const row of preview.after) {
+        expect('missingBuyFee' in row).toBe(false)
+      }
+    })
   })
 })

@@ -560,6 +560,82 @@ describe('components/LogPanel', () => {
     })
   })
 
+  describe('PD-93 A3 · buy missing fee note in LogDetail', () => {
+    it.each([
+      ['missing', undefined],
+      ['null', null],
+      ['empty string', ''],
+      ['em-dash', '—'],
+    ])('shows note for BUY with %s fee', (_label, badFee) => {
+      const entry = buildTradeLogEntry({ id: 'buy-miss', action: 'BUY', qty: 100, price: 950 })
+      if (badFee !== undefined) entry.fee = badFee
+      render(<LogPanel tradeLog={[entry]} portfolioId="" />)
+      const note = screen.getByTestId('trade-log-buy-missing-fee-note')
+      expect(note).toHaveClass('trade-log-realized-note')
+      expect(note).toHaveTextContent('沒填手續費，均價沒算進去')
+    })
+
+    it.each([
+      ['0', 0],
+      ['1353', 1353],
+      ['"1,353"', '1,353'],
+    ])('hides note for BUY when fee is filled (%s)', (_label, fee) => {
+      render(
+        <LogPanel
+          tradeLog={[
+            buildTradeLogEntry({ id: 'buy-ok', action: 'BUY', qty: 100, price: 950, fee }),
+          ]}
+          portfolioId=""
+        />
+      )
+      expect(screen.queryByTestId('trade-log-buy-missing-fee-note')).not.toBeInTheDocument()
+    })
+
+    it('hides note for SELL, undone BUY, and patchId backfill BUY', () => {
+      render(
+        <LogPanel
+          tradeLog={[buildTradeLogEntry({ id: 'sell-miss', action: 'SELL', qty: 100, price: 950 })]}
+          portfolioId=""
+        />
+      )
+      expect(screen.queryByTestId('trade-log-buy-missing-fee-note')).not.toBeInTheDocument()
+
+      cleanup()
+      render(
+        <LogPanel
+          tradeLog={[
+            buildTradeLogEntry({
+              id: 'buy-undone',
+              action: 'BUY',
+              qty: 100,
+              price: 950,
+              undoneAt: '2026-05-07T03:00:00.000Z',
+            }),
+          ]}
+          portfolioId=""
+        />
+      )
+      expect(screen.queryByTestId('trade-log-buy-missing-fee-note')).not.toBeInTheDocument()
+
+      cleanup()
+      render(
+        <LogPanel
+          tradeLog={[
+            buildTradeLogEntry({
+              id: 'buy-patch',
+              action: 'BUY',
+              qty: 100,
+              price: 950,
+              patchId: '2026-03-25-buy-2330-100',
+            }),
+          ]}
+          portfolioId=""
+        />
+      )
+      expect(screen.queryByTestId('trade-log-buy-missing-fee-note')).not.toBeInTheDocument()
+    })
+  })
+
   it('resolves canonical log source chip tones with unknowns falling back to manual', () => {
     expect(resolveLogSourceChip('audit')).toMatchObject({
       key: 'audit',

@@ -510,6 +510,21 @@ export function detectLateBackfillTradeNote({ trades = [], tradeLog = [] } = {})
   return hasEarlierTrade ? LATE_BACKFILL_TRADE_NOTE : ''
 }
 
+/**
+ * Return true when a trade is a buy whose `fee` cannot be parsed as a non-negative number
+ * (missing key, null, empty string, em-dash, or negative). Explicit `0` and comma-formatted
+ * values like `"1,353"` count as filled.
+ *
+ * @param {unknown} trade
+ * @returns {boolean}
+ */
+export function isBuyTradeMissingFee(trade) {
+  if (!trade || typeof trade !== 'object') return false
+  if (normalizeTradeAction(trade.action) !== '買進') return false
+  const parsedFee = parseFormattedNumber(trade.fee)
+  return parsedFee == null || parsedFee < 0
+}
+
 export function previewTradeApply({
   holdings = [],
   trades = [],
@@ -555,8 +570,8 @@ export function previewTradeApply({
     const current = exactBook.get(code) ?? { qty: 0, cost: null }
     const qty = toNullableNumber(trade?.qty) ?? 0
     const price = toNullableNumber(trade?.price) ?? 0
-    const fee = Math.max(0, toNullableNumber(trade?.fee) ?? 0)
-    const tax = Math.max(0, toNullableNumber(trade?.tax) ?? 0)
+    const fee = Math.max(0, parseFormattedNumber(trade?.fee) ?? 0)
+    const tax = Math.max(0, parseFormattedNumber(trade?.tax) ?? 0)
     if (trade.action === '賣出') {
       appliedTrades.push(withSaleResult(rows, trade, current.cost))
       const nextQty = Math.max(0, current.qty - qty)
@@ -575,6 +590,7 @@ export function previewTradeApply({
     return applyTradeEntryToHoldings(rows, trade, marketQuotes)
   }, before)
   const saleSummary = summarizeSaleResults(appliedTrades)
+  const missingBuyFeeCount = normalizedTrades.filter((trade) => isBuyTradeMissingFee(trade)).length
   const beforeByCode = new Map(before.map((holding) => [normalizeCodeKey(holding?.code), holding]))
   const afterByCode = new Map(after.map((holding) => [normalizeCodeKey(holding?.code), holding]))
   const codes = Array.from(new Set([...beforeByCode.keys(), ...afterByCode.keys()])).sort()
@@ -590,6 +606,7 @@ export function previewTradeApply({
     // A blocked batch sells more than is held, so no part of it has a result yet.
     realizedPnl: blockReasons.length > 0 ? null : saleSummary.realizedPnl,
     realizedUnknownCount: saleSummary.realizedUnknownCount,
+    missingBuyFeeCount,
     warnings,
     errors,
     blockReasons,

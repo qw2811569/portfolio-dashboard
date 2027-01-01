@@ -9,6 +9,7 @@
  *   /api/mops-announcements — 重大訊息
  */
 import { API_ENDPOINTS } from '../apiEndpoints.js'
+import { calculateChangePctFromPriceAndPrevClose } from '../dayValuation.js'
 import { parseFormattedNumber } from '../numericUtils.js'
 import { createEmptyCompanyData } from './types.js'
 
@@ -52,7 +53,9 @@ export async function fetchQuotes(codes) {
     // Keep both change fields null; only a genuine 0/0 from a traded row means flat.
     const hasDailyDelta = yesterday != null && hasSessionTradePrice
     const change = hasDailyDelta ? price - yesterday : null
-    const changePct = hasDailyDelta ? (change / yesterday) * 100 : null
+    const changePct = hasDailyDelta
+      ? calculateChangePctFromPriceAndPrevClose(price, yesterday)
+      : null
     const parsedVolume = parseFormattedNumber(item.v)
     const volume = parsedVolume != null && parsedVolume >= 0 ? Math.trunc(parsedVolume) : 0
 

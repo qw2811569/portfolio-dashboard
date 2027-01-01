@@ -56,6 +56,7 @@ import { buildFixedCalendarEvents } from './calendarFixedEvents.js'
 import { formatTaipeiDate, formatTaipeiMonthDayClock, normalizeTradingDayKey } from './datetime.js'
 import {
   calculateChangePctFromPriceAndChange,
+  calculateChangePctFromPriceAndPrevClose,
   calculateHoldingDayPnl,
   formatQuoteCoverage,
   isCashHolding,
@@ -394,8 +395,8 @@ function buildPriceCache(closePrices, effectiveCloseDate) {
     const previousClose = rawPrev != null && rawPrev > 0 ? rawPrev : null
     const rawChange = previousClose != null ? close - previousClose : toNullableNumber(row.change)
     const changePct =
-      previousClose != null && previousClose > 0 && rawChange != null
-        ? (rawChange / previousClose) * 100
+      previousClose != null
+        ? calculateChangePctFromPriceAndPrevClose(close, previousClose)
         : toNullableNumber(row.changePct)
     const asOf = normalizeTradingDayKey(row.asOf) || effectiveCloseDate
     prices[code] = {

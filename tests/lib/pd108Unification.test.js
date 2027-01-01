@@ -14,7 +14,24 @@ import {
   aggregateHoldingMetrics,
   getHoldingDisplayMetric,
 } from '../../src/lib/holdingDisplayMetrics.js'
-import { summarizeDayValuation, tagDayQuotes } from '../../src/lib/dayValuation.js'
+import {
+  calculateChangePctFromPriceAndChange,
+  summarizeDayValuation,
+  tagDayQuotes,
+} from '../../src/lib/dayValuation.js'
+import {
+  extractPreviousSessionCloseFromTwsePayload,
+  extractQuotesFromTwsePayload,
+} from '../../src/lib/marketSyncRuntime.js'
+import { fetchFinMindFallbackQuotes } from '../../src/lib/marketQuoteFallback.js'
+import {
+  applyOfficialClosePrimary,
+  overlayOfficialClose,
+} from '../../src/lib/officialCloseOverlay.js'
+import { buildFixedClosingChanges } from '../../src/lib/fixedClosingReport.js'
+import { buildFixedMarketNote } from '../../src/lib/fixedMarketNote.js'
+import { buildMarketContextFromIndexData } from '../../src/lib/dailyAnalysisRuntime.js'
+import { fetchQuotes as fetchTwsePublicQuotes } from '../../src/lib/dataAdapters/twsePublicAdapter.js'
 import { valueHoldingsFromCloseSnapshot } from '../../src/lib/closeSnapshotValuation.js'
 import { buildStressTestSnapshot } from '../../src/lib/stressTestRuntime.js'
 import {
@@ -28,7 +45,7 @@ import {
 import { HoldingsGlanceViews } from '../../src/components/holdings/HoldingsGlanceViews.jsx'
 import { computePricePositionSummary } from '../../src/components/holdings/PricePositionBar.jsx'
 import { useHoldingsStore } from '../../src/stores/holdingsStore.js'
-import { roundDecimal } from '../../src/lib/numericUtils.js'
+import { parseFormattedNumber, roundDecimal } from '../../src/lib/numericUtils.js'
 import { summarizeClosedEventHitRate } from '../../src/lib/eventUtils.js'
 import { buildWeeklyReportTemplate } from '../../src/lib/promptTemplateCatalog.js'
 
@@ -332,5 +349,116 @@ describe('PD-108 Group B: unified closed-event hit rate (M4)', () => {
       newsEvents: events,
     })
     expect(weekly).toContain('事件預測命中率：50%（1/2）')
+  })
+})
+
+describe('PD-108 Group C: unified daily changePct (price - prevClose) / prevClose * 100', () => {
+  it('returns exact -0.625 (not -0.6249999999999978) for prevClose=40, price=39.75 across all quote paths', async () => {
+    // 1. dayValuation.calculateChangePctFromPriceAndChange
+    expect(calculateChangePctFromPriceAndChange(39.75, -0.25)).toBe(-0.625)
+
+    // 2. marketSyncRuntime.extractQuotesFromTwsePayload
+    const liveExtracted = extractQuotesFromTwsePayload(
+      {
+        msgArray: [{ c: '2330', n: '台積電', z: '39.75', y: '40', d: '20261223' }],
+      },
+      {
+        extractBestPrice: (item) => parseFormattedNumber(item?.z),
+        extractYesterday: (item) => parseFormattedNumber(item?.y),
+      }
+    )
+    expect(liveExtracted.quotes['2330'].changePct).toBe(-0.625)
+
+    // 3. marketSyncRuntime.extractPreviousSessionCloseFromTwsePayload
+    const prevExtracted = extractPreviousSessionCloseFromTwsePayload(
+      {
+        msgArray: [{ c: '2330', n: '台積電', z: '39.75', y: '40', d: '20261223' }],
+      },
+      { codes: ['2330'], targetSession: '2026-12-23' }
+    )
+    expect(prevExtracted['2330'].changePct).toBe(-0.625)
+
+    // 4. marketQuoteFallback.fetchFinMindFallbackQuotes
+    const finmindFallback = await fetchFinMindFallbackQuotes({
+      missingCodes: ['2330'],
+      observedMarketDate: '2026-12-23',
+      finmindStartDate: '2026-12-16',
+      finmindEndDate: '2026-12-23',
+      fetchImpl: async () => ({
+        ok: true,
+        json: async () => ({
+          data: [
+            { date: '2026-12-22', close: 40 },
+            { date: '2026-12-23', close: 39.75 },
+          ],
+        }),
+      }),
+    })
+    expect(finmindFallback.quotes['2330'].changePct).toBe(-0.625)
+
+    // 5. officialCloseOverlay (overlayOfficialClose + applyOfficialClosePrimary Tier 1 & Tier 2)
+    const overlayQuotes = { 2330: { price: 39.8, yesterday: 40, change: -0.2, changePct: -0.5 } }
+    overlayOfficialClose({
+      quotes: overlayQuotes,
+      official: { asOf: '2026-12-23', prices: { 2330: { close: 39.75, previousClose: 40 } } },
+      requestedCodes: ['2330'],
+      observedMarketDate: '2026-12-23',
+    })
+    expect(overlayQuotes['2330'].changePct).toBe(-0.625)
+
+    const primaryQuotes = { 2330: { price: 39.8, yesterday: 40, change: -0.2, changePct: -0.5 } }
+    applyOfficialClosePrimary({
+      quotes: primaryQuotes,
+      official: {
+        asOf: '2026-12-23',
+        prices: {
+          2330: { close: 39.75, previousClose: 40 },
+          2317: { close: 39.75, previousClose: 40 },
+        },
+      },
+      requestedCodes: ['2330', '2317'],
+      observedMarketDate: '2026-12-23',
+      failedCodes: ['2317'],
+    })
+    expect(primaryQuotes['2330'].changePct).toBe(-0.625)
+    expect(primaryQuotes['2317'].changePct).toBe(-0.625)
+
+    // 6. fixedClosingReport & fixedMarketNote
+    const fixedClosing = buildFixedClosingChanges(
+      [{ code: '2330', name: '台積電', qty: 1000, cost: 35, type: '股票' }],
+      { 2330: { close: 39.75, previousClose: 40, asOf: '2026-12-23' } },
+      '2026-12-23'
+    )
+    expect(fixedClosing.changes[0].changePct).toBe(-0.625)
+
+    const fixedNote = buildFixedMarketNote({
+      kind: 'closing',
+      dataDate: '2026-12-23',
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 35, type: '股票' }],
+      closePrices: { 2330: { close: 39.75, previousClose: 40, asOf: '2026-12-23' } },
+    })
+    const topMover = fixedNote.blocks.find((b) => b.id === 'top-movers')?.rows?.[0]
+    expect(topMover?.[2]).toBe('-0.6%')
+
+    // 7. dailyAnalysisRuntime.buildMarketContextFromIndexData
+    const indexText = buildMarketContextFromIndexData({
+      msgArray: [{ n: '加權指數', z: '39.75', y: '40' }],
+    })
+    expect(indexText).toContain('-0.62%')
+
+    // 8. dataAdapters/twsePublicAdapter.fetchQuotes
+    const origFetch = globalThis.fetch
+    globalThis.fetch = async () => ({
+      ok: true,
+      json: async () => ({
+        msgArray: [{ c: '2330', z: '39.75', y: '40', v: '100' }],
+      }),
+    })
+    try {
+      const twsePublic = await fetchTwsePublicQuotes(['2330'])
+      expect(twsePublic['2330'].changePct).toBe(-0.625)
+    } finally {
+      globalThis.fetch = origFetch
+    }
   })
 })

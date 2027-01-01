@@ -247,6 +247,7 @@ export async function collectDailyMeetingEvents(
   const todayKey = formatDateForFinMind(today)
   const hasMentions = hasPersistedMeetingMentions(previousSnapshot)
   const nextCursorByCode = hasMentions ? readMeetingNewsCursorByCode(previousSnapshot) : {}
+  const previousCursorByCode = { ...nextCursorByCode }
   const previousMentions = hasMentions ? readMeetingMentions(previousSnapshot) : []
 
   if (stats) {
@@ -269,6 +270,7 @@ export async function collectDailyMeetingEvents(
       freshCount: 0,
       carriedForwardCount: carried.length,
       cursorByCode: nextCursorByCode,
+      previousCursorByCode,
     }
   }
 
@@ -352,6 +354,7 @@ export async function collectDailyMeetingEvents(
     freshCount: freshEvents.length,
     carriedForwardCount,
     cursorByCode: nextCursorByCode,
+    previousCursorByCode,
   }
 }
 
@@ -556,10 +559,6 @@ export async function runDailyEventsJob(options = {}) {
         throw previousSnapshotError
       }
 
-      const previousCursorByCode = hasPersistedMeetingMentions(previousSnapshot)
-        ? readMeetingNewsCursorByCode(previousSnapshot)
-        : {}
-
       const calendarBundle =
         typeof collectFullCalendarEvents === 'function'
           ? await collectFullCalendarEvents({
@@ -722,7 +721,7 @@ export async function runDailyEventsJob(options = {}) {
       // re-queries the same window and converges to the single-run output.
       const snapshotToWrite = exRightsOk
         ? snapshot
-        : { ...snapshot, meetingNewsCursorByCode: previousCursorByCode }
+        : { ...snapshot, meetingNewsCursorByCode: meetingResult.previousCursorByCode }
       if (eventsOutcome.produced) {
         await writeDailyEventsSnapshot(snapshotToWrite, blobToken ? { token: blobToken } : {})
       }

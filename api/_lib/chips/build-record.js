@@ -35,8 +35,12 @@ import {
   chipsCoreDomainState,
   isChipsCoreDate,
 } from '../../../src/lib/chipsCoreWinner.js'
-import { isTradingDay } from '../../../src/lib/market.js'
+import {
+  INSTITUTIONAL_WINDOW_DAYS,
+  collectTrailingTradingDates,
+} from '../../../src/lib/institutionalUnits.js'
 import { hasCalendarCoverage } from '../../../src/lib/twse-holidays.js'
+import { FOCUS_DIVERGENCE_MIN_POINTS } from './divergence.js'
 import {
   normalizeOfficialDate,
   resolveQueryDate,
@@ -54,18 +58,16 @@ export const CRON_FETCH_TIMEOUT_MS = 30_000
 const CHIPS_OFFICIAL_RETRY_PROFILE = 'range'
 
 // Canonical 5-trading-day chips window (法人 / 融資). Nine calendar days covers
-// ordinary weeks unchanged; long holidays extend back to the 5th trading day.
+// ordinary weeks unchanged; long holidays extend back to INSTITUTIONAL_WINDOW_DAYS.
 export const CHIPS_WINDOW_CALENDAR_DAYS_BACK = 9
-export const CHIPS_WINDOW_MIN_TRADING_DAYS = 5
 
 // ROOT-B: the canonical price-sanity window — calendar days trailing the snapshot
 // date. SINGLE source of truth: both the cron (collect-chips) and the live cache-miss
 // path (chips-overview → buildHoldingChipRecord) resolve the SAME window from this, so
 // the price-window delta (and therefore the 集中/觀察 verdict downgrade) can't drift.
+// Cron focus shares this exact price window (`code|start|end` cache key) and extends
+// across long holidays to FOCUS_DIVERGENCE_MIN_POINTS (6 aligned trading days).
 export const PRICE_SANITY_CALENDAR_DAYS_BACK = 14
-// Cron focus shares this exact price window (`code|start|end` cache key) and
-// requires minPoints=6 aligned trading days (`evaluateFocusHolding`).
-export const PRICE_SANITY_MIN_TRADING_DAYS = 6
 
 // ROOT-B: the price-sanity fetch's OWN timeout, shared by both paths. Decoupled from
 // the caller's chip-data timeoutMs — the cron passes CRON_FETCH_TIMEOUT_MS (30s) for
@@ -134,24 +136,11 @@ export function computeStartDateForTrailingTradingWindow(
   }
   if (!hasCalendarCoverage(endIso)) return calendarStart
 
-  const cursor = new Date(`${endIso}T00:00:00Z`)
-  const maxScanDays = Math.max(
-    Number.isFinite(calendarDaysBack) ? calendarDaysBack : 0,
-    minTradingDays * 10
-  )
-  let tradingDays = 0
-  for (let step = 0; step <= maxScanDays; step += 1) {
-    const iso = cursor.toISOString().slice(0, 10)
-    if (!hasCalendarCoverage(iso)) return calendarStart
-    if (isTradingDay(iso)) {
-      tradingDays += 1
-      if (tradingDays >= minTradingDays) {
-        return iso < calendarStart ? iso : calendarStart
-      }
-    }
-    cursor.setUTCDate(cursor.getUTCDate() - 1)
-  }
-  return calendarStart
+  const tradingDates = collectTrailingTradingDates(endIso, minTradingDays)
+  if (tradingDates.length < minTradingDays) return calendarStart
+  const tradingStart = tradingDates[tradingDates.length - 1]
+  if (!hasCalendarCoverage(tradingStart)) return calendarStart
+  return tradingStart < calendarStart ? tradingStart : calendarStart
 }
 
 /**
@@ -166,7 +155,7 @@ export function computeChipsWindowStartDate(endIso) {
   return computeStartDateForTrailingTradingWindow(
     endIso,
     CHIPS_WINDOW_CALENDAR_DAYS_BACK,
-    CHIPS_WINDOW_MIN_TRADING_DAYS
+    INSTITUTIONAL_WINDOW_DAYS
   )
 }
 
@@ -181,7 +170,7 @@ export function computeChipsPriceWindowStartDate(endIso) {
   return computeStartDateForTrailingTradingWindow(
     endIso,
     PRICE_SANITY_CALENDAR_DAYS_BACK,
-    PRICE_SANITY_MIN_TRADING_DAYS
+    FOCUS_DIVERGENCE_MIN_POINTS
   )
 }
 

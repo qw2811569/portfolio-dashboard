@@ -30,7 +30,7 @@ function readRowDateKey(row) {
  * @param {number} days
  * @returns {string[]} newest→oldest ISO dates
  */
-function collectTrailingTradingDates(latestDate, days) {
+export function collectTrailingTradingDates(latestDate, days) {
   let cursor = resolveLastTradingDayKey(latestDate)
   if (!cursor || !isTradingDay(cursor)) return []
   /** @type {string[]} */

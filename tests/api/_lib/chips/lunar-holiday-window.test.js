@@ -6,6 +6,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createSourceResult } from '../../../../src/lib/dataAdapters/sourceAdapter.js'
+import {
+  INSTITUTIONAL_WINDOW_DAYS,
+  collectTrailingTradingDates,
+} from '../../../../src/lib/institutionalUnits.js'
 import { isTradingDay } from '../../../../src/lib/market.js'
 
 const io = vi.hoisted(() => ({
@@ -140,7 +144,10 @@ import { readRetargetDay } from '../../../../api/_lib/chips/retarget-day.js'
 import chipsOverviewHandler, {
   __internal as chipsOverviewInternal,
 } from '../../../../api/chips-overview.js'
-import { collectChipsSnapshots } from '../../../../api/cron/collect-chips.js'
+import {
+  collectChipsSnapshots,
+  computeTrailingTradingDates,
+} from '../../../../api/cron/collect-chips.js'
 import { buildFinmindReconcileInput } from '../../../../scripts/chips-correctness-cron.mjs'
 
 function enumerateTradingDays(fromIso, toIso) {
@@ -312,6 +319,21 @@ describe('PD-95 L1 · 2026–2027 exhaustive trading-day window parity', () => {
       '2027-02-16',
       '2027-02-17',
     ])
+  })
+
+  it('matches computeTrailingTradingDates and collectTrailingTradingDates on every 2026–2027 trading day', () => {
+    const tradingDays = enumerateTradingDays('2026-01-01', '2027-12-31')
+    const diffs = []
+    for (const day of tradingDays) {
+      const twseFive = computeTrailingTradingDates(day, INSTITUTIONAL_WINDOW_DAYS)
+      const sharedFive = collectTrailingTradingDates(day, INSTITUTIONAL_WINDOW_DAYS)
+        .slice()
+        .reverse()
+      if (JSON.stringify(twseFive) !== JSON.stringify(sharedFive)) {
+        diffs.push({ day, twseFive, sharedFive })
+      }
+    }
+    expect(diffs).toEqual([])
   })
 
   it('falls back to 9 calendar days and normal incomplete-data path when the calendar lacks that year', async () => {

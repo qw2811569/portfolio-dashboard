@@ -209,9 +209,7 @@ export function mapFinMindToFundamentals(raw, { code, now = new Date() } = {}) {
     : []
 
   const latestRevenue = findLatestRevenueRow(revenueRows)
-  const latestFinancials = financialRows[0]
-    ? sanitizeFinancialStatementRow(financialRows[0])
-    : null
+  const latestFinancials = financialRows[0] ? sanitizeFinancialStatementRow(financialRows[0]) : null
   const latestBalance = balanceRows[0] || null
 
   const revenueMonth = latestRevenue ? parseRevenuePeriod(latestRevenue) : ''

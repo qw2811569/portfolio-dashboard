@@ -223,9 +223,7 @@ describe('lib/researchRequestRuntime', () => {
       expect(normalized.stocks[0].pnl).toBeNull()
       expect(normalized.stocks[0].pct).toBeNull()
       const summary = formatStockPnlSummary(normalized.stocks[0])
-      expect(summary).toBe(
-        '現價：950 | 成本：900 | 損益未知 | 【部位價格由請求端提供·截至日未知】'
-      )
+      expect(summary).toBe('現價：950 | 成本：900 | 損益未知 | 【部位價格由請求端提供·截至日未知】')
       expect(summary).not.toContain('+0')
     }
   )

@@ -59,7 +59,11 @@ function normalizePromptText(value) {
 
 const DEFAULT_TRUNCATION_ELLIPSIS = '\n...(已截斷)'
 
-export function truncatePromptText(text, maxChars, { ellipsis = DEFAULT_TRUNCATION_ELLIPSIS } = {}) {
+export function truncatePromptText(
+  text,
+  maxChars,
+  { ellipsis = DEFAULT_TRUNCATION_ELLIPSIS } = {}
+) {
   const source = normalizePromptText(text)
   const budget = Number(maxChars)
   if (!Number.isFinite(budget) || budget <= 0) return ''

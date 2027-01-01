@@ -231,33 +231,49 @@ describe('normalizeFinancialStatementRows cumulative decumulation', () => {
 
   describe('PD-96 B5: require all 3 months for quarterly revenue sum and cascade null to grossMargin', () => {
     it.each([
-      ['missing Dec row (2 months only)', [
-        { revenueYear: 2025, revenueMonth: 10, revenue: 100_000 },
-        { revenueYear: 2025, revenueMonth: 11, revenue: 100_000 },
-      ]],
-      ['single Dec row only (real 2025Q4 production failure)', [
-        { revenueYear: 2025, revenueMonth: 12, revenue: 100_000 },
-      ]],
-      ['null revenue in Dec', [
-        { revenueYear: 2025, revenueMonth: 10, revenue: 100_000 },
-        { revenueYear: 2025, revenueMonth: 11, revenue: 100_000 },
-        { revenueYear: 2025, revenueMonth: 12, revenue: null },
-      ]],
-      ['empty string revenue in Dec', [
-        { revenueYear: 2025, revenueMonth: 10, revenue: 100_000 },
-        { revenueYear: 2025, revenueMonth: 11, revenue: 100_000 },
-        { revenueYear: 2025, revenueMonth: 12, revenue: '' },
-      ]],
-      ['em-dash revenue in Dec', [
-        { revenueYear: 2025, revenueMonth: 10, revenue: 100_000 },
-        { revenueYear: 2025, revenueMonth: 11, revenue: 100_000 },
-        { revenueYear: 2025, revenueMonth: 12, revenue: '—' },
-      ]],
-      ['missing revenue key in Dec', [
-        { revenueYear: 2025, revenueMonth: 10, revenue: 100_000 },
-        { revenueYear: 2025, revenueMonth: 11, revenue: 100_000 },
-        { revenueYear: 2025, revenueMonth: 12 },
-      ]],
+      [
+        'missing Dec row (2 months only)',
+        [
+          { revenueYear: 2025, revenueMonth: 10, revenue: 100_000 },
+          { revenueYear: 2025, revenueMonth: 11, revenue: 100_000 },
+        ],
+      ],
+      [
+        'single Dec row only (real 2025Q4 production failure)',
+        [{ revenueYear: 2025, revenueMonth: 12, revenue: 100_000 }],
+      ],
+      [
+        'null revenue in Dec',
+        [
+          { revenueYear: 2025, revenueMonth: 10, revenue: 100_000 },
+          { revenueYear: 2025, revenueMonth: 11, revenue: 100_000 },
+          { revenueYear: 2025, revenueMonth: 12, revenue: null },
+        ],
+      ],
+      [
+        'empty string revenue in Dec',
+        [
+          { revenueYear: 2025, revenueMonth: 10, revenue: 100_000 },
+          { revenueYear: 2025, revenueMonth: 11, revenue: 100_000 },
+          { revenueYear: 2025, revenueMonth: 12, revenue: '' },
+        ],
+      ],
+      [
+        'em-dash revenue in Dec',
+        [
+          { revenueYear: 2025, revenueMonth: 10, revenue: 100_000 },
+          { revenueYear: 2025, revenueMonth: 11, revenue: 100_000 },
+          { revenueYear: 2025, revenueMonth: 12, revenue: '—' },
+        ],
+      ],
+      [
+        'missing revenue key in Dec',
+        [
+          { revenueYear: 2025, revenueMonth: 10, revenue: 100_000 },
+          { revenueYear: 2025, revenueMonth: 11, revenue: 100_000 },
+          { revenueYear: 2025, revenueMonth: 12 },
+        ],
+      ],
     ])(
       'returns null monthlyRevenueQuarterSum, Revenue, and grossMargin for %s',
       (_label, revenueRows) => {

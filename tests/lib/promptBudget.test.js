@@ -114,7 +114,13 @@ describe('lib/promptBudget', () => {
 
   it('#46 · an entry whose text only appears inside a cut parent is NOT counted as retained', () => {
     const entries = [
-      { key: 'parent', code: 'P', name: 'P', weight: 100, text: `LONG-PARENT ${'x'.repeat(120)} CHILD-TEXT ${'y'.repeat(80)}` },
+      {
+        key: 'parent',
+        code: 'P',
+        name: 'P',
+        weight: 100,
+        text: `LONG-PARENT ${'x'.repeat(120)} CHILD-TEXT ${'y'.repeat(80)}`,
+      },
       { key: 'child', code: 'C', name: 'C', weight: 90, text: 'CHILD-TEXT' },
       { key: 'omitted', code: 'O', name: 'O', weight: 1, text: 'z'.repeat(1000) },
     ]

@@ -1138,9 +1138,7 @@ describe('ChipsPanel · live data integration (PR2)', () => {
         vi.useFakeTimers({ toFake: ['Date'] })
         vi.setSystemTime(new Date('2026-06-15T07:00:00Z'))
         try {
-          fetchSpy.mockResolvedValue(
-            liveResponse({ sectorFlow: { ...liveSectorFlow, heldHero } })
-          )
+          fetchSpy.mockResolvedValue(liveResponse({ sectorFlow: { ...liveSectorFlow, heldHero } }))
           renderWithQuery(<ChipsPanel holdings={makeHoldings()} portfolioId="me" />)
 
           const hero = await screen.findByTestId('chips-ink-hero')

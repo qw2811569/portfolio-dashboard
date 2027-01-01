@@ -84,11 +84,7 @@ function buildQuarterRevenueMaps(revenueRows = []) {
     const presentMonths = [...monthMap.keys()].sort((a, b) => a - b)
     quarterPresentMonths.set(quarterKey, presentMonths)
     const firstMonth = (parsed.quarter - 1) * 3 + 1
-    if (
-      monthMap.has(firstMonth) &&
-      monthMap.has(firstMonth + 1) &&
-      monthMap.has(firstMonth + 2)
-    ) {
+    if (monthMap.has(firstMonth) && monthMap.has(firstMonth + 1) && monthMap.has(firstMonth + 2)) {
       quarterSums.set(
         quarterKey,
         monthMap.get(firstMonth) + monthMap.get(firstMonth + 1) + monthMap.get(firstMonth + 2)

@@ -889,8 +889,7 @@ export function deriveRetailIntent(holding, portfolio, dossier = null) {
   // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
   const sectorWeight = Number(portfolio?.sectorWeights?.get(sectorLabel)) || 0
   const price = resolveHoldingPrice(holding, dossier?.position?.price || null)
-  const cost =
-    parseFormattedNumber(holding?.cost) ?? parseFormattedNumber(dossier?.position?.cost)
+  const cost = parseFormattedNumber(holding?.cost) ?? parseFormattedNumber(dossier?.position?.cost)
   const explicitStopLoss =
     parseFormattedNumber(dossier?.thesis?.stopLoss) ?? parseFormattedNumber(holding?.stopLoss)
   const urgentStopPrice =

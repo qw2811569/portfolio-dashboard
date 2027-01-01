@@ -19,7 +19,11 @@ import { chainContains } from '../../../../api/_lib/hpi-runner/receipt.js'
 import { composeEnvelope } from '../../../../api/_lib/hpi-runner/envelope.js'
 import { reduceGeneration } from '../../../../api/_lib/hpi-runner/head.js'
 import { getManifestVersionKey } from '../../../../api/_lib/corporate-action-manifests-store.js'
-import { CALC_VERSION, POLICY_HASH, build } from '../../../../api/_lib/holdings-price-index-record.js'
+import {
+  CALC_VERSION,
+  POLICY_HASH,
+  build,
+} from '../../../../api/_lib/holdings-price-index-record.js'
 import * as store from '../../../../api/_lib/holdings-price-index-store.js'
 import { hashRecord } from '../../../../api/_lib/jcs.js'
 import {
@@ -525,9 +529,7 @@ describe('hpi-runner · repair scan predecessor chain bound (PD-94)', () => {
     60_000
   )
 
-  it(
-    'recovers the 2026-12-31 missed active predecessor on the next trading day and keeps retire/abandon ordering intact',
-    async () => {
+  it('recovers the 2026-12-31 missed active predecessor on the next trading day and keeps retire/abandon ordering intact', async () => {
     const gcs = createFakeGcs()
     const sources = decemberSources()
     // Simulate post-2026-12-31 state: 66 predecessors behind head, depth 1 (12/31 missed retire)
@@ -584,9 +586,7 @@ describe('hpi-runner · repair scan predecessor chain bound (PD-94)', () => {
       repair: { scan: 'complete', cleanupClass: 0 },
     })
     expect(gcs.read(store.planKey('shadow', PID, olderActivePlan.planHash)).status).toBe('done')
-    },
-    60_000
-  )
+  }, 60_000)
 
   it.each([
     ['shadow', 'shadow', 3],

@@ -6,6 +6,7 @@ import { buildPortfolioSnapshot } from '../../api/cron/snapshot-portfolios.js'
 import { normalizePortfolioSnapshot } from '../../api/_lib/portfolio-snapshots.js'
 import { QuoteCoverageLine } from '../../src/components/common/QuoteCoverageLine.jsx'
 import Header from '../../src/components/Header.jsx'
+import HoldingsPanelChunk from '../../src/components/holdings/HoldingsPanelChunk.jsx'
 import { HoldingsTable } from '../../src/components/holdings/HoldingsTable.jsx'
 import { OverviewPanel } from '../../src/components/overview/OverviewPanel.jsx'
 import { buildConcentrationRiskContext } from '../../src/lib/dailyAnalysisRuntime.js'
@@ -263,6 +264,82 @@ describe('PD-107 Group A · unreadable qty & snapshot cost basis', () => {
         missingPriceCount: 0,
       })
       expect(model.rows.find((r) => r.code === '2330')?.weight).toBeCloseTo(0.5, 6)
+    })
+
+    it('holdingsFilters keeps per-row weights distinct when two rows share the same code', () => {
+      const model = buildHoldingsFilterModel({
+        holdings: [
+          { code: '2330', name: '台積電', industry: '半導體', qty: 100, cost: 900, price: 1000 },
+          { code: '2330', name: '台積電', industry: '半導體', qty: '—', cost: 900, price: 1000 },
+        ],
+      })
+      expect(model.rows).toHaveLength(2)
+      expect(model.rows[0]?.weight).toBe(1)
+      expect(model.rows[0]?.riskFlags).toContain('singleOver20')
+      expect(model.rows[1]?.weight).toBeNull()
+      expect(model.rows[1]?.riskFlags).not.toContain('singleOver20')
+      expect(model.concentrationCoverage).toMatchObject({
+        coveredCount: 1,
+        excludedCount: 1,
+        invalidQtyCount: 1,
+      })
+    })
+
+    it('HoldingsPanelChunk renders concentrationCoverage.note on the filter bar when excludedCount > 0 and omits it when 0', () => {
+      const prevMatchMedia = window.matchMedia
+      window.matchMedia = () => ({
+        matches: true,
+        media: '(max-width: 767px)',
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      })
+      try {
+        const holdingsWithInvalid = [
+          { code: '2330', name: '台積電', industry: '半導體', qty: '—', cost: 900, price: 950 },
+          { code: '2317', name: '鴻海', industry: '電子代工', qty: 100, cost: 150, price: 200 },
+        ]
+        const { unmount } = render(
+          <HoldingsPanelChunk
+            panelProps={{
+              activePortfolioId: 'me',
+              holdings: holdingsWithInvalid,
+              totalVal: 20000,
+            }}
+            tableProps={{
+              holdings: holdingsWithInvalid,
+              viewMode: 'retail',
+            }}
+          />
+        )
+        const note = screen.getByTestId('holdings-concentration-coverage-note')
+        expect(note.textContent).toBe('集中度少算 1 檔（1 檔股數讀不到）')
+        unmount()
+
+        const validHoldings = [
+          { code: '2330', name: '台積電', industry: '半導體', qty: 100, cost: 900, price: 1000 },
+          { code: '2317', name: '鴻海', industry: '電子代工', qty: 100, cost: 150, price: 200 },
+        ]
+        render(
+          <HoldingsPanelChunk
+            panelProps={{
+              activePortfolioId: 'me',
+              holdings: validHoldings,
+              totalVal: 120000,
+            }}
+            tableProps={{
+              holdings: validHoldings,
+              viewMode: 'retail',
+            }}
+          />
+        )
+        expect(screen.queryByTestId('holdings-concentration-coverage-note')).toBeNull()
+      } finally {
+        window.matchMedia = prevMatchMedia
+      }
     })
   })
 

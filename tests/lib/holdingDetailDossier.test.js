@@ -800,6 +800,32 @@ describe('lib/holdingDetailDossier', () => {
     expect(flow.total5d).toBe(2.505)
   })
 
+  it('institutionalFlow.total5d sums integer shares before sharesToLots so [141,141,141,141,-64] stays exact 0.5 (not 0.49999999999999994)', () => {
+    // Reverting holdingDetailDossier.js:832 to per-day sharesToLots summing produces
+    // 0.141*4 - 0.064 = 0.49999999999999994 (which rounds to +0 張 instead of +1 張).
+    const result = buildHoldingDetailDossier({
+      code: '2330',
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950, type: '股票' }],
+      holdingDossiers: [
+        {
+          code: '2330',
+          name: '台積電',
+          position: { qty: 1000, cost: 900, price: 950 },
+          finmind: {
+            institutional: [
+              { date: '2026-05-04', foreign: 141, investment: 0, dealer: 0 },
+              { date: '2026-05-05', foreign: 141, investment: 0, dealer: 0 },
+              { date: '2026-05-06', foreign: 141, investment: 0, dealer: 0 },
+              { date: '2026-05-07', foreign: 141, investment: 0, dealer: 0 },
+              { date: '2026-05-08', foreign: -64, investment: 0, dealer: 0 },
+            ],
+          },
+        },
+      ],
+    })
+    expect(result.institutionalFlow.total5d).toBe(0.5)
+  })
+
   it('builds shareholdingFlow from the latest five existing shareholding rows', () => {
     const result = buildHoldingDetailDossier({
       code: '2330',

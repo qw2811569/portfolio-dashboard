@@ -75,7 +75,7 @@ describe('buildInstitutionalCumulativeSeries', () => {
     })
   })
 
-  it('delegates 股→張 conversion to unrounded sharesToLots (600 shares -> 0.6 lots)', () => {
+  it('preserves sub-lot fractions in cumulative series (600 shares -> 0.6 lots)（原本就對、不能弄壞）', () => {
     const out = buildInstitutionalCumulativeSeries([
       { date: '2026-06-01', foreign: 600, investment: 0, dealer: 0 },
       { date: '2026-06-02', foreign: 600, investment: 0, dealer: 0 },
@@ -84,6 +84,37 @@ describe('buildInstitutionalCumulativeSeries', () => {
     expect(out.series[0]).toEqual({ date: '2026-06-01', value: 0.6 })
     expect(out.series[1].date).toBe('2026-06-02')
     expect(out.series[1].value).toBeCloseTo(1.2, 10)
+  })
+
+  it('delegates 股→張 conversion to canonical sharesToLots (reverting to /1000 fails)', async () => {
+    vi.resetModules()
+    const sentinel = vi.fn((shares) => (shares == null ? null : shares * 77))
+    vi.doMock('../../../../src/lib/institutionalUnits.js', async (importOriginal) => {
+      const actual = await importOriginal()
+      return {
+        ...actual,
+        sharesToLots: sentinel,
+      }
+    })
+    try {
+      const freshFocusCron = await import('../../../../api/_lib/chips/focus-cron.js')
+      const out = freshFocusCron.buildInstitutionalCumulativeSeries([
+        { date: '2026-06-01', foreign: 600, investment: 0, dealer: 0 },
+        { date: '2026-06-02', foreign: 400, investment: 0, dealer: 0 },
+      ])
+      expect(out).toEqual({
+        series: [
+          { date: '2026-06-01', value: 46_200 },
+          { date: '2026-06-02', value: 77_000 },
+        ],
+        incompleteDates: [],
+      })
+      expect(sentinel).toHaveBeenCalledWith(600)
+      expect(sentinel).toHaveBeenCalledWith(400)
+    } finally {
+      vi.doUnmock('../../../../src/lib/institutionalUnits.js')
+      vi.resetModules()
+    }
   })
 })
 

@@ -323,15 +323,48 @@ describe('lib/promptBudget', () => {
       expect(budgeted.text).toContain('已省略較小部位1檔，僅保留最大部位20檔')
     })
 
-    it('PD-96 M5: never oscillates on the 3 boundary fixtures (2200/12, 3000/12, 12000/20+1) or across name-length and 9/10 sweeps', () => {
+    it('PD-96 M5: never oscillates or overstates on the 3 boundary fixtures, 0-retained boundary (2199..2202), and sweeps', () => {
+      function makeTaggedEntry({ key, name, weight, totalLen, fill }) {
+        const start = `«S:${key}»`
+        const end = `«E:${key}»`
+        const pad = Math.max(0, totalLen - start.length - end.length)
+        return {
+          key,
+          code: key,
+          name,
+          weight,
+          text: `${start}${fill.repeat(pad)}${end}`,
+        }
+      }
+
       function assertHonestBudget(entries, options) {
         const extra = Number.isInteger(options.extraOmittedCount)
           ? Math.max(0, options.extraOmittedCount)
           : 0
         const budgeted = buildBudgetedHoldingSummary(entries, options)
         expect(budgeted.text.length).toBeLessThanOrEqual(options.maxChars)
-        const expectedOmitted = budgeted.omittedKeys.length + extra
-        const expectedRetained = budgeted.retainedKeys.length
+
+        // Independently count complete entries from start/end markers in the output text itself —
+        // never treat budgeted.retainedKeys.length as the oracle.
+        const completeWithPos = entries
+          .map((entry) => {
+            const startIdx = budgeted.text.indexOf(`«S:${entry.key}»`)
+            const endIdx = budgeted.text.indexOf(`«E:${entry.key}»`)
+            return startIdx >= 0 && endIdx > startIdx ? { key: entry.key, pos: startIdx } : null
+          })
+          .filter(Boolean)
+          .sort((a, b) => a.pos - b.pos)
+        const actualCompleteKeys = completeWithPos.map((item) => item.key)
+        const actualCompleteSet = new Set(actualCompleteKeys)
+        const actualOmittedKeys = entries
+          .filter((entry) => !actualCompleteSet.has(entry.key))
+          .map((entry) => entry.key)
+
+        expect(budgeted.retainedKeys).toEqual(actualCompleteKeys)
+        expect(budgeted.omittedKeys).toEqual(actualOmittedKeys)
+
+        const expectedOmitted = actualOmittedKeys.length + extra
+        const expectedRetained = actualCompleteKeys.length
         if (expectedRetained > 0) {
           expect(budgeted.text).toContain(
             `已省略較小部位${expectedOmitted}檔，僅保留最大部位${expectedRetained}檔`
@@ -340,50 +373,77 @@ describe('lib/promptBudget', () => {
         } else {
           expect(budgeted.text).toContain(`已省略較小部位${expectedOmitted}檔，僅保留0檔完整內容`)
         }
-        const byKey = new Map(entries.map((entry) => [entry.key, entry.text]))
-        for (const key of budgeted.retainedKeys) {
-          expect(budgeted.text).toContain(byKey.get(key))
-        }
+        return budgeted
       }
 
       // Fixture 1: 2,200 chars / 5 maxEntries / 12 entries (previously oscillated 5 <-> 4)
-      const f1 = Array.from({ length: 12 }, (_, i) => ({
-        key: `T${String(i + 1).padStart(3, '0')}`,
-        code: `T${String(i + 1).padStart(3, '0')}`,
-        name: i === 10 ? '長名甲' : `股${String.fromCharCode(65 + i)}`,
-        weight: 1200 - i * 100,
-        text: `${`T${String(i + 1).padStart(3, '0')}`}:${'甲'.repeat(i === 4 ? 441 : 415)}`,
-      }))
+      const f1 = Array.from({ length: 12 }, (_, i) =>
+        makeTaggedEntry({
+          key: `T${String(i + 1).padStart(3, '0')}`,
+          name: i === 10 ? '長名甲' : `股${String.fromCharCode(65 + i)}`,
+          weight: 1200 - i * 100,
+          totalLen: i === 4 ? 446 : 420,
+          fill: '甲',
+        })
+      )
       assertHonestBudget(f1, { maxChars: 2200, maxEntries: 5 })
 
       // Fixture 2: 3,000 chars / 5 maxEntries / 12 entries
-      const f2 = Array.from({ length: 12 }, (_, i) => ({
-        key: `T${String(i + 1).padStart(3, '0')}`,
-        code: `T${String(i + 1).padStart(3, '0')}`,
-        name: i === 10 ? '長名乙' : `股${String.fromCharCode(65 + i)}`,
-        weight: 1200 - i * 100,
-        text: `${`T${String(i + 1).padStart(3, '0')}`}:${'乙'.repeat(i === 4 ? 601 : 575)}`,
-      }))
+      const f2 = Array.from({ length: 12 }, (_, i) =>
+        makeTaggedEntry({
+          key: `T${String(i + 1).padStart(3, '0')}`,
+          name: i === 10 ? '長名乙' : `股${String.fromCharCode(65 + i)}`,
+          weight: 1200 - i * 100,
+          totalLen: i === 4 ? 606 : 580,
+          fill: '乙',
+        })
+      )
       assertHonestBudget(f2, { maxChars: 3000, maxEntries: 5 })
 
-      // Fixture 3: 12,000 chars / 25 maxEntries / 20 entries + outer 1 (crossing 9 <-> 10 digits)
-      const f3 = Array.from({ length: 20 }, (_, i) => ({
-        key: `T${String(i + 1).padStart(3, '0')}`,
-        code: `T${String(i + 1).padStart(3, '0')}`,
-        name: i >= 9 ? `三字${i}` : `二${i}`,
-        weight: 2000 - i * 50,
-        text: `${`T${String(i + 1).padStart(3, '0')}`}:${'丙'.repeat(i === 9 ? 1190 : 1175)}`,
-      }))
+      // Fixture 3: 12,000 chars / 25 maxEntries / 20 entries + outer 1; 10th entry +80 chars so
+      // old multi-pass loop truly hits the 9 <-> 10 digit boundary oscillation.
+      const f3 = Array.from({ length: 20 }, (_, i) =>
+        makeTaggedEntry({
+          key: `T${String(i + 1).padStart(3, '0')}`,
+          name: i >= 9 ? `三字${i}` : `二${i}`,
+          weight: 2000 - i * 50,
+          totalLen: i === 9 ? 1275 : 1180,
+          fill: '丙',
+        })
+      )
       assertHonestBudget(f3, { maxChars: 12000, maxEntries: 25, extraOmittedCount: 1 })
 
-      // Sweep: varying name lengths, crossing 9/10 retained count, +/- char steps around exact fit
-      const sweepEntries = Array.from({ length: 14 }, (_, i) => ({
-        key: `T${String(i + 1).padStart(3, '0')}`,
-        code: `T${String(i + 1).padStart(3, '0')}`,
-        name: i % 3 === 0 ? `長公司名${i}` : i % 3 === 1 ? `甲${i}` : `乙丙丁${i}`,
-        weight: 1400 - i * 50,
-        text: `T${String(i + 1).padStart(3, '0')}:${'丁'.repeat(95)}`,
-      }))
+      // Fixture 4 (PD-96 fix-3 #1): 8 entries, first entry 2,134 chars, first 6 names 2-char,
+      // 7th name 4-char, budgets 2,199..2,202 where 0-retained note is shorter than 1-retained note.
+      const f4 = Array.from({ length: 8 }, (_, i) =>
+        makeTaggedEntry({
+          key: `T${String(i + 1).padStart(3, '0')}`,
+          name: i === 6 ? '四字名七' : `股${String.fromCharCode(65 + i)}`,
+          weight: 800 - i * 100,
+          totalLen: i === 0 ? 2134 : 120,
+          fill: '戊',
+        })
+      )
+      for (const maxChars of [2199, 2200, 2201, 2202]) {
+        const res = assertHonestBudget(f4, { maxChars, maxEntries: 5 })
+        if (maxChars <= 2201) {
+          expect(res.retainedKeys).toEqual([])
+          expect(res.text).toContain('...(已截斷)')
+        } else {
+          expect(res.retainedKeys).toEqual(['T001'])
+        }
+      }
+
+      // Sweep: varying name lengths, crossing 9/10 retained count, +/-1 char steps around exact fit
+      const sweepEntries = Array.from({ length: 14 }, (_, i) =>
+        makeTaggedEntry({
+          key: `T${String(i + 1).padStart(3, '0')}`,
+          name: i % 3 === 0 ? `長公司名${i}` : i % 3 === 1 ? `甲${i}` : `乙丙丁${i}`,
+          weight: 1400 - i * 50,
+          totalLen: 100,
+          fill: '丁',
+        })
+      )
       for (const extraOmittedCount of [0, 1]) {
         for (let maxChars = 980; maxChars <= 1120; maxChars += 1) {
           assertHonestBudget(sweepEntries, { maxChars, maxEntries: 12, extraOmittedCount })

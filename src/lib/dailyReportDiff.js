@@ -3,11 +3,8 @@ import {
   normalizeDailyReportEntry,
   normalizeReportDateKey,
 } from './reportUtils.js'
-import {
-  parseFormattedNumber,
-  parseNonNegativeCount,
-  roundForSignedDisplay,
-} from './numericUtils.js'
+import { readReportTodayPnl } from './dailyPnlAggregate.js'
+import { parseNonNegativeCount, roundForSignedDisplay } from './numericUtils.js'
 
 /**
  * @typedef {{
@@ -269,16 +266,23 @@ export function buildSameDayDailyReportDiff({ currentReport, analysisHistory = [
   // suppress the missing-data signal. Use explicit null guard so a
   // missing PnL on either side becomes "no comparable data" rather than
   // a false "no change".
-  const previousPnl = parseFormattedNumber(previousReport?.totalTodayPnl)
-  const currentPnl = parseFormattedNumber(resolvedCurrentReport?.totalTodayPnl)
-  if (previousPnl != null && currentPnl != null && previousPnl !== currentPnl) {
+  const previousTodayPnl = readReportTodayPnl(previousReport)
+  const currentTodayPnl = readReportTodayPnl(resolvedCurrentReport)
+  const previousPnl = previousTodayPnl.totalTodayPnl
+  const currentPnl = currentTodayPnl.totalTodayPnl
+  if (
+    previousPnl != null &&
+    currentPnl != null &&
+    (previousPnl !== currentPnl ||
+      previousTodayPnl.coverageSuffix !== currentTodayPnl.coverageSuffix)
+  ) {
     const previousPnlRounded = roundForSignedDisplay(previousPnl, 0) ?? 0
     const currentPnlRounded = roundForSignedDisplay(currentPnl, 0) ?? 0
     pushChange({
       key: 'totalTodayPnl',
       label: '今日損益',
-      previous: `${previousPnlRounded >= 0 ? '+' : ''}${Math.round(previousPnlRounded).toLocaleString()}`,
-      current: `${currentPnlRounded >= 0 ? '+' : ''}${Math.round(currentPnlRounded).toLocaleString()}`,
+      previous: `${previousPnlRounded >= 0 ? '+' : ''}${Math.round(previousPnlRounded).toLocaleString()}${previousTodayPnl.coverageSuffix}`,
+      current: `${currentPnlRounded >= 0 ? '+' : ''}${Math.round(currentPnlRounded).toLocaleString()}${currentTodayPnl.coverageSuffix}`,
       format: 'text',
     })
   }

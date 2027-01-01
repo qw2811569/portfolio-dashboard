@@ -348,11 +348,16 @@
   }
 
   function buildKpiTodayPnlSub(payload) {
-    return payload.portfolioReturnPct != null &&
+    var base =
+      payload.portfolioReturnPct != null &&
       isFinite(payload.portfolioReturnPct) &&
       payload.totalVal > 0
-      ? fmtSignedPct(payload.portfolioReturnPct, 2)
-      : '--'
+        ? fmtSignedPct(payload.portfolioReturnPct, 2)
+        : '--'
+    var note =
+      typeof payload.todayPnlCoverageNote === 'string' ? payload.todayPnlCoverageNote.trim() : ''
+    if (!note) return base
+    return base === '--' ? note : base + ' · ' + note
   }
 
   function bindHoldingsPriceIndex(payload) {

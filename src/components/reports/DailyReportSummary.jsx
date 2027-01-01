@@ -4,6 +4,7 @@ import { createElement as h, useState } from 'react'
 import { C, alpha } from '../../theme.js'
 import { Card, Badge, Button } from '../common'
 import { pc, buildDailyStageMeta } from '../../lib/dailyReportHelpers.js'
+import { readReportTodayPnl } from '../../lib/dailyPnlAggregate.js'
 import { parseNonNegativeCount, roundForSignedDisplay } from '../../lib/numericUtils.js'
 
 const lbl = {
@@ -67,20 +68,12 @@ export function DailyReportSummary({ report, expanded, onToggle }) {
   const finmindCount = parseNonNegativeCount(report.finmindDataCount)
   const stageMeta = buildDailyStageMeta(report)
   const hasLegacyKnowledgeRefs = knowledgeCount > 0 && injectedKnowledgeItems.length === 0
-  const missingTodayPnlCount = Number.isFinite(report.missingTodayPnlCount)
-    ? report.missingTodayPnlCount
-    : 0
-  const pricedTodayPnlCount = Number.isFinite(report.pricedTodayPnlCount)
-    ? report.pricedTodayPnlCount
-    : null
-  const isTodayPnlUnavailable = pricedTodayPnlCount === 0 && missingTodayPnlCount > 0
-  const hasTodayPnl = Number.isFinite(report.totalTodayPnl) && !isTodayPnlUnavailable
-  const todayPnlLabel = isTodayPnlUnavailable
-    ? `無法計算（${missingTodayPnlCount} 檔今日無報價，未計入）`
+  const todayPnl = readReportTodayPnl(report)
+  const hasTodayPnl = todayPnl.totalTodayPnl != null && !todayPnl.isUnavailable
+  const todayPnlLabel = todayPnl.isUnavailable
+    ? `無法計算${todayPnl.coverageSuffix}`
     : hasTodayPnl
-      ? `${formatSignedRoundedLocale(report.totalTodayPnl)}${
-          missingTodayPnlCount > 0 ? `（${missingTodayPnlCount} 檔今日無報價，未計入）` : ''
-        }`
+      ? `${formatSignedRoundedLocale(todayPnl.totalTodayPnl)}${todayPnl.coverageSuffix}`
       : '—'
   const toggleKnowledgeItem = (itemId) => {
     setExpandedKnowledgeIds((prev) => {
@@ -97,7 +90,7 @@ export function DailyReportSummary({ report, expanded, onToggle }) {
       style: {
         marginBottom: 8,
         borderLeft: `3px solid ${alpha(
-          hasTodayPnl ? (report.totalTodayPnl >= 0 ? C.up : C.down) : C.textMute,
+          hasTodayPnl ? (todayPnl.totalTodayPnl >= 0 ? C.up : C.down) : C.textMute,
           '40'
         )}`,
         cursor: 'pointer',
@@ -147,7 +140,7 @@ export function DailyReportSummary({ report, expanded, onToggle }) {
               fontSize: 18,
               // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
               fontWeight: 700,
-              color: hasTodayPnl ? pc(report.totalTodayPnl) : C.textMute,
+              color: hasTodayPnl ? pc(todayPnl.totalTodayPnl) : C.textMute,
               // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
               lineHeight: 1.1,
             },

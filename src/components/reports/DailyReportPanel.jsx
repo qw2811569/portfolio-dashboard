@@ -7,7 +7,7 @@ import {
   writeDailyPrintPayload,
 } from '../../lib/dailyPrintPayload.js'
 import { buildDailyEventCollections } from '../../lib/dailyAnalysisRuntime.js'
-import { readReportTodayPnl } from '../../lib/dailyPnlAggregate.js'
+import { readReportTodayPnl, withTodayPnlCoverage } from '../../lib/dailyPnlAggregate.js'
 import { isClosedEvent, toSlashDate } from '../../lib/eventUtils.js'
 import { pfKey, readStorageValue } from '../../lib/portfolioUtils.js'
 import {
@@ -666,7 +666,7 @@ export function DailyReportPanel({
     }
     const source = upgradeLegacyT1ReportContract(rawSource)
     const filtered = !showHoldingsRows
-      ? redactReportForAggregateOnly(source)
+      ? redactReportForAggregateOnly(withTodayPnlCoverage(source))
       : sanitizeDailyReportForHoldings(
           source,
           Array.isArray(source?.changes) ? source.changes : [],

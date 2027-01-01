@@ -1,7 +1,6 @@
 // @ts-check
 import { STOCK_META } from '../seedData.js'
-import { readReportTodayPnl } from './dailyPnlAggregate.js'
-import { parseNonNegativeCount } from './numericUtils.js'
+import { withTodayPnlCoverage } from './dailyPnlAggregate.js'
 
 function normalizeText(value) {
   return String(value || '').trim()
@@ -111,23 +110,8 @@ export function sanitizeDailyReportForHoldings(report, holdings = [], options = 
   const { allowUnknownWhenEmpty = false } = options
   if (!report || typeof report !== 'object' || Array.isArray(report)) return report
   const scope = buildHoldingVisibilityScope(holdings)
-  const visibleReport = sanitizeObjectTextFields(report, holdings)
-  const hasStoredPriced = parseNonNegativeCount(report.pricedTodayPnlCount) != null
-  const hasStoredMissing = parseNonNegativeCount(report.missingTodayPnlCount) != null
-  if (
-    (!hasStoredPriced || !hasStoredMissing) &&
-    Array.isArray(report.changes) &&
-    report.changes.length > 0
-  ) {
-    const preFilterTodayPnl = readReportTodayPnl(report)
-    if (
-      preFilterTodayPnl.pricedTodayPnlCount != null &&
-      preFilterTodayPnl.missingTodayPnlCount != null
-    ) {
-      visibleReport.pricedTodayPnlCount = preFilterTodayPnl.pricedTodayPnlCount
-      visibleReport.missingTodayPnlCount = preFilterTodayPnl.missingTodayPnlCount
-    }
-  }
+  const normalizedReport = withTodayPnlCoverage(report)
+  const visibleReport = sanitizeObjectTextFields(normalizedReport, holdings)
 
   ;[
     'changes',

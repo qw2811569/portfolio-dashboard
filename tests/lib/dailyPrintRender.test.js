@@ -4,6 +4,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { normalizeDailyPrintPayload } from '../../src/lib/dailyPrintPayload.js'
 
 /**
  * The renderer is loaded as a side-effecting `<script>` inside
@@ -2187,5 +2188,178 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
         c.comparison
       )
     }
+  })
+
+  describe('PD-93 fix-2 · full render pipeline strips legacy fake-zero rows', () => {
+    it('renders zero "+0" across KPI, contributors, P8 checks, theme cards, and roll-call for a 20-row legacy fake-zero report', () => {
+      seedDomWithThemes()
+      const holdings = Array.from({ length: 20 }, (_, i) => ({
+        code: String(2300 + i),
+        name: `測試股${i}`,
+        industry: '半導體',
+        qty: 100,
+        price: 100,
+        value: 10000,
+      }))
+      const changes = holdings.map((h) => ({
+        code: h.code,
+        name: h.name,
+        price: 100,
+        change: null,
+        changePct: null,
+        todayPnl: 0,
+      }))
+      const payload = normalizeDailyPrintPayload({
+        dailyReport: {
+          id: 'legacy-20-fake-zero-pdf',
+          date: '2026/05/12',
+          time: '18:30',
+          analysisStage: 't1-confirmed',
+          totalTodayPnl: 0,
+          totalVal: 200000,
+          aiInsight: '',
+          changes,
+        },
+        holdings,
+        isPastArchiveExport: true,
+        viewMode: 'retail',
+      })
+      renderDailyPrint(payload)
+
+      expect(document.querySelector('[data-print-bind="kpi-today-pnl"]').textContent).toBe('--')
+      expect(document.querySelector('[data-print-bind="kpi-today-pnl-sub"]').textContent).toContain(
+        '20 檔今日無報價，未計入'
+      )
+      expect(document.querySelector('[data-print-bind="kpi-top-contrib-code"]').textContent).toBe(
+        '--'
+      )
+      expect(document.querySelector('[data-print-bind="kpi-top-contrib-sub"]').textContent).toBe(
+        '今日無顯著貢獻者'
+      )
+
+      const p8Checks = document.querySelector('[data-print-list="p8-checks-list"]').textContent
+      expect(p8Checks).toContain('今日無持倉異動可追蹤')
+      expect(p8Checks).not.toContain('+0')
+      expect(p8Checks).not.toContain('貢獻最大')
+      expect(p8Checks).not.toContain('今日順風')
+      expect(p8Checks).not.toContain('今日逆風')
+
+      expect(
+        document.querySelector('[data-print-bind="p8-editor-reflection"]').textContent
+      ).not.toContain('+0')
+      expect(document.querySelector('[data-print-list="roll-call-rows"]').textContent).not.toContain(
+        '+0'
+      )
+      document.querySelectorAll('[data-print-list="theme-section"]').forEach((el) => {
+        expect(el.textContent).not.toContain('+0')
+      })
+      expect(document.body.textContent).not.toContain('+0')
+    })
+
+    it('keeps 15 genuine flat rows as 0 while excluding 5 all-null rows from contribution and tailwind/headwind', () => {
+      seedDomWithThemes()
+      const holdings = Array.from({ length: 20 }, (_, i) => ({
+        code: String(2300 + i),
+        name: `測試股${i}`,
+        industry: '半導體',
+        qty: 100,
+        price: 100,
+        value: 10000,
+      }))
+      const missingCodes = holdings.slice(15).map((h) => h.code)
+      const changes = holdings.map((h, i) =>
+        i < 15
+          ? { code: h.code, name: h.name, price: 100, change: 0, changePct: 0, todayPnl: 0 }
+          : { code: h.code, name: h.name, price: 100, change: null, changePct: null, todayPnl: null }
+      )
+      const payload = normalizeDailyPrintPayload({
+        dailyReport: {
+          id: 'legacy-15-flat-5-null-pdf',
+          date: '2026/05/12',
+          time: '18:30',
+          analysisStage: 't1-confirmed',
+          totalTodayPnl: 0,
+          totalVal: 200000,
+          aiInsight: '',
+          changes,
+        },
+        holdings,
+        isPastArchiveExport: true,
+        viewMode: 'retail',
+      })
+      renderDailyPrint(payload)
+
+      expect(document.querySelector('[data-print-bind="kpi-today-pnl"]').textContent).toBe('+0')
+      expect(document.querySelector('[data-print-bind="kpi-today-pnl-sub"]').textContent).toContain(
+        '5 檔今日無報價，未計入'
+      )
+      const topCode = document.querySelector('[data-print-bind="kpi-top-contrib-code"]').textContent
+      const p8Checks = document.querySelector('[data-print-list="p8-checks-list"]').textContent
+      for (const code of missingCodes) {
+        expect(topCode).not.toBe(code)
+        expect(p8Checks).not.toContain(code)
+      }
+      const rollCallRows = Array.from(
+        document.querySelectorAll('[data-print-list="roll-call-rows"] .industry-row')
+      )
+      for (const code of missingCodes) {
+        const row = rollCallRows.find((el) => el.querySelector('.code')?.textContent === code)
+        expect(row).toBeTruthy()
+        expect(row.querySelector('.contri')?.textContent).toBe('—')
+      }
+    })
+
+    it('excludes 5 legacy fake-zero rows (null/null/0) while keeping 15 genuine flat rows (0/0/0)', () => {
+      seedDomWithThemes()
+      const holdings = Array.from({ length: 20 }, (_, i) => ({
+        code: String(2300 + i),
+        name: `測試股${i}`,
+        industry: '半導體',
+        qty: 100,
+        price: 100,
+        value: 10000,
+      }))
+      const missingCodes = holdings.slice(15).map((h) => h.code)
+      const changes = holdings.map((h, i) =>
+        i < 15
+          ? { code: h.code, name: h.name, price: 100, change: 0, changePct: 0, todayPnl: 0 }
+          : { code: h.code, name: h.name, price: 100, change: null, changePct: null, todayPnl: 0 }
+      )
+      const payload = normalizeDailyPrintPayload({
+        dailyReport: {
+          id: 'legacy-15-flat-5-fake-zero-pdf',
+          date: '2026/05/12',
+          time: '18:30',
+          analysisStage: 't1-confirmed',
+          totalTodayPnl: 0,
+          totalVal: 200000,
+          aiInsight: '',
+          changes,
+        },
+        holdings,
+        isPastArchiveExport: true,
+        viewMode: 'retail',
+      })
+      renderDailyPrint(payload)
+
+      expect(document.querySelector('[data-print-bind="kpi-today-pnl"]').textContent).toBe('+0')
+      expect(document.querySelector('[data-print-bind="kpi-today-pnl-sub"]').textContent).toContain(
+        '5 檔今日無報價，未計入'
+      )
+      const topCode = document.querySelector('[data-print-bind="kpi-top-contrib-code"]').textContent
+      const p8Checks = document.querySelector('[data-print-list="p8-checks-list"]').textContent
+      for (const code of missingCodes) {
+        expect(topCode).not.toBe(code)
+        expect(p8Checks).not.toContain(code)
+      }
+      const rollCallRows = Array.from(
+        document.querySelectorAll('[data-print-list="roll-call-rows"] .industry-row')
+      )
+      for (const code of missingCodes) {
+        const row = rollCallRows.find((el) => el.querySelector('.code')?.textContent === code)
+        expect(row).toBeTruthy()
+        expect(row.querySelector('.contri')?.textContent).toBe('—')
+      }
+    })
   })
 })

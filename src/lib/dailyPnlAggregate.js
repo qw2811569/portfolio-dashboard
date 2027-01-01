@@ -6,6 +6,28 @@ const MISSING_QUOTE_NOTE_SUFFIX = '檔今日無報價，未計入'
 const UNKNOWN_COVERAGE_NOTE = '沒存幾檔沒報價'
 
 /**
+ * Return true when a legacy daily-report change row stores `todayPnl: 0` while both
+ * `change` and `changePct` keys exist and are unreadable (unquoted fake-zero).
+ *
+ * Cash holdings and rows lacking either `change` or `changePct` are left alone, and
+ * genuine flat rows (`change: 0, changePct: 0, todayPnl: 0`) remain priced.
+ *
+ * @param {unknown} change
+ * @returns {boolean}
+ */
+function isLegacyUnquotedZeroChangeRow(change) {
+  if (!change || typeof change !== 'object' || Array.isArray(change)) return false
+  if (isCashHolding(change)) return false
+  const rec = /** @type {Record<string, unknown>} */ (change)
+  if (!('change' in rec) || !('changePct' in rec)) return false
+  return (
+    parseFormattedNumber(rec.change) == null &&
+    parseFormattedNumber(rec.changePct) == null &&
+    parseFormattedNumber(rec.todayPnl) === 0
+  )
+}
+
+/**
  * Tri-state aggregate for today's holding P&L rows.
  *
  * - priced rows, including a genuine 0, are summed (supports comma-formatted numbers like "1,080");
@@ -34,16 +56,7 @@ export function summarizeTodayPnlCoverage(
   for (const change of rows) {
     if (isCashHolding(change)) continue
     let todayPnl = parseFormattedNumber(change?.todayPnl)
-    if (
-      treatLegacyUnquotedZeroAsMissing &&
-      todayPnl === 0 &&
-      change &&
-      typeof change === 'object' &&
-      'change' in change &&
-      'changePct' in change &&
-      parseFormattedNumber(change.change) == null &&
-      parseFormattedNumber(change.changePct) == null
-    ) {
+    if (treatLegacyUnquotedZeroAsMissing && isLegacyUnquotedZeroChangeRow(change)) {
       todayPnl = null
     }
     if (todayPnl == null) {
@@ -59,6 +72,44 @@ export function summarizeTodayPnlCoverage(
     pricedTodayPnlCount,
     missingTodayPnlCount,
   }
+}
+
+/**
+ * Return a read-only display copy of a stored daily report with legacy unquoted fake-zero
+ * rows normalized (`todayPnl: null`) and recounted coverage counts filled in.
+ *
+ * Returns the exact same object reference when both count fields are already readable,
+ * when `report.changes` is absent or empty, or when `report` is not a plain object.
+ * Never mutates `report` or any row object. Idempotent.
+ *
+ * @template T
+ * @param {T} report
+ * @returns {T}
+ */
+export function withTodayPnlCoverage(report) {
+  if (!report || typeof report !== 'object' || Array.isArray(report)) return report
+  const rec = /** @type {Record<string, any>} */ (report)
+  const storedPriced = parseNonNegativeCount(rec.pricedTodayPnlCount)
+  const storedMissing = parseNonNegativeCount(rec.missingTodayPnlCount)
+  if (storedPriced != null && storedMissing != null) return report
+  if (!Array.isArray(rec.changes) || rec.changes.length === 0) return report
+
+  const recounted = summarizeTodayPnlCoverage(rec.changes, {
+    treatLegacyUnquotedZeroAsMissing: true,
+  })
+  let changedAnyRow = false
+  const nextChanges = rec.changes.map((row) => {
+    if (!isLegacyUnquotedZeroChangeRow(row)) return row
+    changedAnyRow = true
+    return { ...row, todayPnl: null }
+  })
+
+  return /** @type {T} */ ({
+    ...rec,
+    changes: changedAnyRow ? nextChanges : rec.changes,
+    pricedTodayPnlCount: recounted.pricedTodayPnlCount,
+    missingTodayPnlCount: recounted.missingTodayPnlCount,
+  })
 }
 
 /**

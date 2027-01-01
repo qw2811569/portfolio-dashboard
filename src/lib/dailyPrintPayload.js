@@ -17,7 +17,7 @@ import {
 import { hasDayQuote, summarizeDayValuation } from './dayValuation.js'
 import { getHoldingUnrealizedPnl } from './holdings.js'
 import { STOCK_META } from '../seedData.js'
-import { readReportTodayPnl } from './dailyPnlAggregate.js'
+import { readReportTodayPnl, withTodayPnlCoverage } from './dailyPnlAggregate.js'
 import { toNullableNumber } from './numericUtils.js'
 
 /**
@@ -1156,7 +1156,7 @@ export function buildAccountabilityDigest(analysisHistory, maxReportDate) {
  */
 export function normalizeDailyPrintPayload(ctx) {
   const safeCtx = ctx || /** @type {DailyPrintPayloadInput} */ ({ dailyReport: {} })
-  const r = safeCtx.dailyReport || {}
+  const r = withTodayPnlCoverage(safeCtx.dailyReport || {})
   const now = Date.now()
   const aiInsightRaw = typeof r.aiInsight === 'string' ? r.aiInsight : ''
   const viewMode = String(safeCtx.viewMode || 'retail')

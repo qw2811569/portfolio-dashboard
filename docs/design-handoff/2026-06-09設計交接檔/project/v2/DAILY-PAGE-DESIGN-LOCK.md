@@ -682,9 +682,9 @@ walk-back 的 window-exhausted／invalid-request／read-error／invalid-snapshot
 
 ### 契約 14 · 今日損益缺報價揭露（PD-93 · 2027-01-01）
 
-- 單一讀側來源：`src/lib/dailyPnlAggregate.js` 的 `readReportTodayPnl(report)`（只讀不寫回報告，支援千分位如 `1,080`）：
-  1. `pricedTodayPnlCount` 與 `missingTodayPnlCount` 皆可由 `parseNonNegativeCount` 讀出時，沿用原值。
-  2. 任一檔數欄不可讀且 `report.changes` 非空時，以 `summarizeTodayPnlCoverage(report.changes)` 重數檔數；讀舊報告重數時，若該列同時具有 `change` 與 `changePct` 兩欄、兩欄皆不可讀且 `todayPnl === 0`，該列視為沒報價（`change: 0, changePct: 0, todayPnl: 0` 為真平盤照算有報價；列中無 `change`／`changePct` 兩欄者照原行為；產製端當場算不變）。全缺為不可計算（不印 0），部分缺沿用存檔合計不重加並標示缺檔數。`sanitizeDailyReportForHoldings` 須在過濾 `changes` 前先用原始報告算出並將兩檔數填進回傳的顯示副本。
+- 單一讀側來源：`src/lib/dailyPnlAggregate.js` 的 `readReportTodayPnl(report)` 與 `withTodayPnlCoverage(report)`（只讀不寫回報告，支援千分位如 `1,080`）：
+  1. `pricedTodayPnlCount` 與 `missingTodayPnlCount` 皆可由 `parseNonNegativeCount` 讀出時，沿用原值；`withTodayPnlCoverage(report)` 直接回傳原物件參照。
+  2. 任一檔數欄不可讀且 `report.changes` 非空時，以共用的假 0 判斷與 `summarizeTodayPnlCoverage(report.changes)` 重數檔數；讀舊報告重數時，若該列同時具有 `change` 與 `changePct` 兩欄、兩欄皆不可讀且 `todayPnl === 0`，該列視為沒報價（`change: 0, changePct: 0, todayPnl: 0` 為真平盤照算有報價；列中無 `change`／`changePct` 兩欄者照原行為；產製端當場算不變）。全缺為不可計算（不印 0），部分缺沿用存檔合計不重加並標示缺檔數。`withTodayPnlCoverage(report)` 會回傳顯示用副本（原物件不動），把假 0 列的 `todayPnl` 換成 `null` 並填入重數後的兩個檔數；`sanitizeDailyReportForHoldings`（過濾 `changes` 前）、`DailyReportPanel` 匯出 PDF 的 `redactReportForAggregateOnly(withTodayPnlCoverage(source))`、`normalizeDailyPrintPayload`、`holdingDetailDossier` 皆經過它，不各自判斷是否重數。
   3. 檔數不可讀且無 `changes`（或為空）時，合計可讀則加註「（沒存幾檔沒報價）」，合計不可讀則印「—」。
 - `DailyReportSummary` 沿用「無法計算（N 檔今日無報價，未計入）」「±X（N 檔今日無報價，未計入）」「±X（沒存幾檔沒報價）」「—」。
 - 「持倉浮動」退回使用報告數字三處（`DailyReportPanel`、`DailyWaitingState`、`dailyPartialSurfaceData`／`DailyPartialState`）：全缺主值印「—」，缺幾檔或未存缺檔數於同格副標補註「N 檔今日無報價，未計入」或「沒存幾檔沒報價」；即時持股估值與缺 0 檔齊全報告維持不變。

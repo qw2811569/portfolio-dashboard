@@ -1,6 +1,11 @@
 // @ts-check
 import { describe, expect, it } from 'vitest'
-import { readReportTodayPnl, summarizeTodayPnlCoverage } from '../../src/lib/dailyPnlAggregate.js'
+import {
+  readReportTodayPnl,
+  summarizeTodayPnlCoverage,
+  withTodayPnlCoverage,
+} from '../../src/lib/dailyPnlAggregate.js'
+import { sanitizeDailyReportForHoldings } from '../../src/lib/dailyReportVisibility.js'
 
 function makeChanges(count, missingCount, { pricedValue = 100 } = {}) {
   return Array.from({ length: count }, (_, idx) => ({
@@ -296,6 +301,90 @@ describe('lib/dailyPnlAggregate', () => {
           { fallbackTotal: '1,080' }
         ).totalTodayPnl
       ).toBe(1080)
+    })
+  })
+
+  describe('PD-93 fix-2 · withTodayPnlCoverage single display-copy entry', () => {
+    it('returns the exact same reference for new reports with readable counts or empty changes', () => {
+      const newReport = {
+        totalTodayPnl: 1200,
+        pricedTodayPnlCount: 15,
+        missingTodayPnlCount: 5,
+        changes: Array.from({ length: 20 }, (_, i) => ({
+          code: String(2300 + i),
+          name: `股${i}`,
+          change: null,
+          changePct: null,
+          todayPnl: 0,
+        })),
+      }
+      expect(withTodayPnlCoverage(newReport)).toBe(newReport)
+
+      const emptyChanges = { totalTodayPnl: 500, changes: [] }
+      expect(withTodayPnlCoverage(emptyChanges)).toBe(emptyChanges)
+
+      const noChanges = { totalTodayPnl: 500 }
+      expect(withTodayPnlCoverage(noChanges)).toBe(noChanges)
+    })
+
+    it('normalizes legacy 20-row fake-zero report to todayPnl: null without mutating input and is idempotent', () => {
+      const legacy = {
+        id: 'legacy-20-fake-zero',
+        totalTodayPnl: 0,
+        changes: Array.from({ length: 20 }, (_, i) => ({
+          code: String(2300 + i),
+          name: `股${i}`,
+          price: 100,
+          change: null,
+          changePct: null,
+          todayPnl: 0,
+        })),
+      }
+      const before = structuredClone(legacy)
+      const normalized = withTodayPnlCoverage(legacy)
+
+      expect(normalized).not.toBe(legacy)
+      expect(normalized.pricedTodayPnlCount).toBe(0)
+      expect(normalized.missingTodayPnlCount).toBe(20)
+      expect(normalized.changes.every((row) => row.todayPnl === null)).toBe(true)
+      expect(legacy).toEqual(before)
+      expect(withTodayPnlCoverage(normalized)).toBe(normalized)
+    })
+
+    it('preserves 15 genuine flat rows (0/0/0) while nulling 5 legacy fake-zero rows', () => {
+      const legacyMixed = {
+        totalTodayPnl: 0,
+        changes: Array.from({ length: 20 }, (_, i) =>
+          i < 15
+            ? { code: String(2300 + i), name: `平${i}`, change: 0, changePct: 0, todayPnl: 0 }
+            : { code: String(2300 + i), name: `缺${i}`, change: null, changePct: null, todayPnl: 0 }
+        ),
+      }
+      const normalized = withTodayPnlCoverage(legacyMixed)
+      expect(normalized.pricedTodayPnlCount).toBe(15)
+      expect(normalized.missingTodayPnlCount).toBe(5)
+      expect(normalized.changes.slice(0, 15).every((row) => row.todayPnl === 0)).toBe(true)
+      expect(normalized.changes.slice(15).every((row) => row.todayPnl === null)).toBe(true)
+    })
+
+    it('sanitizeDailyReportForHoldings nulls fake-zero rows and stamps pre-filter counts without mutating', () => {
+      const legacy = {
+        date: '2026/05/12',
+        totalTodayPnl: 0,
+        changes: [
+          { code: '2330', name: '台積電', change: 0, changePct: 0, todayPnl: 0 },
+          { code: '2317', name: '鴻海', change: null, changePct: null, todayPnl: 0 },
+          { code: '2454', name: '聯發科', change: null, changePct: null, todayPnl: 0 },
+        ],
+      }
+      const before = structuredClone(legacy)
+      const sanitized = sanitizeDailyReportForHoldings(legacy, [{ code: '2330' }, { code: '2317' }])
+      expect(sanitized.pricedTodayPnlCount).toBe(1)
+      expect(sanitized.missingTodayPnlCount).toBe(2)
+      expect(sanitized.changes).toHaveLength(2)
+      expect(sanitized.changes.find((c) => c.code === '2330')?.todayPnl).toBe(0)
+      expect(sanitized.changes.find((c) => c.code === '2317')?.todayPnl).toBeNull()
+      expect(legacy).toEqual(before)
     })
   })
 })

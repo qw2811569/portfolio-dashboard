@@ -112,9 +112,8 @@ export function transformInstitutionalRows(rows = []) {
  * chip aggregator reads. `marginBalance` ← `MarginPurchaseTodayBalance` (融資餘額,
  * NOT yesterday's balance, NOT short-sale balance).
  *
- * FinMind emits numeric `0` for genuine untraded buy/sell sides (verified on
- * 2026-12-04..2026-12-31 `finmind-cache/api-margin-*`, Source=finmind), so
- * missing/blank/dash/unreadable values stay `null` for every numeric field.
+ * Missing, blank, dash, or unreadable values stay `null` for every numeric field
+ * instead of being coerced to `0`.
  *
  * @param {Array<Record<string, any>>} [rows]
  * @returns {Array<{ date: string, marginBuy: number | null, marginSell: number | null, marginBalance: number | null, marginPrevBalance: number | null, shortBuy: number | null, shortSell: number | null, shortBalance: number | null, shortPrevBalance: number | null }>} newest→oldest

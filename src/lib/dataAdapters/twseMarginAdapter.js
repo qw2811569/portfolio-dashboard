@@ -173,8 +173,8 @@ function normalizeTwseMarginRow(row = {}) {
   const code = normalizeStockCode(row.code)
   if (!date || !code) return null
 
-  // Official TWSE MI_MARGN emits '0' for untraded sides (verified on
-  // 2026-11-26..2026-12-31 cache); preserve null from parseTwseNumber.
+  // Raw TWSE MI_MARGN probe (2026-11-10, 12-23, 12-30, 12-31) showed 0
+  // blank/'--' numeric cells and '0' for untraded sides; preserve null from parseTwseNumber.
   return attachChipsRawObservation(
     {
       date,
@@ -208,8 +208,8 @@ function normalizeTpexMarginRow(row = [], date = '') {
   const code = normalizeStockCode(row?.[0])
   if (!normalizedDate || !code) return null
 
-  // Official TPEx margin/balance emits '0' for untraded sides (verified on
-  // 2026-11-26..2026-12-31 cache); blank/'--'/'—' stays null.
+  // Raw TPEx margin/balance probe (2026-11-10, 12-23, 12-30, 12-31) showed 0
+  // blank/'--' numeric cells and '0' for untraded sides; blank/'--'/'—' stays null.
   return attachChipsRawObservation(
     {
       date: normalizedDate,

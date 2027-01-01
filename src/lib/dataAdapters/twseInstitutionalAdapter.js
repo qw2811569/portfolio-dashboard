@@ -251,9 +251,9 @@ function normalizeTpexInstitutionalRow(row = [], date = '') {
   const code = normalizeStockCode(row?.[0])
   if (!normalizedDate || !code) return null
 
-  // Official TWSE/TPEx feeds emit '0' when an actor has no trade (verified on
-  // 2026-11-26..2026-12-31 cache); blank/'--'/'—' stays null for downstream
-  // completeness checks in institutionalUnits.js / aggregate.js.
+  // Raw TPEx insti/dailyTrade probe (2026-11-10, 12-23, 12-30, 12-31) showed 0
+  // blank/'--' numeric cells and '0' for untraded sides; blank/'--'/'—' stays
+  // null for downstream completeness checks in institutionalUnits.js / aggregate.js.
   const foreign = parseNullableNumber(row[10])
   const investment = parseNullableNumber(row[13])
   const dealer = parseNullableNumber(row[22])

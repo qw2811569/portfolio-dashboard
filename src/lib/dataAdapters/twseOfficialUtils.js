@@ -36,10 +36,11 @@ export function isCommonStockCode(code = '') {
 
 /**
  * Parse an official TWSE/TPEx numeric cell as a nullable number.
- * Official feeds emit `'0'` for genuine zero / untraded sides (verified across
- * 2026-11-26..2026-12-31 in runtime `finmind-cache/day/{institutional,margin}`),
- * so missing, blank, `'--'`, `'—'`, `'N/A'`, or non-numeric cells stay `null`
- * instead of fabricating `0`.
+ * Direct raw official file probes on 2026-11-10, 2026-12-23, 2026-12-30, and
+ * 2026-12-31 (TWSE T86, TWSE MI_MARGN, TPEx insti/dailyTrade, TPEx
+ * margin/balance; 16 files / ~308k numeric cells) showed 0 blank or `'--'`
+ * numeric cells — untraded sides emit `'0'`, so blank/`'--'`/`'—'`/`'N/A'` or
+ * non-numeric cells stay `null` instead of fabricating `0`.
  */
 export function parseNumberValue(value) {
   return parseNullableNumber(value)

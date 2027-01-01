@@ -1657,7 +1657,7 @@
     },
     {
       "file": "src/lib/holdingMath.js",
-      "sourceHash": "2674c4edcff3dd47f7979c6ff84795edabedc106a78d092e38ae51451f7f910c"
+      "sourceHash": "f21ce0725b6059b3ad5090157e6fe23a031f01fb18e67da34e196b9d41caf5f0"
     },
     {
       "file": "src/lib/holdings.js",
@@ -2172,7 +2172,7 @@
       "sourceHash": "9237ba1d52657ee9833d197124ced55d62e4023cc536fc5984b00c35f1ce4664"
     }
   ],
-  "sourceManifestHash": "a79da9245092da169edff6fee8bdb2bab0692e83616ab30ec35ccb3d4ab48cac",
+  "sourceManifestHash": "5bae8ceb163bd1c4d2af04f6b01962527936eaacfea817eaba105a21f4915637",
   "status": "M3_KILLED",
   "killed": [
     {

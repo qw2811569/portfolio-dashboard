@@ -153,11 +153,13 @@ export function roundDecimal(value, digits = 0) {
  * @returns {number | null}
  */
 export function roundForSignedDisplay(value, digits = 1) {
-  const number = toNullableNumber(value)
-  if (number == null) return null
-  const cleaned =
-    Math.abs(number) < 1e12 ? (toNullableNumber(number.toPrecision(12)) ?? number) : number
-  const rounded = Number(cleaned.toFixed(digits))
+  const rawNumber = toNullableNumber(value)
+  if (rawNumber == null) return null
+  const number =
+    Math.abs(rawNumber) < 1e12
+      ? (toNullableNumber(rawNumber.toPrecision(12)) ?? rawNumber)
+      : rawNumber
+  const rounded = Number(number.toFixed(digits))
   // `-0 === 0` is true, so this returns a positive zero and normalizes the sign for the -0 case.
   return rounded === 0 ? 0 : rounded
 }

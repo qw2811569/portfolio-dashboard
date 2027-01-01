@@ -490,4 +490,47 @@ describe('components/DailyPartialState', () => {
     expect(surface).toHaveTextContent('仍噴 3.2%')
     expect(surface).not.toHaveTextContent('4/28 把奇鋐')
   })
+
+  it('PD-93 A1: renders portfolioFloatCoverageNote in 你的今日浮動 subtitle', () => {
+    renderPartial({
+      marketSnapshot: {
+        ...marketSnapshot,
+        portfolioFloat: '—',
+        portfolioFloatPct: '—',
+        portfolioFloatCoverageNote: '20 檔今日無報價，未計入',
+      },
+    })
+    expect(screen.getByTestId('daily-partial-metric-portfolio')).toHaveTextContent('—')
+    expect(screen.getByTestId('daily-partial-metric-change-portfolio')).toHaveTextContent(
+      '20 檔今日無報價，未計入'
+    )
+
+    cleanup()
+    renderPartial({
+      marketSnapshot: {
+        ...marketSnapshot,
+        portfolioFloat: 1700,
+        portfolioFloatPct: 0.42,
+        portfolioFloatCoverageNote: '5 檔今日無報價，未計入',
+      },
+    })
+    expect(screen.getByTestId('daily-partial-metric-portfolio')).toHaveTextContent('+1,700')
+    expect(screen.getByTestId('daily-partial-metric-change-portfolio')).toHaveTextContent(
+      '+0.42% · 5 檔今日無報價，未計入'
+    )
+
+    cleanup()
+    renderPartial({
+      marketSnapshot: {
+        ...marketSnapshot,
+        portfolioFloat: 1700,
+        portfolioFloatPct: 0.42,
+        portfolioFloatCoverageNote: '',
+      },
+    })
+    expect(screen.getByTestId('daily-partial-metric-change-portfolio')).toHaveTextContent('+0.42%')
+    expect(screen.getByTestId('daily-partial-metric-change-portfolio').textContent).not.toContain(
+      '未計入'
+    )
+  })
 })

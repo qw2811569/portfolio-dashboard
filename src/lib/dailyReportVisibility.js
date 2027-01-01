@@ -1,5 +1,6 @@
 // @ts-check
 import { STOCK_META } from '../seedData.js'
+import { withTodayPnlCoverage } from './dailyPnlAggregate.js'
 
 function normalizeText(value) {
   return String(value || '').trim()
@@ -109,7 +110,8 @@ export function sanitizeDailyReportForHoldings(report, holdings = [], options = 
   const { allowUnknownWhenEmpty = false } = options
   if (!report || typeof report !== 'object' || Array.isArray(report)) return report
   const scope = buildHoldingVisibilityScope(holdings)
-  const visibleReport = sanitizeObjectTextFields(report, holdings)
+  const normalizedReport = withTodayPnlCoverage(report)
+  const visibleReport = sanitizeObjectTextFields(normalizedReport, holdings)
 
   ;[
     'changes',

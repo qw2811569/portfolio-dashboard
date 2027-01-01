@@ -232,7 +232,98 @@ describe('PD-70 item #6 · backup import qty validation', () => {
     expect(errB?.message).not.toContain('台積電')
   })
 
-  it('allows same code in different portfolios, cleared 0-share rows alongside an active row, and normal backups', () => {
+  it('hides stock codes in invalid-qty error when aggregateOnly or insider portfolio while keeping normal wording unchanged', () => {
+    let errAgg = null
+    try {
+      validateBackupImportPayload(
+        {
+          version: 1,
+          app: 'portfolio-dashboard',
+          storage: {
+            'pf-schema-version': 3,
+            'pf-me-holdings-v2': [
+              { code: '2330', name: '台積電', qty: 100, cost: 900 },
+              { code: '2330', name: '台積電', qty: 50, cost: 920 },
+              { code: '2317', name: '鴻海', qty: '?', cost: 150 },
+            ],
+          },
+        },
+        { aggregateOnly: true }
+      )
+    } catch (error) {
+      errAgg = error
+    }
+    expect(errAgg?.message).toBe('備份檔有持股股數無法判讀，已拒絕匯入')
+    expect(errAgg?.message).not.toContain('2317')
+    expect(errAgg?.message).not.toContain('鴻海')
+
+    let errInsider = null
+    try {
+      validateBackupImportPayload({
+        version: 1,
+        app: 'portfolio-dashboard',
+        storage: {
+          'pf-schema-version': 3,
+          'pf-9990-holdings-v2': [{ code: '2317', name: '鴻海', qty: '?', cost: 150 }],
+        },
+      })
+    } catch (error) {
+      errInsider = error
+    }
+    expect(errInsider?.message).toBe('備份檔有持股股數無法判讀，已拒絕匯入')
+
+    let errNormal = null
+    try {
+      validateBackupImportPayload({
+        version: 1,
+        app: 'portfolio-dashboard',
+        storage: {
+          'pf-schema-version': 3,
+          'pf-me-holdings-v2': [{ code: '2317', name: '鴻海', qty: '?', cost: 150 }],
+        },
+      })
+    } catch (error) {
+      errNormal = error
+    }
+    expect(errNormal?.message).toBe('備份檔有持股股數無法判讀（鴻海(2317)），已拒絕匯入')
+  })
+
+  it('rejects duplicate codes even when one row is a 0-share or missing-qty cleared row (both orders)', () => {
+    const cases = [
+      [
+        { code: '2330', name: '台積電', qty: 0, cost: 6, price: 10 },
+        { code: '2330', name: '台積電', qty: 100, cost: 8, price: 10 },
+        { code: '2317', name: '鴻海', qty: 100, cost: 8, price: 10 },
+      ],
+      [
+        { code: '2330', name: '台積電', qty: 100, cost: 8, price: 10 },
+        { code: '2330', name: '台積電', qty: 0, cost: 6, price: 10 },
+        { code: '2317', name: '鴻海', qty: 100, cost: 8, price: 10 },
+      ],
+      [
+        { code: '2317', name: '鴻海', cost: 140 },
+        { code: '2317', name: '鴻海', qty: 100, cost: 150 },
+      ],
+      [
+        { code: '2317', name: '鴻海', qty: 100, cost: 150 },
+        { code: '2317', name: '鴻海', cost: 140 },
+      ],
+    ]
+    for (const rows of cases) {
+      expect(() =>
+        validateBackupImportPayload({
+          version: 1,
+          app: 'portfolio-dashboard',
+          storage: {
+            'pf-schema-version': 3,
+            'pf-me-holdings-v2': rows,
+          },
+        })
+      ).toThrow(/備份裡同一檔股票出現兩列以上.*沒有動到現在的資料/)
+    }
+  })
+
+  it('allows standalone 0-share/cleared rows, same code in different portfolios, and normal backups', () => {
     const validated = validateBackupImportPayload({
       version: 1,
       app: 'portfolio-dashboard',
@@ -240,9 +331,8 @@ describe('PD-70 item #6 · backup import qty validation', () => {
         'pf-schema-version': 3,
         'pf-me-holdings-v2': [
           { code: '2330', name: '台積電', qty: 100, cost: 900 },
-          { code: '2330', name: '台積電', qty: 0, cost: 850 },
-          { code: '2317', name: '鴻海', qty: 100, cost: 150 },
-          { code: '2317', name: '鴻海', cost: 140 },
+          { code: '2317', name: '鴻海', qty: 0, cost: 140 },
+          { code: '2454', name: '聯發科', cost: 950 },
         ],
         'pf-p-other-holdings-v2': [
           { code: '2330', name: '台積電', qty: 200, cost: 910 },
@@ -250,7 +340,7 @@ describe('PD-70 item #6 · backup import qty validation', () => {
         ],
       },
     })
-    expect(validated.normalizedStorage['pf-me-holdings-v2']).toHaveLength(4)
+    expect(validated.normalizedStorage['pf-me-holdings-v2']).toHaveLength(3)
     expect(validated.normalizedStorage['pf-p-other-holdings-v2']).toHaveLength(2)
   })
 })

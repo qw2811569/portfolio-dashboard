@@ -1544,10 +1544,9 @@ describe('PD-98 Major 3 & 4: decimal rounding boundary noise stripping (positive
       -25.62
     )
 
-    // 3. Same-batch buy + sell realized P&L (digits !== 0 matches 46475f14 Math.round(x * 100) / 100):
+    // 3. Same-batch buy + sell realized P&L:
     //    existing 1 @ 10.05, buy 1 @ 15.10 + fee 1 => avg 13.075
-    //    sell 1 @ 15.15 => 15.15 - 13.075 = 2.0749999999999993 -> 2.07 (same as 46475f14);
-    //    sell 1 @ 11.00 => 11.00 - 13.075000000000001 = -2.075000000000001 -> -2.08 (same as 46475f14).
+    //    sell 1 @ 15.15 => +2.075 -> +2.08; sell 1 @ 11.00 => -2.075 -> -2.07
     const posBatch = previewTradeApply({
       holdings: [{ code: '2330', name: '台積電', qty: 1, cost: 10.05, price: 10.05, type: '股票' }],
       trades: [
@@ -1576,7 +1575,7 @@ describe('PD-98 Major 3 & 4: decimal rounding boundary noise stripping (positive
       ],
     })
     expect(posBatch.after[0]?.cost).toBe(13.075)
-    expect(posBatch.realizedPnl).toBe(2.07)
+    expect(posBatch.realizedPnl).toBe(2.08)
 
     const negBatch = previewTradeApply({
       holdings: [{ code: '2330', name: '台積電', qty: 1, cost: 10.05, price: 10.05, type: '股票' }],
@@ -1606,7 +1605,7 @@ describe('PD-98 Major 3 & 4: decimal rounding boundary noise stripping (positive
       ],
     })
     expect(negBatch.after[0]?.cost).toBe(13.075)
-    expect(negBatch.realizedPnl).toBe(-2.08)
+    expect(negBatch.realizedPnl).toBe(-2.07)
   })
 
   it('matches exact BigInt decimal rounding across 3,000 fixed-seed randomized P&L cases including exact half-yuan boundaries', () => {

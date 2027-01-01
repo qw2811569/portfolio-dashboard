@@ -356,8 +356,8 @@ export function calculateBuyWeightedAverageCost({
   if (prevQty > 0 && prevCost == null) return null
   const safeFee = Math.max(0, parseFormattedNumber(fee) ?? 0)
   const safeTax = Math.max(0, parseFormattedNumber(tax) ?? 0)
-  const buyCostBasis = unitPrice * addedQty + safeFee + safeTax
-  return ((prevCost ?? 0) * prevQty + buyCostBasis) / nextQty
+  // 必須逐項左到右加，不可先把費用併入買進金額，否則浮點加法結合順序改變會讓預覽已實現損益差 0.01 元。
+  return ((prevCost ?? 0) * prevQty + unitPrice * addedQty + safeFee + safeTax) / nextQty
 }
 
 /**

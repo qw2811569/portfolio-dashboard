@@ -351,10 +351,12 @@ describe('PD-95 L1 · 2026–2027 exhaustive trading-day window parity', () => {
   })
 
   it('guards uncovered calendar years so missing holiday tables keep the pure calendar window', async () => {
-    // Removing hasCalendarCoverage(endIso) walks 5 weekdays back in uncovered 2028 to 2028-02-04.
-    expect(computeStartDateForTrailingTradingWindow('2028-02-10', 3, 5)).toBe('2028-02-07')
-    // Removing hasCalendarCoverage(tradingStart) walks out of 2021 into uncovered 2020-12-28.
+    // Removing hasCalendarCoverage(endIso) alone lets 2028-01-03 walk back into covered 2027 → 2027-12-27.
+    expect(computeStartDateForTrailingTradingWindow('2028-01-03', 3, 5)).toBe('2027-12-31')
+    // Removing hasCalendarCoverage(tradingStart) alone lets 2021-01-04 walk into uncovered 2020 → 2020-12-28.
     expect(computeStartDateForTrailingTradingWindow('2021-01-04', 5, 5)).toBe('2020-12-30')
+    // Both end and 5th weekday sit in uncovered 2028 (caught by the tradingStart guard even if endIso guard is removed; removing both → 2028-02-04).
+    expect(computeStartDateForTrailingTradingWindow('2028-02-10', 3, 5)).toBe('2028-02-07')
 
     const day = '2028-02-10'
     expect(computeChipsWindowStartDate(day)).toBe('2028-02-01')
@@ -595,10 +597,11 @@ describe('PD-95 L1 · four paths + reconcile agree on startDate', () => {
       }
       expect(isDayCompleteForRequest(wrongStartRow, '2330', day)).toBe(false)
 
-      // 4) retarget-day path exercised through the real chips-overview handler
-      //    when nextDay is unpublished and Phase E retargets back to `day`.
-      //    Remove any opportunistic snapshot written by step 2 first so Phase E
-      //    actually runs readRetargetDay instead of hitting disk.
+      // 4) Phase E retarget path exercised through the real chips-overview handler
+      //    when nextDay is unpublished and retargets back to `day`. Verifies the
+      //    actual fetch window and retarget-live → retarget-memo flow; note that
+      //    retarget-day.js's internal memo key is a cache identifier only and does
+      //    not affect the returned row (reverting retarget-day.js alone keeps this green).
       resetDayBuildAttemptsForTest()
       const retargetDir = await mkdtemp(path.join(os.tmpdir(), 'pd-lunar-retarget-'))
       vi.stubEnv('STORAGE_LOCAL_DATA_DIR', retargetDir)

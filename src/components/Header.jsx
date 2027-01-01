@@ -1,3 +1,4 @@
+import { roundReturnPctForDisplay } from '../lib/holdingMath.js'
 import { CompletionAggregates, CompletionDataset } from './holdings/HoldingCompletionDetails.jsx'
 import { isViewModeEnabled, resolveViewMode } from '../lib/viewModeContract.js'
 import { Fragment, createElement as h, useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -14,7 +15,7 @@ import { formatPortfolioReturnPct, isUnpricedAggregate } from '../lib/holdingDis
 import { formatSignedMoney, formatSignedPct } from '../lib/holdingsGlanceMetrics.js'
 import { getSoftStateMessage } from '../lib/copyTokens.js'
 import { AsOfLabel } from './common/AsOfLabel.jsx'
-import { roundForSignedDisplay } from '../lib/numericUtils.js'
+import { roundDecimal, roundForSignedDisplay } from '../lib/numericUtils.js'
 import { formatTaipeiClockHHMM, normalizeTradingDayKey } from '../lib/datetime.js'
 import { CHIPS_NAV_LABEL } from '../lib/navigationTabs.js'
 import { C, A, alpha } from '../theme.js'
@@ -182,11 +183,16 @@ export default function Header(props) {
   const activePortfolioLabel = displayPortfolioName(
     activePortfolioSummary || { id: activePortfolioId }
   )
-  const contextLeftOutNote = formatLeftOutNote(
+  const contextLeftOutNote =
     viewMode === OVERVIEW_VIEW_MODE
-      ? safePortfolioSummaries.reduce((sum, item) => sum + (item.missingPriceCount || 0), 0)
-      : activePortfolioSummary?.missingPriceCount
-  )
+      ? formatLeftOutNote(
+          safePortfolioSummaries.reduce((sum, item) => sum + (item.missingPriceCount || 0), 0),
+          safePortfolioSummaries.reduce((sum, item) => sum + (item.invalidQtyCount || 0), 0)
+        )
+      : formatLeftOutNote(
+          activePortfolioSummary?.missingPriceCount,
+          activePortfolioSummary?.invalidQtyCount
+        )
   const navigateToTab = (nextTab) => {
     if (!nextTab) return
     if (nextTab === 'overview' && typeof openOverview === 'function') {
@@ -350,7 +356,7 @@ export default function Header(props) {
       : null
   const percent =
     headlineReady && headline.percentCoverage?.complete && Number.isFinite(headline.percent)
-      ? headline.percent
+      ? roundReturnPctForDisplay(headline.percent, 2)
       : null
   const leftOutCount = headline?.quoteCoverage
     ? headline.quoteCoverage.quotableCount - headline.quoteCoverage.quotedCount
@@ -1336,13 +1342,17 @@ export default function Header(props) {
           cursor: portfolioSwitching ? 'progress' : 'pointer',
         },
       },
-      safePortfolioSummaries.map((portfolio) =>
-        h(
+      safePortfolioSummaries.map((portfolio) => {
+        const leftOutNote = formatLeftOutNote(
+          portfolio.missingPriceCount,
+          portfolio.invalidQtyCount
+        )
+        return h(
           'option',
           { key: portfolio.id, value: portfolio.id },
-          `${displayPortfolioName(portfolio)} · ${portfolio.holdingCount}檔 · ${formatPortfolioReturnPct(portfolio)}`
+          `${displayPortfolioName(portfolio)} · ${portfolio.holdingCount}檔 · ${formatPortfolioReturnPct(portfolio)}${leftOutNote ? `（${leftOutNote}）` : ''}`
         )
-      )
+      })
     ),
     h(
       'button',
@@ -1411,7 +1421,7 @@ export default function Header(props) {
               isUnpricedAggregate(activePortfolioSummary) ||
               activePortfolioSummary?.totalPnl == null
                 ? '—'
-                : formatSignedRoundedLocale(activePortfolioSummary.totalPnl)
+                : formatSignedRoundedLocale(roundDecimal(activePortfolioSummary.totalPnl, 0))
             }`,
         contextLeftOutNote ? `（${contextLeftOutNote}）` : null
       )
@@ -1510,8 +1520,8 @@ export default function Header(props) {
                   // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
                   { style: { fontSize: 12, color: C.textMute, marginTop: 4 } },
                   `${portfolio.holdingCount} 檔 · 近期事件 ${Array.isArray(portfolio.pendingEvents) ? portfolio.pendingEvents.filter((event) => event?.recordType !== 'news').length : 0} 件 · 報酬 ${formatPortfolioReturnPct(portfolio)}`,
-                  portfolio.missingPriceCount > 0
-                    ? `（${formatLeftOutNote(portfolio.missingPriceCount)}）`
+                  formatLeftOutNote(portfolio.missingPriceCount, portfolio.invalidQtyCount)
+                    ? `（${formatLeftOutNote(portfolio.missingPriceCount, portfolio.invalidQtyCount)}）`
                     : null
                 )
               ),

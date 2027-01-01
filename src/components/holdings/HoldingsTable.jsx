@@ -28,6 +28,7 @@ import {
   isInvalidQtyLike,
   isMissingPriceLike,
 } from '../../lib/holdingDisplayMetrics.js'
+import { roundReturnPctForDisplay, roundReturnPctForThreshold } from '../../lib/holdingMath.js'
 import { hasDayQuote } from '../../lib/dayValuation.js'
 import { formatAsOfMonthDay, formatStalePriceSuffix } from '../../lib/asOfPresentation.js'
 import { normalizeTradingDayKey } from '../../lib/datetime.js'
@@ -44,6 +45,7 @@ import { readCanonicalCaptureModeFromWindow } from '../../hooks/useAppShellUiSta
 import { storageDateDaysAgo, todayStorageDate } from '../../lib/datetime.js'
 import {
   parseFormattedNumber,
+  roundDecimal,
   roundForSignedDisplay,
   toNullableNumber,
 } from '../../lib/numericUtils.js'
@@ -168,7 +170,9 @@ function getHoldingSignalTag(holding = {}, { allQuotesStale = false } = {}) {
   if (level === 'triggered') return '停損'
   if (level === 'near' || level === 'watch') return '驗證'
   if (pct == null || !Number.isFinite(pct)) return ''
-  if (pct >= 12) return '順風'
+  const thresholdPct =
+    getHoldingDisplayMetric(holding).thresholdPct ?? roundReturnPctForThreshold(pct)
+  if (thresholdPct != null && thresholdPct >= 12) return '順風'
   return ''
 }
 
@@ -294,7 +298,7 @@ function buildEditorialInsight(holding = {}, dossier = null) {
   const result = isMissingPriceLike(holding)
     ? '沒有當天報價，損益先不算。'
     : Number.isFinite(pct)
-      ? `從買進到現在 ${formatSignedPct(pct)}。`
+      ? `從買進到現在 ${formatSignedPct(roundReturnPctForDisplay(pct, 2))}。`
       : ''
   return `${holding.name} 還沒寫買進理由。${result}`
 }
@@ -935,8 +939,11 @@ export function HoldingRow({
   }, [expanded, hasExpandedOnce])
   const shouldRenderExpanded = expanded || hasExpandedOnce
   const resolvedMetric = metric || resolveSafeHoldingGlanceMetric(holding, null, 'cumulative')
-  const pnl = getMetricNumber(resolvedMetric, 'pnl')
-  const pct = getMetricNumber(resolvedMetric, 'pct')
+  const today = isTodayMetric(resolvedMetric)
+  const rawPnl = getMetricNumber(resolvedMetric, 'pnl')
+  const rawPct = getMetricNumber(resolvedMetric, 'pct')
+  const pnl = today ? rawPnl : roundDecimal(rawPnl, 0)
+  const pct = today ? rawPct : roundReturnPctForDisplay(rawPct, 2)
   const hasPnl = metricFlagAllowsValue(resolvedMetric, 'pnl') && pnl != null
   const hasPct = metricFlagAllowsValue(resolvedMetric, 'pct') && pct != null
   const roundedPnl = roundForSignedDisplay(pnl, 0) ?? 0

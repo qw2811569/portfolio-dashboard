@@ -76,7 +76,8 @@ describe('formatted-number read guards across public entry points (Fix-10 Part C
         [],
         108000
       )
-      expect(invalidAlloc[0]?.value).toBe(0)
+      expect(invalidAlloc[0]?.value).toBeNull()
+      expect(invalidAlloc[0]?.pricedCount).toBe(0)
     }
   })
 
@@ -135,7 +136,8 @@ describe('formatted-number read guards across public entry points (Fix-10 Part C
 
     for (const bad of INVALID_NUMERIC_INPUTS) {
       const invalidAlloc = buildIndustryAllocation(makeHoldings(bad), [], 108000)
-      expect(invalidAlloc[0]?.value).toBe(0)
+      expect(invalidAlloc[0]?.value).toBeNull()
+      expect(invalidAlloc[0]?.pricedCount).toBe(0)
     }
   })
 

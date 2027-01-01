@@ -314,6 +314,10 @@ Hard rule: hero status 顯示 `資料已更新 · 截至 M/D 收盤`（盤中寫
 - 起算日 `null`（含非 `me` 自建組合，前端直接決定、不發請求）：`不知道從哪天算起，除權息沒有標。`
 - 只看合計組合（固定顯示，不看資料、不發伺服器請求；今日損益旁不印）：`累積損益沒有算進股息和配股。`（禁出現代號、名稱、幾檔、每股幾元）
 
+### 契約 13 · 今日優先清單空狀態缺漲跌揭露（PD-107 · 2027-01-02）
+
+- `TodayPriorityList`（`todayPriorityRanking`）在沒有觸發任何優先項目而顯示空清單時，若有持股因缺漲跌資料無法判斷單日異動（`missingDailyMoveCount > 0`），於空狀態旁多印 `[data-testid="today-priority-missing-change-note"]`：「另有 N 檔缺漲跌資料，沒有列入」；0 檔缺漲跌資料時不印，畫面維持原樣。
+
 ---
 
 ## 紅線（do NOT do）

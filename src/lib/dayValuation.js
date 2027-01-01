@@ -382,6 +382,25 @@ export function calculateHoldingDayPnl(change, qty) {
 }
 
 /**
+ * Derive daily change % from current price and previous close:
+ * `((price - previousClose) / previousClose) * 100`.
+ * Subtracts before dividing so e.g. previousClose=40, price=39.75 yields exact -0.625
+ * instead of -0.6249999999999978. Returns `null` when either input is missing/non-numeric
+ * or `previousClose <= 0`. Does not round.
+ *
+ * @param {unknown} price
+ * @param {unknown} previousClose
+ * @returns {number | null}
+ */
+export function calculateChangePctFromPriceAndPrevClose(price, previousClose) {
+  const parsedPrice = parseFormattedNumber(price)
+  const parsedPrevClose = parseFormattedNumber(previousClose)
+  if (parsedPrice == null || parsedPrevClose == null || !(parsedPrevClose > 0)) return null
+  const pct = ((parsedPrice - parsedPrevClose) / parsedPrevClose) * 100
+  return pct === 0 ? 0 : pct
+}
+
+/**
  * Derive daily change % from current price and daily change by reversing previous close
  * (`previousClose = price - change`). Returns `null` when either input is missing/non-numeric
  * or the implied previous close is not positive. Does not round.
@@ -395,9 +414,7 @@ export function calculateChangePctFromPriceAndChange(price, change) {
   const parsedChange = parseFormattedNumber(change)
   if (parsedPrice == null || parsedChange == null) return null
   const previousClose = parsedPrice - parsedChange
-  if (!(previousClose > 0)) return null
-  const pct = (parsedChange / previousClose) * 100
-  return pct === 0 ? 0 : pct
+  return calculateChangePctFromPriceAndPrevClose(parsedPrice, previousClose)
 }
 
 /**
@@ -572,10 +589,14 @@ export function formatQuoteCoverage(coveredCount, expectedCount) {
   return `${covered}/${expected} 檔有報價`
 }
 
-/** 「3 檔沒有當天報價，沒算在裡面」. Empty when nothing was left out. */
-export function formatLeftOutNote(leftOutCount) {
-  const count = toNullableNumber(leftOutCount)
-  return count != null && count > 0 ? `${count} 檔沒有當天報價，沒算在裡面` : ''
+/** 「3 檔沒有當天報價，沒算在裡面」or「2 檔股數讀不到，沒算在裡面」. Empty when nothing was left out. */
+export function formatLeftOutNote(leftOutCount, invalidQtyCount = 0) {
+  const missing = toNullableNumber(leftOutCount)
+  const invalidQty = toNullableNumber(invalidQtyCount)
+  const parts = []
+  if (missing != null && missing > 0) parts.push(`${missing} 檔沒有當天報價`)
+  if (invalidQty != null && invalidQty > 0) parts.push(`${invalidQty} 檔股數讀不到`)
+  return parts.length > 0 ? `${parts.join('、')}，沒算在裡面` : ''
 }
 
 /** 「1 檔股數讀不到，沒算在裡面」. Empty when every row has a valid qty. */

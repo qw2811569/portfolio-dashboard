@@ -301,16 +301,40 @@ function pickTopContributors(changes, count = 3) {
     }))
 }
 
+function resolveConfirmedHoldingQty(holding) {
+  if (isInvalidQtyLike(holding)) return null
+  const parsedQty = parseFormattedNumber(holding?.qty)
+  if (parsedQty != null) return parsedQty
+  if (
+    holding != null &&
+    typeof holding === 'object' &&
+    !Object.prototype.hasOwnProperty.call(holding, 'qty')
+  ) {
+    return 0
+  }
+  return null
+}
+
 function holdingMarketValue(holding) {
-  if (isMissingPriceLike(holding)) return 0
+  if (isInvalidQtyLike(holding) || isMissingPriceLike(holding)) return null
+  const hasExplicitValue =
+    holding != null &&
+    typeof holding === 'object' &&
+    Object.prototype.hasOwnProperty.call(holding, 'value') &&
+    holding.value !== undefined &&
+    holding.value !== null
   const explicit = parseFormattedNumber(holding?.value)
   if (explicit != null && explicit > 0) return explicit
+  const confirmedQty = resolveConfirmedHoldingQty(holding)
+  if (confirmedQty == null) return null
   const price = parseFormattedNumber(holding?.price)
-  const qty = parseFormattedNumber(holding?.qty)
-  if (price != null && qty != null && price > 0 && qty > 0) {
-    return calculateHoldingMarketValue(price, qty)
+  if (price != null && price > 0) {
+    if (confirmedQty <= 0) return 0
+    return calculateHoldingMarketValue(price, confirmedQty)
   }
-  return 0
+  if (hasExplicitValue && explicit == null) return null
+  if (confirmedQty <= 0) return 0
+  return null
 }
 
 function holdingIndustry(holding) {
@@ -888,10 +912,16 @@ function groupByIndustry(holdings) {
 }
 
 function quotedHoldingMarketValue(holding) {
-  if (isMissingPriceLike(holding) || !hasDayQuote(holding)) return 0
+  if (isInvalidQtyLike(holding) || isMissingPriceLike(holding) || !hasDayQuote(holding)) {
+    return null
+  }
   if (holding?.dayQuote?.current && holding.dayQuote.price != null) {
-    const qty = parseFormattedNumber(holding?.qty) ?? 0
-    return qty > 0 ? calculateHoldingMarketValue(holding.dayQuote.price, qty) : 0
+    const dayPrice = parseFormattedNumber(holding.dayQuote.price)
+    if (dayPrice == null || !(dayPrice > 0)) return null
+    const confirmedQty = resolveConfirmedHoldingQty(holding)
+    if (confirmedQty == null) return null
+    if (confirmedQty <= 0) return 0
+    return calculateHoldingMarketValue(dayPrice, confirmedQty)
   }
   return holdingMarketValue(holding)
 }
@@ -910,9 +940,9 @@ export function pickTopHolding(holdings, portfolioTotal) {
   let best = null
   let bestValue = 0
   for (const h of safeArray(holdings)) {
-    if (!hasDayQuote(h)) continue
+    if (isInvalidQtyLike(h) || !hasDayQuote(h)) continue
     const value = quotedHoldingMarketValue(h)
-    if (value > bestValue) {
+    if (value != null && value > bestValue) {
       best = h
       bestValue = value
     }
@@ -959,9 +989,11 @@ export function buildIndustryAllocation(holdings, changesOrPaired, portfolioTota
   let rollCallIndex = 0
   for (const h of safeArray(holdings)) {
     const industry = holdingIndustry(h)
+    const invalidQty = isInvalidQtyLike(h)
     const missingPrice = isMissingPriceLike(h) || !hasDayQuote(h)
+    const uncomputable = invalidQty || missingPrice
     const code = String(h?.code || '').trim()
-    if (missingPrice && code) missingPriceCodes.add(code)
+    if (uncomputable && code) missingPriceCodes.add(code)
     const bucket = buckets.get(industry) || {
       industry,
       value: 0,
@@ -970,14 +1002,17 @@ export function buildIndustryAllocation(holdings, changesOrPaired, portfolioTota
       exactPnls: [],
     }
     bucket.count += 1
-    if (!missingPrice) {
-      bucket.value += quotedHoldingMarketValue(h)
-      bucket.pricedCount += 1
+    if (!uncomputable) {
+      const val = quotedHoldingMarketValue(h)
+      if (val != null) {
+        bucket.value += val
+        bucket.pricedCount += 1
+      }
     }
     if (code) {
       const row = rollCallRows[rollCallIndex]
       rollCallIndex += 1
-      if (!missingPrice && row) {
+      if (!uncomputable && row) {
         const exactPnl = rowExactTodayPnl(row)
         if (exactPnl != null) bucket.exactPnls.push(exactPnl)
       }
@@ -1046,16 +1081,17 @@ export function summarizeChangeCounts(changes) {
 function enrichChangeRows(changes, holdings, portfolioTotal, hideWeights = false) {
   const safeTotal =
     !hideWeights && Number.isFinite(portfolioTotal) && portfolioTotal > 0 ? portfolioTotal : 0
-  /** @type {Map<string, { value: number, industry: string, hasQuote: boolean }>} */
+  /** @type {Map<string, { value: number | null, industry: string, hasQuote: boolean }>} */
   const byCode = new Map()
   for (const h of safeArray(holdings)) {
     const code = String(h?.code || '').trim()
     if (!code) continue
-    const hasQuote = !isMissingPriceLike(h) && hasDayQuote(h)
+    const hasQuote = !isInvalidQtyLike(h) && !isMissingPriceLike(h) && hasDayQuote(h)
+    const value = hasQuote ? quotedHoldingMarketValue(h) : holdingMarketValue(h)
     byCode.set(code, {
-      value: hasQuote ? quotedHoldingMarketValue(h) : holdingMarketValue(h),
+      value,
       industry: holdingIndustry(h),
-      hasQuote,
+      hasQuote: hasQuote && value != null,
     })
   }
   return safeArray(changes).map((c) => {
@@ -1077,7 +1113,7 @@ function enrichChangeRows(changes, holdings, portfolioTotal, hideWeights = false
       weightPct:
         hideWeights || !meta.hasQuote || safeTotal <= 0
           ? null
-          : meta.value > 0
+          : meta.value != null && meta.value > 0
             ? (meta.value / safeTotal) * 100
             : 0,
     }

@@ -1,8 +1,13 @@
+import { roundReturnPctForDisplay } from './holdingMath.js'
 import { getDailyPrinciple } from './dailyPrinciples.js'
 import { resolveWeeklyPdfNarrativeAccuracyGate } from './accuracyGateUi.js'
 import { INSIDER_COMPLIANCE_COPY } from './insiderCopy.js'
-import { roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
-import { hasMissingHoldingCost, isMissingPriceLike } from './holdingDisplayMetrics.js'
+import { roundDecimal, roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
+import {
+  getHoldingDisplayMetric,
+  hasMissingHoldingCost,
+  isMissingPriceLike,
+} from './holdingDisplayMetrics.js'
 import { normalizeHoldings } from './holdings.js'
 import { formatTaipeiClockHHMM, formatTaipeiDate } from './datetime.js'
 import { collectPortfolioStockIdentities } from './aggregateOnlyView.js'
@@ -42,7 +47,7 @@ export const PDF_CJK_FONT_REGISTRY = Object.freeze({
 // "missing data" instead of fabricated numbers.
 function money(value) {
   const number = toNullableNumber(value) ?? 0
-  return number.toLocaleString('zh-TW')
+  return (roundDecimal(number, 0) ?? number).toLocaleString('zh-TW')
 }
 
 function pct(value) {
@@ -89,7 +94,7 @@ function topByPnl(holdings = [], direction = 'desc') {
     .map((row) => ({
       code: String(row.code || ''),
       name: String(row.name || row.code || ''),
-      pnl: row.pnl,
+      pnl: getHoldingDisplayMetric(row).pnl,
     }))
     .filter((row) => Number.isFinite(row.pnl) && (direction === 'desc' ? row.pnl > 0 : row.pnl < 0))
     .sort((a, b) => (direction === 'desc' ? b.pnl - a.pnl : a.pnl - b.pnl))
@@ -295,14 +300,14 @@ export function buildWeeklyPdfData({
   const pnlUnknown = !allMissing && toNullableNumber(totalPnl) == null
   // SWEEP-44: retPct is null when there is no costed cost basis (all-zero-cost / empty). `pct(null)`
   // falls back to +0.00% — a fabricated breakeven. Show an honest note; the 損益 dollar figure stays.
-  const returnUnknown = !allMissing && roundForSignedDisplay(retPct, 2) == null
+  const returnUnknown = !allMissing && roundReturnPctForDisplay(retPct, 2) == null
   const portfolioLine = allMissing
     ? `本次匯出採用的估值資料中，${resolvedMissingPriceCount} 檔持股皆無可用價格，持股市值／未實現損益／未實現報酬率無法計算${resolvedMissingCostCount > 0 ? `；其中 ${resolvedMissingCostCount} 檔也缺成本` : ''}。`
     : pnlUnknown
       ? `持股市值 ${money(totalVal)}，未實現損益／未實現報酬率無法計算。${missingDisclosureText}`
       : returnUnknown
         ? `持股市值 ${money(totalVal)}，未實現損益 ${money(totalPnl)}，未實現報酬率無法計算。${missingDisclosureText}`
-        : `持股市值 ${money(totalVal)}，未實現損益 ${money(totalPnl)}，未實現報酬率 ${pct(retPct)}。${missingDisclosureText}`
+        : `持股市值 ${money(totalVal)}，未實現損益 ${money(totalPnl)}，未實現報酬率 ${pct(roundReturnPctForDisplay(retPct, 2))}。${missingDisclosureText}`
   const weeklyNarrative = [
     portfolioLine,
     eventRows(visibleEvents, false, isClosedEvent)
@@ -410,7 +415,7 @@ export function buildWeeklyPdfDefinition(data) {
             text:
               data.pnl.allMissing || data.pnl.returnUnknown
                 ? '未實現報酬率 —'
-                : `未實現報酬率 ${pct(data.pnl.retPct)}`,
+                : `未實現報酬率 ${pct(roundReturnPctForDisplay(data.pnl.retPct, 2))}`,
           },
         ],
         margin: [0, 12, 0, 8],

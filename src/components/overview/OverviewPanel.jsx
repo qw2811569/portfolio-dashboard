@@ -97,11 +97,15 @@ function formatTotalValue(value) {
 
 /** Coverage behind the cross-portfolio totals; null when a caller does not supply it. */
 function sumQuoteCoverage(portfolios) {
-  const rows = portfolios.filter((portfolio) => Number.isFinite(portfolio?.quotableCount))
+  const rows = portfolios.filter(
+    (portfolio) =>
+      Number.isFinite(portfolio?.quotableCount) || (portfolio?.invalidQtyCount || 0) > 0
+  )
   if (rows.length === 0) return null
   return {
     coveredCount: rows.reduce((sum, portfolio) => sum + (portfolio.quotedCount || 0), 0),
-    expectedCount: rows.reduce((sum, portfolio) => sum + portfolio.quotableCount, 0),
+    expectedCount: rows.reduce((sum, portfolio) => sum + (portfolio.quotableCount || 0), 0),
+    invalidQtyCount: rows.reduce((sum, portfolio) => sum + (portfolio.invalidQtyCount || 0), 0),
     day: rows.find((portfolio) => portfolio.quoteDay)?.quoteDay || null,
   }
 }
@@ -341,6 +345,7 @@ export function OverviewHeader({
           testId: 'overview-quote-coverage',
           coveredCount: quoteCoverage?.coveredCount,
           expectedCount: quoteCoverage?.expectedCount,
+          invalidQtyCount: quoteCoverage?.invalidQtyCount ?? invalidQtyCount,
           resolvedTradingDay: quoteCoverage?.day,
           isFallback: asOfIsFallback,
           isIntraday,
@@ -835,8 +840,10 @@ export function OverviewPanel({
   // SWEEP-41: overview total P&L is unknown (not 0) when no portfolio has any priced value
   // but some hold unpriced positions.
   const overviewAllUnpriced =
-    portfolioList.some((portfolio) => (portfolio?.missingPriceCount || 0) > 0) &&
-    !(Number(totalValue) > 0)
+    portfolioList.some(
+      (portfolio) =>
+        (portfolio?.missingPriceCount || 0) > 0 || (portfolio?.invalidQtyCount || 0) > 0
+    ) && !(Number(totalValue) > 0)
   const overviewHoldings = flattenPortfolioHoldings(portfolioList)
   const aggregatedTotalValue = toNullableNumber(totalValue) ?? 0
   const isTrueEmptyOverview =

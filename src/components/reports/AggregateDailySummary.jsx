@@ -29,6 +29,7 @@ function formatSignedRoundedLocale(value) {
  *   positiveCount?: number,
  *   negativeCount?: number,
  *   flatCount?: number,
+ *   missingChangeCount?: number,
  *   totalTodayPnl?: number | null,
  *   pricedTodayPnlCount?: number,
  *   missingTodayPnlCount?: number,
@@ -47,6 +48,7 @@ export function AggregateDailySummary({
   positiveCount = 0,
   negativeCount = 0,
   flatCount = 0,
+  missingChangeCount = 0,
   totalTodayPnl = null,
   pricedTodayPnlCount = 0,
   missingTodayPnlCount = 0,
@@ -82,6 +84,7 @@ export function AggregateDailySummary({
     positiveCount > 0 ? `上漲 ${positiveCount}` : null,
     negativeCount > 0 ? `下跌 ${negativeCount}` : null,
     flatCount > 0 ? `持平 ${flatCount}` : null,
+    missingChangeCount > 0 ? `另有 ${missingChangeCount} 檔沒有漲跌資料` : null,
   ].filter(Boolean)
 
   return h(

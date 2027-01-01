@@ -1,6 +1,11 @@
+import { roundReturnPctForDisplay } from './holdingMath.js'
 import { applyAccuracyGatePrompt } from './accuracyGate.js'
 import { collectPortfolioStockIdentities } from './aggregateOnlyView.js'
-import { filterAggregateOnlyEvents } from './eventUtils.js'
+import {
+  filterAggregateOnlyEvents,
+  isClosedEvent as canonicalIsClosedEvent,
+  summarizeClosedEventHitRate,
+} from './eventUtils.js'
 import { isViewModeEnabled } from './viewModeContract.js'
 // TODO(W5): migrate to `selectDailyReportForSurface('prompt-template', ctx)`
 // from `./dailyReportSurfaceSelection.js`. The intent is defined and ready;
@@ -10,7 +15,7 @@ import { selectLatestDailyReport } from './dailyReportContract.js'
 import { readReportTodayPnl } from './dailyPnlAggregate.js'
 import { FIXED_NO_AI_COPY, isFixedFormatDailyReport } from './fixedClosingReport.js'
 import { summarizeFixedMarketNote } from './fixedMarketNote.js'
-import { roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
+import { roundDecimal, roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
 import {
   formatUnitCostForText,
   hasMissingHoldingCost,
@@ -56,14 +61,14 @@ function formatHoldingLine({
   if (hasMissingHoldingCost({ ...holding, price })) {
     return `${holding.name}(${holding.code}) | 現價${price} | 成本資料缺失 | 未實現損益資料缺失 | ${MISSING_COST_PROMPT_NOTE} | ${holding.type}`
   }
-  const pnl = Math.round(getHoldingUnrealizedPnl(holding))
+  const pnl = roundDecimal(getHoldingUnrealizedPnl(holding), 0)
   // SWEEP-44: explicit zero cost basis — return % is undefined; getHoldingReturnPct returns null and
   // Math.round(null*100) would silently coerce it back to 0 → a fabricated `(+0%)`. Guard it.
   if (isZeroCostHolding({ ...holding, price })) {
     return `${holding.name}(${holding.code}) | 現價${price} | 成本${formatUnitCostForText(holding.cost)} | 未實現損益${formatSignedPrefix(pnl)}${pnl} | ${ZERO_COST_PROMPT_NOTE} | ${holding.type}`
   }
-  const pct = Math.round(getHoldingReturnPct(holding) * 100) / 100
-  return `${holding.name}(${holding.code}) | 現價${price} | 成本${formatUnitCostForText(holding.cost)} | 未實現損益${formatSignedPrefix(pnl)}${pnl}(${formatSignedPrefix(pct)}${pct}%) | ${holding.type}`
+  const pct = roundReturnPctForDisplay(getHoldingReturnPct(holding), 2)
+  return `${holding.name}(${holding.code}) | 現價${price} | 成本${formatUnitCostForText(holding.cost)} | 未實現損益${formatSignedPrefix(pnl)}${pnl}(${pct == null ? '—' : `${formatSignedPrefix(pct)}${pct}%`}) | ${holding.type}`
 }
 
 function formatRecentAnalysisLine(entry) {
@@ -299,7 +304,7 @@ export function buildWeeklyReportTemplate({
   totalVal = 0,
   totalPnl = 0,
   retPct = null,
-  isClosedEvent = () => false,
+  isClosedEvent = canonicalIsClosedEvent,
   resolveHoldingPrice = () => 0,
   getHoldingUnrealizedPnl = () => 0,
   getHoldingReturnPct = () => 0,
@@ -317,8 +322,7 @@ export function buildWeeklyReportTemplate({
       )
   const pastEvents = visibleNewsEvents.filter(isClosedEvent)
   const pendingEvents = visibleNewsEvents.filter((event) => !isClosedEvent(event))
-  const hits = pastEvents.filter((event) => event.correct === true).length
-  const total = pastEvents.filter((event) => event.correct !== null).length
+  const { hits, total } = summarizeClosedEventHitRate(visibleNewsEvents)
   const latestAnalysis = showHoldingsRows
     ? selectLatestDailyReport({
         history: analysisHistory,
@@ -416,11 +420,11 @@ export function buildWeeklyReportTemplate({
 `
       : ''
 
-  const totalPnlDisplay = roundForSignedDisplay(totalPnl, 0)
+  const totalPnlDisplay = roundDecimal(totalPnl, 0)
   // SWEEP-44: retPct is null when the portfolio has no costed cost basis (all-zero-cost / empty).
   // The old `?? 0` printed a fabricated （+0.00%）; render an honest note for the % instead — the
   // 損益 dollar figure is still shown.
-  const retPctDisplay = roundForSignedDisplay(retPct, 2)
+  const retPctDisplay = roundReturnPctForDisplay(retPct, 2)
   // 不寫原因：caller 自己傳 retPct，這裡無從證明它是 null 的原因（週報 decision §1.6）
   const retPctSegment =
     retPctDisplay == null

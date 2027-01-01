@@ -1,4 +1,5 @@
 // @ts-check
+import { roundReturnPctForDisplay } from '../../lib/holdingMath.js'
 import { useMemo, useState } from 'react'
 import { AsOfLabel } from '../common/AsOfLabel.jsx'
 import {
@@ -15,6 +16,7 @@ import { formatStalePriceSuffix } from '../../lib/asOfPresentation.js'
 import { STOP_LOSS_RULE_LABEL } from '../../lib/stopLossState.js'
 import {
   parseFormattedNumber,
+  roundDecimal,
   roundForSignedDisplay,
   toNullableNumber,
 } from '../../lib/numericUtils.js'
@@ -211,8 +213,14 @@ export function SpectrumView({
             const calloutTop = up
               ? Math.max(0, half - len - 44)
               : Math.min(half * 2 + 30, half + len + 12)
-            const formattedPnl = formatSignedMoney(row.metric.pnl)
-            const formattedPct = formatSignedPct(row.metric.pct)
+            const today = isTodayMode(metricMode)
+            const compactPct = today ? nullablePct : roundReturnPctForDisplay(nullablePct, 1)
+            const formattedPnl = formatSignedMoney(
+              today ? nullablePnl : roundDecimal(nullablePnl, 0)
+            )
+            const formattedPct = formatSignedPct(
+              today ? nullablePct : roundReturnPctForDisplay(nullablePct, 2)
+            )
             const staleLabel =
               !isMissingPriceLike(row.holding) && !hasDayQuote(row.holding)
                 ? formatStalePriceSuffix(row.holding?.asOf)
@@ -279,12 +287,12 @@ export function SpectrumView({
                     )}
                   </span>
                   <span className="num holdings-glance-spectrum-callout-pct">
-                    {hasData
+                    {compactPct != null
                       ? nullablePnl == null
-                        ? signedPctCompact(pct)
+                        ? signedPctCompact(compactPct)
                         : nullablePnl === 0
                           ? '0.0% 打平'
-                          : `${signedPctCompact(pct)} ${nullablePnl > 0 ? '↑賺' : '↓賠'}`
+                          : `${signedPctCompact(compactPct)} ${nullablePnl > 0 ? '↑賺' : '↓賠'}`
                       : '—'}
                     {staleLabel}
                   </span>
@@ -317,7 +325,9 @@ function AgateRow({
   onOpenDetail,
   registerDetailTriggerRef,
 }) {
-  const pnl = getNullableMetricPnl(row)
+  const today = isTodayMode(row.metric.mode)
+  const rawPnl = getNullableMetricPnl(row)
+  const pnl = today ? rawPnl : roundDecimal(rawPnl, 0)
   const pct = getNullableMetricPct(row)
   const positive = pnl != null && pnl > 0
   const danger = Boolean(isDanger)
@@ -341,7 +351,7 @@ function AgateRow({
       data-testid={`holdings-glance-agate-row-${row.code}`}
       data-code={row.code}
       data-tone={tone}
-      aria-label={`${row.name} ${row.code} · ${formatSignedMoney(row.metric.pnl)} · ${formatSignedPct(row.metric.pct)}`}
+      aria-label={`${row.name} ${row.code} · ${formatSignedMoney(pnl)} · ${formatSignedPct(today ? pct : roundReturnPctForDisplay(pct, 2))}`}
       ref={registerDetailTriggerRef(row.code)}
       onClick={() => openHolding(onOpenDetail, row.code)}
     >
@@ -364,7 +374,9 @@ function AgateRow({
       </span>
       <span className="num holdings-glance-agate-market">{marketText}</span>
       <span className="num holdings-glance-agate-pnl">{pnlText}</span>
-      <span className="num holdings-glance-agate-pct">{formatSignedPlainPct(pct)}</span>
+      <span className="num holdings-glance-agate-pct">
+        {formatSignedPlainPct(today ? pct : roundReturnPctForDisplay(pct, 1))}
+      </span>
     </button>
   )
 }

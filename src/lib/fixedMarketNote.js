@@ -51,11 +51,13 @@
  *   8. `events` (`type: 'list'`)
  *   9. `missing` (`type: 'list'`)
  */
+import { roundReturnPctForDisplay } from './holdingMath.js'
 import { formatAsOfMonthDay } from './asOfPresentation.js'
 import { buildFixedCalendarEvents } from './calendarFixedEvents.js'
 import { formatTaipeiDate, formatTaipeiMonthDayClock, normalizeTradingDayKey } from './datetime.js'
 import {
   calculateChangePctFromPriceAndChange,
+  calculateChangePctFromPriceAndPrevClose,
   calculateHoldingDayPnl,
   formatQuoteCoverage,
   isCashHolding,
@@ -66,8 +68,14 @@ import { countTradingDaysBetween, resolveLastTradingDayKey } from './market.js'
 import { ETF_CODE_RE, isSkippedClosePriceInstrument } from './instrumentTypes.js'
 import { formatMeetingChangeNotice } from './meetingChangeNotice.js'
 import { getRelatedStockCode, normalizeNewsDedupeLink } from './newsItemContract.js'
+import { countChangeDirections } from './dailyPnlAggregate.js'
 import { isInvalidQtyLike } from './holdingDisplayMetrics.js'
-import { parseFormattedNumber, roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
+import {
+  parseFormattedNumber,
+  roundDecimal,
+  roundForSignedDisplay,
+  toNullableNumber,
+} from './numericUtils.js'
 
 export const FIXED_MARKET_NOTE_SCHEMA_VERSION = 1
 
@@ -394,8 +402,8 @@ function buildPriceCache(closePrices, effectiveCloseDate) {
     const previousClose = rawPrev != null && rawPrev > 0 ? rawPrev : null
     const rawChange = previousClose != null ? close - previousClose : toNullableNumber(row.change)
     const changePct =
-      previousClose != null && previousClose > 0 && rawChange != null
-        ? (rawChange / previousClose) * 100
+      previousClose != null
+        ? calculateChangePctFromPriceAndPrevClose(close, previousClose)
         : toNullableNumber(row.changePct)
     const asOf = normalizeTradingDayKey(row.asOf) || effectiveCloseDate
     prices[code] = {
@@ -810,9 +818,12 @@ export function buildFixedMarketNote(input) {
   const quotableRows = taggedRows.filter((row) => !isCashHolding(row))
   const chipsEligibleRows = quotableRows.filter(isChipsEligibleHolding)
   const quotedRows = quotableRows.filter((row) => row.dayQuote?.current === true)
-  const upCount = quotedRows.filter((row) => (row.dayQuote?.change ?? 0) > 0).length
-  const downCount = quotedRows.filter((row) => (row.dayQuote?.change ?? 0) < 0).length
-  const flatCount = quotedRows.filter((row) => row.dayQuote?.change === 0).length
+  const {
+    upCount,
+    downCount,
+    flatCount,
+    missingCount: missingChangeCount,
+  } = countChangeDirections(quotedRows, (row) => row.dayQuote?.change, { dedupeByCode: true })
 
   const hasChips = Boolean(
     input?.chips &&
@@ -1078,7 +1089,9 @@ export function buildFixedMarketNote(input) {
   } else {
     const sourceSentence = sourceParts.length > 0 ? `用 ${sourceParts.join('、')}排出來的，` : ''
     const flatPart = flatCount > 0 ? `、${flatCount} 檔平盤` : ''
-    summaryText = `${coverage}，${upCount} 檔漲、${downCount} 檔跌${flatPart}。${sourceSentence}沒有用 AI。`
+    const missingChangePart =
+      missingChangeCount > 0 ? `，另有 ${missingChangeCount} 檔沒有漲跌資料` : ''
+    summaryText = `${coverage}，${upCount} 檔漲、${downCount} 檔跌${flatPart}${missingChangePart}。${sourceSentence}沒有用 AI。`
   }
   blocks.push({ id: 'summary', type: 'summary', text: summaryText })
 
@@ -1110,9 +1123,9 @@ export function buildFixedMarketNote(input) {
       {
         key: 'unrealizedPnl',
         label: '未實現損益',
-        value: formatSignedInt(valuation.totalPnl),
+        value: formatSignedInt(roundDecimal(valuation.totalPnl, 0)),
         rawValue: valuation.totalPnl,
-        note: formatSignedPct(valuation.totalRetPct, 1),
+        note: formatSignedPct(roundReturnPctForDisplay(valuation.totalRetPct, 1), 1),
         rawPct: valuation.totalRetPct,
         tone: resolveTone(valuation.totalPnl),
       },

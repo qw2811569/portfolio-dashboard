@@ -1,4 +1,5 @@
 // @ts-check
+import { roundReturnPctForDisplay } from './holdingMath.js'
 import { buildWeeklyReportTemplate } from './promptTemplateCatalog.js'
 import {
   buildWeeklyPdfData,
@@ -15,7 +16,7 @@ import {
 } from './holdingDisplayMetrics.js'
 import { collectPortfolioStockIdentities } from './aggregateOnlyView.js'
 import { filterAggregateOnlyEvents } from './eventUtils.js'
-import { toNullableNumber } from './numericUtils.js'
+import { roundDecimal } from './numericUtils.js'
 import { isViewModeEnabled } from './viewModeContract.js'
 
 const AGGREGATE_ONLY_NOTICE_TEXT = '這個組合只看合計，不列個股明細。'
@@ -27,8 +28,16 @@ function canShowHoldingsRows(model) {
   return isViewModeEnabled('showHoldingsRows', mode)
 }
 
-const money = (value) => toNullableNumber(value)?.toLocaleString('zh-TW') ?? '資料缺失'
+const money = (value) => {
+  const rounded = roundDecimal(value, 0)
+  return rounded == null ? '資料缺失' : rounded.toLocaleString('zh-TW')
+}
 const missing = '無法計算'
+const formatPct2 = (value) => {
+  if (value == null) return missing
+  const rounded = roundReturnPctForDisplay(value, 2)
+  return rounded == null ? '—' : `${rounded.toFixed(2)}%`
+}
 
 function provenance(model) {
   if (model.closePrice.state !== 'certified' || model.holdingValuationNeed === 'none') return null
@@ -85,7 +94,7 @@ function returnText(aggregate) {
     ].filter(Boolean)
     return `${missing}${reasons.length ? `（${reasons.join('、')}）` : ''}`
   }
-  return `${aggregate.retPct.toFixed(2)}%${zeroCost ? `（不含 ${zeroCost}的持股）` : ''}`
+  return `${formatPct2(aggregate.retPct)}${zeroCost ? `（不含 ${zeroCost}的持股）` : ''}`
 }
 
 function valuationNotes(model) {
@@ -123,7 +132,7 @@ function holdingLine(row, model) {
   const pnl =
     metric.pnl == null
       ? '未實現損益資料缺失'
-      : `未實現損益${money(metric.pnl)} | 未實現報酬率${metric.pct == null ? missing : `${metric.pct.toFixed(2)}%`}`
+      : `未實現損益${money(metric.pnl)} | 未實現報酬率${formatPct2(metric.pct)}`
   return `${prefix} | ${value} | ${pnl} | ${row.type || ''}`
 }
 
@@ -308,7 +317,7 @@ export function buildWeeklyPdfDataFromViewModel(model) {
       {
         text:
           canShow && aggregate.retPct != null
-            ? `未實現報酬率 ${aggregate.retPct.toFixed(2)}%`
+            ? `未實現報酬率 ${formatPct2(aggregate.retPct)}`
             : needsEstimate
               ? '未實現報酬率 —'
               : '未實現報酬率 不適用',

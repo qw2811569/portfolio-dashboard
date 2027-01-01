@@ -1,6 +1,7 @@
 // @ts-check
 
-import { isTradingDay, normalizeTradingDayKey } from './market.js'
+import { storageDateDaysAgo } from './datetime.js'
+import { isTradingDay, normalizeTradingDayKey, resolveLastTradingDayKey } from './market.js'
 import { toNullableNumber } from './numericUtils.js'
 
 export const INSTITUTIONAL_WINDOW_DAYS = 5
@@ -22,34 +23,26 @@ function readRowDateKey(row) {
 }
 
 /**
- * @param {Date} date
- * @returns {string}
- */
-function formatUtcDateKey(date) {
-  const year = date.getUTCFullYear()
-  const month = String(date.getUTCMonth() + 1).padStart(2, '0')
-  const day = String(date.getUTCDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
-
-/**
- * Walk backward from `latestDate` (inclusive) collecting `days` trading dates
- * using the canonical `isTradingDay` calendar.
+ * Collect `days` trading dates ending at or before `latestDate` (newest→oldest)
+ * by jumping backward with `resolveLastTradingDayKey` + `storageDateDaysAgo`.
  *
  * @param {string} latestDate
  * @param {number} days
  * @returns {string[]} newest→oldest ISO dates
  */
 function collectTrailingTradingDates(latestDate, days) {
-  const cursor = new Date(`${latestDate}T00:00:00Z`)
-  if (Number.isNaN(cursor.getTime())) return []
-  const maxSteps = Math.max(days * 10, 64)
+  let cursor = resolveLastTradingDayKey(latestDate)
+  if (!cursor || !isTradingDay(cursor)) return []
   /** @type {string[]} */
   const dates = []
-  for (let step = 0; step < maxSteps && dates.length < days; step += 1) {
-    const iso = formatUtcDateKey(cursor)
-    if (isTradingDay(iso)) dates.push(iso)
-    cursor.setUTCDate(cursor.getUTCDate() - 1)
+  for (let step = 0; step < days; step += 1) {
+    dates.push(cursor)
+    if (dates.length < days) {
+      const prevCalendarDay = storageDateDaysAgo(1, new Date(`${cursor}T12:00:00+08:00`))
+      const prevTradingDay = resolveLastTradingDayKey(prevCalendarDay)
+      if (!prevTradingDay || prevTradingDay >= cursor || !isTradingDay(prevTradingDay)) break
+      cursor = prevTradingDay
+    }
   }
   return dates
 }

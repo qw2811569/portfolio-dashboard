@@ -211,4 +211,60 @@ describe('PD-92 institutional 5 trading-day window contract', () => {
     expect(sumInstitutionalNetShares(shuffled, 'dealer', 5)).toBe(-50_000)
     expect(sumInstitutionalNetShares(shuffled, 'total', 5)).toBe(1_750_000)
   })
+
+  it('fix-1: jumps across 2027 Lunar New Year break (02-02 to 02-10) via resolveLastTradingDayKey', () => {
+    const lnyRows = [
+      { date: '2027-02-11', foreign: 100_000, investment: 0, dealer: 0 },
+      { date: '2027-02-01', foreign: 200_000, investment: 0, dealer: 0 },
+      { date: '2027-01-29', foreign: 300_000, investment: 0, dealer: 0 },
+      { date: '2027-01-28', foreign: 400_000, investment: 0, dealer: 0 },
+      { date: '2027-01-27', foreign: 500_000, investment: 0, dealer: 0 },
+    ]
+    const win0211 = resolveInstitutionalTradingWindow(lnyRows, 5)
+    expect(win0211.expectedDates).toEqual([
+      '2027-02-11',
+      '2027-02-01',
+      '2027-01-29',
+      '2027-01-28',
+      '2027-01-27',
+    ])
+    expect(win0211.missingDates).toEqual([])
+    expect(sumInstitutionalNetShares(lnyRows, 'total', 5)).toBe(1_500_000)
+
+    const missingPreBreak = [
+      lnyRows[0],
+      lnyRows[2],
+      lnyRows[3],
+      lnyRows[4],
+      { date: '2027-01-26', foreign: 900_000, investment: 0, dealer: 0 },
+    ]
+    expect(resolveInstitutionalTradingWindow(missingPreBreak, 5).missingDates).toEqual([
+      '2027-02-01',
+    ])
+    expect(sumInstitutionalNetShares(missingPreBreak, 'total', 5)).toBeNull()
+
+    const win0212 = resolveInstitutionalTradingWindow(
+      [{ date: '2027-02-12', foreign: 50_000, investment: 0, dealer: 0 }, ...lnyRows],
+      5
+    )
+    expect(win0212.expectedDates).toEqual([
+      '2027-02-12',
+      '2027-02-11',
+      '2027-02-01',
+      '2027-01-29',
+      '2027-01-28',
+    ])
+
+    const nonTradingLatest = resolveInstitutionalTradingWindow(
+      [{ date: '2027-02-10', foreign: 10_000, investment: 0, dealer: 0 }],
+      5
+    )
+    expect(nonTradingLatest.expectedDates).toEqual([
+      '2027-02-01',
+      '2027-01-29',
+      '2027-01-28',
+      '2027-01-27',
+      '2027-01-26',
+    ])
+  })
 })

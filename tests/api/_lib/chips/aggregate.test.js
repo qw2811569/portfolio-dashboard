@@ -584,3 +584,98 @@ describe('PD-92 chips aggregate 5 trading-day window contract', () => {
     expect(aggregateInstitutionalBreakdown(withDup)).toBeNull()
   })
 })
+
+describe('PD-92 fix-1 · aggregate.js reader parity with institutionalUnits', () => {
+  const DATES_5 = ['2026-11-12', '2026-11-11', '2026-11-10', '2026-11-09', '2026-11-06']
+  const ALIAS_SPECS = [
+    { key: 'foreign', actor: 'foreign' },
+    { key: 'Foreign_Investor', actor: 'foreign' },
+    { key: 'foreignNet', actor: 'foreign' },
+    { key: 'investment', actor: 'investment' },
+    { key: 'Investment_Trust', actor: 'investment' },
+    { key: 'investmentNet', actor: 'investment' },
+    { key: 'dealer', actor: 'dealer' },
+    { key: 'Dealer_self', actor: 'dealer' },
+    { key: 'Dealer_Hedging', actor: 'dealer' },
+    { key: 'dealerNet', actor: 'dealer' },
+  ]
+  const VALUE_CASES = [
+    { label: 'positive', input: 200_000, expectedLot: 200 },
+    { label: 'negative', input: -150_000, expectedLot: -150 },
+    { label: 'real zero', input: 0, expectedLot: 0 },
+    { label: 'empty string', input: '', expectedLot: null },
+    { label: 'double dash', input: '--', expectedLot: null },
+    { label: 'boolean true', input: true, expectedLot: null },
+    { label: 'boolean false', input: false, expectedLot: null },
+    { label: 'null', input: null, expectedLot: null },
+  ]
+
+  it('matches all 10 original aliases across valid, zero, and malformed values', () => {
+    for (const { key, actor } of ALIAS_SPECS) {
+      for (const { input, expectedLot } of VALUE_CASES) {
+        const rows = DATES_5.map((date, idx) => {
+          const base = { date, foreign: 0, investment: 0, dealer: 0 }
+          delete base[actor]
+          base[key] = idx === 0 ? input : 0
+          return base
+        })
+
+        const expectedBreakdown = {
+          foreign: actor === 'foreign' ? expectedLot : 0,
+          investment: actor === 'investment' ? expectedLot : 0,
+          dealer: actor === 'dealer' ? expectedLot : 0,
+          total: expectedLot,
+        }
+        expect(aggregateInstitutionalBreakdown(rows)).toEqual(expectedBreakdown)
+        expect(aggregateInstitutionalNet(rows)).toBe(expectedLot)
+        if (actor === 'foreign') {
+          expect(aggregateLatestForeignNet(rows)).toBe(expectedLot)
+        }
+      }
+    }
+  })
+
+  it('documents superset aliases and dirty-primary fallback now honored via institutionalComponentShares', () => {
+    // 1) Superset aliases present in institutionalUnits.js (foreignInvestor / investmentTrust / trust)
+    const supersetRows = DATES_5.map((date, idx) => ({
+      date,
+      foreignInvestor: idx === 0 ? 100_000 : 0,
+      investmentTrust: idx === 0 ? 200_000 : 0,
+      dealer: 0,
+    }))
+    expect(aggregateInstitutionalBreakdown(supersetRows)).toEqual({
+      foreign: 100,
+      investment: 200,
+      dealer: 0,
+      total: 300,
+    })
+    expect(aggregateLatestForeignNet(supersetRows)).toBe(100)
+
+    const trustRows = DATES_5.map((date, idx) => ({
+      date,
+      foreign: 0,
+      trust: idx === 0 ? 50_000 : 0,
+      dealer: 0,
+    }))
+    expect(aggregateInstitutionalBreakdown(trustRows)).toEqual({
+      foreign: 0,
+      investment: 50,
+      dealer: 0,
+      total: 50,
+    })
+
+    // 2) Mixed-alias row: dirty primary ('') falls through to valid secondary alias (500_000)
+    const mixedRows = DATES_5.map((date, idx) =>
+      idx === 0
+        ? { date, foreign: '', Foreign_Investor: 500_000, investment: 0, dealer: 0 }
+        : { date, foreign: 0, investment: 0, dealer: 0 }
+    )
+    expect(aggregateInstitutionalBreakdown(mixedRows)).toEqual({
+      foreign: 500,
+      investment: 0,
+      dealer: 0,
+      total: 500,
+    })
+    expect(aggregateLatestForeignNet(mixedRows)).toBe(500)
+  })
+})

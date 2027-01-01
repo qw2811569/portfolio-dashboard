@@ -11,9 +11,10 @@
  * module can downgrade gracefully.
  */
 
-import { toNullableNumber } from '../../../src/lib/numericUtils.js'
 import {
   INSTITUTIONAL_WINDOW_DAYS,
+  institutionalComponentShares,
+  institutionalRowNetShares,
   resolveInstitutionalTradingWindow,
   sumInstitutionalWindowEntries,
 } from '../../../src/lib/institutionalUnits.js'
@@ -25,31 +26,6 @@ const TRAILING_BIG_WEEKS = 3
 function toFiniteOrNull(value) {
   const n = Number(value)
   return Number.isFinite(n) ? n : null
-}
-
-// Institutional nets use the strict nullable parser: a missing / '' / '--' /
-// boolean component is UNKNOWN, never 0 股 (`Number('') === 0` fabricated a
-// real-looking zero flow — #1109 residual 1). A published '0' stays 0.
-function readForeignNet(row) {
-  return toNullableNumber(row?.foreign ?? row?.Foreign_Investor ?? row?.foreignNet)
-}
-
-function readInvestmentNet(row) {
-  return toNullableNumber(row?.investment ?? row?.Investment_Trust ?? row?.investmentNet)
-}
-
-function readDealerNet(row) {
-  return toNullableNumber(row?.dealer ?? row?.Dealer_self ?? row?.Dealer_Hedging ?? row?.dealerNet)
-}
-
-function readInstitutionalTotalNet(row) {
-  const explicitTotal = toNullableNumber(row?.total)
-  if (explicitTotal != null) return explicitTotal
-  const foreign = readForeignNet(row)
-  const investment = readInvestmentNet(row)
-  const dealer = readDealerNet(row)
-  if (foreign == null || investment == null || dealer == null) return null
-  return foreign + investment + dealer
 }
 
 function sortDatedRowsDesc(rows) {
@@ -124,10 +100,16 @@ export function aggregateInstitutionalNet(rows, days = TRAILING_INST_DAYS) {
 export function aggregateInstitutionalBreakdown(rows, days = TRAILING_INST_DAYS) {
   const window = resolveInstitutionalTradingWindow(rows, days)
   if (window.expectedDates.length === 0 || window.missingDates.length > 0) return null
-  const foreign = sumInstitutionalWindowEntries(window, readForeignNet)
-  const investment = sumInstitutionalWindowEntries(window, readInvestmentNet)
-  const dealer = sumInstitutionalWindowEntries(window, readDealerNet)
-  const total = sumInstitutionalWindowEntries(window, readInstitutionalTotalNet)
+  const foreign = sumInstitutionalWindowEntries(window, (row) =>
+    institutionalComponentShares(row, 'foreign')
+  )
+  const investment = sumInstitutionalWindowEntries(window, (row) =>
+    institutionalComponentShares(row, 'investment')
+  )
+  const dealer = sumInstitutionalWindowEntries(window, (row) =>
+    institutionalComponentShares(row, 'dealer')
+  )
+  const total = sumInstitutionalWindowEntries(window, institutionalRowNetShares)
   if (foreign == null && investment == null && dealer == null && total == null) return null
   return {
     foreign: foreign == null ? null : foreign / 1000,
@@ -155,7 +137,7 @@ export function aggregateLatestForeignNet(rows) {
   let counted = 0
   for (const row of dated) {
     if (String(row.date || row.Date) !== latestDate) continue
-    const foreign = readForeignNet(row)
+    const foreign = institutionalComponentShares(row, 'foreign')
     if (foreign == null) continue
     sum += foreign
     counted += 1

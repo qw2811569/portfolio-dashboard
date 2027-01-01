@@ -35,10 +35,7 @@ import { inferRowKind } from './dailyReportContract.js'
 import { calculateHoldingDayPnl } from './dayValuation.js'
 import { normalizeEventType } from './eventTypeMeta.js'
 import { buildValuationSlice } from './holdingDetailDossier.js'
-import {
-  calculateHoldingReturnPct,
-  calculateHoldingUnrealizedPnl,
-} from './holdingMath.js'
+import { calculateHoldingReturnPct, calculateHoldingUnrealizedPnl } from './holdingMath.js'
 import { isInvalidQtyLike, isMissingCostLike, isMissingPriceLike } from './holdingDisplayMetrics.js'
 import { computeTargetConsensus } from './targetConsensus.js'
 import { computeInstitutionalStreak } from './institutionalStreak.js'

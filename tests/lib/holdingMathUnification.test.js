@@ -13,8 +13,8 @@ import { buildDailyChanges } from '../../src/lib/dailyAnalysisRuntime.js'
 import { buildStressTestSnapshot } from '../../src/lib/stressTestRuntime.js'
 import { computeHoldingsAggregate } from '../../src/components/holdings/HoldingsAggregateOnlyPanel.jsx'
 import {
-  buildDailyPrintPayload,
   buildIndustryAllocation,
+  normalizeDailyPrintPayload,
   pickTopHolding,
   sumHoldingsMarketValue,
 } from '../../src/lib/dailyPrintPayload.js'
@@ -43,7 +43,7 @@ import {
   calculateBuyWeightedAverageCost,
 } from '../../src/lib/holdings.js'
 import { previewTradeApply } from '../../src/lib/tradeApply.js'
-import { rankTodayPriorities } from '../../src/lib/todayPriorityRanking.js'
+import { rankTodayPriority } from '../../src/lib/todayPriorityRanking.js'
 
 describe('PD-98 Rule 1: holding market value canonicalization', () => {
   it('sums unrounded leg values in stressTestRuntime before rounding totalValue', () => {
@@ -127,7 +127,7 @@ describe('PD-98 Rule 1: holding market value canonicalization', () => {
     )
     expect(alloc[0]?.value).toBeCloseTo(10.4, 10)
 
-    const payload = buildDailyPrintPayload({
+    const payload = normalizeDailyPrintPayload({
       dailyReport: {
         id: 'r1',
         date: '2026/12/23',
@@ -161,7 +161,7 @@ describe('PD-98 Rule 1: holding market value canonicalization', () => {
     expect(payload.topHolding?.value).toBeCloseTo(10.4, 10)
 
     // todayPriorityRanking position weight uses canonical calculateHoldingMarketValue
-    const ranked = rankTodayPriorities({
+    const ranked = rankTodayPriority({
       holdings: [
         {
           code: '2330',
@@ -238,7 +238,7 @@ describe('PD-98 Rule 2: holding unrealized P&L canonicalization', () => {
     expect(agg.totalPnl).toBeCloseTo(1.2, 10)
 
     // todayPriorityRanking stop-loss sortValue uses canonical unrealized P&L
-    const ranked = rankTodayPriorities({
+    const ranked = rankTodayPriority({
       holdings: [
         {
           code: '2330',
@@ -268,7 +268,10 @@ describe('PD-98 Rule 3: single-holding return pct canonicalization', () => {
     expect(calculateHoldingReturnPct(0.45, 500, 0.4)).toBeCloseTo(12.5, 10)
 
     // mergeDailyQuoteIntoHolding rounds at write boundary to 2dp
-    const merged = mergeDailyQuoteIntoHolding({ code: '2330', qty: 1, cost: 3, price: 3 }, { price: 4 })
+    const merged = mergeDailyQuoteIntoHolding(
+      { code: '2330', qty: 1, cost: 3, price: 3 },
+      { price: 4 }
+    )
     expect(merged.pct).toBe(33.33)
     expect(
       mergeDailyQuoteIntoHolding({ code: '2330', qty: 1, cost: 0, price: 3 }, { price: 4 }).pct
@@ -310,7 +313,9 @@ describe('PD-98 Rule 3: single-holding return pct canonicalization', () => {
       targetPrice: null,
     })
     expect(commaSummary.gainPct).toBeCloseTo(8, 10)
-    expect(computePricePositionSummary({ cost: 0, currentPrice: 4, targetPrice: null }).gainPct).toBeNull()
+    expect(
+      computePricePositionSummary({ cost: 0, currentPrice: 4, targetPrice: null }).gainPct
+    ).toBeNull()
   })
 })
 
@@ -348,8 +353,12 @@ describe('PD-98 Rule 5: portfolio return pct canonicalization', () => {
     expect(panelAgg.totalReturnPct).toBeCloseTo(canonical.retPct ?? 0, 10)
 
     // Missing qty / all-zero-cost / empty stay null
-    expect(computeHoldingsAggregate([{ code: '2330', qty: null, cost: 10, price: 12 }]).totalReturnPct).toBeNull()
-    expect(computeHoldingsAggregate([{ code: '2330', qty: 10, cost: 0, price: 12 }]).totalReturnPct).toBeNull()
+    expect(
+      computeHoldingsAggregate([{ code: '2330', qty: null, cost: 10, price: 12 }]).totalReturnPct
+    ).toBeNull()
+    expect(
+      computeHoldingsAggregate([{ code: '2330', qty: 10, cost: 0, price: 12 }]).totalReturnPct
+    ).toBeNull()
   })
 })
 
@@ -468,7 +477,7 @@ describe('PD-98 Rule 6: holding day P&L canonicalization & unrounded-sum consist
     expect(withTodayPnlCoverage(prelim).totalTodayPnl).toBe(1)
 
     // dailyPrintPayload preserves totalTodayPnl = 1
-    const printPayload = buildDailyPrintPayload({ dailyReport: prelim, holdings: [] })
+    const printPayload = normalizeDailyPrintPayload({ dailyReport: prelim, holdings: [] })
     expect(printPayload.totalTodayPnl).toBe(1)
 
     // confirmDailyReports upgrades t0 -> t1 cleanly when chips arrive
@@ -541,7 +550,7 @@ describe('PD-98 Rule 7: reverse-previous-close change pct canonicalization', () 
     expect(topMovers?.rows?.[0]?.[2]).toBe('+4.0%')
 
     // todayPriorityRanking derives dailyPct via calculateChangePctFromPriceAndChange when changePct is omitted
-    const ranked = rankTodayPriorities({
+    const ranked = rankTodayPriority({
       holdings: [
         {
           code: '2330',
@@ -576,10 +585,20 @@ describe('PD-98 Rule 8: buy weighted-average cost canonicalization', () => {
 
     // Boundaries: 1 share + 0.4 price, cost 0, missing cost, missing qty, "1,080", warrant
     expect(
-      calculateBuyWeightedAverageCost({ existingQty: 0, existingCost: null, buyQty: 1, buyPrice: 0.4 })
+      calculateBuyWeightedAverageCost({
+        existingQty: 0,
+        existingCost: null,
+        buyQty: 1,
+        buyPrice: 0.4,
+      })
     ).toBeCloseTo(0.4, 10)
     expect(
-      calculateBuyWeightedAverageCost({ existingQty: 100, existingCost: 0, buyQty: 100, buyPrice: 10 })
+      calculateBuyWeightedAverageCost({
+        existingQty: 100,
+        existingCost: 0,
+        buyQty: 100,
+        buyPrice: 10,
+      })
     ).toBe(5)
     expect(
       calculateBuyWeightedAverageCost({
@@ -590,7 +609,12 @@ describe('PD-98 Rule 8: buy weighted-average cost canonicalization', () => {
       })
     ).toBeNull()
     expect(
-      calculateBuyWeightedAverageCost({ existingQty: 0, existingCost: null, buyQty: null, buyPrice: 10 })
+      calculateBuyWeightedAverageCost({
+        existingQty: 0,
+        existingCost: null,
+        buyQty: null,
+        buyPrice: 10,
+      })
     ).toBeNull()
     expect(
       calculateBuyWeightedAverageCost({
@@ -616,10 +640,31 @@ describe('PD-98 Rule 8: buy weighted-average cost canonicalization', () => {
       { code: '2330', name: '台積電', qty: 1, cost: 33.3333, price: 40, type: '股票' },
     ]
     const trades = [
-      { code: '2330', name: '台積電', action: '買進', qty: 2, price: 33.33, fee: 0.01, tax: 0, date: '2026-12-23' },
-      { code: '2317', name: '鴻海', action: '買進', qty: 3, price: 33.33, fee: 0.01, tax: 0, date: '2026-12-23' },
+      {
+        code: '2330',
+        name: '台積電',
+        action: '買進',
+        qty: 2,
+        price: 33.33,
+        fee: 0.01,
+        tax: 0,
+        date: '2026-12-23',
+      },
+      {
+        code: '2317',
+        name: '鴻海',
+        action: '買進',
+        qty: 3,
+        price: 33.33,
+        fee: 0.01,
+        tax: 0,
+        date: '2026-12-23',
+      },
     ]
-    const applied = trades.reduce((rows, trade) => applyTradeEntryToHoldings(rows, trade), initialHoldings)
+    const applied = trades.reduce(
+      (rows, trade) => applyTradeEntryToHoldings(rows, trade),
+      initialHoldings
+    )
     expect(applied.find((h) => h.code === '2330')?.cost).toBe(
       Math.round(((33.3333 * 1 + (33.33 * 2 + 0.01)) / 3) * 10000) / 10000
     )
@@ -629,8 +674,28 @@ describe('PD-98 Rule 8: buy weighted-average cost canonicalization', () => {
     const preview = previewTradeApply({
       holdings: [],
       trades: [
-        { code: '2317', name: '鴻海', action: '買進', qty: 3, price: 33.33, fee: 0.01, tax: 0, date: '2026-12-23', time: '09:05' },
-        { code: '2317', name: '鴻海', action: '賣出', qty: 3, price: 40, fee: 0, tax: 0, date: '2026-12-23', time: '10:05' },
+        {
+          code: '2317',
+          name: '鴻海',
+          action: '買進',
+          qty: 3,
+          price: 33.33,
+          fee: 0.01,
+          tax: 0,
+          date: '2026-12-23',
+          time: '09:05',
+        },
+        {
+          code: '2317',
+          name: '鴻海',
+          action: '賣出',
+          qty: 3,
+          price: 40,
+          fee: 0,
+          tax: 0,
+          date: '2026-12-23',
+          time: '10:05',
+        },
       ],
     })
     // Unrounded buy cost = 100/3, sell 3 at 40 => realized = 3 * (40 - 100/3) = 20 (exact, not 19.9999...)

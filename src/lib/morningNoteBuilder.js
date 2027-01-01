@@ -9,6 +9,7 @@ import { formatSignedPct } from './dailyReportHelpers.js'
 import { isFixedMarketNote, renderFixedMarketNotePlainText } from './fixedMarketNote.js'
 import { pickActiveThesisForStock } from './portfolioListsMerge.js'
 import { isMissingPriceLike } from './holdingDisplayMetrics.js'
+import { parseFormattedNumber } from './numericUtils.js'
 import {
   formatWatchlistReferenceSegment,
   WATCHLIST_REFERENCE_UNAVAILABLE,
@@ -114,7 +115,7 @@ export function buildHoldingStatus(holdings, theses) {
   return holdings.map((h) => {
     const thesis = pickActiveThesisForStock(theses, h.code)
     const conviction = thesis?.conviction || null
-    const stopLoss = thesis?.stopLoss ?? null
+    const stopLoss = parseFormattedNumber(thesis?.stopLoss)
     const pillars = thesis?.pillars || []
 
     let pillarSummary = ''
@@ -129,7 +130,11 @@ export function buildHoldingStatus(holdings, theses) {
         .join(', ')
     }
 
-    const stopLossDistance = stopLoss && h.price ? ((h.price - stopLoss) / h.price) * 100 : null
+    const parsedPrice = parseFormattedNumber(h.price)
+    const stopLossDistance =
+      stopLoss != null && stopLoss > 0 && parsedPrice != null && parsedPrice > 0
+        ? ((parsedPrice - stopLoss) / parsedPrice) * 100
+        : null
 
     // ROOT (missing-price boundary · root #2): an unpriced holding must not print 昨收 0.
     const missingPrice = isMissingPriceLike(h)

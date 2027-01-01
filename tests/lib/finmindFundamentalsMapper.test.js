@@ -521,5 +521,47 @@ describe('lib/dataAdapters/finmindFundamentalsMapper', () => {
       expect(result.entry.roe).toBeCloseTo(15, 1)
       expect(result.entry.note).toContain('statementPeriodMode=standalone-monthly-verified')
     })
+
+    it('PD-96 B5: treats legacy cached corrupted quarter row (partial-month overwrite) as missing Revenue/grossMargin', () => {
+      // Synthetic legacy row without monthlyRevenueMonths: reported-unverified +
+      // revenue-period-mismatch where Revenue was overwritten by an incomplete quarter sum.
+      const legacyBrokenRow = {
+        date: '2025-12-31',
+        quarter: '2025Q4',
+        statementPeriodMode: 'reported-unverified',
+        monthlyRevenueQuarterSum: 100_000,
+        reportedRevenue: 300_000,
+        Revenue: 100_000,
+        GrossProfit: 120_000,
+        EPS: 3.5,
+        statementWarnings: ['revenue-period-mismatch:300000:100000:4'],
+      }
+      const result = mapFinMindToFundamentals(
+        { revenue: [], financials: [legacyBrokenRow], balanceSheet: [] },
+        { code: '2330', now: new Date('2026-12-24T07:00:00.000Z') }
+      )
+      expect(result).not.toBeNull()
+      expect(result.entry.grossMargin).toBeNull()
+
+      // Separate row with <3 monthlyRevenueMonths and NO revenue-period-mismatch warning so
+      // removing sanitizeFinancialStatementRow alone in finmindFundamentalsMapper turns this red (40%).
+      const incompleteMonthsRow = {
+        date: '2025-12-31',
+        quarter: '2025Q4',
+        statementPeriodMode: 'reported-unverified',
+        monthlyRevenueQuarterSum: 100_000,
+        monthlyRevenueMonths: [10, 11],
+        Revenue: 100_000,
+        GrossProfit: 40_000,
+        EPS: 2.0,
+        statementWarnings: [],
+      }
+      const incompleteResult = mapFinMindToFundamentals(
+        { revenue: [], financials: [incompleteMonthsRow], balanceSheet: [] },
+        { code: '2330', now: new Date('2026-12-24T07:00:00.000Z') }
+      )
+      expect(incompleteResult).not.toBeNull()
+      expect(incompleteResult.entry.grossMargin).toBeNull()
+    })
   })
 })

@@ -46,8 +46,11 @@ import path from 'node:path'
 import { normalizeClockHour, storageDateDaysAgo } from '../src/lib/datetime.js'
 import { isTradingDay, resolveLastTradingDayKey } from '../src/lib/market.js'
 import { classifyMarketDate } from '../src/lib/twse-holidays.js'
-import { normalizeFinancialStatementRows } from '../src/lib/finmindPeriodUtils.js'
-import { toNullableNumber } from '../src/lib/numericUtils.js'
+import {
+  normalizeFinancialStatementRows,
+  sanitizeFinancialStatementRow,
+} from '../src/lib/finmindPeriodUtils.js'
+import { parseFormattedNumber, toNullableNumber } from '../src/lib/numericUtils.js'
 import {
   normalizeBalanceSheetRow,
   normalizeCashFlowRow,
@@ -379,12 +382,13 @@ function filterRowsByDateRange(rows = [], { startDate = '', endDate = '' } = {})
   })
 }
 
-function parseNumberValue(value) {
-  const normalized = String(value ?? '')
-    .replace(/,/g, '')
-    .trim()
-  const number = Number(normalized)
-  return Number.isFinite(number) ? number : 0
+function parseOfficialStockDayNumber(value) {
+  return parseFormattedNumber(value)
+}
+
+function parseOfficialPositiveClose(value) {
+  const close = parseOfficialStockDayNumber(value)
+  return close != null && close > 0 ? close : null
 }
 
 function parseTwseRocDate(value = '') {
@@ -665,6 +669,10 @@ async function writeServerCachePayload({
 function buildServerCacheHitPayload(cached) {
   const payload = cached.payload
   const provenance = payload.provenance
+  const data =
+    payload.dataset === 'financials' && Array.isArray(payload.data)
+      ? payload.data.map(sanitizeFinancialStatementRow)
+      : payload.data
   return {
     success: true,
     dataset: payload.dataset,
@@ -672,7 +680,7 @@ function buildServerCacheHitPayload(cached) {
     startDate: payload.startDate,
     endDate: payload.endDate,
     count: payload.count,
-    data: payload.data,
+    data,
     ...(payload.rangeCoverage !== undefined
       ? { errors: [], rangeCoverage: completeMarketCacheRangeCoverage(payload) }
       : {}),
@@ -763,6 +771,37 @@ function buildDayCacheHitPayload({ dataset, code, startDate, endDate, dayCacheRe
   }
 }
 
+function normalizeTwseStockDayRows(payload, normalizedCode, { startDate = '', endDate = '' } = {}) {
+  if (String(payload?.stat || '').toUpperCase() !== 'OK' || !Array.isArray(payload?.data)) {
+    return []
+  }
+
+  return filterRowsByDateRange(
+    payload.data
+      .map((row) => {
+        if (!Array.isArray(row)) return null
+        const date = parseTwseRocDate(row?.[0])
+        if (!date) return null
+        const close = parseOfficialPositiveClose(row?.[6])
+        if (close == null) return null
+        return {
+          date,
+          stock_id: normalizedCode,
+          Trading_Volume: parseOfficialStockDayNumber(row?.[1]),
+          Trading_money: parseOfficialStockDayNumber(row?.[2]),
+          open: parseOfficialStockDayNumber(row?.[3]),
+          max: parseOfficialStockDayNumber(row?.[4]),
+          min: parseOfficialStockDayNumber(row?.[5]),
+          close,
+          spread: parseOfficialStockDayNumber(row?.[7]),
+          Trading_turnover: parseOfficialStockDayNumber(row?.[8]),
+        }
+      })
+      .filter(Boolean),
+    { startDate, endDate }
+  )
+}
+
 async function fetchTwseStockDayPriceRows(code, { startDate = '', endDate = '' } = {}) {
   const normalizedCode = String(code || '')
     .trim()
@@ -785,31 +824,7 @@ async function fetchTwseStockDayPriceRows(code, { startDate = '', endDate = '' }
     if (!response.ok) return []
 
     const payload = await response.json().catch(() => ({}))
-    if (String(payload?.stat || '').toUpperCase() !== 'OK' || !Array.isArray(payload?.data)) {
-      return []
-    }
-
-    return filterRowsByDateRange(
-      payload.data
-        .map((row) => {
-          const date = parseTwseRocDate(row?.[0])
-          if (!date) return null
-          return {
-            date,
-            stock_id: normalizedCode,
-            Trading_Volume: parseNumberValue(row?.[1]),
-            Trading_money: parseNumberValue(row?.[2]),
-            open: parseNumberValue(row?.[3]),
-            max: parseNumberValue(row?.[4]),
-            min: parseNumberValue(row?.[5]),
-            close: parseNumberValue(row?.[6]),
-            spread: parseNumberValue(row?.[7]),
-            Trading_turnover: parseNumberValue(row?.[8]),
-          }
-        })
-        .filter(Boolean),
-      { startDate, endDate }
-    )
+    return normalizeTwseStockDayRows(payload, normalizedCode, { startDate, endDate })
   } catch {
     return []
   }
@@ -835,8 +850,8 @@ function normalizeTpexStockDayRows(payload, normalizedCode, { startDate = '', en
         if (!Array.isArray(row)) return null
         const date = parseTwseRocDate(row?.[dateIndex])
         if (!date) return null
-        const close = parseNumberValue(row?.[closeIndex])
-        if (!(close > 0)) return null
+        const close = parseOfficialPositiveClose(row?.[closeIndex])
+        if (close == null) return null
         return {
           date,
           stock_id: normalizedCode,

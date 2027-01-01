@@ -544,11 +544,11 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
           position: { qty: 1000, cost: 900, price: 950 },
           finmind: {
             institutional: [
-              { date: '2026-05-08', foreign: -64, investment: 0, dealer: 0 },
+              { date: '2026-05-08', foreign: 141, investment: 0, dealer: 0 },
               { date: '2026-05-07', foreign: 141, investment: 0, dealer: 0 },
               { date: '2026-05-06', foreign: 141, investment: 0, dealer: 0 },
               { date: '2026-05-05', foreign: 141, investment: 0, dealer: 0 },
-              { date: '2026-05-04', foreign: 141, investment: 0, dealer: 0 },
+              { date: '2026-05-04', foreign: -64, investment: 0, dealer: 0 },
             ],
           },
         },

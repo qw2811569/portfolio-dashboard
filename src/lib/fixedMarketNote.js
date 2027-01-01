@@ -51,6 +51,7 @@
  *   8. `events` (`type: 'list'`)
  *   9. `missing` (`type: 'list'`)
  */
+import { roundReturnPctForDisplay } from './holdingMath.js'
 import { formatAsOfMonthDay } from './asOfPresentation.js'
 import { buildFixedCalendarEvents } from './calendarFixedEvents.js'
 import { formatTaipeiDate, formatTaipeiMonthDayClock, normalizeTradingDayKey } from './datetime.js'
@@ -69,7 +70,12 @@ import { formatMeetingChangeNotice } from './meetingChangeNotice.js'
 import { getRelatedStockCode, normalizeNewsDedupeLink } from './newsItemContract.js'
 import { countChangeDirections } from './dailyPnlAggregate.js'
 import { isInvalidQtyLike } from './holdingDisplayMetrics.js'
-import { parseFormattedNumber, roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
+import {
+  parseFormattedNumber,
+  roundDecimal,
+  roundForSignedDisplay,
+  toNullableNumber,
+} from './numericUtils.js'
 
 export const FIXED_MARKET_NOTE_SCHEMA_VERSION = 1
 
@@ -1117,9 +1123,9 @@ export function buildFixedMarketNote(input) {
       {
         key: 'unrealizedPnl',
         label: '未實現損益',
-        value: formatSignedInt(valuation.totalPnl),
+        value: formatSignedInt(roundDecimal(valuation.totalPnl, 0)),
         rawValue: valuation.totalPnl,
-        note: formatSignedPct(valuation.totalRetPct, 1),
+        note: formatSignedPct(roundReturnPctForDisplay(valuation.totalRetPct, 1), 1),
         rawPct: valuation.totalRetPct,
         tone: resolveTone(valuation.totalPnl),
       },

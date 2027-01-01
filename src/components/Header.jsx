@@ -1,3 +1,4 @@
+import { roundReturnPctForDisplay } from '../lib/holdingMath.js'
 import { CompletionAggregates, CompletionDataset } from './holdings/HoldingCompletionDetails.jsx'
 import { isViewModeEnabled, resolveViewMode } from '../lib/viewModeContract.js'
 import { Fragment, createElement as h, useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -14,7 +15,7 @@ import { formatPortfolioReturnPct, isUnpricedAggregate } from '../lib/holdingDis
 import { formatSignedMoney, formatSignedPct } from '../lib/holdingsGlanceMetrics.js'
 import { getSoftStateMessage } from '../lib/copyTokens.js'
 import { AsOfLabel } from './common/AsOfLabel.jsx'
-import { roundForSignedDisplay } from '../lib/numericUtils.js'
+import { roundDecimal, roundForSignedDisplay } from '../lib/numericUtils.js'
 import { formatTaipeiClockHHMM, normalizeTradingDayKey } from '../lib/datetime.js'
 import { CHIPS_NAV_LABEL } from '../lib/navigationTabs.js'
 import { C, A, alpha } from '../theme.js'
@@ -355,7 +356,7 @@ export default function Header(props) {
       : null
   const percent =
     headlineReady && headline.percentCoverage?.complete && Number.isFinite(headline.percent)
-      ? headline.percent
+      ? roundReturnPctForDisplay(headline.percent, 2)
       : null
   const leftOutCount = headline?.quoteCoverage
     ? headline.quoteCoverage.quotableCount - headline.quoteCoverage.quotedCount
@@ -1420,7 +1421,7 @@ export default function Header(props) {
               isUnpricedAggregate(activePortfolioSummary) ||
               activePortfolioSummary?.totalPnl == null
                 ? '—'
-                : formatSignedRoundedLocale(activePortfolioSummary.totalPnl)
+                : formatSignedRoundedLocale(roundDecimal(activePortfolioSummary.totalPnl, 0))
             }`,
         contextLeftOutNote ? `（${contextLeftOutNote}）` : null
       )

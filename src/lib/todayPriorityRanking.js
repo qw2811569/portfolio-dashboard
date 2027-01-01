@@ -129,7 +129,11 @@ import { readTargetEligibility, targetCompositionLabel } from './targetEligibili
 // raw newsEvents this ranker sees. `classifyNewsPriority` + `inferImpact` are the canonical classifiers.
 import { calendarDaysBetween, formatTaipeiDate, normalizeTradingDayKey } from './datetime.js'
 import { getEventStockCodes } from './eventUtils.js'
-import { calculateHoldingMarketValue, calculateHoldingUnrealizedPnl } from './holdingMath.js'
+import {
+  calculateHoldingMarketValue,
+  calculateHoldingUnrealizedPnl,
+  roundReturnPctForDisplay,
+} from './holdingMath.js'
 import { classifyNewsPriority, inferImpact } from './newsPanelHelpers.js'
 import { parseFormattedNumber, roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
 import { resolveStopLossState, STOP_LOSS_LEVELS, STOP_LOSS_RULE_LABEL } from './stopLossState.js'
@@ -268,7 +272,9 @@ function detectStopLoss(
 ) {
   const state = resolveStopLossState(holding, { allQuotesStale })
   if (state.level !== STOP_LOSS_LEVELS.triggered) return null
-  const baseEvidence = state.pct != null ? `從買進累積 ${state.pct.toFixed(2)}%` : '已標記停損條件'
+  const displayPct = roundReturnPctForDisplay(state.pct, 2)
+  const baseEvidence =
+    displayPct != null ? `從買進累積 ${displayPct.toFixed(2)}%` : '已標記停損條件'
   const move = resolveDailyMoveInfo(holding, { allQuotesStale, todayDay })
   const moveNote = move
     ? ` · ${move.dayWord}${move.dailyPct > 0 ? '漲' : '跌'} ${Math.abs(

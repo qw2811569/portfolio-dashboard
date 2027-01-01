@@ -171,29 +171,23 @@ export function roundReturnPct(pnl, costBasis) {
 }
 
 /**
- * Round a holding return percentage to the canonical 2-decimal threshold precision using
- * `roundReturnPct` so threshold comparisons (stop-loss, action rail, bands, filters)
- * match persisted 2dp precision without IEEE-754 tail drift (e.g. -11.99999999999999 → -12).
- *
- * When `price` and `cost` are both readable (`cost > 0`), computes `roundReturnPct(price - cost, cost)`
- * directly to avoid intermediate float rounding before BigInt scaling. Otherwise falls back to
- * `roundReturnPct(pct, 100)`.
- *
+ * 未實現報酬率顯示用。只在放大後貼近半格時消除浮點尾差，負半格也往上進。
  * @param {unknown} pct
- * @param {{ price?: unknown, cost?: unknown } | null} [inputs]
+ * @param {number} digits
  * @returns {number | null}
  */
-export function roundReturnPctForThreshold(pct, inputs = null) {
-  if (inputs && typeof inputs === 'object') {
-    const parsedPrice = parseFormattedNumber(inputs.price)
-    const parsedCost = parseFormattedNumber(inputs.cost)
-    if (parsedPrice != null && parsedPrice > 0 && parsedCost != null && parsedCost > 0) {
-      return roundReturnPct(parsedPrice - parsedCost, parsedCost)
-    }
-  }
-  const parsedPct = parseFormattedNumber(pct)
-  if (parsedPct == null) return null
-  return Math.abs(parsedPct) <= 1e7
-    ? roundReturnPct(parsedPct * 10000, 1000000)
-    : roundReturnPct(parsedPct, 100)
+export function roundReturnPctForDisplay(pct, digits) {
+  const value = parseFormattedNumber(pct)
+  if (value == null) return null
+  const factor = 10 ** digits
+  const scaled = value * factor
+  if (!Number.isFinite(scaled)) return null
+  const floor = Math.floor(scaled)
+  const roundedInt = Math.abs(scaled - (floor + 0.5)) < 1e-9 ? floor + 1 : Math.round(scaled)
+  return roundedInt === 0 ? 0 : roundedInt / factor
+}
+
+/** @param {unknown} pct */
+export function roundReturnPctForThreshold(pct) {
+  return roundReturnPctForDisplay(pct, 2)
 }

@@ -1,4 +1,5 @@
 // @ts-check
+import { roundReturnPctForDisplay } from './holdingMath.js'
 import { STOCK_SIGNAL_CONVICTION_HIGH_LIMIT, STOCK_SIGNAL_LABELS } from './stockSignalContract.js'
 import { roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
 import { INSTITUTIONAL_WINDOW_DAYS, sumInstitutionalLots } from './institutionalUnits.js'
@@ -293,7 +294,7 @@ export function buildBatchTargetContextLines({
     const roundedPct = roundForSignedDisplay(pct, 2) ?? 0
     priceParts.push(`今日 ${roundedPct >= 0 ? '+' : ''}${roundedPct.toFixed(2)}%`)
   }
-  const totalPct = toNullableNumber(change?.totalPct)
+  const totalPct = roundReturnPctForDisplay(change?.totalPct, 1)
   if (totalPct != null) {
     const roundedTotalPct = roundForSignedDisplay(totalPct, 1) ?? 0
     priceParts.push(`累計 ${roundedTotalPct >= 0 ? '+' : ''}${roundedTotalPct.toFixed(1)}%`)

@@ -119,14 +119,12 @@ describe('PD-108 wiring canary: Group A unrounded holding getters & A9 resolveHo
       { calculateAnnualizedReturnFromHoldings },
       { aggregateHoldingMetrics },
       { buildHoldingGlanceRows },
-      { getPortfolioValue },
       { useHoldingsStore },
     ] = await Promise.all([
       import('../../src/lib/concentrationMetrics.js'),
       import('../../src/lib/portfolioMetrics.js'),
       import('../../src/lib/holdingDisplayMetrics.js'),
       import('../../src/lib/holdingsGlanceMetrics.js'),
-      import('../../src/lib/holdings.js'),
       import('../../src/stores/holdingsStore.js'),
     ])
 
@@ -169,14 +167,23 @@ describe('PD-108 wiring canary: Group A unrounded holding getters & A9 resolveHo
       6
     )
 
-    // 5. holdings.getPortfolioValue
-    expect(getPortfolioValue(rows)).toBe(SENTINEL_BIG + SENTINEL_SMALL)
-
-    // 6. holdingsStore.getHoldingsSummary
+    // 5. holdingsStore.getHoldingsSummary
     useHoldingsStore.setState({ holdings: rows })
     expect(useHoldingsStore.getState().getHoldingsSummary().totalValue).toBe(
       SENTINEL_BIG + SENTINEL_SMALL
     )
+  })
+
+  it('A9: portfolio value sums resolved market values including a value-only row', async () => {
+    const { getPortfolioValue, resolveHoldingMarketValue } =
+      await import('../../src/lib/holdings.js')
+    const rows = [
+      { code: '2330', qty: 11, price: 10.4, value: 114 },
+      { code: '2317', value: 200 },
+    ]
+    const values = rows.map((row) => resolveHoldingMarketValue(row))
+    expect(values).toEqual([114.4, 200])
+    expect(getPortfolioValue(rows)).toBe(values.reduce((sum, value) => sum + value, 0))
   })
 })
 

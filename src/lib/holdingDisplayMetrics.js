@@ -27,7 +27,7 @@ import {
   getHoldingUnrealizedPnl,
   resolveHoldingMarketValue,
 } from './holdings.js'
-import { roundReturnPctForThreshold } from './holdingMath.js'
+import { roundReturnPctForDisplay, roundReturnPctForThreshold } from './holdingMath.js'
 import { parseFormattedNumber, toNullableNumber, roundForSignedDisplay } from './numericUtils.js'
 
 /** The honest sentinel a UI surface renders when a metric is unknown (never `$0` / `-100%`). */
@@ -182,7 +182,7 @@ export function isZeroCostHolding(obj) {
  * @property {number | null} marketValue alias of value (some surfaces use this name)
  * @property {number | null} pnl        unrealized P&L, or null when missing-price
  * @property {number | null} pct        unrounded return % (for display/aggregation), or null when missing-price
- * @property {number | null} thresholdPct 2dp return % via roundReturnPct (for threshold comparisons), or null when unknown
+ * @property {number | null} thresholdPct 2dp displayed return % for threshold comparisons, or null when unknown
  */
 
 const MISSING_METRIC = Object.freeze({
@@ -237,23 +237,7 @@ export function getHoldingDisplayMetric(holding, options = {}) {
   }
   const pnl = getHoldingUnrealizedPnl(holding, overridePrice)
   const pct = getHoldingReturnPct(holding, overridePrice)
-  const parsedQty = parseFormattedNumber(/** @type {{ qty?: unknown }} */ (holding).qty)
-  const directPrice =
-    overridePrice != null
-      ? parseFormattedNumber(overridePrice)
-      : parseFormattedNumber(/** @type {{ price?: unknown }} */ (holding).price)
-  const directCost = parseFormattedNumber(/** @type {{ cost?: unknown }} */ (holding).cost)
-  const thresholdPct =
-    pct == null
-      ? null
-      : parsedQty != null &&
-          parsedQty > 0 &&
-          directPrice != null &&
-          directPrice > 0 &&
-          directCost != null &&
-          directCost > 0
-        ? roundReturnPctForThreshold(pct, { price: directPrice, cost: directCost })
-        : roundReturnPctForThreshold(pct)
+  const thresholdPct = roundReturnPctForThreshold(pct)
 
   return {
     hasMissingPrice: false,
@@ -325,7 +309,7 @@ export function formatPortfolioReturnPct(portfolio) {
   // not a misleading "-0.0%" (SCAN-R4 signed-zero root cause).
   // SWEEP-44: retPct is null when there is no COSTED basis (all-zero-cost / empty portfolio). The
   // old `?? 0` rendered a fabricated +0.0% for a return that is genuinely undefined → render '—'.
-  const ret = roundForSignedDisplay(portfolio?.retPct, 1)
+  const ret = roundForSignedDisplay(roundReturnPctForDisplay(portfolio?.retPct, 1), 1)
   if (ret == null) return MISSING_METRIC_LABEL
   return `${ret >= 0 ? '+' : ''}${ret.toFixed(1)}%`
 }

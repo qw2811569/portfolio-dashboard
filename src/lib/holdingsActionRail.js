@@ -2,8 +2,7 @@
 import { resolveOperationalTarget } from './targetConsensus.js'
 import { targetCompositionLabel } from './targetEligibility.js'
 import { getHoldingDisplayMetric, isMissingPriceLike } from './holdingDisplayMetrics.js'
-import { roundReturnPctForThreshold } from './holdingMath.js'
-import { roundForSignedDisplay } from './numericUtils.js'
+import { roundReturnPctForThreshold, roundReturnPctForDisplay } from './holdingMath.js'
 
 function toFiniteNumber(value) {
   const number = Number(value)
@@ -151,7 +150,7 @@ export function buildTodayActions({
       })
     }
 
-    const pctText = roundForSignedDisplay(pct, 1)?.toFixed(1) ?? '—'
+    const pctText = roundReturnPctForDisplay(pct, 1)?.toFixed(1) ?? '—'
 
     if (thresholdPct >= 10) {
       dontItems.push({

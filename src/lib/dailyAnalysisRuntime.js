@@ -38,10 +38,7 @@ import { LEADER_DIMENSION_KEYS, summarizeLeaderDimensions } from './analysisFram
 import { getDailyPromptNewsKey } from './dailyPromptEventSelector.js'
 import { parseTodayPnl } from './dailyPnlAggregate.js'
 import { inferRowKind } from './dailyReportContract.js'
-import {
-  calculateChangePctFromPriceAndPrevClose,
-  calculateHoldingDayPnl,
-} from './dayValuation.js'
+import { calculateChangePctFromPriceAndPrevClose, calculateHoldingDayPnl } from './dayValuation.js'
 import { normalizeEventType } from './eventTypeMeta.js'
 import { buildValuationSlice } from './holdingDetailDossier.js'
 import {
@@ -49,6 +46,7 @@ import {
   calculateHoldingMarketValue,
   calculateHoldingUnrealizedPnl,
   roundReturnPct,
+  roundReturnPctForDisplay,
 } from './holdingMath.js'
 import {
   countDistinctHoldingCodes,
@@ -2708,6 +2706,10 @@ function buildStockSignalTargetLine(change, frameworkEntry, marketSignal, includ
     .filter(Boolean)
     .join(',')
   const missingPrice = isMissingPriceLike(change)
+  const totalPctText =
+    !missingPrice && include.totalPct
+      ? formatCompactPct(roundReturnPctForDisplay(change?.totalPct, 2))
+      : ''
 
   const optionalParts = [
     !missingPrice && formatCompactNumber(change?.price)
@@ -2719,9 +2721,7 @@ function buildStockSignalTargetLine(change, frameworkEntry, marketSignal, includ
     !missingPrice && include.todayPnl && formatCompactNumber(change?.todayPnl, '元')
       ? `todayPnl ${formatCompactNumber(change.todayPnl, '元')}`
       : '',
-    !missingPrice && include.totalPct && formatCompactPct(change?.totalPct)
-      ? `total ${formatCompactPct(change.totalPct)}`
-      : '',
+    totalPctText ? `total ${totalPctText}` : '',
     include.framework && frameworkText ? `framework ${frameworkText}` : '',
     dataFreshnessFlags ? `freshness ${dataFreshnessFlags}` : '',
     include.market && marketSignal ? `market ${marketSignal}` : '',

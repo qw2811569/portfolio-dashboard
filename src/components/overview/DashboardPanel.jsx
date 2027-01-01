@@ -1,3 +1,4 @@
+import { roundReturnPctForDisplay } from '../../lib/holdingMath.js'
 import { buildFinmindFailureRows, buildFinmindMaintenanceRows } from '../../lib/finmindHistory.js'
 import { FinmindFailureRows, FinmindMaintenanceRows } from '../common/FinmindFailureRows.jsx'
 import { createElement as h, useMemo, useState } from 'react'
@@ -34,7 +35,7 @@ import {
   metricHoldingsFromSelection,
 } from '../../lib/dashboardMetricMeaning.js'
 import { DashboardHeroMetrics } from './DashboardHeroMetrics.jsx'
-import { roundForSignedDisplay, toNullableNumber } from '../../lib/numericUtils.js'
+import { roundDecimal, roundForSignedDisplay, toNullableNumber } from '../../lib/numericUtils.js'
 import { useIsMobile } from '../../hooks/useIsMobile.js'
 import { useUpstreamHealth } from '../../hooks/useUpstreamHealth.js'
 import { useCountUp } from '../../hooks/useCountUp.js'
@@ -71,8 +72,7 @@ export function formatDashboardSignedPct(value) {
   if (value == null) return ''
   const number = Number(value)
   if (!Number.isFinite(number)) return ''
-  const rounded = roundForSignedDisplay(number, 2)
-  if (rounded == null) return ''
+  const rounded = Number(number.toFixed(2))
   return `${rounded > 0 ? '+' : ''}${rounded.toFixed(2)}%`
 }
 
@@ -533,7 +533,9 @@ function TodayPnlHero({
   // 持倉總值 (market value) is UNKNOWN whenever every holding is unpriced — independent of whether a
   // walk-back today-P&L happens to exist — so it guards on isUnpricedAggregate alone. Without this the
   // 4-DCell prints「持倉總值 0」for a total-outage book (a fabricated zero, same family as the P&L lie).
-  const primaryPnlValue = todayPnlHasUsableNumber ? todayPnlNumber : fallbackTotalPnl
+  const primaryPnlValue = todayPnlHasUsableNumber
+    ? todayPnlNumber
+    : roundDecimal(fallbackTotalPnl, 0)
   // The session behind the day's number. On a closed market it is not today.
   const todayPnlDay =
     heroResolvedTradingDay ||
@@ -558,7 +560,7 @@ function TodayPnlHero({
     ? null
     : todayPnlHasUsableNumber
       ? todayRetPctNumber
-      : cumulativeReturnPct
+      : roundReturnPctForDisplay(cumulativeReturnPct, 2)
   const color = cumulativePnlUnknown
     ? C.textMute
     : primaryPnlValue > 0
@@ -1465,7 +1467,10 @@ function DashboardRecapSection({
         },
       },
       [...gains, ...flats, ...losses].map((item) =>
-        h(DashboardRecapItem, { key: item.code || item.name, item })
+        h(DashboardRecapItem, {
+          key: item.code || item.name,
+          item: { ...item, pnl: roundDecimal(item.pnl, 0) },
+        })
       )
     ),
     typeof onNavigate === 'function' &&
@@ -1493,9 +1498,11 @@ function DashboardRecapItem({ item }) {
   const color = positive ? C.cta : C.ctaSoft || C.cta
   // Guard on the ROUNDED value so an effectively-flat mover (e.g. -0.004 → "-0.00%") is hidden like an
   // exact zero, instead of rendering a misleading signed zero.
-  const roundedRecapPct = Number.isFinite(item.pct) ? roundForSignedDisplay(item.pct, 2) : null
+  const roundedRecapPct = Number.isFinite(item.pct) ? roundReturnPctForDisplay(item.pct, 2) : null
   const pctLabel =
-    roundedRecapPct != null && roundedRecapPct !== 0 ? formatDashboardSignedPct(item.pct) : ''
+    roundedRecapPct != null && roundedRecapPct !== 0
+      ? formatDashboardSignedPct(roundedRecapPct)
+      : ''
   const roundedPnl = roundForSignedDisplay(item.pnl, 0) ?? 0
   const pnlLabel = `${roundedPnl >= 0 ? '+' : '-'}${Math.abs(roundedPnl).toLocaleString()}`
   const resultLabel =

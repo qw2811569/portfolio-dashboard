@@ -30,7 +30,7 @@
  * integration PR (where the drawer's actual container width is known).
  */
 import { C, alpha } from '../../theme.js'
-import { calculateHoldingReturnPct } from '../../lib/holdingMath.js'
+import { calculateHoldingReturnPct, roundReturnPctForDisplay } from '../../lib/holdingMath.js'
 import {
   parseFormattedNumber,
   toNullableNumber,
@@ -79,9 +79,10 @@ export function computePricePositionSummary({ cost, currentPrice, targetPrice })
   if (parsedCost == null || parsedCurrent == null || parsedCost <= 0 || parsedCurrent <= 0) {
     return { text: '', isUp: null, gainPct: null, gapPct: null }
   }
-  const gainPct = calculateHoldingReturnPct(parsedCurrent, 1, parsedCost)
+  const rawGainPct = calculateHoldingReturnPct(parsedCurrent, 1, parsedCost)
+  const gainPct = roundReturnPctForDisplay(rawGainPct, 1)
   if (gainPct == null) {
-    return { text: '', isUp: null, gainPct: null, gapPct: null }
+    return { text: '', isUp: null, gainPct: rawGainPct, gapPct: null }
   }
   // Decide the up/down/flat label from the DISPLAY-rounded gain, so a price fractionally below cost that
   // rounds to 0.0% reads "0.0% 貼近成本" instead of a self-contradictory "−0.0% 低於成本" (SCAN-R4).
@@ -92,7 +93,7 @@ export function computePricePositionSummary({ cost, currentPrice, targetPrice })
     return {
       text: `${formatPercent(gainPct)} ${overUnder}`,
       isUp,
-      gainPct,
+      gainPct: rawGainPct,
       gapPct: null,
     }
   }
@@ -100,7 +101,7 @@ export function computePricePositionSummary({ cost, currentPrice, targetPrice })
     return {
       text: `${formatPercent(gainPct)} ${overUnder} · 已達目標`,
       isUp,
-      gainPct,
+      gainPct: rawGainPct,
       gapPct: 0,
     }
   }
@@ -108,7 +109,7 @@ export function computePricePositionSummary({ cost, currentPrice, targetPrice })
   return {
     text: `${formatPercent(gainPct)} ${overUnder} · 距目標 ${gapPct.toFixed(1)}%`,
     isUp,
-    gainPct,
+    gainPct: rawGainPct,
     gapPct,
   }
 }

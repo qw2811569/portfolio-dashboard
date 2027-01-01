@@ -183,6 +183,67 @@ describe('PD-108 Group B (M4): HTML weekly report event hit rate and sections', 
     expect(weeklyText).toContain('事件預測命中率：50%（1/2）')
   })
 
+  it.each([
+    [100, 1e307, '—', '—'],
+    [11.5, 10, '-13.04%', '-13.04%'],
+    [20, 20.15, '+0.75%', '0.75%'],
+    [10.368, 16.2, '+56.25%', '56.25%'],
+    [12.8, 10, '-21.87%', '-21.87%'],
+  ])(
+    'uses consistent returns in HTML and PDF for cost %s',
+    async (cost, close, htmlPct, pdfPct) => {
+      const { valueHoldingsFromCloseSnapshot } =
+        await import('../../src/lib/closeSnapshotValuation.js')
+      const { buildWeeklyPdfDataFromViewModel } =
+        await import('../../src/lib/weeklyExportAdapters.js')
+      const holdings = [{ code: '2330', name: '台積電', type: 'stock', qty: 1, cost }]
+      const snapshot = {
+        date: '2026-12-23',
+        asOf: '2026-12-23T13:30:00+08:00',
+        basis: 'shioaji-raw',
+        prices: { 2330: { close, ts: '2026-12-23T13:30:00+08:00', exchange: 'TSE' } },
+        meta: {
+          source: 'shioaji',
+          sourceUniverse: 'tracked-stocks',
+          collector: 'shioaji_close.py',
+          collectedAt: '2026-12-23T14:00:00.000Z',
+          universeCount: 1,
+          priceCount: 1,
+          errorCount: 0,
+          readOnly: { SHIOAJI_READONLY: 'true', SHIOAJI_ALLOW_ORDER: 'false' },
+        },
+      }
+      stores.object.mockImplementation(async (key) => ({
+        payload: key === LEGACY_HOLDINGS_KEY ? holdings : [],
+        meta,
+      }))
+      stores.close.mockImplementation(async (date) => ({
+        payload: date === snapshot.date ? snapshot : null,
+        meta,
+      }))
+      const res = makeRes()
+      await handler({ method: 'GET', query: {}, headers: {} }, res)
+      expect(res.statusCode).toBe(200)
+      expect(res.payload).not.toContain('Infinity')
+      expect(res.payload).toContain('（' + htmlPct + '）')
+      const doc = new JSDOM(res.payload).window.document
+      expect(doc.querySelector('table td:last-child')?.textContent).toBe(htmlPct)
+
+      const pdf = buildWeeklyPdfDataFromViewModel({
+        closePrice: { state: 'certified', snapshot },
+        holdingValuationNeed: 'needed',
+        valuation: valueHoldingsFromCloseSnapshot(holdings, snapshot),
+        watchlistRows: [],
+        newsEvents: [],
+      })
+      const text = JSON.stringify(pdf.content)
+      expect(text).not.toContain('Infinity')
+      expect(text).toContain('未實現報酬率 ' + pdfPct)
+      expect(text).toContain('未實現報酬率' + pdfPct)
+      if (cost === 11.5) expect(text).toContain('未實現損益-1 |')
+    }
+  )
+
   it('A2: rounds negative half-yuan (-1.5) to -1 via roundDecimal in HTML report overview and rows', async () => {
     const closeSnap = {
       date: '2026-12-23',

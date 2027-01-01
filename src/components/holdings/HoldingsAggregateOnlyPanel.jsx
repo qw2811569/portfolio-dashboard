@@ -20,6 +20,7 @@ import {
 } from '../../lib/holdingsGlanceMetrics.js'
 import {
   calculateHoldingCostBasis,
+  roundReturnPctForDisplay,
   calculateUnrealizedPnlFromValueAndCost,
 } from '../../lib/holdingMath.js'
 import {
@@ -407,7 +408,13 @@ export function HoldingsAggregateOnlyPanel({
           },
           {
             label: '報酬率',
-            value: hideAggregateNumbers ? '—' : formatSignedPct(aggregate.totalReturnPct),
+            value: hideAggregateNumbers
+              ? '—'
+              : formatSignedPct(
+                  useTodayMetrics
+                    ? aggregate.totalReturnPct
+                    : roundReturnPctForDisplay(aggregate.totalReturnPct, 1)
+                ),
             testId: 'aggregate-return-pct',
             color:
               hideAggregateNumbers || aggregate.totalReturnPct == null

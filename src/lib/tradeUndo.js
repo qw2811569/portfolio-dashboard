@@ -164,6 +164,22 @@ function readExactQtyAndCost(row) {
   return cost == null ? null : { qty, cost }
 }
 
+function readExactBeforeQty(row) {
+  if (!row || isInvalidQtyLike(row)) return null
+  const qty = parseOptionalNumber(row.qty)
+  return qty != null && qty >= 0 ? qty : null
+}
+
+function findInvalidBeforeHoldingCode(touchedCodes, beforeHoldings) {
+  const beforeByCode = indexTouchedRowsByCode(beforeHoldings, new Set(touchedCodes))
+  for (const code of touchedCodes) {
+    const beforeRow = beforeByCode.get(code)
+    if (!beforeRow) continue
+    if (readExactBeforeQty(beforeRow) == null) return code
+  }
+  return null
+}
+
 /** Rule 四: exact qty & cost match for touched codes only; untouched codes stay untouched. */
 export function doesTouchedHoldingsMatchAuditAfter(touchedCodes, currentHoldings, afterHoldings) {
   for (const code of touchedCodes) {
@@ -225,7 +241,10 @@ function restoreTouchedHoldings(touchedCodes, currentHoldings, beforeHoldings, a
       continue
     }
 
-    const restoredQty = parseOptionalNumber(beforeRow.qty) ?? 0
+    const restoredQty = readExactBeforeQty(beforeRow)
+    if (restoredQty == null) {
+      throw createUndoError(`${code} 舊紀錄裡的股數讀不到，不能復原`, 'invalid_before_holding_qty')
+    }
     const restoredCost = parseOptionalNumber(beforeRow.cost)
     const currentPrice = parseOptionalNumber(row.price)
     const afterPrice = parseOptionalNumber(afterByCode.get(code)?.price)
@@ -264,9 +283,14 @@ function restoreTouchedHoldings(touchedCodes, currentHoldings, beforeHoldings, a
     if (seenCodes.has(code)) continue
     const beforeRow = beforeByCode.get(code)
     if (!beforeRow) continue
+    const restoredQty = readExactBeforeQty(beforeRow)
+    if (restoredQty == null) {
+      throw createUndoError(`${code} 舊紀錄裡的股數讀不到，不能復原`, 'invalid_before_holding_qty')
+    }
     const beforePrice = parseOptionalNumber(beforeRow.price)
     const clonedRow = {
       ...structuredClone(beforeRow),
+      qty: restoredQty,
       value: null,
       pnl: null,
       pct: null,
@@ -277,7 +301,7 @@ function restoreTouchedHoldings(touchedCodes, currentHoldings, beforeHoldings, a
         row: beforeRow,
         fallbackCode: code,
         beforeQty: 0,
-        afterQty: parseOptionalNumber(beforeRow.qty) ?? 0,
+        afterQty: restoredQty,
         beforeCost: null,
         afterCost: parseOptionalNumber(beforeRow.cost),
       })
@@ -410,6 +434,14 @@ export function evaluateTradeBatchUndo({
 
   if (!doesTouchedHoldingsMatchAuditAfter(touchedCodes, currentHoldings, afterHoldings)) {
     return fail('holdings_mismatch', '這批碰到的持股股數或成本跟當時記完不一樣，不能復原')
+  }
+
+  const unreadableBeforeCode = findInvalidBeforeHoldingCode(touchedCodes, beforeHoldings)
+  if (unreadableBeforeCode) {
+    return fail(
+      'invalid_before_holding_qty',
+      `${unreadableBeforeCode} 舊紀錄裡的股數讀不到，不能復原`
+    )
   }
 
   const restored = restoreTouchedHoldings(

@@ -1546,7 +1546,7 @@ describe('PD-98 Major 3 & 4: decimal rounding boundary noise stripping (positive
 
     // 3. Same-batch buy + sell realized P&L:
     //    existing 1 @ 10.05, buy 1 @ 15.10 + fee 1 => avg 13.075
-    //    sell 1 @ 15.15 => +2.075 -> +2.08; sell 1 @ 11.00 => -2.075 -> -2.07
+    //    sell 1 @ 15.15 => +2.075 -> +2.08; sell 1 @ 11.00 => -2.0749999999999993 -> -2.07
     const posBatch = previewTradeApply({
       holdings: [{ code: '2330', name: '台積電', qty: 1, cost: 10.05, price: 10.05, type: '股票' }],
       trades: [
@@ -1955,6 +1955,29 @@ describe('PD-98 Rule 8: buy weighted-average cost canonicalization', () => {
       }
     )
     expect(ex2[0]?.cost).toBe(100.0501)
+
+    // Fix-8: 精確值 7.90415，正式版 46475f14 因為浮點誤差得 7.9041，這是刻意接受的差異
+    const ex3Step1 = applyTradeEntryToHoldings([], {
+      code: '2330',
+      name: '台積電',
+      action: '買進',
+      qty: 64,
+      price: 7.84,
+      fee: 1,
+      tax: 0,
+      date: '2026-12-23',
+    })
+    const ex3Step2 = applyTradeEntryToHoldings(ex3Step1, {
+      code: '2330',
+      name: '台積電',
+      action: '買進',
+      qty: 32,
+      price: 7.97,
+      fee: 1,
+      tax: 0,
+      date: '2026-12-23',
+    })
+    expect(ex3Step2[0]?.cost).toBe(7.9042)
 
     const ex2Preview = previewTradeApply({
       holdings: [

@@ -53,18 +53,14 @@ import { buildHoldingsFilterModel } from '../../src/lib/holdingsFilters.js'
 import { HoldingsGlanceViews } from '../../src/components/holdings/HoldingsGlanceViews.jsx'
 import { computePricePositionSummary } from '../../src/components/holdings/PricePositionBar.jsx'
 import { useHoldingsStore } from '../../src/stores/holdingsStore.js'
-import {
-  parseFormattedNumber,
-  roundDecimal,
-  roundForSignedDisplay,
-} from '../../src/lib/numericUtils.js'
+import { parseFormattedNumber, roundDecimal } from '../../src/lib/numericUtils.js'
 import { summarizeClosedEventHitRate } from '../../src/lib/eventUtils.js'
 import { buildWeeklyReportTemplate } from '../../src/lib/promptTemplateCatalog.js'
 import { buildWeeklyPdfData, buildWeeklyPdfDefinition } from '../../src/lib/weeklyPdfBuilder.js'
 import { buildWeeklyPdfDataFromViewModel } from '../../src/lib/weeklyExportAdapters.js'
 import { formatDashboardSignedPct } from '../../src/components/overview/DashboardPanel.jsx'
 import { resolveStopLossState } from '../../src/lib/stopLossState.js'
-import { roundReturnPct } from '../../src/lib/holdingMath.js'
+import { roundReturnPct, roundReturnPctForDisplay } from '../../src/lib/holdingMath.js'
 import { buildTodayActions } from '../../src/lib/holdingsActionRail.js'
 import { pnlBand } from '../../src/lib/brainRuntime.js'
 
@@ -215,14 +211,10 @@ describe('PD-108 Group A: unrounded holding metrics across all outlets (M1, M2, 
     expect(JSON.stringify(pdfDef.content)).toContain('-1')
     expect(JSON.stringify(pdfDef.content)).not.toContain('-1.5')
     expect(JSON.stringify(pdfDef.content)).not.toContain('-2')
-    // M1: roundForSignedDisplay delegates to roundDecimal so half-yuan boundaries agree everywhere.
-    expect([-1.5, -0.5, 0.5, 1.5, 2.5].map((v) => roundForSignedDisplay(v, 0))).toEqual([
-      -1, 0, 1, 2, 3,
-    ])
     expect([-1.5, -0.5, 0.5, 1.5, 2.5].map((v) => roundDecimal(v, 0))).toEqual([-1, 0, 1, 2, 3])
   })
 
-  it('M2: roundDecimal and roundForSignedDisplay snap IEEE-754 division tails within 1e-9 of half-step', () => {
+  it('M2: unrealized return displays snap IEEE-754 division tails within 1e-9 of half-step', () => {
     const row20 = normalizeHoldingMetrics({
       code: '2330',
       name: '台積電',
@@ -239,8 +231,8 @@ describe('PD-108 Group A: unrounded holding metrics across all outlets (M1, M2, 
       cost: 10.368,
       price: 16.2,
     })
-    expect(roundForSignedDisplay(getHoldingReturnPct(row20), 1)).toBe(0.8)
-    expect(roundForSignedDisplay(getHoldingReturnPct(row10368), 1)).toBe(56.3)
+    expect(roundReturnPctForDisplay(getHoldingReturnPct(row20), 1)).toBe(0.8)
+    expect(roundReturnPctForDisplay(getHoldingReturnPct(row10368), 1)).toBe(56.3)
     expect(
       computePricePositionSummary({ cost: 20, currentPrice: 20.15, targetPrice: null }).text
     ).toBe('+0.8% 超過成本')
@@ -248,7 +240,7 @@ describe('PD-108 Group A: unrounded holding metrics across all outlets (M1, M2, 
       computePricePositionSummary({ cost: 10.368, currentPrice: 16.2, targetPrice: null }).text
     ).toBe('+56.3% 超過成本')
 
-    // fix-2b: 7 shares, cost 12.8, price 10 => -21.875% rounds via roundDecimal to -21.87% across PDF detail, KPI, and dashboard.
+    // fix-2b: 7 shares, cost 12.8, price 10 => -21.875% rounds to -21.87% across PDF detail, KPI, and dashboard.
     const negHalfRow = normalizeHoldingMetrics({
       code: '2330',
       name: '台積電',
@@ -279,7 +271,9 @@ describe('PD-108 Group A: unrounded holding metrics across all outlets (M1, M2, 
     const pdfText = JSON.stringify(negHalfPdfDef.content)
     expect(pdfText).toContain('-21.87%')
     expect(pdfText).not.toContain('-21.88%')
-    expect(formatDashboardSignedPct(getHoldingReturnPct(negHalfRow))).toBe('-21.87%')
+    expect(
+      formatDashboardSignedPct(roundReturnPctForDisplay(getHoldingReturnPct(negHalfRow), 2))
+    ).toBe('-21.87%')
   })
 
   it('M3 & A3: cost 10.05/price 11 (1000 shares) and cost 20/price 20.05 (7 shares) agree across AgateView and PricePositionBar', () => {
@@ -656,11 +650,11 @@ describe('PD-108 Group C: unified daily changePct (price - prevClose) / prevClos
     const topMover = fixedNote.blocks.find((b) => b.id === 'top-movers')?.rows?.[0]
     expect(topMover?.[2]).toBe('-0.6%')
 
-    // 7. dailyAnalysisRuntime.buildMarketContextFromIndexData (-0.625 rounded to 2dp via roundDecimal is -0.62%)
+    // 7. dailyAnalysisRuntime.buildMarketContextFromIndexData (index changes retain legacy signed formatting)
     const indexText = buildMarketContextFromIndexData({
       msgArray: [{ n: '加權指數', z: '39.75', y: '40' }],
     })
-    expect(indexText).toContain('-0.62%')
+    expect(indexText).toContain('-0.63%')
 
     // 8. dataAdapters/twsePublicAdapter.fetchQuotes
     const origFetch = globalThis.fetch

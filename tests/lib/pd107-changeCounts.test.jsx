@@ -201,13 +201,28 @@ describe('PD-107 Group B · missing change counts disclosed without counting as 
       expect(text).not.toContain('沒有漲跌資料')
     })
 
-    it('deduplicates anomaly counts by normalized code in compressed view', () => {
+    it('deduplicates correlated stocks across whitespace and case variants across multiple events', () => {
       render(
-        <AnomaliesSection
-          anomalies={[
-            { code: '2330', name: '台積電', changePct: 4.5 },
-            { code: '2317', name: '鴻海', changePct: null },
-            { code: ' 2317 ', name: '鴻海', changePct: null },
+        <EventCorrelations
+          correlations={[
+            {
+              id: 'ev-1',
+              title: '法說會',
+              date: '2026-12-30',
+              relatedStocks: [
+                { code: '0050l', name: '正二測試', changePct: 2.1 },
+                { code: '2317', name: '鴻海', changePct: null },
+              ],
+            },
+            {
+              id: 'ev-2',
+              title: '營收更新',
+              date: '2026-12-30',
+              relatedStocks: [
+                { code: ' 0050L ', name: '正二測試', changePct: 2.1 },
+                { code: ' 2317 ', name: '鴻海', changePct: null },
+              ],
+            },
           ]}
           viewMode="insider-compressed"
         />
@@ -215,6 +230,7 @@ describe('PD-107 Group B · missing change counts disclosed without counting as 
       const text = screen.getByTestId('aggregate-daily-summary').textContent || ''
       expect(text).toContain('2 檔')
       expect(text).toContain('上漲 1')
+      expect(text).not.toContain('上漲 2')
       expect(text).toContain('另有 1 檔沒有漲跌資料')
       expect(text).not.toContain('另有 2 檔沒有漲跌資料')
     })

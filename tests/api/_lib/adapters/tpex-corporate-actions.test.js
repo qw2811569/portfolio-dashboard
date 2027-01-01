@@ -40,6 +40,8 @@ describe('tpex adapter · date grammars and URLs', () => {
     expect(parseTpexDate('115/08/14')).toBe('2026-08-14')
     expect(parseTpexDate('2024/09/09')).toBe('2024-09-09')
     expect(parseTpexDate('2024-09-09')).toBeNull()
+    expect(parseTpexDate('115/02/30')).toBeNull()
+    expect(parseTpexDate('1150230')).toBeNull()
     expect(parseTpexDate('')).toBeNull()
   })
 })

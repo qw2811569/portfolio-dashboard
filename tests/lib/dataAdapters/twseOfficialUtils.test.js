@@ -7,9 +7,11 @@ import { _resetRetrySpacingForTest } from '../../../api/_lib/retry-with-backoff.
 import {
   enumerateCalendarDaysIso,
   fetchJsonWithTimeout,
+  normalizeOfficialDate,
   parseNullableNumber,
   parseNumberValue,
   postTpexJson,
+  resolveQueryDate,
 } from '../../../src/lib/dataAdapters/twseOfficialUtils.js'
 
 const originalFetch = global.fetch
@@ -116,5 +118,17 @@ describe('twseOfficialUtils retry/logging boundary', () => {
       expect(parse(0)).toBe(0)
       expect(parse('0')).toBe(0)
     }
+  })
+
+  it('normalizes ROC dates via rocYmdToIso and rejects nonexistent dates without falling back to today', () => {
+    expect(normalizeOfficialDate('115/1/5')).toBe('2026-01-05')
+    expect(normalizeOfficialDate('115/01/05')).toBe('2026-01-05')
+    expect(normalizeOfficialDate('1150105')).toBe('2026-01-05')
+    expect(normalizeOfficialDate('99/12/31')).toBe('2010-12-31')
+    expect(normalizeOfficialDate('民國 115 年 1 月 5 日')).toBe('2026-01-05')
+    expect(normalizeOfficialDate('115/02/30')).toBeNull()
+    expect(normalizeOfficialDate('1150230')).toBeNull()
+    expect(normalizeOfficialDate('')).toBeNull()
+    expect(resolveQueryDate({ startDate: '115/02/30', endDate: '115/02/30' })).toBe('')
   })
 })

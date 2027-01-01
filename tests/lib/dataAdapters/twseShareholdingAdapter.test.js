@@ -713,4 +713,17 @@ describe('twseShareholdingAdapter', () => {
     const allUrls = global.fetch.mock.calls.map((call) => String(call[0]))
     expect(allUrls.every((u) => !u.includes('/openapi/v1/tpex_3insti_qfii'))).toBe(true)
   })
+
+  it('rejects nonexistent ROC requested dates with INVALID_SHAREHOLDING_DATE instead of falling back to today', async () => {
+    global.fetch = vi.fn()
+    await expect(
+      fetchShareholdingFromOfficial('2330', {
+        startDate: '115/02/30',
+        endDate: '115/02/30',
+        market: 'listed',
+        retryOptions: noRetryOptions,
+      })
+    ).rejects.toMatchObject({ code: 'INVALID_SHAREHOLDING_DATE' })
+    expect(global.fetch).not.toHaveBeenCalled()
+  })
 })

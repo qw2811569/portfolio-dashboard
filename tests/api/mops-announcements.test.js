@@ -211,6 +211,9 @@ describe('api/mops-announcements', () => {
         }),
       ],
     })
+    const mopsBody = new URLSearchParams(global.fetch.mock.calls[0][1].body)
+    expect(mopsBody.get('date1')).toBe('115/05/17')
+    expect(mopsBody.get('date2')).toBe('115/05/17')
     expect(recordSilentDrop).not.toHaveBeenCalled()
   })
 

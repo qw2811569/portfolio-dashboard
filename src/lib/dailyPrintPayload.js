@@ -14,11 +14,12 @@ import {
   isMissingPriceLike,
   isUnpricedAggregate,
 } from './holdingDisplayMetrics.js'
+import { calculateHoldingMarketValue } from './holdingMath.js'
 import { hasDayQuote, summarizeDayValuation } from './dayValuation.js'
 import { getHoldingUnrealizedPnl } from './holdings.js'
 import { STOCK_META } from '../seedData.js'
 import { readReportTodayPnl, withTodayPnlCoverage } from './dailyPnlAggregate.js'
-import { toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
 
 /**
  * Daily print payload bridge · v2 handoff §3.7.
@@ -268,12 +269,12 @@ export function isPrintableDailyReport(reportOrBundle, maybeContext) {
  */
 export function sumHoldingsMarketValue(holdings) {
   return safeArray(holdings).reduce((sum, holding) => {
-    const explicit = Number(holding?.value)
-    if (Number.isFinite(explicit) && explicit > 0) return sum + explicit
-    const price = Number(holding?.price)
-    const qty = Number(holding?.qty)
-    if (Number.isFinite(price) && Number.isFinite(qty) && price > 0 && qty > 0) {
-      return sum + price * qty
+    const explicit = parseFormattedNumber(holding?.value)
+    if (explicit != null && explicit > 0) return sum + explicit
+    const price = parseFormattedNumber(holding?.price)
+    const qty = parseFormattedNumber(holding?.qty)
+    if (price != null && qty != null && price > 0 && qty > 0) {
+      return sum + calculateHoldingMarketValue(price, qty)
     }
     return sum
   }, 0)
@@ -294,12 +295,12 @@ function pickTopContributors(changes, count = 3) {
 
 function holdingMarketValue(holding) {
   if (isMissingPriceLike(holding)) return 0
-  const explicit = Number(holding?.value)
-  if (Number.isFinite(explicit) && explicit > 0) return explicit
-  const price = Number(holding?.price)
-  const qty = Number(holding?.qty)
-  if (Number.isFinite(price) && Number.isFinite(qty) && price > 0 && qty > 0) {
-    return price * qty
+  const explicit = parseFormattedNumber(holding?.value)
+  if (explicit != null && explicit > 0) return explicit
+  const price = parseFormattedNumber(holding?.price)
+  const qty = parseFormattedNumber(holding?.qty)
+  if (price != null && qty != null && price > 0 && qty > 0) {
+    return calculateHoldingMarketValue(price, qty)
   }
   return 0
 }
@@ -809,8 +810,8 @@ function groupByIndustry(holdings) {
 function quotedHoldingMarketValue(holding) {
   if (isMissingPriceLike(holding) || !hasDayQuote(holding)) return 0
   if (holding?.dayQuote?.current && holding.dayQuote.price != null) {
-    const qty = toNullableNumber(holding?.qty) ?? 0
-    return qty > 0 ? holding.dayQuote.price * qty : 0
+    const qty = parseFormattedNumber(holding?.qty) ?? 0
+    return qty > 0 ? calculateHoldingMarketValue(holding.dayQuote.price, qty) : 0
   }
   return holdingMarketValue(holding)
 }
@@ -1200,8 +1201,8 @@ export function normalizeDailyPrintPayload(ctx) {
       ? safeChanges
           .filter((change) => String(change?.code || '').trim())
           .map((change) => {
-            const qty = toNullableNumber(change?.qty)
-            const price = toNullableNumber(change?.price)
+            const qty = parseFormattedNumber(change?.qty)
+            const price = parseFormattedNumber(change?.price)
             return {
               code: change.code,
               name: change.name,
@@ -1210,7 +1211,10 @@ export function normalizeDailyPrintPayload(ctx) {
               sector: '',
               qty,
               price,
-              value: qty != null && price != null && qty > 0 && price > 0 ? qty * price : null,
+              value:
+                qty != null && price != null && qty > 0 && price > 0
+                  ? calculateHoldingMarketValue(price, qty)
+                  : null,
               pnl: null,
             }
           })

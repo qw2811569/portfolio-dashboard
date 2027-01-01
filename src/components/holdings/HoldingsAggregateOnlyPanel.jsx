@@ -10,6 +10,7 @@ import {
   summarizeDayValuation,
 } from '../../lib/dayValuation.js'
 import { resolveHoldingGlanceMetric } from '../../lib/holdingsGlanceMetrics.js'
+import { calculateHoldingMarketValue } from '../../lib/holdingMath.js'
 import {
   hasMissingHoldingCost,
   isInvalidQtyLike,
@@ -93,8 +94,8 @@ export function computeHoldingsAggregate(holdings, options = {}) {
     const value = parseFormattedNumber(h0?.value)
     const pnl = parseFormattedNumber(h0?.pnl)
     // Explicit zero `value` is preserved; only null (missing) falls
-    // through to the `qty * price` derivation.
-    const resolvedValue = value != null ? value : qty * price
+    // through to the canonical market-value derivation.
+    const resolvedValue = value != null ? value : calculateHoldingMarketValue(price, qty)
     const resolvedCost = qty * cost
     const metric = useTodayMetrics
       ? resolveHoldingGlanceMetric(h0, dailyReport, 'today')

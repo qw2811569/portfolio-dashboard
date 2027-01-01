@@ -10,6 +10,7 @@ import {
 } from '../../api/_lib/analysis-history.js'
 import { writeAnalysisHistoryRecord } from '../../api/_lib/analysis-history-store.js'
 import { writeClosePrices } from '../../api/_lib/close-price-store.js'
+import { FIXED_DAILY_REPORT_FORMAT } from '../../src/lib/fixedClosingReport.js'
 import {
   FIXED_DAY,
   FIXED_NOW_RUN1,
@@ -103,7 +104,7 @@ async function createSeededRoot({
           time: '22:15',
           analysisStage: 't1-confirmed',
           analysisStatus: 'succeeded',
-          reportFormat: 'fixed-closing',
+          reportFormat: FIXED_DAILY_REPORT_FORMAT,
           headline: '前一日收盤確認版',
         },
         { now: new Date('2026-12-30T20:00:00+08:00') }
@@ -240,12 +241,13 @@ describe('PD-101 S4: scheduled rerun adopts unindexed analysis-history report wi
     const realFixedReport = readJsonInRoot(producer.dataRoot, producedFile)
 
     const scenario = await createSeededRoot({ withFreshPreviousDayIndex: true })
-    const olderSameScope = {
+    // Deliberately give the newer generatedAt a SMALLER id so sorting by id alone fails.
+    const olderLargerId = {
       ...realFixedReport,
-      id: 1798611000004,
+      id: 1798611000009,
       generatedAt: '2026-12-30T14:10:00.000Z',
     }
-    const newerSameScope = {
+    const newerSmallerId = {
       ...realFixedReport,
       id: 1798611000005,
       generatedAt: '2026-12-30T14:15:00.000Z',
@@ -253,31 +255,31 @@ describe('PD-101 S4: scheduled rerun adopts unindexed analysis-history report wi
 
     await withLocalRoot(scenario.dataRoot, async () => {
       await writeAnalysisHistoryRecord({
+        ...realFixedReport,
         id: 1798611000001,
-        date: '2026/12/30',
         analysisStage: 't1-confirmed',
-        reportFormat: 'fixed-closing',
+        analysisStatus: 'succeeded',
+        reportFormat: FIXED_DAILY_REPORT_FORMAT,
         generatedAt: '2026-12-30T14:55:00.000Z',
-        headline: 't1 report',
       })
       await writeAnalysisHistoryRecord({
+        ...realFixedReport,
         id: 1798611000002,
-        date: '2026/12/30',
         portfolioId: 'p2',
         analysisStage: 't0-preliminary',
-        reportFormat: 'fixed-closing',
+        reportFormat: FIXED_DAILY_REPORT_FORMAT,
         generatedAt: '2026-12-30T14:15:00.000Z',
-        headline: 'p2 report',
       })
       await writeAnalysisHistoryRecord({
         id: 1798611000003,
         date: '2026/12/30',
         analysisStage: 't0-preliminary',
+        analysisStatus: 'succeeded',
+        aiInsight: 'legacy ai report',
         generatedAt: '2026-12-30T14:15:00.000Z',
-        headline: 'legacy ai report',
       })
-      await writeAnalysisHistoryRecord(olderSameScope)
-      await writeAnalysisHistoryRecord(newerSameScope)
+      await writeAnalysisHistoryRecord(olderLargerId)
+      await writeAnalysisHistoryRecord(newerSmallerId)
     })
 
     const run = await runCronChild({
@@ -287,14 +289,15 @@ describe('PD-101 S4: scheduled rerun adopts unindexed analysis-history report wi
     })
     expect(run.code).toBe(0)
 
-    // Adopts the newest matching report (1798611000005), creates NO new file, deletes NOTHING.
+    // Adopts the newest generatedAt report (1798611000005, even though 1798611000009 has a larger id),
+    // creates NO new file, deletes NOTHING.
     const remaining = listReportFilesForDay(scenario.dataRoot)
     expect(remaining).toEqual([
       'analysis-history__2026__12__30-1798611000001.json',
       'analysis-history__2026__12__30-1798611000002.json',
       'analysis-history__2026__12__30-1798611000003.json',
-      'analysis-history__2026__12__30-1798611000004.json',
       'analysis-history__2026__12__30-1798611000005.json',
+      'analysis-history__2026__12__30-1798611000009.json',
     ])
     expect(
       readJsonInRoot(scenario.dataRoot, 'analysis-history-index.json').reports.map((item) => item.id)

@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, mkdirSync, writeFil
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
+import { formatTaipeiDate } from '../../../src/lib/datetime.js'
 
 const WORKER_PATH = path.resolve(process.cwd(), 'tests/fixtures/cron-rerun-kill-worker.mjs')
 
@@ -152,7 +153,16 @@ const TIMESTAMP_KEYS = new Set([
 
 const TIMESTAMP_EMBEDDED_MANIFEST_PATH_RE =
   /^snapshot\/(?:localStorage-checkpoint|benchmark)\/\d{4}-\d{2}-\d{2}\.json$/
-const ANALYSIS_HISTORY_FILE_RE = /^(analysis-history__\d{4}__\d{2}__\d{2}-)(\d+)\.json$/
+const ANALYSIS_HISTORY_FILE_RE =
+  /^analysis-history__(\d{4})__(\d{2})__(\d{2})-(\d+)\.json$/
+const DATED_TXT_MARKER_RE = /^last-success\/daily-snapshot\/(\d{4}-\d{2}-\d{2})\.txt$/
+
+function normalizeSlashDate(value) {
+  const match = String(value || '')
+    .trim()
+    .match(/^(\d{4})[/-](\d{2})[/-](\d{2})$/)
+  return match ? `${match[1]}/${match[2]}/${match[3]}` : ''
+}
 
 function stripVolatileValue(value, key = '', { reportIdAliases = null } = {}) {
   if (TIMESTAMP_KEYS.has(key)) return '<TIMESTAMP>'
@@ -227,24 +237,32 @@ export function snapshotDataTree(
   rawEntries.sort((left, right) => left.rel.localeCompare(right.rel))
 
   // Build deterministic unique aliases for generated analysis-history report IDs
-  // while asserting filename <-> payload <-> index consistency.
+  // while asserting bidirectional (date, id) consistency between disk files and index.
   const reportIdAliases = normalizeAnalysisHistoryKeys ? new Map() : null
   const fileKeyAliases = new Map()
-  const diskReportIds = new Set()
+  const diskDateIdSet = new Set()
 
   if (normalizeAnalysisHistoryKeys) {
     const slotCountByPrefix = new Map()
     for (const { rel, full } of rawEntries) {
       const match = rel.match(ANALYSIS_HISTORY_FILE_RE)
       if (!match) continue
-      const [, prefix, fileId] = match
+      const [, year, month, day, fileId] = match
+      const fileDate = `${year}/${month}/${day}`
+      const prefix = `analysis-history__${year}__${month}__${day}-`
       const parsed = JSON.parse(readFileSync(full, 'utf8'))
+      const payloadDate = normalizeSlashDate(parsed?.date || parsed?.marketDate)
+      if (payloadDate !== fileDate) {
+        throw new Error(
+          `analysis-history filename date (${fileDate}) does not match payload date (${payloadDate}) in ${rel}`
+        )
+      }
       if (String(parsed?.id) !== fileId) {
         throw new Error(
           `analysis-history filename id (${fileId}) does not match payload.id (${parsed?.id}) in ${rel}`
         )
       }
-      diskReportIds.add(fileId)
+      diskDateIdSet.add(`${fileDate}|${fileId}`)
       const slot = slotCountByPrefix.get(prefix) || 0
       slotCountByPrefix.set(prefix, slot + 1)
       const alias = `<REPORT_ID:${prefix}${slot}>`
@@ -255,11 +273,22 @@ export function snapshotDataTree(
     const indexEntry = rawEntries.find((item) => item.rel === 'analysis-history-index.json')
     if (indexEntry) {
       const indexJson = JSON.parse(readFileSync(indexEntry.full, 'utf8'))
+      const indexDateIdSet = new Set()
       for (const report of Array.isArray(indexJson?.reports) ? indexJson.reports : []) {
         const rid = String(report?.id ?? '').trim()
-        if (!rid || !diskReportIds.has(rid)) {
+        const rdate = normalizeSlashDate(report?.date || report?.marketDate)
+        const pair = `${rdate}|${rid}`
+        if (!rid || !rdate || !diskDateIdSet.has(pair)) {
           throw new Error(
-            `analysis-history-index.json references report id=${rid} without matching file on disk`
+            `analysis-history-index.json references (${rdate}, id=${rid}) without matching file on disk`
+          )
+        }
+        indexDateIdSet.add(pair)
+      }
+      for (const pair of diskDateIdSet) {
+        if (!indexDateIdSet.has(pair)) {
+          throw new Error(
+            `analysis-history file (${pair}) exists on disk without a matching entry in analysis-history-index.json`
           )
         }
       }
@@ -279,7 +308,24 @@ export function snapshotDataTree(
         .filter(Boolean)
         .map((line) => stripVolatileValue(JSON.parse(line), '', { reportIdAliases }))
     } else if (rel.endsWith('.txt')) {
-      files[mapKey] = '<TEXT_TIMESTAMP>'
+      const datedMatch = rel.match(DATED_TXT_MARKER_RE)
+      if (datedMatch) {
+        const expectedDate = datedMatch[1]
+        const trimmed = raw.trim()
+        const parsedMs = Date.parse(trimmed)
+        if (!trimmed || !Number.isFinite(parsedMs)) {
+          throw new Error(`dated marker ${rel} has invalid timestamp content: ${JSON.stringify(raw)}`)
+        }
+        const actualDate = formatTaipeiDate(new Date(parsedMs))
+        if (actualDate !== expectedDate) {
+          throw new Error(
+            `dated marker ${rel} timestamp (${trimmed} -> ${actualDate}) does not match ${expectedDate}`
+          )
+        }
+        files[mapKey] = `<DATED_MARKER:${expectedDate}>`
+      } else {
+        files[mapKey] = raw
+      }
     } else {
       files[mapKey] = raw
     }

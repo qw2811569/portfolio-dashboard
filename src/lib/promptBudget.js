@@ -195,17 +195,14 @@ export function buildBudgetedHoldingSummary(
   // Only short-circuit as "everything fits" for a finite positive budget with no outer omission.
   // An invalid budget (NaN / <=0 / Infinity) must NOT early-return the full text — truncatePromptText
   // treats it as invalid and emits '', so we fall through where nothing survives (Codex R3).
-  if (
-    outerOmitted === 0 &&
-    Number.isFinite(Number(maxChars)) &&
-    Number(maxChars) > 0 &&
-    fullText.length <= maxChars
-  ) {
-    return {
-      text: fullText,
-      truncated: false,
-      retainedKeys: normalizedEntries.map((entry) => entry.key),
-      omittedKeys: [],
+  if (outerOmitted === 0) {
+    if (Number.isFinite(Number(maxChars)) && Number(maxChars) > 0 && fullText.length <= maxChars) {
+      return {
+        text: fullText,
+        truncated: false,
+        retainedKeys: normalizedEntries.map((entry) => entry.key),
+        omittedKeys: [],
+      }
     }
   }
 
@@ -271,17 +268,14 @@ export function buildBudgetedCoverageContext(
     Number.isInteger(extraOmittedCount) && extraOmittedCount > 0 ? extraOmittedCount : 0
   const fullText = normalizedEntries.map((entry) => entry.text).join(joiner)
   // Only short-circuit as "everything fits" for a finite positive budget with no outer omission.
-  if (
-    outerOmitted === 0 &&
-    Number.isFinite(Number(maxChars)) &&
-    Number(maxChars) > 0 &&
-    fullText.length <= maxChars
-  ) {
-    return {
-      text: fullText,
-      truncated: false,
-      retainedKeys: normalizedEntries.map((entry) => entry.key),
-      omittedKeys: [],
+  if (outerOmitted === 0) {
+    if (Number.isFinite(Number(maxChars)) && Number(maxChars) > 0 && fullText.length <= maxChars) {
+      return {
+        text: fullText,
+        truncated: false,
+        retainedKeys: normalizedEntries.map((entry) => entry.key),
+        omittedKeys: [],
+      }
     }
   }
 

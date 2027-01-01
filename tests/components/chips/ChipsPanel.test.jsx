@@ -1155,25 +1155,22 @@ describe('ChipsPanel · live data integration (PR2)', () => {
     it.each([
       ['missing inflow field', { total: 4 }],
       ['em-dash inflow', { inflow: '—', total: 4 }],
-    ])(
-      'PD-96 B3: %s hides hero stat（原本就對、不能弄壞）',
-      async (_label, heldHero) => {
-        vi.useFakeTimers({ toFake: ['Date'] })
-        vi.setSystemTime(new Date('2026-06-15T07:00:00Z'))
-        try {
-          fetchSpy.mockResolvedValue(liveResponse({ sectorFlow: { ...liveSectorFlow, heldHero } }))
-          renderWithQuery(<ChipsPanel holdings={makeHoldings()} portfolioId="me" />)
+    ])('PD-96 B3: %s hides hero stat（原本就對、不能弄壞）', async (_label, heldHero) => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2026-06-15T07:00:00Z'))
+      try {
+        fetchSpy.mockResolvedValue(liveResponse({ sectorFlow: { ...liveSectorFlow, heldHero } }))
+        renderWithQuery(<ChipsPanel holdings={makeHoldings()} portfolioId="me" />)
 
-          const hero = await screen.findByTestId('chips-ink-hero')
-          await waitFor(() => {
-            expect(hero).toHaveTextContent('市場資金流已更新，持倉族群判讀暫無資料。')
-          })
-          expect(within(hero).queryByTestId('chips-ink-hero-stat')).not.toBeInTheDocument()
-        } finally {
-          vi.useRealTimers()
-        }
+        const hero = await screen.findByTestId('chips-ink-hero')
+        await waitFor(() => {
+          expect(hero).toHaveTextContent('市場資金流已更新，持倉族群判讀暫無資料。')
+        })
+        expect(within(hero).queryByTestId('chips-ink-hero-stat')).not.toBeInTheDocument()
+      } finally {
+        vi.useRealTimers()
       }
-    )
+    })
 
     it('PD-96 B3: parses formatted count "1,080"', async () => {
       vi.useFakeTimers({ toFake: ['Date'] })

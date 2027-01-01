@@ -4154,7 +4154,15 @@ describe('daily-holdings-corrupt/local-production', () => {
       { code: 'T003', name: '測試丙', type: '股票', qty: 100, cost: 160, price: 170, value: 17000 },
       { code: 'T004', name: '測試丁', type: '股票', qty: 100, cost: 140, price: 150, value: 15000 },
       { code: 'T005', name: '測試戊', type: '股票', qty: 100, cost: 120, price: 130, value: 13000 },
-      { code: '2330', name: '台積電', type: '股票', qty: 1000, cost: '1,080', price: null, value: '' },
+      {
+        code: '2330',
+        name: '台積電',
+        type: '股票',
+        qty: 1000,
+        cost: '1,080',
+        price: null,
+        value: '',
+      },
     ]
     const dossiers = holdings.map((h) => ({
       code: h.code,
@@ -4170,8 +4178,18 @@ describe('daily-holdings-corrupt/local-production', () => {
       fundamentals: { revenueMonth: '2026/05', revenueYoY: 12.5, eps: 5.5, grossMargin: 45 },
       targets: [],
       events: [
-        { id: `e-${h.code}-1`, date: '2026/06/10', title: `${h.name} 法說會追蹤事件`, status: 'pending' },
-        { id: `e-${h.code}-2`, date: '2026/06/15', title: `${h.name} 月營收公告觀察`, status: 'pending' },
+        {
+          id: `e-${h.code}-1`,
+          date: '2026/06/10',
+          title: `${h.name} 法說會追蹤事件`,
+          status: 'pending',
+        },
+        {
+          id: `e-${h.code}-2`,
+          date: '2026/06/15',
+          title: `${h.name} 月營收公告觀察`,
+          status: 'pending',
+        },
       ],
       brainContext: {
         matchedRules: [{ text: `${h.name} 紀律檢核條目一` }, { text: `${h.name} 紀律檢核條目二` }],

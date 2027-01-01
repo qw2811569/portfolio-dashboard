@@ -83,89 +83,92 @@ export function truncatePromptText(
   return head ? `${head}${suffix}` : suffix.slice(0, budget)
 }
 
-/**
- * Assemble `[note, ...entries]` exactly the way the budgeted builders do (note joined to the entry
- * block by `noteJoiner`, entries joined to each other by `entryJoiner`), and report which entries
- * actually survived the final truncatePromptText — by POSITION, not by substring or key.
- *
- * A `text.includes(entry.text)` check is unsound: it matches duplicate text, an entry's text embedded
- * in another entry's cut tail, or text that only appears inside the note. Instead we record each
- * entry's [start,end) offset in the assembled string and mark it survived only when its end lies within
- * the visible head (the same `budget - suffix.length` boundary truncatePromptText keeps). Entries are
- * tracked by their original index so duplicate keys never collapse.
- * @returns {{ text: string, survivors: Array<{ index: number, key: string }> }}
- */
-function assembleBudgetedText(note, orderedEntries, { noteJoiner, entryJoiner, maxChars }) {
-  let combined = note || ''
-  const spans = []
-  orderedEntries.forEach((entry, position) => {
-    if (combined) combined += position === 0 ? noteJoiner : entryJoiner
-    combined += entry.text
-    spans.push({ entry, end: combined.length })
-  })
-
-  const text = truncatePromptText(combined, maxChars)
-  const source = normalizePromptText(combined)
-  const budget = Number(maxChars)
-  // Mirror truncatePromptText exactly: an invalid budget (NaN / <=0) makes it emit '' — so NOTHING
-  // reached the prompt and no entry survived (keep = 0). Otherwise keep = the whole thing when it fits,
-  // else the visible-head boundary (budget - suffix length). Without the invalid-budget case, keep would
-  // fall back to source.length and retainedKeys would overstate while text is empty (Codex R2).
-  let keep = 0
-  if (Number.isFinite(budget) && budget > 0) {
-    keep =
-      source.length > budget
-        ? Math.max(0, budget - normalizePromptText(DEFAULT_TRUNCATION_ELLIPSIS).length)
-        : source.length
-  }
-  const survivors = spans.filter((span) => span.end <= keep).map((span) => span.entry)
-  return { text, survivors }
+function normalizeExtraOmittedCount(value) {
+  return Number.isInteger(value) && value > 0 ? value : 0
 }
 
-function assembleWithFinalOmissionNote({
-  allEntries,
-  orderedRetained,
-  extraOmittedCount,
-  buildNote,
+/**
+ * Select complete entries that fit alongside their exact omission note in one pass.
+ * Searches k from maxKeep down to 1 so note(k) + entries[0..k-1] is guaranteed <= budget
+ * with zero oscillation and zero half-cut entries. When even 1 complete entry cannot fit,
+ * falls back to truncating the top-ranked entry under an honest 0-complete-entries note.
+ */
+function selectBudgetedEntries({
+  normalizedEntries,
+  fullText,
+  maxChars,
+  maxEntries,
+  outerOmitted,
   noteJoiner,
   entryJoiner,
-  maxChars,
+  buildNote,
 }) {
-  const outerOmitted =
-    Number.isInteger(extraOmittedCount) && extraOmittedCount > 0 ? extraOmittedCount : 0
-  const initialRetainedIndexes = new Set(orderedRetained.map((entry) => entry.index))
-  const initialOmitted = allEntries.filter((entry) => !initialRetainedIndexes.has(entry.index))
-  let note = buildNote({
-    omittedEntries: initialOmitted,
-    totalOmittedCount: initialOmitted.length + outerOmitted,
-    retainedCount: orderedRetained.length,
-  })
-  let result = assembleBudgetedText(note, orderedRetained, {
-    noteJoiner,
-    entryJoiner,
-    maxChars,
-  })
+  const budget = Number(maxChars)
+  if (Number.isFinite(budget) && budget > 0) {
+    // When outer caller omitted entries, check whether all inner entries still fit intact
+    // with the outer omission note before cutting down to maxEntries.
+    if (outerOmitted > 0) {
+      const outerNote = buildNote({
+        omittedEntries: [],
+        totalOmittedCount: outerOmitted,
+        retainedCount: normalizedEntries.length,
+      })
+      const combinedAll = fullText ? `${outerNote}${noteJoiner}${fullText}` : outerNote
+      if (combinedAll.length <= budget) {
+        return {
+          text: combinedAll,
+          truncated: true,
+          retainedKeys: normalizedEntries.map((entry) => entry.key),
+          omittedKeys: [],
+        }
+      }
+    }
 
-  // Recompute the omission note from the entries that ACTUALLY survived char truncation,
-  // combining outer and inner omissions into a single honest count.
-  for (let pass = 0; pass < 4; pass += 1) {
-    const survivorIndexes = new Set(result.survivors.map((entry) => entry.index))
-    const finalOmitted = allEntries.filter((entry) => !survivorIndexes.has(entry.index))
-    const nextNote = buildNote({
-      omittedEntries: finalOmitted,
-      totalOmittedCount: finalOmitted.length + outerOmitted,
-      retainedCount: result.survivors.length,
+    const ranked = [...normalizedEntries].sort(
+      (a, b) => comparePromptWeightDesc(a.weight, b.weight) || a.index - b.index
+    )
+    const maxKeep = Math.min(ranked.length, Math.max(1, maxEntries))
+
+    for (let k = maxKeep; k >= 1; k -= 1) {
+      const kept = ranked.slice(0, k)
+      const keptIndexes = new Set(kept.map((entry) => entry.index))
+      const omittedEntries = normalizedEntries.filter((entry) => !keptIndexes.has(entry.index))
+      const note = buildNote({
+        omittedEntries,
+        totalOmittedCount: omittedEntries.length + outerOmitted,
+        retainedCount: k,
+      })
+      const candidate = `${note}${noteJoiner}${kept.map((entry) => entry.text).join(entryJoiner)}`
+      if (candidate.length <= budget) {
+        return {
+          text: candidate,
+          truncated: true,
+          retainedKeys: kept.map((entry) => entry.key),
+          omittedKeys: omittedEntries.map((entry) => entry.key),
+        }
+      }
+    }
+
+    const zeroNote = buildNote({
+      omittedEntries: normalizedEntries,
+      totalOmittedCount: normalizedEntries.length + outerOmitted,
+      retainedCount: 0,
     })
-    if (nextNote === note) break
-    note = nextNote
-    result = assembleBudgetedText(note, orderedRetained, {
-      noteJoiner,
-      entryJoiner,
-      maxChars,
-    })
+    const fallbackSource = ranked[0] ? `${zeroNote}${noteJoiner}${ranked[0].text}` : zeroNote
+    return {
+      text: truncatePromptText(fallbackSource, maxChars),
+      truncated: true,
+      retainedKeys: [],
+      omittedKeys: normalizedEntries.map((entry) => entry.key),
+    }
   }
 
-  return result
+  return {
+    text: '',
+    truncated: true,
+    retainedKeys: [],
+    omittedKeys: normalizedEntries.map((entry) => entry.key),
+  }
 }
 
 export function formatRecentLessons(lessons, { limit = 3 } = {}) {
@@ -195,8 +198,7 @@ export function buildBudgetedHoldingSummary(
     })
     .filter(Boolean)
 
-  const outerOmitted =
-    Number.isInteger(extraOmittedCount) && extraOmittedCount > 0 ? extraOmittedCount : 0
+  const outerOmitted = normalizeExtraOmittedCount(extraOmittedCount)
   const fullText = normalizedEntries.map((entry) => entry.text).join(joiner)
   // Only short-circuit as "everything fits" for a finite positive budget with no outer omission.
   // An invalid budget (NaN / <=0 / Infinity) must NOT early-return the full text — truncatePromptText
@@ -212,16 +214,14 @@ export function buildBudgetedHoldingSummary(
     }
   }
 
-  const orderedRetained = [...normalizedEntries]
-    .sort((a, b) => comparePromptWeightDesc(a.weight, b.weight) || a.index - b.index)
-    .slice(0, Math.max(1, maxEntries))
-
-  // retainedKeys and the omission note must reflect what ACTUALLY reached the prompt after final
-  // char truncation, merging any outer omission count into the same single sentence.
-  const { text, survivors } = assembleWithFinalOmissionNote({
-    allEntries: normalizedEntries,
-    orderedRetained,
-    extraOmittedCount: outerOmitted,
+  return selectBudgetedEntries({
+    normalizedEntries,
+    fullText,
+    maxChars,
+    maxEntries,
+    outerOmitted,
+    noteJoiner: '\n\n',
+    entryJoiner: joiner,
     buildNote: ({ omittedEntries, totalOmittedCount, retainedCount }) => {
       const omittedLabels = omittedEntries
         .map((entry) => entry.name || entry.code)
@@ -230,25 +230,15 @@ export function buildBudgetedHoldingSummary(
         .join('、')
       return [
         '【prompt budget】持股摘要過長，已省略較小部位',
-        `${totalOmittedCount}檔，僅保留最大部位${retainedCount}檔`,
+        retainedCount > 0
+          ? `${totalOmittedCount}檔，僅保留最大部位${retainedCount}檔`
+          : `${totalOmittedCount}檔，僅保留0檔完整內容`,
         omittedLabels ? `（略過：${omittedLabels}${omittedEntries.length > 6 ? '…' : ''}）` : '',
       ]
         .filter(Boolean)
         .join('')
     },
-    noteJoiner: '\n\n',
-    entryJoiner: joiner,
-    maxChars,
   })
-  const survivorIndexes = new Set(survivors.map((entry) => entry.index))
-  return {
-    text,
-    truncated: true,
-    retainedKeys: survivors.map((entry) => entry.key),
-    omittedKeys: normalizedEntries
-      .filter((entry) => !survivorIndexes.has(entry.index))
-      .map((entry) => entry.key),
-  }
 }
 
 export function buildBudgetedCoverageContext(
@@ -270,8 +260,7 @@ export function buildBudgetedCoverageContext(
     })
     .filter(Boolean)
 
-  const outerOmitted =
-    Number.isInteger(extraOmittedCount) && extraOmittedCount > 0 ? extraOmittedCount : 0
+  const outerOmitted = normalizeExtraOmittedCount(extraOmittedCount)
   const fullText = normalizedEntries.map((entry) => entry.text).join(joiner)
   // Only short-circuit as "everything fits" for a finite positive budget with no outer omission.
   if (outerOmitted === 0) {
@@ -285,33 +274,22 @@ export function buildBudgetedCoverageContext(
     }
   }
 
-  const orderedRetained = [...normalizedEntries]
-    .sort((a, b) => comparePromptWeightDesc(a.weight, b.weight) || a.index - b.index)
-    .slice(0, Math.max(1, maxEntries))
-
-  // Survivors and omission count decided by final char-truncated positions (#46 / PD-96 M5).
-  const { text, survivors } = assembleWithFinalOmissionNote({
-    allEntries: normalizedEntries,
-    orderedRetained,
-    extraOmittedCount: outerOmitted,
+  return selectBudgetedEntries({
+    normalizedEntries,
+    fullText,
+    maxChars,
+    maxEntries,
+    outerOmitted,
+    noteJoiner: '\n',
+    entryJoiner: joiner,
     buildNote: ({ totalOmittedCount, retainedCount }) =>
       [
         '【prompt budget】供應鏈/主題 context 過長，已改為只保留核心部位',
-        `${totalOmittedCount}檔已省略，僅保留${retainedCount}檔`,
+        retainedCount > 0
+          ? `${totalOmittedCount}檔已省略，僅保留${retainedCount}檔`
+          : `${totalOmittedCount}檔已省略，僅保留0檔完整內容`,
       ].join(''),
-    noteJoiner: '\n',
-    entryJoiner: joiner,
-    maxChars,
   })
-  const survivorIndexes = new Set(survivors.map((entry) => entry.index))
-  return {
-    text,
-    truncated: true,
-    retainedKeys: survivors.map((entry) => entry.key),
-    omittedKeys: normalizedEntries
-      .filter((entry) => !survivorIndexes.has(entry.index))
-      .map((entry) => entry.key),
-  }
 }
 
 export function buildBudgetedBrainContext({

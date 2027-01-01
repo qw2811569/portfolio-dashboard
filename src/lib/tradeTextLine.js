@@ -782,13 +782,17 @@ export function readTradeTextLine(
   // Two different money figures: the one whose total matches another figure is the price.
   const priceChoices = statedPrices.length > 1 ? statedPrices : otherMoney
   if (price == null && priceChoices.length > 1) {
-    const shares = Math.abs(qty ?? 0)
-    const totals = [...amounts, ...otherMoney]
-    const matching = priceChoices.filter((choice) =>
-      totals.some((total) => total !== choice && isSameAmount(total, choice * shares))
-    )
-    if (matching.length === 1) price = matching[0]
-    else notes.push('有好幾個金額，看不出哪個是成交價')
+    const knownShares = qty == null ? null : positiveOrNull(Math.abs(qty))
+    if (knownShares == null) {
+      notes.push('有好幾個金額，看不出哪個是成交價')
+    } else {
+      const totals = [...amounts, ...otherMoney]
+      const matching = priceChoices.filter((choice) =>
+        totals.some((total) => total !== choice && isSameAmount(total, choice * knownShares))
+      )
+      if (matching.length === 1) price = matching[0]
+      else notes.push('有好幾個金額，看不出哪個是成交價')
+    }
   }
 
   const isSignedSell = qty != null && qty < 0

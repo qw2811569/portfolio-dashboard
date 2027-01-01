@@ -256,8 +256,9 @@ describe('PD-104 U1: collect-target-prices via run-cron.mjs', () => {
     const pending = runCron(['collect-target-prices'], { now: NOW_EVENT }).finally(() => {
       settled = true
     })
-    // Step fake timers until all async I/O (lock, imports, 8s RSS/Cnyes timeouts, 250ms pause) settles.
-    for (let step = 0; step < 60 && !settled; step += 1) {
+    // Yield to real fs I/O via setImmediate between fake timer steps until runCron settles.
+    while (!settled) {
+      await new Promise((resolve) => setImmediate(resolve))
       await vi.advanceTimersByTimeAsync(1000)
     }
     const exitCode = await pending
@@ -598,7 +599,8 @@ describe('PD-104 U1: collect-target-prices via run-cron.mjs', () => {
     const pending = runCron(['collect-target-prices'], { now: NOW_EVENT }).finally(() => {
       settled = true
     })
-    for (let step = 0; step < 60 && !settled; step += 1) {
+    while (!settled) {
+      await new Promise((resolve) => setImmediate(resolve))
       await vi.advanceTimersByTimeAsync(1000)
     }
     expect(await pending).toBe(3)

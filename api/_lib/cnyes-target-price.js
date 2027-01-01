@@ -63,6 +63,57 @@ function withCnyesProvenance(result) {
   }
 }
 
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+const CNYES_ROW_KEYS = new Set([
+  'symbolId',
+  'rateDate',
+  'feHigh',
+  'feLow',
+  'feMean',
+  'feMedian',
+  'numEst',
+  'targetValuation',
+])
+
+function isValidCnyesPayloadShape(payload, normalizedCode) {
+  if (!isPlainObject(payload)) return false
+  if (!Object.prototype.hasOwnProperty.call(payload, 'data')) return false
+  if (payload.statusCode != null && payload.statusCode !== 200 && payload.statusCode !== 404) {
+    return false
+  }
+  const data = payload.data
+  if (data === null) return true
+  if (!isPlainObject(data)) return false
+  let row = data
+  if (Object.prototype.hasOwnProperty.call(data, 'targetValuation')) {
+    if (data.targetValuation === null) return true
+    if (!isPlainObject(data.targetValuation)) return false
+    if (!Object.prototype.hasOwnProperty.call(data.targetValuation, 'data')) return false
+    if (data.targetValuation.data === null) return true
+    if (!isPlainObject(data.targetValuation.data)) return false
+    row = data.targetValuation.data
+  }
+  if (row.symbolId != null) {
+    if (typeof row.symbolId !== 'string') return false
+    const symbolId = row.symbolId.trim().toUpperCase()
+    if (symbolId && normalizedCode && !symbolId.includes(`:${normalizedCode}:`)) return false
+  }
+  if (
+    row.numEst != null &&
+    row.numEst !== 0 &&
+    row.numEst !== '0' &&
+    parsePositiveNumber(row.numEst) == null
+  ) {
+    return false
+  }
+  const keys = Object.keys(row)
+  if (keys.length === 0) return true
+  return keys.some((key) => CNYES_ROW_KEYS.has(key))
+}
+
 export function normalizeCnyesAggregatePayload(payload) {
   const row = payload?.data?.targetValuation?.data || payload?.data || null
   if (!row || typeof row !== 'object') return null
@@ -121,7 +172,35 @@ export async function fetchCnyesAggregate(
       })
     }
 
-    const payload = await response.json().catch(() => null)
+    let payload
+    try {
+      payload = await response.json()
+    } catch (parseError) {
+      if (
+        parseError?.name === 'AbortError' ||
+        parseError?.name === 'TimeoutError' ||
+        controller.signal.aborted
+      ) {
+        return withCnyesProvenance({ source: 'cnyes', aggregate: null, reason: 'timeout' })
+      }
+      if (parseError instanceof SyntaxError) {
+        return withCnyesProvenance({
+          source: 'cnyes',
+          aggregate: null,
+          reason: 'upstream_schema_error',
+        })
+      }
+      throw parseError
+    }
+
+    if (!isValidCnyesPayloadShape(payload, normalizedCode)) {
+      return withCnyesProvenance({
+        source: 'cnyes',
+        aggregate: null,
+        reason: 'upstream_schema_error',
+      })
+    }
+
     const aggregate = normalizeCnyesAggregatePayload(payload)
     if (!aggregate) {
       return withCnyesProvenance({ source: 'cnyes', aggregate: null, reason: 'no_target_data' })
@@ -133,7 +212,11 @@ export async function fetchCnyesAggregate(
       rawHtml: null,
     })
   } catch (error) {
-    if (error?.name === 'AbortError') {
+    if (
+      error?.name === 'AbortError' ||
+      error?.name === 'TimeoutError' ||
+      controller.signal.aborted
+    ) {
       return withCnyesProvenance({ source: 'cnyes', aggregate: null, reason: 'timeout' })
     }
     throw error

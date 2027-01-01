@@ -201,12 +201,16 @@ function collectNonTempDataEntries(dataRoot, ignorePaths = []) {
  * (both slash-flattened `YYYY__MM__DD-ID.json` and hyphen `YYYY-MM-DD-ID.json`
  * formats, with any non-empty ID) matches its payload (date, id) AND matches
  * `analysis-history-index.json` 1-to-1. A missing index file is treated as an
- * empty index so any unindexed report file on disk throws.
+ * empty index so any unindexed report file on disk throws unless explicitly
+ * listed in `allowUnindexed` (and every `allowUnindexed` entry must exist on
+ * disk and actually be unindexed).
  */
-export function assertAnalysisHistoryTreeConsistent(dataRoot) {
+export function assertAnalysisHistoryTreeConsistent(dataRoot, { allowUnindexed = [] } = {}) {
   const rawEntries = collectNonTempDataEntries(dataRoot)
   const diskReports = []
   const diskDateIdSet = new Set()
+  const diskPairByRel = new Map()
+  const diskRelByPair = new Map()
 
   for (const { rel, full } of rawEntries) {
     const match = rel.match(ANALYSIS_HISTORY_FILE_RE)
@@ -214,12 +218,12 @@ export function assertAnalysisHistoryTreeConsistent(dataRoot) {
     const year = match[1] || match[4]
     const month = match[2] || match[5]
     const day = match[3] || match[6]
-    const fileId = String(match[7] || '').trim()
+    const fileId = match[7]
     const fileDate = `${year}/${month}/${day}`
     const prefix = `analysis-history__${year}__${month}__${day}-`
     const parsed = JSON.parse(readFileSync(full, 'utf8'))
     const payloadDate = normalizeSlashDate(parsed?.date || parsed?.marketDate)
-    const payloadId = String(parsed?.id ?? '').trim()
+    const payloadId = parsed?.id == null ? '' : String(parsed.id)
     if (payloadDate !== fileDate) {
       throw new Error(
         `analysis-history filename date (${fileDate}) does not match payload date (${payloadDate}) in ${rel}`
@@ -231,7 +235,14 @@ export function assertAnalysisHistoryTreeConsistent(dataRoot) {
       )
     }
     const pair = `${fileDate}|${fileId}`
+    if (diskDateIdSet.has(pair)) {
+      throw new Error(
+        `duplicate analysis-history file for (${pair}): ${rel} conflicts with ${diskRelByPair.get(pair)}`
+      )
+    }
     diskDateIdSet.add(pair)
+    diskPairByRel.set(rel, pair)
+    diskRelByPair.set(pair, rel)
     diskReports.push({ rel, fileDate, fileId, prefix })
   }
 
@@ -241,7 +252,7 @@ export function assertAnalysisHistoryTreeConsistent(dataRoot) {
   const indexDateIdSet = new Set()
 
   for (const report of indexReports) {
-    const rid = String(report?.id ?? '').trim()
+    const rid = report?.id == null ? '' : String(report.id)
     const rdate = normalizeSlashDate(report?.date || report?.marketDate)
     const pair = `${rdate}|${rid}`
     if (!rid || !rdate || !diskDateIdSet.has(pair)) {
@@ -249,13 +260,28 @@ export function assertAnalysisHistoryTreeConsistent(dataRoot) {
         `analysis-history-index.json references (${rdate}, id=${rid}) without matching file on disk`
       )
     }
+    if (indexDateIdSet.has(pair)) {
+      throw new Error(`duplicate analysis-history-index.json entry for (${pair})`)
+    }
     indexDateIdSet.add(pair)
   }
 
+  const allowedSet = new Set(allowUnindexed)
+  for (const allowedRel of allowedSet) {
+    if (!diskPairByRel.has(allowedRel)) {
+      throw new Error(`allowUnindexed entry (${allowedRel}) does not exist on disk`)
+    }
+    const allowedPair = diskPairByRel.get(allowedRel)
+    if (indexDateIdSet.has(allowedPair)) {
+      throw new Error(`allowUnindexed entry (${allowedRel}) is already present in index`)
+    }
+  }
+
   for (const pair of diskDateIdSet) {
-    if (!indexDateIdSet.has(pair)) {
+    const rel = diskRelByPair.get(pair)
+    if (!indexDateIdSet.has(pair) && !allowedSet.has(rel)) {
       throw new Error(
-        `analysis-history file (${pair}) exists on disk without a matching entry in analysis-history-index.json`
+        `analysis-history file (${pair}, ${rel}) exists on disk without a matching entry in analysis-history-index.json`
       )
     }
   }

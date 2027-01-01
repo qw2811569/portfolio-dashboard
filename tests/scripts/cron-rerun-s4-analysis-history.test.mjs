@@ -291,6 +291,14 @@ describe('PD-101 S4: scheduled rerun adopts unindexed analysis-history report wi
       nowIso: FIXED_NOW_RUN2,
     })
     expect(run.code).toBe(0)
+    assertAnalysisHistoryTreeConsistent(scenario.dataRoot, {
+      allowUnindexed: [
+        'analysis-history__2026__12__30-1798611000001.json',
+        'analysis-history__2026__12__30-1798611000002.json',
+        'analysis-history__2026__12__30-1798611000003.json',
+        'analysis-history__2026__12__30-1798611000009.json',
+      ],
+    })
 
     // Adopts the newest generatedAt report (1798611000005, even though 1798611000009 has a larger id),
     // creates NO new file, deletes NOTHING.
@@ -327,6 +335,7 @@ describe('PD-101 S4: scheduled rerun adopts unindexed analysis-history report wi
     })
     expect(second.code).toBe(0)
     expect(second.stdout).toContain('already done')
+    assertAnalysisHistoryTreeConsistent(baseline.dataRoot)
     expect(snapshotDataTree(baseline.dataRoot)).toEqual(baselineTree)
 
     const scenario = await createSeededRoot({
@@ -437,5 +446,102 @@ describe('assertAnalysisHistoryTreeConsistent (6-case bidirectional matrix)', ()
     expect(() => assertAnalysisHistoryTreeConsistent(hyphenEmpty.dataRoot)).toThrow(
       /without a matching entry in analysis-history-index\.json/
     )
+  })
+
+  it('throws on duplicate disk files, duplicate index entries, untrimmed id mismatch, multi-candidate wrong index date, and stale allowUnindexed', () => {
+    // 1. Same day + same id stored under both slash and hyphen filenames.
+    const dupDisk = createIsolatedDataRoot('pd-s4-dup-disk-')
+    tempBases.push(dupDisk.base)
+    writeJsonInRoot(dupDisk.dataRoot, 'analysis-history__2026__12__30-1001.json', {
+      id: '1001',
+      date: '2026/12/30',
+    })
+    writeJsonInRoot(dupDisk.dataRoot, 'analysis-history__2026-12-30-1001.json', {
+      id: '1001',
+      date: '2026-12-30',
+    })
+    writeJsonInRoot(dupDisk.dataRoot, 'analysis-history-index.json', {
+      schemaVersion: 1,
+      reports: [{ id: '1001', date: '2026/12/30' }],
+    })
+    expect(() => assertAnalysisHistoryTreeConsistent(dupDisk.dataRoot)).toThrow(
+      /duplicate analysis-history file/
+    )
+
+    // 2. Duplicate entry in analysis-history-index.json.
+    const dupIndex = createIsolatedDataRoot('pd-s4-dup-index-')
+    tempBases.push(dupIndex.base)
+    writeJsonInRoot(dupIndex.dataRoot, 'analysis-history__2026__12__30-1001.json', {
+      id: 1001,
+      date: '2026/12/30',
+    })
+    writeJsonInRoot(dupIndex.dataRoot, 'analysis-history-index.json', {
+      schemaVersion: 1,
+      reports: [
+        { id: 1001, date: '2026/12/30' },
+        { id: 1001, date: '2026/12/30' },
+      ],
+    })
+    expect(() => assertAnalysisHistoryTreeConsistent(dupIndex.dataRoot)).toThrow(
+      /duplicate analysis-history-index\.json entry/
+    )
+
+    // 3. Exact id comparison rejects whitespace-padded payload id " 1001 " vs filename 1001.
+    const paddedId = createIsolatedDataRoot('pd-s4-padded-id-')
+    tempBases.push(paddedId.base)
+    writeJsonInRoot(paddedId.dataRoot, 'analysis-history__2026__12__30-1001.json', {
+      id: ' 1001 ',
+      date: '2026/12/30',
+    })
+    writeJsonInRoot(paddedId.dataRoot, 'analysis-history-index.json', {
+      schemaVersion: 1,
+      reports: [{ id: ' 1001 ', date: '2026/12/30' }],
+    })
+    expect(() => assertAnalysisHistoryTreeConsistent(paddedId.dataRoot)).toThrow(
+      /does not match payload\.id/
+    )
+
+    // 4. Multi-candidate case where the indexed entry points to the wrong date (previous day).
+    const multiWrongDate = createIsolatedDataRoot('pd-s4-multi-wrong-date-')
+    tempBases.push(multiWrongDate.base)
+    writeJsonInRoot(multiWrongDate.dataRoot, 'analysis-history__2026__12__30-1001.json', {
+      id: 1001,
+      date: '2026/12/30',
+    })
+    writeJsonInRoot(multiWrongDate.dataRoot, 'analysis-history__2026__12__30-1002.json', {
+      id: 1002,
+      date: '2026/12/30',
+    })
+    writeJsonInRoot(multiWrongDate.dataRoot, 'analysis-history-index.json', {
+      schemaVersion: 1,
+      reports: [{ id: 1002, date: '2026/12/29' }],
+    })
+    expect(() =>
+      assertAnalysisHistoryTreeConsistent(multiWrongDate.dataRoot, {
+        allowUnindexed: ['analysis-history__2026__12__30-1001.json'],
+      })
+    ).toThrow(/without matching file on disk/)
+
+    // 5. allowUnindexed lists a non-existent file OR a file that is already indexed.
+    const badAllow = createIsolatedDataRoot('pd-s4-bad-allow-')
+    tempBases.push(badAllow.base)
+    writeJsonInRoot(badAllow.dataRoot, 'analysis-history__2026__12__30-1001.json', {
+      id: 1001,
+      date: '2026/12/30',
+    })
+    writeJsonInRoot(badAllow.dataRoot, 'analysis-history-index.json', {
+      schemaVersion: 1,
+      reports: [{ id: 1001, date: '2026/12/30' }],
+    })
+    expect(() =>
+      assertAnalysisHistoryTreeConsistent(badAllow.dataRoot, {
+        allowUnindexed: ['analysis-history__2026__12__30-9999.json'],
+      })
+    ).toThrow(/does not exist on disk/)
+    expect(() =>
+      assertAnalysisHistoryTreeConsistent(badAllow.dataRoot, {
+        allowUnindexed: ['analysis-history__2026__12__30-1001.json'],
+      })
+    ).toThrow(/already present in index/)
   })
 })

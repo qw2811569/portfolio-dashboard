@@ -31,7 +31,7 @@ import {
 // ROOT-A: balance fields must distinguish "0 餘額" from "FinMind didn't publish it".
 // Use the canonical nullable parser (rejects ''/'-'/'N/A'/boolean/array/Date — a
 // weaker local copies let Number('')===0 keep fabricating the −100% collapse).
-import { toNullableNumber } from '../../../src/lib/numericUtils.js'
+import { parseFormattedNumber } from '../../../src/lib/numericUtils.js'
 
 function sortByDateDesc(rows = []) {
   return [...rows].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
@@ -77,20 +77,32 @@ export function getInstitutionalBucket(name = '') {
  * (`{ date, name, buy, sell }`, one per actor per date) into per-date wide rows
  * with net (`buy - sell`) summed into foreign / investment / dealer buckets.
  *
- * @param {Array<{ date?: string, name?: string, buy?: number|string, sell?: number|string }>} [rows]
- * @returns {Array<{ date: string, foreign: number, investment: number, dealer: number }>} newest→oldest
+ * When a row for a bucket is missing either `buy` or `sell` (missing key, null,
+ * blank, dash, or unreadable), that bucket is marked `null` for the date — even
+ * if another row in the same bucket (e.g. Foreign_Investor + Foreign_Dealer_Self)
+ * had valid figures.
+ *
+ * @param {Array<{ date?: string, name?: string, buy?: unknown, sell?: unknown }>} [rows]
+ * @returns {Array<{ date: string, foreign: number | null, investment: number | null, dealer: number | null }>} newest→oldest
  */
 export function transformInstitutionalRows(rows = []) {
+  /** @type {Record<string, { date: string, foreign: number | null, investment: number | null, dealer: number | null }>} */
   const byDate = {}
   for (const row of rows) {
     if (!row?.date) continue
     if (!byDate[row.date]) {
       byDate[row.date] = { date: row.date, foreign: 0, investment: 0, dealer: 0 }
     }
-    const net = (toNullableNumber(row.buy) ?? 0) - (toNullableNumber(row.sell) ?? 0)
     const name = String(row.name || '')
     const bucket = getInstitutionalBucket(name)
-    if (bucket) byDate[row.date][bucket] += net
+    if (!bucket) continue
+    const buy = parseFormattedNumber(row.buy)
+    const sell = parseFormattedNumber(row.sell)
+    if (buy == null || sell == null) {
+      byDate[row.date][bucket] = null
+    } else if (byDate[row.date][bucket] !== null) {
+      byDate[row.date][bucket] += buy - sell
+    }
   }
   return sortByDateDesc(Object.values(byDate))
 }
@@ -100,23 +112,25 @@ export function transformInstitutionalRows(rows = []) {
  * chip aggregator reads. `marginBalance` ← `MarginPurchaseTodayBalance` (融資餘額,
  * NOT yesterday's balance, NOT short-sale balance).
  *
+ * FinMind emits numeric `0` for genuine untraded buy/sell sides (verified on
+ * 2026-12-04..2026-12-31 `finmind-cache/api-margin-*`, Source=finmind), so
+ * missing/blank/dash/unreadable values stay `null` for every numeric field.
+ *
  * @param {Array<Record<string, any>>} [rows]
- * @returns {Array<{ date: string, marginBuy: number, marginSell: number, marginBalance: number | null, marginPrevBalance: number | null, shortBuy: number, shortSell: number, shortBalance: number | null, shortPrevBalance: number | null }>} newest→oldest
+ * @returns {Array<{ date: string, marginBuy: number | null, marginSell: number | null, marginBalance: number | null, marginPrevBalance: number | null, shortBuy: number | null, shortSell: number | null, shortBalance: number | null, shortPrevBalance: number | null }>} newest→oldest
  */
 export function transformMarginRows(rows = []) {
   return sortByDateDesc(
     rows.map((row) => ({
       date: row.date,
-      // buy/sell: a present row with an untraded side is genuinely 0.
-      marginBuy: toNullableNumber(row.MarginPurchaseBuy) ?? 0,
-      marginSell: toNullableNumber(row.MarginPurchaseSell) ?? 0,
-      // balances: missing = unknown (null), NOT 0 — see toNullableNumber above.
-      marginBalance: toNullableNumber(row.MarginPurchaseTodayBalance),
-      marginPrevBalance: toNullableNumber(row.MarginPurchaseYesterdayBalance),
-      shortBuy: toNullableNumber(row.ShortSaleBuy) ?? 0,
-      shortSell: toNullableNumber(row.ShortSaleSell) ?? 0,
-      shortBalance: toNullableNumber(row.ShortSaleTodayBalance),
-      shortPrevBalance: toNullableNumber(row.ShortSaleYesterdayBalance),
+      marginBuy: parseFormattedNumber(row.MarginPurchaseBuy),
+      marginSell: parseFormattedNumber(row.MarginPurchaseSell),
+      marginBalance: parseFormattedNumber(row.MarginPurchaseTodayBalance),
+      marginPrevBalance: parseFormattedNumber(row.MarginPurchaseYesterdayBalance),
+      shortBuy: parseFormattedNumber(row.ShortSaleBuy),
+      shortSell: parseFormattedNumber(row.ShortSaleSell),
+      shortBalance: parseFormattedNumber(row.ShortSaleTodayBalance),
+      shortPrevBalance: parseFormattedNumber(row.ShortSaleYesterdayBalance),
     }))
   )
 }

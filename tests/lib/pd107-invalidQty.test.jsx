@@ -491,6 +491,11 @@ describe('PD-107 Group A · unreadable qty & snapshot cost basis', () => {
         const contextLabel = screen.getByTestId('portfolio-context-label')
         expect(contextLabel.textContent).toContain('總市值 100,000')
         expect(contextLabel.textContent).toContain('2 檔股數讀不到，沒算在裡面')
+
+        const select = screen.getByTestId('portfolio-select')
+        const options = Array.from(select.querySelectorAll('option')).map((opt) => opt.textContent)
+        expect(options[0]).not.toContain('沒算在裡面')
+        expect(options[1]).toContain('（2 檔股數讀不到，沒算在裡面）')
       } finally {
         window.matchMedia = prevMatchMedia
       }

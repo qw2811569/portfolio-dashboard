@@ -161,5 +161,35 @@ describe('PD-107 Group B · missing change counts disclosed without counting as 
       expect(text).toContain('下跌 1')
       expect(text).not.toContain('沒有漲跌資料')
     })
+
+    it('deduplicates up/down/flat counts by stock code across multiple correlations to match 追蹤 N 檔', () => {
+      render(
+        <EventCorrelations
+          correlations={[
+            {
+              id: 'ev-1',
+              title: '法說會',
+              date: '2026-12-30',
+              relatedStocks: [
+                { code: '2330', name: '台積電', changePct: 2.1 },
+                { code: '2317', name: '鴻海', changePct: null },
+              ],
+            },
+            {
+              id: 'ev-2',
+              title: '資本支出更新',
+              date: '2026-12-30',
+              relatedStocks: [{ code: '2330', name: '台積電', changePct: 2.1 }],
+            },
+          ]}
+          viewMode="insider-compressed"
+        />
+      )
+      const text = screen.getByTestId('aggregate-daily-summary').textContent || ''
+      expect(text).toContain('2 檔')
+      expect(text).toContain('上漲 1')
+      expect(text).not.toContain('上漲 2')
+      expect(text).toContain('另有 1 檔沒有漲跌資料')
+    })
   })
 })

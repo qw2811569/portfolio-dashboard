@@ -2,6 +2,7 @@
 import { POST_CLOSE_SYNC_MINUTES } from '../constants.js'
 import { formatAsOfMonthDay } from './asOfPresentation.js'
 import { selectLatestDailyReport } from './dailyReportContract.js'
+import { withTodayPnlCoverage } from './dailyPnlAggregate.js'
 import { getTaipeiClock } from './datetime.js'
 import { buildFreshnessResult } from './freshnessResult.js'
 import {
@@ -179,9 +180,11 @@ export function resolveRuntimeDailyReportFreshness({
     selectedReportLag && selectedReportLag.lag > MAX_ROW_PNL_REPORT_TRADING_DAY_LAG
   )
   const resolvedReport = hasExcessiveRowPnlLag ? null : selectedReport
+  const normalizedData =
+    requireRowTodayPnl && resolvedReport ? withTodayPnlCoverage(resolvedReport) : resolvedReport
 
   return buildFreshnessResult({
-    data: resolvedReport,
+    data: normalizedData,
     resolvedTradingDay: reportDateKey(resolvedReport),
     serverToday: freshnessReferenceDate,
     source: 'daily-report-runtime',

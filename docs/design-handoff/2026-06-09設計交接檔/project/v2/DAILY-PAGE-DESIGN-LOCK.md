@@ -29,6 +29,7 @@ kpis: [
   - **禁用「用戶帳戶」類**: ~~今日 P&L~~ / ~~ChgPct~~ / ~~部位~~ / ~~日期~~ — 那是 Dashboard 的事
 - 圓圈內的 `今日 +3.20%` + `權重 28%` 是 **card 左欄**（不是 KPI strip）
 - **（2026-10-14 補，估值三把尺 STANDARD-v1）** 允許標籤新增「估值站牌」。估值類 KPI（現行 `StockBreakdownSection` 的「殖利率優先 → PER fallback」那一格）改用 v1 result（`docs/decisions/2026-10-14-valuation-rulers-v1.md`）：`lbl`＝「估值站牌」；`val` 逐字取 v1 result 的 `position` 投影（決策 §2 寫定比較式、等號與三站重合的歸屬；日報、數線、讀屏、print 共用同一判定，不各自比較），只會是「低於上車站」／「上車站～下車安全帶」／「下車安全帶～高壓站」／「高於高壓站」其中一個；`position` 不可判（缺同日現價）時 `val`＝「資料不足」、`sub`＝「現價無法取得」，不用舊日現價補，也不影響 stations 本身；`sub`＝「{主尺} 主尺・截至 {M/D}」（主尺用 PE／PB／PS）。stations 不可用時，`val`＝「資料不足」，`sub` 用 HOLDINGS 契約 11 的原因文字。殖利率與法人目標仍是允許的市場數據標籤，但**不能拿來當估值格**，也不能在 v1 資料不足時補位。舊報告（legacy basis）照原樣顯示，不套 v1 標籤。
+- **（2027-01-02 補，PD-103 法人連續買賣缺值）** 「外資買賣超」KPI 格與法人證據列在有法人資料列但最新一日該項數字為 `null`（讀不到）時，分別顯示 `val`＝「資料不足」（`sub`＝「三大法人」）與「法人買賣超：資料不足」，不得誤報「無連續」或「無連續買賣」；僅在最新一日數字確為 `0`（含既已存好的舊報告）時顯示「無連續」／「法人買賣超：無連續買賣」。有其他法人連續買賣時，證據列保留有效的那幾項；沒有任何有效方向、又有缺值時，才寫「法人買賣超：資料不足」。
 
 **Why**：KPI strip 是「AI 為什麼判定為順風」的證據展示，不是「用戶今天賺多少」。Per `DAILY-PAGE-SPEC.md §3` 三層資訊架構，KPI 屬於「決策依據」層，不是「情境感知」層。
 
@@ -677,6 +678,19 @@ walk-back 的 window-exhausted／invalid-request／read-error／invalid-snapshot
 - PDF／列印（`daily-print-render.js`）遇到 `reportFormat === 'fixed'` 時，P8 顯示固定格式摘要與「這份收盤分析為固定格式，沒有預測與命中率」，**不得**出現「由 AI 補上」或「資料累積中」。列印只印這份報告的數字；沒有資料來源的句子不印。
 - 讀取歷史報告失敗（`analysisHistoryStatus.status === 'error'`）時，不得顯示「沒有可顯示的收盤分析」或「目前沒有可顯示的最新收盤分析。」；有舊報告時顯示「收盤分析讀取失敗，下面是這台裝置上次存的 {日期}。」，沒有舊報告時顯示「收盤分析讀取失敗，請稍後再試。」（2026-12-24 補 · D3）。
 - Test lock：`tests/components/reports/fixedClosingReport.test.jsx`。
+
+---
+
+### 契約 14 · 今日損益缺報價揭露（PD-93 · 2027-01-01）
+
+- 單一讀側來源：`src/lib/dailyPnlAggregate.js` 的 `readReportTodayPnl(report)` 與 `withTodayPnlCoverage(report)`（只讀不寫回報告，支援千分位如 `1,080`）：
+  1. `pricedTodayPnlCount` 與 `missingTodayPnlCount` 皆可由 `parseNonNegativeCount` 讀出時，沿用原值；`withTodayPnlCoverage(report)` 直接回傳原物件參照。
+  2. 任一檔數欄不可讀且 `report.changes` 非空時，以共用的假 0 判斷與 `summarizeTodayPnlCoverage(report.changes)` 重數檔數；讀舊報告重數時，若該列同時具有 `change` 與 `changePct` 兩欄、兩欄皆不可讀且 `todayPnl === 0`，該列視為沒報價（`change: 0, changePct: 0, todayPnl: 0` 為真平盤照算有報價；列中無 `change`／`changePct` 兩欄者照原行為；產製端當場算不變）。全缺為不可計算（不印 0），部分缺沿用存檔合計不重加並標示缺檔數。`withTodayPnlCoverage(report)` 會回傳顯示用副本（原物件不動），把假 0 列的 `todayPnl` 換成 `null` 並填入重數後的兩個檔數；`sanitizeDailyReportForHoldings`（過濾 `changes` 前）、`DailyReportPanel` 匯出 PDF 的 `redactReportForAggregateOnly(withTodayPnlCoverage(source))`、`normalizeDailyPrintPayload`、`holdingDetailDossier` 皆經過它，不各自判斷是否重數。
+  3. 檔數不可讀且無 `changes`（或為空）時，合計可讀則加註「（沒存幾檔沒報價）」，合計不可讀則印「—」。
+- `DailyReportSummary` 沿用「無法計算（N 檔今日無報價，未計入）」「±X（N 檔今日無報價，未計入）」「±X（沒存幾檔沒報價）」「—」。合規壓縮模式展開的 `HoldingsChanges` 有收到 `report` 時，改以 `readReportTodayPnl(report)` 驅動 `AggregateDailySummary` 的合計與缺報價註記（全缺沿用 `AggregateDailySummary` 既有 `—` 寫法，未收 `report` 的呼叫端不變）。
+- 「持倉浮動」退回使用報告數字三處（`DailyReportPanel`、`DailyWaitingState`、`dailyPartialSurfaceData`／`DailyPartialState`）：全缺主值印「—」，缺幾檔或未存缺檔數於同格副標補註「N 檔今日無報價，未計入」或「沒存幾檔沒報價」；即時持股估值與缺 0 檔齊全報告維持不變。
+- 列印／PDF（`dailyPrintPayload`＋`public/daily-print-render.js`）：全缺不印 0（`kpi-today-pnl` 印 `--`），`kpi-today-pnl-sub` 維持單日非比較（契約 7），有缺檔或未存缺檔數時補註「N 檔今日無報價，未計入」或「沒存幾檔沒報價」。
+- 沿用既有 class，不加新 CSS、不動 `src/index.css`。
 
 ---
 

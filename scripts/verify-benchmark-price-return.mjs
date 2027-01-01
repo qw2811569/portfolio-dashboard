@@ -55,6 +55,20 @@ const GCS_GENERATION = /^\d+$/u
 const LOCK_ENV = 'JCV_BENCHMARK_VERIFY_LOCKED'
 const IMMEDIATE = Object.freeze({ mismatch: 'P1', identity_unknown: 'P2' })
 const PERSISTENT = Object.freeze(new Set(['missing_key', 'missing_lane', 'source_unverifiable']))
+const UNVERIFIED_RAW_REASONS = Object.freeze(new Set(['fetch_failed', 'raw_endpoint_missing']))
+
+/**
+ * Single source of truth for outcomes where verification lacked required raw
+ * prices (throw, empty `data: []`, or missing endpoint date). Shared by
+ * `reconcileAlerts` (skip alert accumulation) and `runBenchmarkLaneVerification`
+ * (`ok = false`). Complete raw prices that mismatch stay outside this set.
+ */
+function isUnverifiedRawOutcome(verdict) {
+  return (
+    verdict?.verdict === 'source_unverifiable' &&
+    UNVERIFIED_RAW_REASONS.has(verdict.reason)
+  )
+}
 
 function shiftDate(dateKey, days) {
   const cursor = new Date(`${dateKey}T00:00:00Z`)
@@ -326,6 +340,12 @@ export async function reconcileAlerts({
 
   for (const outcome of outcomes) {
     const { date, verdict } = outcome
+    // Missing raw prices (fetch error, empty response, or missing endpoint date)
+    // mean this run could not verify `date` — do not count it toward consecutive
+    // abnormal runs (`badScheduledRuns`), open alerts, or disturb existing state.
+    if (isUnverifiedRawOutcome(verdict)) {
+      continue
+    }
     const entry = {
       lastVerdict: null,
       badScheduledRuns: 0,
@@ -563,7 +583,9 @@ export async function runBenchmarkLaneVerification({
     failures.push({ date: null, stage: 'receipt', error: error?.message || String(error) })
   }
 
-  const ok = failures.length === 0 && !counts.mismatch
+  const hasUnverifiedRaw =
+    Boolean(raw.error) || outcomes.some((outcome) => isUnverifiedRawOutcome(outcome.verdict))
+  const ok = failures.length === 0 && !counts.mismatch && !hasUnverifiedRaw
   return { ok, runId, receipt, failures, alertFailed: alertResult.failed }
 }
 

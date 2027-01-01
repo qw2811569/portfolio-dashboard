@@ -114,10 +114,13 @@ export async function parseTwseExRightsRows(
     sleep = defaultSleep,
   } = {}
 ) {
-  if (!parsed || parsed.status !== 'ok') return { rows: [], malformedCount: 0, timedOut: false }
+  if (!parsed || parsed.status !== 'ok') {
+    return { rows: [], malformedCount: 0, detailFailedCount: 0, timedOut: false }
+  }
   const { fields, rows } = parsed
   const out = []
   let malformedCount = 0
+  let detailFailedCount = 0
   let timedOut = false
   let fetched = 0
   const startedAtMs = nowMs()
@@ -165,10 +168,16 @@ export async function parseTwseExRightsRows(
       continue
     }
     fetched += 1
-    const detail = await fetchDetail(detailUrl, Math.min(FETCH_TIMEOUT_MS, remainingMs))
+    let detail = null
+    try {
+      detail = await fetchDetail(detailUrl, Math.min(FETCH_TIMEOUT_MS, remainingMs))
+    } catch {
+      detail = null
+    }
     if (nowMs() - startedAtMs >= detailBudgetMs) timedOut = true
     const map = detail?.ok ? parseTwseDetail(detail.payload) : null
     if (!map || (map.has('股票代號') && map.get('股票代號') !== code)) {
+      detailFailedCount += 1
       out.push(unknownRow('twse', code, date))
       continue
     }
@@ -185,7 +194,7 @@ export async function parseTwseExRightsRows(
       }),
     })
   }
-  return { rows: out, malformedCount, timedOut }
+  return { rows: out, malformedCount, detailFailedCount, timedOut }
 }
 
 /** @param {any} parsed @param {{ startDate?: string | null, endDate?: string | null }} [options] */
@@ -265,10 +274,13 @@ function mergeMarket(
     const key = rowKey(row)
     if (!shouldKeepPrevious(mergedByKey.get(key), row)) mergedByKey.set(key, row)
   }
-  if (parsedResult.malformedCount > 0 || parsedResult.timedOut) {
+  if (parsedResult.malformedCount > 0 || parsedResult.detailFailedCount > 0 || parsedResult.timedOut) {
     const reasons = [
       parsedResult.malformedCount > 0
         ? `malformed_summary_rows:${parsedResult.malformedCount}`
+        : '',
+      parsedResult.detailFailedCount > 0
+        ? `detail_fetch_failed:${parsedResult.detailFailedCount}`
         : '',
       parsedResult.timedOut ? 'detail_budget_exceeded' : '',
     ].filter(Boolean)
@@ -399,7 +411,7 @@ export async function collectExRights({
           nowMs,
           sleep,
         })
-      : { rows: [], malformedCount: 0, timedOut: false }
+      : { rows: [], malformedCount: 0, detailFailedCount: 0, timedOut: false }
   const twse = mergeMarket(
     twseParsed,
     twseResult,

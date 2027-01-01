@@ -11,6 +11,7 @@ import {
   writeTrackedStocksSnapshot,
 } from '../../api/_lib/tracked-stocks.js'
 import { warmFixture } from '../fixtures/finmind-warm.js'
+import { buildEmptyTpexExRightsPayload } from '../fixtures/tpex-ex-rights-empty.js'
 
 const day = '2026-12-14'
 const now = new Date(day + 'T22:00:00+08:00')
@@ -23,6 +24,18 @@ const twt48uFixture = fs.readFileSync(
 function stubOfficialTwseFetch() {
   fetch.mockImplementation(async (input) => {
     const href = String(input || '')
+    if (href.includes('TWT49U')) {
+      return new Response(JSON.stringify({ stat: '很抱歉，沒有符合條件的資料!' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    if (href.includes('exDailyQ')) {
+      return new Response(JSON.stringify(buildEmptyTpexExRightsPayload(href)), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
     if (href.includes('twse.com.tw')) {
       return new Response(twt48uFixture, {
         status: 200,
@@ -105,6 +118,11 @@ vi.mock('../../api/analyst-reports.js', async (original) => ({
     fetchedAt: now.toISOString(),
     reports: [],
     items: [],
+    rssSourceHealth: {
+      status: 'fetched',
+      sources: [{ url: 'mock://rss', outcome: 'empty', itemCount: 0 }],
+      failed: [],
+    },
   })),
 }))
 vi.mock('../../src/lib/dataAdapters/finmindValuationAdapter.js', async (original) => ({
@@ -545,6 +563,7 @@ it('writes a morning note without Blob or HTTP self calls', async () => {
   await twice('morning-note', 'snapshot/morning-note/' + day + '.json')
 }, 20000)
 it('checks the latest chips snapshot', async () => {
+  const windowDates = ['2026-12-14', '2026-12-11', '2026-12-10', '2026-12-09', '2026-12-08']
   for (const [i, date] of [
     '2026-11-27',
     '2026-11-30',
@@ -561,7 +580,19 @@ it('checks the latest chips snapshot', async () => {
   ].entries())
     put('chips-snapshot/' + date + '.json', {
       date,
-      holdings: { [code]: { code, big: 10 + (i % 3), asOf: { big: date } } },
+      holdings: {
+        [code]: {
+          code,
+          inst: 0,
+          margin: 0,
+          big: 10 + (i % 3),
+          asOf: { inst: date, margin: date, big: date },
+          asOfWindow: {
+            inst: date === day ? windowDates : [date],
+            margin: date === day ? [day, '2026-12-08'] : [date],
+          },
+        },
+      },
       meta: {},
     })
   await twice('chips-correctness-gate', 'chips-correctness/latest.json')

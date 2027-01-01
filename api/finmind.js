@@ -19,7 +19,8 @@ import {
 } from './_lib/chips/finmind-cross-source.js'
 import { recordSilentDrop } from './_lib/silentDropLog.js'
 import { resolveStorageDataDir } from './_lib/local-data-root.js'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { writeJsonFile } from './_lib/local-json-store.js'
+import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 // Vercel Serverless Function — FinMind 台股資料 API
 // 來源：https://finmindtrade.com
@@ -45,9 +46,12 @@ import path from 'node:path'
 
 import { normalizeClockHour, storageDateDaysAgo } from '../src/lib/datetime.js'
 import { isTradingDay, resolveLastTradingDayKey } from '../src/lib/market.js'
-import { classifyMarketDate } from '../src/lib/twse-holidays.js'
-import { normalizeFinancialStatementRows } from '../src/lib/finmindPeriodUtils.js'
-import { toNullableNumber } from '../src/lib/numericUtils.js'
+import { provenClosedMarketStatus } from './_lib/chips/market-closed-day.js'
+import {
+  normalizeFinancialStatementRows,
+  sanitizeFinancialStatementRow,
+} from '../src/lib/finmindPeriodUtils.js'
+import { parseFormattedNumber, toNullableNumber } from '../src/lib/numericUtils.js'
 import {
   normalizeBalanceSheetRow,
   normalizeCashFlowRow,
@@ -379,12 +383,13 @@ function filterRowsByDateRange(rows = [], { startDate = '', endDate = '' } = {})
   })
 }
 
-function parseNumberValue(value) {
-  const normalized = String(value ?? '')
-    .replace(/,/g, '')
-    .trim()
-  const number = Number(normalized)
-  return Number.isFinite(number) ? number : 0
+function parseOfficialStockDayNumber(value) {
+  return parseFormattedNumber(value)
+}
+
+function parseOfficialPositiveClose(value) {
+  const close = parseOfficialStockDayNumber(value)
+  return close != null && close > 0 ? close : null
 }
 
 function parseTwseRocDate(value = '') {
@@ -651,12 +656,10 @@ async function writeServerCachePayload({
   }
   if (!isMarketCacheEnvelope(cached, { dataset, code, startDate, endDate }, cached.ts)) return
   try {
-    await mkdir(FINMIND_PRICE_CACHE_DIR, { recursive: true })
-    await writeFile(
-      getServerCachePath(dataset, code, { startDate, endDate }),
-      JSON.stringify(cached),
-      'utf8'
-    )
+    await writeJsonFile(getServerCachePath(dataset, code, { startDate, endDate }), cached, {
+      logger: { warn() {} },
+      loggerPrefix: 'finmind-cache',
+    })
   } catch {
     /* best-effort cache */
   }
@@ -665,6 +668,10 @@ async function writeServerCachePayload({
 function buildServerCacheHitPayload(cached) {
   const payload = cached.payload
   const provenance = payload.provenance
+  const data =
+    payload.dataset === 'financials' && Array.isArray(payload.data)
+      ? payload.data.map(sanitizeFinancialStatementRow)
+      : payload.data
   return {
     success: true,
     dataset: payload.dataset,
@@ -672,7 +679,7 @@ function buildServerCacheHitPayload(cached) {
     startDate: payload.startDate,
     endDate: payload.endDate,
     count: payload.count,
-    data: payload.data,
+    data,
     ...(payload.rangeCoverage !== undefined
       ? { errors: [], rangeCoverage: completeMarketCacheRangeCoverage(payload) }
       : {}),
@@ -763,6 +770,37 @@ function buildDayCacheHitPayload({ dataset, code, startDate, endDate, dayCacheRe
   }
 }
 
+function normalizeTwseStockDayRows(payload, normalizedCode, { startDate = '', endDate = '' } = {}) {
+  if (String(payload?.stat || '').toUpperCase() !== 'OK' || !Array.isArray(payload?.data)) {
+    return []
+  }
+
+  return filterRowsByDateRange(
+    payload.data
+      .map((row) => {
+        if (!Array.isArray(row)) return null
+        const date = parseTwseRocDate(row?.[0])
+        if (!date) return null
+        const close = parseOfficialPositiveClose(row?.[6])
+        if (close == null) return null
+        return {
+          date,
+          stock_id: normalizedCode,
+          Trading_Volume: parseOfficialStockDayNumber(row?.[1]),
+          Trading_money: parseOfficialStockDayNumber(row?.[2]),
+          open: parseOfficialStockDayNumber(row?.[3]),
+          max: parseOfficialStockDayNumber(row?.[4]),
+          min: parseOfficialStockDayNumber(row?.[5]),
+          close,
+          spread: parseOfficialStockDayNumber(row?.[7]),
+          Trading_turnover: parseOfficialStockDayNumber(row?.[8]),
+        }
+      })
+      .filter(Boolean),
+    { startDate, endDate }
+  )
+}
+
 async function fetchTwseStockDayPriceRows(code, { startDate = '', endDate = '' } = {}) {
   const normalizedCode = String(code || '')
     .trim()
@@ -785,31 +823,7 @@ async function fetchTwseStockDayPriceRows(code, { startDate = '', endDate = '' }
     if (!response.ok) return []
 
     const payload = await response.json().catch(() => ({}))
-    if (String(payload?.stat || '').toUpperCase() !== 'OK' || !Array.isArray(payload?.data)) {
-      return []
-    }
-
-    return filterRowsByDateRange(
-      payload.data
-        .map((row) => {
-          const date = parseTwseRocDate(row?.[0])
-          if (!date) return null
-          return {
-            date,
-            stock_id: normalizedCode,
-            Trading_Volume: parseNumberValue(row?.[1]),
-            Trading_money: parseNumberValue(row?.[2]),
-            open: parseNumberValue(row?.[3]),
-            max: parseNumberValue(row?.[4]),
-            min: parseNumberValue(row?.[5]),
-            close: parseNumberValue(row?.[6]),
-            spread: parseNumberValue(row?.[7]),
-            Trading_turnover: parseNumberValue(row?.[8]),
-          }
-        })
-        .filter(Boolean),
-      { startDate, endDate }
-    )
+    return normalizeTwseStockDayRows(payload, normalizedCode, { startDate, endDate })
   } catch {
     return []
   }
@@ -835,8 +849,8 @@ function normalizeTpexStockDayRows(payload, normalizedCode, { startDate = '', en
         if (!Array.isArray(row)) return null
         const date = parseTwseRocDate(row?.[dateIndex])
         if (!date) return null
-        const close = parseNumberValue(row?.[closeIndex])
-        if (!(close > 0)) return null
+        const close = parseOfficialPositiveClose(row?.[closeIndex])
+        if (close == null) return null
         return {
           date,
           stock_id: normalizedCode,
@@ -1413,7 +1427,7 @@ async function fetchOfficialFirstDataset(
 }
 
 function needsShareholdingRecovery(date, todayTpe) {
-  return date <= todayTpe && classifyMarketDate(date).status !== 'closed'
+  return date <= todayTpe && !provenClosedMarketStatus(date)
 }
 
 // Fresh requests (including the nightly warmer) never stitch day-cache rows.
@@ -1434,8 +1448,9 @@ async function resolveFreshShareholdingRange(
 ) {
   const byDate = new Map(officialRows.map((row) => [row.date, row]))
   const gaps = [...dates].filter((date) => !byDate.has(date))
-  // Keep closed weekday gaps observable (settlement data can appear later),
-  // but don't spend quota or fail the nightly job on confirmed closures.
+  // Keep closed and settlement-only weekday gaps observable (settlement data
+  // can still be published on official endpoints), but don't spend FinMind
+  // quota or fail the nightly job when those non-trading days have no data.
   const needed = gaps.filter((date) => needsShareholdingRecovery(date, publishedThrough))
   if (officialRows.length && !gaps.length) return null
   if (
@@ -1454,8 +1469,11 @@ async function resolveFreshShareholdingRange(
     for (const row of fullData) byDate.set(row.date, row)
   } else if (needed.length) {
     // One bounded query per stock, including when holes are non-contiguous.
-    // An intervening official row must never be overwritten.
-    const pending = new Set(needed)
+    // An intervening official row must never be overwritten. Keep a published
+    // settlement-only row returned inside that span, but continue dropping closed days.
+    const pending = new Set(
+      gaps.filter((date) => date <= publishedThrough && provenClosedMarketStatus(date) !== 'closed')
+    )
     try {
       const rows = await fetchShareholdingFromFinMind(stockCode, {
         startDate: needed[0],
@@ -1594,7 +1612,7 @@ async function fetchShareholding(
         isRange &&
         cachedRows.length > 0 &&
         (officialRows.length > 0 ||
-          !officialRows.errors?.some((error) => classifyMarketDate(error.date).status !== 'closed'))
+          !officialRows.errors?.some((error) => !provenClosedMarketStatus(error.date)))
       ) {
         const byDate = new Map(cachedRows.map((row) => [row.date, row]))
         for (const row of officialRows) byDate.set(row.date, row)

@@ -6,8 +6,15 @@
  * `kind: 'closing'` and explicitly omits AI insights, predictions, confidence
  * scores, and hit rates so no consumer ever invents fake numbers.
  */
+import { parseTodayPnl } from './dailyPnlAggregate.js'
 import { normalizeTradingDayKey } from './datetime.js'
-import { isCashHolding, summarizeDayValuation, tagDayQuotes } from './dayValuation.js'
+import {
+  calculateChangePctFromPriceAndChange,
+  calculateHoldingDayPnl,
+  isCashHolding,
+  summarizeDayValuation,
+  tagDayQuotes,
+} from './dayValuation.js'
 import {
   buildFixedMarketNote,
   isChipsEligibleHolding,
@@ -17,7 +24,7 @@ import {
   renderFixedMarketNotePlainText,
   summarizeFixedMarketNote,
 } from './fixedMarketNote.js'
-import { toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber, roundDecimal, toNullableNumber } from './numericUtils.js'
 
 export const FIXED_DAILY_REPORT_FORMAT = 'fixed'
 export const FIXED_NO_PREDICTION_COPY = '這份沒有預測'
@@ -201,7 +208,7 @@ function buildClosingPriceCache(closePrices, effectiveCloseDate) {
 export function buildFixedClosingChanges(holdings, closePrices, closeDate) {
   const heldRows = (Array.isArray(holdings) ? holdings : []).filter((row) => {
     if (!row || typeof row !== 'object') return false
-    const qty = toNullableNumber(row.qty)
+    const qty = parseFormattedNumber(row.qty)
     return qty != null && qty > 0 && !isCashHolding(row)
   })
   const priceCache = buildClosingPriceCache(closePrices, closeDate)
@@ -211,17 +218,15 @@ export function buildFixedClosingChanges(holdings, closePrices, closeDate) {
   const changes = taggedRows.map((row) => {
     const code = String(row.code || '').trim()
     const name = String(row.name || code).trim()
-    const qty = toNullableNumber(row.qty) ?? 0
+    const qty = parseFormattedNumber(row.qty) ?? 0
     const quote = row.dayQuote
     const current = quote?.current === true
     const close = current ? toNullableNumber(quote.price) : null
     const change = current ? toNullableNumber(quote.change) : null
     const previousClose = close != null && change != null ? close - change : null
-    const changePct =
-      previousClose != null && previousClose > 0 && change != null
-        ? (change / previousClose) * 100
-        : null
-    const todayPnl = change != null ? Math.round(change * qty) : null
+    const changePct = calculateChangePctFromPriceAndChange(close, change)
+    const rawTodayPnl = change != null ? calculateHoldingDayPnl(change, qty) : null
+    const todayPnl = rawTodayPnl == null ? null : roundDecimal(rawTodayPnl, 0)
     return {
       code,
       name,
@@ -262,7 +267,7 @@ export function buildFixedClosingContentFingerprint(report) {
     dataDate: getFixedDailyReportDataDate(report),
     analysisStage: String(report.analysisStage || ''),
     analysisStatus: String(report.analysisStatus || ''),
-    totalTodayPnl: toNullableNumber(report.totalTodayPnl),
+    totalTodayPnl: parseTodayPnl(report.totalTodayPnl),
     pricedTodayPnlCount: toNullableNumber(report.pricedTodayPnlCount),
     missingTodayPnlCount: toNullableNumber(report.missingTodayPnlCount),
     holdingsSource: String(report.holdingsSource || ''),

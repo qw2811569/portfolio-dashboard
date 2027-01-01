@@ -247,6 +247,7 @@ export async function collectDailyMeetingEvents(
   const todayKey = formatDateForFinMind(today)
   const hasMentions = hasPersistedMeetingMentions(previousSnapshot)
   const nextCursorByCode = hasMentions ? readMeetingNewsCursorByCode(previousSnapshot) : {}
+  const previousCursorByCode = { ...nextCursorByCode }
   const previousMentions = hasMentions ? readMeetingMentions(previousSnapshot) : []
 
   if (stats) {
@@ -269,6 +270,7 @@ export async function collectDailyMeetingEvents(
       freshCount: 0,
       carriedForwardCount: carried.length,
       cursorByCode: nextCursorByCode,
+      previousCursorByCode,
     }
   }
 
@@ -352,6 +354,7 @@ export async function collectDailyMeetingEvents(
     freshCount: freshEvents.length,
     carriedForwardCount,
     cursorByCode: nextCursorByCode,
+    previousCursorByCode,
   }
 }
 
@@ -471,6 +474,7 @@ export async function runDailyEventsJob(options = {}) {
         await markCronOutcome('collect-daily-events', {
           produced: false,
           error,
+          ...(options.today !== undefined ? { now: today } : {}),
           ...(blobToken ? { token: blobToken } : {}),
           readLastSuccessImpl: readLastSuccess,
           writeLastSuccessImpl: writeLastSuccess,
@@ -652,22 +656,11 @@ export async function runDailyEventsJob(options = {}) {
       const freshEventCount =
         dedupeCalendarEvents([...fixedEvents, ...(calendarBundle.events || []), ...geminiEvents])
           .length + meetingResult.freshCount
-      const outcome = resolveDailyEventsCronOutcome({
+      const eventsOutcome = resolveDailyEventsCronOutcome({
         eventCount: freshEventCount,
         finmindAttempted: finmindStats.attempted,
         finmindFailed: finmindStats.failed,
         sourceStatus,
-      })
-      if (outcome.produced) {
-        await writeDailyEventsSnapshot(snapshot, blobToken ? { token: blobToken } : {})
-      }
-      await markCronOutcome('collect-daily-events', {
-        produced: outcome.produced,
-        error: outcome.error,
-        ...(blobToken ? { token: blobToken } : {}),
-        readLastSuccessImpl: readLastSuccess,
-        writeLastSuccessImpl: writeLastSuccess,
-        logger: console,
       })
 
       const exRightsRunner = options.collectExRightsImpl ?? collectExRights
@@ -707,15 +700,53 @@ export async function runDailyEventsJob(options = {}) {
         }
       }
 
+      const exRightsOk =
+        exRightsSources.twse?.ok === true && exRightsSources.tpex?.ok === true
+      const failedExRightsMarkets = ['twse', 'tpex'].filter(
+        (market) => exRightsSources[market]?.ok !== true
+      )
+      const exRightsError = exRightsOk
+        ? null
+        : Object.assign(
+            new Error(
+              `daily-events ex-rights incomplete: ${failedExRightsMarkets
+                .map((market) => `${market}(${exRightsSources[market]?.why || 'failed'})`)
+                .join(', ')}`
+            ),
+            { reason: 'ex_rights_incomplete' }
+          )
+
+      // Events already collected are persisted even when ex-rights fails, but the per-code
+      // meeting cursor only advances once the whole job succeeds so a same-day retry
+      // re-queries the same window and converges to the single-run output.
+      const snapshotToWrite = exRightsOk
+        ? snapshot
+        : { ...snapshot, meetingNewsCursorByCode: meetingResult.previousCursorByCode }
+      if (eventsOutcome.produced) {
+        await writeDailyEventsSnapshot(snapshotToWrite, blobToken ? { token: blobToken } : {})
+      }
+
+      const overallProduced = eventsOutcome.produced && exRightsOk
+      const overallError = !eventsOutcome.produced ? eventsOutcome.error : exRightsError
+      await markCronOutcome('collect-daily-events', {
+        produced: overallProduced,
+        error: overallError,
+        ...(options.today !== undefined ? { now: today } : {}),
+        ...(blobToken ? { token: blobToken } : {}),
+        readLastSuccessImpl: readLastSuccess,
+        writeLastSuccessImpl: writeLastSuccess,
+        logger: console,
+      })
+
       return {
-        status: outcome.produced ? 200 : 500,
+        status: overallProduced ? 200 : 500,
         body: {
-          ok: outcome.produced,
-          ...snapshot.stats,
+          ok: overallProduced,
+          ...snapshotToWrite.stats,
           sources,
           sourceStatus,
           exRights: exRightsSources,
-          generatedAt: snapshot.generatedAt,
+          generatedAt: snapshotToWrite.generatedAt,
         },
       }
     } catch (error) {
@@ -727,6 +758,7 @@ export async function runDailyEventsJob(options = {}) {
       await markCronOutcome('collect-daily-events', {
         produced: false,
         error,
+        ...(options.today !== undefined ? { now: today } : {}),
         ...(blobToken ? { token: blobToken } : {}),
         readLastSuccessImpl: readLastSuccess,
         writeLastSuccessImpl: writeLastSuccess,

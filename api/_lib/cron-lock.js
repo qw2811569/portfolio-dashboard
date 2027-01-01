@@ -100,7 +100,7 @@ async function readLockEntry(name) {
  * @param {number} [now]
  * @returns {boolean}
  */
-function isLockStale(entry, now = Date.now()) {
+export function isLockStale(entry, now = Date.now()) {
   if (!entry) return true
   if (entry.expiresAt <= now) return true
   return !isPidAlive(entry.pid, entry.hostname)

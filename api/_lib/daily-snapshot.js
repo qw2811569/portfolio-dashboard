@@ -283,6 +283,73 @@ export function computeDailySnapshotHealth(
   }
 }
 
+export function evaluateDailySnapshotRun({
+  snapshotDate = null,
+  expectedDate = null,
+  manifestStatus = null,
+  artifactFailures = [],
+  retentionFailures = [],
+  portfolioSnapshotFailureCount = 0,
+  benchmarkLane = null,
+  requireBenchmarkLane = true,
+} = {}) {
+  const reasons = []
+  if (expectedDate && snapshotDate !== expectedDate) {
+    reasons.push('snapshot_date_mismatch')
+  }
+  if (manifestStatus && manifestStatus !== 'complete') {
+    reasons.push(`manifest_${manifestStatus}`)
+  }
+  const artifactFailureCount = Array.isArray(artifactFailures) ? artifactFailures.length : 0
+  if (artifactFailureCount > 0) {
+    reasons.push('artifact_write_failed')
+  }
+  const retentionFailureCount = Array.isArray(retentionFailures) ? retentionFailures.length : 0
+  if (retentionFailureCount > 0) {
+    reasons.push('retention_purge_failed')
+  }
+  const portfolioFailures =
+    typeof portfolioSnapshotFailureCount === 'number' &&
+    Number.isFinite(portfolioSnapshotFailureCount) &&
+    portfolioSnapshotFailureCount > 0
+      ? portfolioSnapshotFailureCount
+      : 0
+  if (portfolioFailures > 0) {
+    reasons.push('portfolio_snapshot_failed')
+  }
+  if (requireBenchmarkLane && benchmarkLane?.keyWritten !== true) {
+    const laneReason = String(benchmarkLane?.reason || '').trim()
+    reasons.push(laneReason ? `benchmark_${laneReason}` : 'benchmark_not_written')
+  }
+
+  const ok = reasons.length === 0
+  return {
+    ok,
+    status: ok ? 'success' : 'failed',
+    reason: reasons[0] || null,
+    reasons,
+  }
+}
+
+export function evaluateDailySnapshotManifest(manifest, expectedDate = null) {
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+    return evaluateDailySnapshotRun({ snapshotDate: null, expectedDate })
+  }
+  const hasBenchmarkContract =
+    Object.prototype.hasOwnProperty.call(manifest, 'benchmarkLane') ||
+    manifest.schemaVersion != null
+  return evaluateDailySnapshotRun({
+    snapshotDate: manifest.snapshotDate ?? null,
+    expectedDate,
+    manifestStatus: manifest.status ?? null,
+    artifactFailures: manifest.artifactFailures || [],
+    retentionFailures: manifest.retention?.failedPathnames || [],
+    portfolioSnapshotFailureCount: manifest.canonicalPortfolioSnapshots?.failed ?? 0,
+    benchmarkLane: manifest.benchmarkLane ?? null,
+    requireBenchmarkLane: hasBenchmarkContract,
+  })
+}
+
 export function buildManifestFileRecord({
   pathname,
   content,

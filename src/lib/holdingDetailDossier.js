@@ -15,6 +15,7 @@ import {
   computeHistoricalYieldBand,
 } from './valuationEngine.js'
 import { isUsableDailyReport } from './dailyReportContract.js'
+import { parseTodayPnl, withTodayPnlCoverage } from './dailyPnlAggregate.js'
 import { computeTargetConsensus } from './targetConsensus.js'
 import { computeInstitutionalStreak } from './institutionalStreak.js'
 import {
@@ -403,7 +404,7 @@ function buildChangeMention(change = null) {
   if (!change || typeof change !== 'object') return ''
   const changePct = toNullableNumber(change?.changePct)
   const price = toNullableNumber(change?.price)
-  const todayPnl = toNullableNumber(change?.todayPnl)
+  const todayPnl = parseTodayPnl(change?.todayPnl)
   const parts = []
   if (price != null) parts.push(`收盤 ${price}`)
   if (changePct != null) {
@@ -420,10 +421,11 @@ function buildChangeMention(change = null) {
 function buildDailyMentionFromReport(report = null, code = '', displayName = '') {
   if (!report || typeof report !== 'object') return null
 
+  const normalizedReport = withTodayPnlCoverage(report)
   const parts = []
-  const changeMatch = (Array.isArray(report?.changes) ? report.changes : []).find(
-    (change) => normalizeCode(change?.code) === code
-  )
+  const changeMatch = (
+    Array.isArray(normalizedReport?.changes) ? normalizedReport.changes : []
+  ).find((change) => normalizeCode(change?.code) === code)
   if (changeMatch) {
     parts.push(buildChangeMention(changeMatch))
   }
@@ -824,14 +826,12 @@ function buildInstitutionalFlow(dossier = null) {
 
   if (series.length === 0) return null
   const windowDays = window.expectedDates.length
-  // total5d MUST equal the sum of the displayed series bars, not a separate
-  // sum-then-round of the raw shares — otherwise per-day rounding makes the
-  // headline (e.g. +3 張) disagree with the bars the user can add up (+5 張)
-  // on the same 5-day window (Codex 股張 adversarial R1 #3). Same rows, one number.
-  // Delegate completeness checking and summing to the canonical helper.
-  const total5d = sumInstitutionalWindowEntries(window, (row) =>
-    sharesToLots(institutionalRowNetShares(row))
-  )
+  // Both daily bars and total5d use unrounded lots (shares / 1000) so the 5-day
+  // total equals the sum of the 5 bars AND matches the chips page
+  // (`aggregateInstitutionalNet`). Summing integer shares first before calling
+  // `sharesToLots` avoids floating-point drift; display rounding happens once
+  // at the print boundary in HoldingDetailPane (`FlowBars`).
+  const total5d = sharesToLots(sumInstitutionalWindowEntries(window, institutionalRowNetShares))
 
   return {
     lastUpdated: series[series.length - 1]?.date || null,

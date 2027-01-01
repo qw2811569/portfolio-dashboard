@@ -9,7 +9,7 @@
  */
 import { describe, it, expect, afterEach } from 'vitest'
 import { createElement } from 'react'
-import { render, cleanup } from '@testing-library/react'
+import { render, screen, cleanup } from '@testing-library/react'
 
 import TradeWizardStep3Preview from '../../src/components/trade/TradeWizardStep3Preview.jsx'
 
@@ -194,5 +194,82 @@ describe('TradeWizardStep3Preview · ROOT-A per-card 市值 honesty', () => {
       afterValue: 95000,
     })
     expect(text).toContain('市值 0')
+  })
+
+  describe('PD-93 A3 · missing buy fee warning', () => {
+    it('shows warning with .trade-action-warning when missingBuyFeeCount > 0', () => {
+      render(
+        <TradeWizardStep3Preview
+          preview={{
+            trades: [
+              { code: '2330', name: '台積電', action: '買進', qty: 100, price: 950 },
+              { code: '2317', name: '鴻海', action: '買進', qty: 100, price: 180 },
+            ],
+            changes: [],
+            after: [],
+            realizedPnl: 0,
+            missingBuyFeeCount: 2,
+          }}
+        />
+      )
+      const note = screen.getByTestId('trade-preview-missing-buy-fee-note')
+      expect(note).toHaveClass('trade-action-warning')
+      expect(note).toHaveTextContent('有 2 筆買進沒填手續費，均價沒算進去')
+    })
+
+    it('對照：missingBuyFeeCount 為 0 時仍不顯示提醒（不變）', () => {
+      render(
+        <TradeWizardStep3Preview
+          preview={{
+            trades: [
+              { code: '2330', name: '台積電', action: '買進', qty: 100, price: 950, fee: 0 },
+            ],
+            changes: [],
+            after: [],
+            realizedPnl: 0,
+            missingBuyFeeCount: 0,
+          }}
+        />
+      )
+      expect(screen.queryByTestId('trade-preview-missing-buy-fee-note')).not.toBeInTheDocument()
+    })
+
+    it('shows warning with count only (no stock codes) in aggregateOnly mode', () => {
+      render(
+        <TradeWizardStep3Preview
+          aggregateOnly
+          preview={{
+            trades: [{ code: '2330', name: '台積電', action: '買進', qty: 100, price: 950 }],
+            changes: [],
+            after: [],
+            realizedPnl: 0,
+            missingBuyFeeCount: 2,
+          }}
+        />
+      )
+      const note = screen.getByTestId('trade-preview-missing-buy-fee-note')
+      expect(note).toHaveTextContent('有 2 筆買進沒填手續費，均價沒算進去')
+      expect(note.textContent).not.toContain('2330')
+      expect(note.textContent).not.toContain('2317')
+    })
+
+    it('still shows warning on a blocked batch', () => {
+      render(
+        <TradeWizardStep3Preview
+          blockReason="賣出超過持有"
+          preview={{
+            trades: [{ code: '2330', name: '台積電', action: '買進', qty: 100, price: 950 }],
+            changes: [],
+            after: [],
+            blockReasons: ['賣出超過持有'],
+            realizedPnl: null,
+            missingBuyFeeCount: 1,
+          }}
+        />
+      )
+      expect(screen.getByTestId('trade-preview-missing-buy-fee-note')).toHaveTextContent(
+        '有 1 筆買進沒填手續費，均價沒算進去'
+      )
+    })
   })
 })

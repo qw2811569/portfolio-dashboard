@@ -7,6 +7,7 @@ import {
   EventCorrelations,
   HoldingsChanges,
 } from '../../src/components/reports/DailyReportSections.jsx'
+import { sanitizeDailyReportForHoldings } from '../../src/lib/dailyReportVisibility.js'
 
 function getPnlText(code) {
   const row = screen.getByTestId(`holdings-changes-match-card-${code}`)
@@ -53,5 +54,25 @@ describe('components/reports/DailyReportSections', () => {
     expect(getPnlText('NEG0')).toBe('+0')
     expect(getPnlText('POS0')).toBe('+0')
     expect(getPnlText('REAL')).toBe('-12.345')
+  })
+
+  it('PD-93 fix-2: renders "—" for legacy fake-zero rows and "+0" for genuine flat rows after sanitizeDailyReportForHoldings', () => {
+    const legacyReport = {
+      date: '2026/05/12',
+      totalTodayPnl: 0,
+      changes: [
+        { code: '2330', name: '台積電', price: 950, change: 0, changePct: 0, todayPnl: 0 },
+        { code: '2317', name: '鴻海', price: 180, change: null, changePct: null, todayPnl: 0 },
+      ],
+    }
+    const sanitized = sanitizeDailyReportForHoldings(legacyReport, [
+      { code: '2330', name: '台積電' },
+      { code: '2317', name: '鴻海' },
+    ])
+    render(<HoldingsChanges changes={sanitized.changes} viewMode="retail" />)
+    fireEvent.click(screen.getByTestId('holdings-changes-filter-chip-all'))
+
+    expect(getPnlText('2330')).toBe('+0')
+    expect(getPnlText('2317')).toBe('—')
   })
 })

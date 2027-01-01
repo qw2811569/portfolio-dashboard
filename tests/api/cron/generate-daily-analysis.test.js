@@ -1207,6 +1207,85 @@ describe('api/cron/generate-daily-analysis', () => {
     expect(writeLastSuccessImpl).not.toHaveBeenCalled()
   })
 
+  it('PD-101 S3: unblocks immediately when running marker belongs to a dead local pid, and writes pid+hostname', async () => {
+    const os = await import('node:os')
+    const { generateDailyAnalyses } = await import('../../../api/cron/generate-daily-analysis.js')
+    const loadActivePortfolioIdsFn = vi.fn(async () => ['me'])
+    const loadHistory = vi.fn(async () => [])
+    const loadFixedData = vi.fn(async () => ({ ok: false, failureCode: 'close_prices_missing' }))
+    const readLastSuccessImpl = vi.fn(async () => ({
+      job: 'generate-daily-analysis',
+      lastSuccessAt: '2026-06-04T06:30:00.000Z',
+      lastAttemptAt: '2026-06-05T06:29:00.000Z',
+      lastAttemptStatus: 'running',
+      attemptedAt: '2026-06-05T06:29:00.000Z',
+      pid: 99999999,
+      hostname: os.hostname(),
+    }))
+    const writeLastSuccessImpl = vi.fn(async () => undefined)
+
+    const summary = await generateDailyAnalyses({
+      now: RUN_AT_1430_TPE,
+      token: 'blob-token',
+      mode: 'fixed',
+      isTradingDay: () => true,
+      loadActivePortfolioIdsFn,
+      loadHistory,
+      loadFixedData,
+      readLastSuccessImpl,
+      writeLastSuccessImpl,
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    })
+
+    expect(summary.reasons).not.toHaveProperty('concurrent_run_detected')
+    expect(loadActivePortfolioIdsFn).toHaveBeenCalled()
+    expect(writeLastSuccessImpl).toHaveBeenCalledWith(
+      'generate-daily-analysis',
+      null,
+      expect.objectContaining({
+        lastAttemptStatus: 'running',
+        pid: process.pid,
+        hostname: os.hostname(),
+      }),
+      expect.any(Object)
+    )
+  })
+
+  it('[原本就對、不能弄壞] PD-101 S3: still blocks with concurrent_run_detected when running marker has live local pid or another host within 10m', async () => {
+    const os = await import('node:os')
+    const { generateDailyAnalyses } = await import('../../../api/cron/generate-daily-analysis.js')
+
+    for (const markerIdentity of [
+      { pid: process.pid, hostname: os.hostname() },
+      { pid: 99999999, hostname: 'other-host.invalid' },
+    ]) {
+      const loadActivePortfolioIdsFn = vi.fn()
+      const readLastSuccessImpl = vi.fn(async () => ({
+        job: 'generate-daily-analysis',
+        lastSuccessAt: '2026-06-04T06:30:00.000Z',
+        lastAttemptAt: '2026-06-05T06:29:00.000Z',
+        lastAttemptStatus: 'running',
+        attemptedAt: '2026-06-05T06:29:00.000Z',
+        ...markerIdentity,
+      }))
+      const writeLastSuccessImpl = vi.fn()
+
+      const summary = await generateDailyAnalyses({
+        now: RUN_AT_1430_TPE,
+        token: 'blob-token',
+        isTradingDay: () => true,
+        loadActivePortfolioIdsFn,
+        readLastSuccessImpl,
+        writeLastSuccessImpl,
+        logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      })
+
+      expect(summary.reasons).toMatchObject({ concurrent_run_detected: 1 })
+      expect(loadActivePortfolioIdsFn).not.toHaveBeenCalled()
+      expect(writeLastSuccessImpl).not.toHaveBeenCalled()
+    }
+  })
+
   it('skips with stale_snapshot when snapshot >24h old', async () => {
     const { generateDailyAnalyses } = await import('../../../api/cron/generate-daily-analysis.js')
     const staleUploadedAt = new Date(RUN_AT_1430_TPE.getTime() - 25 * 60 * 60 * 1000).toISOString()
@@ -4137,4 +4216,128 @@ describe('daily-holdings-corrupt/local-production', () => {
       }
     }
   )
+
+  it('PD-96 B7: ranks cost-only holding above smaller priced holdings without printing cost as 市值', async () => {
+    const { generateDailyAnalysisForPortfolio } =
+      await import('../../../api/cron/generate-daily-analysis.js')
+    const requestAnalyze = vi.fn(async () => ({ rawText: createAiText(), mode: 'non-stream' }))
+    const saveReport = vi.fn()
+    // 8 holdings in holdings-v2 so buildHoldingPrompt (maxChars=2200, maxEntries=5) must rank and drop.
+    // 2330 has NO market value and NO price, only cost='1,080' * qty=1000 = 1,080,000 -> MUST survive!
+    // 2454 has NO value, NO price, NO cost -> all three missing -> MUST be dropped last!
+    const holdings = [
+      { code: '2454', name: '聯發科', type: '股票', qty: 10, cost: '—', price: '—', value: '—' },
+      { code: '2317', name: '鴻海', type: '股票', qty: 100, cost: 100, price: 110, value: 11000 },
+      { code: 'T001', name: '測試甲', type: '股票', qty: 100, cost: 200, price: 210, value: 21000 },
+      { code: 'T002', name: '測試乙', type: '股票', qty: 100, cost: 180, price: 190, value: 19000 },
+      { code: 'T003', name: '測試丙', type: '股票', qty: 100, cost: 160, price: 170, value: 17000 },
+      { code: 'T004', name: '測試丁', type: '股票', qty: 100, cost: 140, price: 150, value: 15000 },
+      { code: 'T005', name: '測試戊', type: '股票', qty: 100, cost: 120, price: 130, value: 13000 },
+      {
+        code: '2330',
+        name: '台積電',
+        type: '股票',
+        qty: 1000,
+        cost: '1,080',
+        price: null,
+        value: '',
+      },
+    ]
+    const dossiers = holdings.map((h) => ({
+      code: h.code,
+      name: h.name,
+      stockMeta: { code: h.code, name: h.name, strategy: '成長', industry: '半導體' },
+      meta: { code: h.code, name: h.name, strategy: '成長', industry: '半導體' },
+      position: { qty: h.qty, cost: h.cost, price: h.price, value: h.value },
+      thesis: {
+        statement: `${h.name} 測試核心論點，長句測試用來確保 compact dossier 超過字數預算`,
+        direction: 'long',
+        conviction: 'high',
+      },
+      fundamentals: { revenueMonth: '2026/05', revenueYoY: 12.5, eps: 5.5, grossMargin: 45 },
+      targets: [],
+      events: [
+        {
+          id: `e-${h.code}-1`,
+          date: '2026/06/10',
+          title: `${h.name} 法說會追蹤事件`,
+          status: 'pending',
+        },
+        {
+          id: `e-${h.code}-2`,
+          date: '2026/06/15',
+          title: `${h.name} 月營收公告觀察`,
+          status: 'pending',
+        },
+      ],
+      brainContext: {
+        matchedRules: [{ text: `${h.name} 紀律檢核條目一` }, { text: `${h.name} 紀律檢核條目二` }],
+      },
+      finmind: {
+        institutional: [{ date: '2026-06-05', foreign: 100 }],
+        valuation: [{ date: '2026-06-05', per: 20 }],
+        margin: [{ date: '2026-06-05', marginBalance: 1000 }],
+        shareholding: [{ date: '2026-06-05', foreignShareRatio: 60 }],
+      },
+      freshness: { fundamentals: 'fresh', targets: 'fresh', events: 'fresh', research: 'fresh' },
+    }))
+    const storage = createStorage({
+      'pf-me-holdings-v2': holdings,
+      'pf-me-holding-dossiers-v1': dossiers,
+    })
+
+    await generateDailyAnalysisForPortfolio('me', {
+      now: RUN_AT_1430_TPE,
+      storage,
+      history: [],
+      loadMarketQuotes: vi.fn(async () => ({
+        quotes: {
+          2317: { price: 110, yesterday: 109, change: 1, changePct: 0.91 },
+          T001: { price: 210, yesterday: 208, change: 2, changePct: 0.96 },
+          T002: { price: 190, yesterday: 189, change: 1, changePct: 0.53 },
+          T003: { price: 170, yesterday: 169, change: 1, changePct: 0.59 },
+          T004: { price: 150, yesterday: 149, change: 1, changePct: 0.67 },
+          T005: { price: 130, yesterday: 129, change: 1, changePct: 0.77 },
+        },
+        marketDate: '2026-06-05',
+      })),
+      loadMarketContext: vi.fn(async () => ''),
+      requestAnalyze,
+      saveReport,
+      fetchDossierData: createFinMindDossierLoader(),
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    })
+
+    expect(requestAnalyze).toHaveBeenCalled()
+    const userPrompt = String(requestAnalyze.mock.calls[0]?.[0]?.userPrompt || '')
+    const holdingsMatch = userPrompt.match(/<portfolio_holdings>([\s\S]*?)<\/portfolio_holdings>/)
+    expect(holdingsMatch).not.toBeNull()
+    const holdingsSection = holdingsMatch?.[1] || ''
+    // Independently count complete <holding>...</holding> blocks in <portfolio_holdings>
+    const completeHoldingCodes = [
+      ...holdingsSection.matchAll(/<holding code="([^"]+)"[\s\S]*?<\/holding>/g),
+    ].map((match) => match[1])
+    // 2330 ranked high by cost*qty=1,080,000 and kept in the holding dossier section
+    expect(completeHoldingCodes).toContain('2330')
+    expect(holdingsSection).toContain('<holding code="2330" name="台積電"')
+    // 2454 (all 3 missing) is dropped and named inside the prompt budget omission line itself
+    expect(completeHoldingCodes).not.toContain('2454')
+    expect(holdingsSection).not.toContain('<holding code="2454" name="聯發科"')
+    const budgetLine = holdingsSection
+      .split('\n')
+      .find((line) => line.startsWith('【prompt budget】'))
+    expect(budgetLine).toBeDefined()
+    const countMatch = budgetLine?.match(/已省略較小部位(\d+)檔，僅保留最大部位(\d+)檔/)
+    expect(countMatch).not.toBeNull()
+    const omittedCount = Number.parseInt(countMatch?.[1] || '', 10)
+    const retainedCount = Number.parseInt(countMatch?.[2] || '', 10)
+    expect(retainedCount).toBe(completeHoldingCodes.length)
+    expect(omittedCount).toBe(holdings.length - completeHoldingCodes.length)
+    expect(omittedCount).toBeGreaterThanOrEqual(3)
+    expect(budgetLine).toContain('略過：')
+    expect(budgetLine?.split('略過：')[1] || '').toContain('聯發科')
+    // MUST NOT print cost*qty (1080000) as 市值 anywhere in the entire userPrompt
+    expect(userPrompt).not.toContain('市值:1080000')
+    expect(userPrompt).not.toContain('市值: 1080000')
+  })
 })

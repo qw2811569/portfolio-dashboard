@@ -3,6 +3,7 @@ import { dedupeTargetObservations, targetFirmIdentity } from '../src/lib/targetR
 import { parseTargetReportDay } from '../src/lib/targetEligibility.js'
 import { withApiAuth } from './_lib/auth-middleware.js'
 import { normalizeAnalystTargetItems, parseAnalystSourceUrl } from './_lib/analyst-target-report.js'
+import { hasUsableTargetPrice } from './_lib/target-price-snapshot.js'
 import { createHash } from 'crypto'
 import { SaxesParser } from 'saxes'
 import { CHAR, NAME_CHAR, NAME_START_CHAR, S as XML_S } from 'xmlchars/xml/1.0/ed5.js'
@@ -802,6 +803,28 @@ function normalizeTargetDetails(item, insight) {
   }
 }
 
+export const ALL_TARGET_SOURCES_FAILED_CODE = 'ALL_TARGET_SOURCES_FAILED'
+
+export function hasHealthyRssSource(rssSourceHealth) {
+  if (!rssSourceHealth || rssSourceHealth.status !== 'fetched') return false
+  const sources = Array.isArray(rssSourceHealth.sources) ? rssSourceHealth.sources : []
+  const failed = Array.isArray(rssSourceHealth.failed) ? rssSourceHealth.failed : []
+  return sources.length > 0 && failed.length < sources.length
+}
+
+// When every RSS query fails (or throws), only an actual positive target price (report or aggregate)
+// proves the refresh succeeded — never trust an empty answer from other sources without RSS corroboration.
+export function assertAnalystSourcesAvailable(payload, code = '') {
+  if (hasHealthyRssSource(payload?.rssSourceHealth)) return payload
+  if (hasUsableTargetPrice(payload)) return payload
+  const stockCode = String(code || payload?.query?.code || '').trim() || 'unknown'
+  const error = new Error(`[analyst-reports] ${stockCode} all target-price sources failed`)
+  error.code = ALL_TARGET_SOURCES_FAILED_CODE
+  error.status = 503
+  error.rssSourceHealth = payload?.rssSourceHealth ?? null
+  throw error
+}
+
 // `options` is not reachable from the HTTP body (the handler and the VM worker pass `input` only); tests use
 // `rssSources` to replay retired feeds through the real fetch path.
 export async function runAnalystReportsPipeline(input = {}, { rssSources = null } = {}) {
@@ -876,6 +899,10 @@ export async function runAnalystReportsPipeline(input = {}, { rssSources = null 
   } catch {
     cnyesPayload = null
   }
+
+  const rssSourceHealth = rssPayload
+    ? rssPayload.rssSourceHealth
+    : { status: 'skipped', sources: [], failed: [] }
 
   const rssTargets = (rssPayload?.items || []).filter(
     (item) => Number.isFinite(item.target) && item.target > 0
@@ -991,9 +1018,7 @@ export async function runAnalystReportsPipeline(input = {}, { rssSources = null 
   // and the aggregate branches spread other payloads, so RSS health cannot ride inside either (#1066).
   return {
     ...payload,
-    rssSourceHealth: rssPayload
-      ? rssPayload.rssSourceHealth
-      : { status: 'skipped', sources: [], failed: [] },
+    rssSourceHealth,
   }
 }
 
@@ -1258,6 +1283,7 @@ async function handler(req, res) {
         // A genuine VM failure (job status 'failed', or the VM was unreachable so no job was created) — local
         // fallback is correct here and does NOT duplicate, because the VM will not produce a result.
         payload = await runAnalystReportsPipeline({ ...input, code, name, portfolio })
+        assertAnalystSourcesAvailable(payload, code)
         try {
           await writeAnalystReportsSnapshot(code, payload)
         } catch {
@@ -1268,6 +1294,7 @@ async function handler(req, res) {
       }
     } else {
       payload = await runAnalystReportsPipeline({ ...input, code, name, portfolio })
+      assertAnalystSourcesAvailable(payload, code)
       if (refresh && portfolio?.compliance_mode === 'insider') {
         res.setHeader('x-analyst-reports-policy', 'insider-local')
       }
@@ -1279,6 +1306,15 @@ async function handler(req, res) {
     res.setHeader('x-target-price-count', String(payload.targetPriceCount || 0))
     return res.status(200).json(normalizeAnalystTargetItems(payload))
   } catch (err) {
+    if (err?.code === ALL_TARGET_SOURCES_FAILED_CODE) {
+      return res.status(503).json({
+        ok: false,
+        code: err.code,
+        error: '公開報告索引抓取失敗',
+        detail: err.message,
+        rssSourceHealth: err.rssSourceHealth,
+      })
+    }
     return res.status(500).json({ error: '公開報告索引抓取失敗', detail: err.message })
   }
 }

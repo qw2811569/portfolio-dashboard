@@ -6,6 +6,11 @@
 // `portfolio_done` IPC frame.
 
 import { isTradingDay } from '../../../src/lib/market.js'
+import {
+  nextTradingDay as nextHpiTradingDay,
+  previousTradingDay as previousHpiTradingDay,
+  tradingDaysBetween as hpiTradingDaysBetween,
+} from '../hpi-trading-days.js'
 import { hashRecord } from '../jcs.js'
 import {
   CALC_VERSION,
@@ -51,7 +56,6 @@ export const MAX_AUTHORITY_RESTARTS = 2
 export const MAX_REVISION_RESTARTS = 3
 export const REVISION_ATTEMPT_ALERT_THRESHOLD = 3
 const CHAIN_BOUND = 64
-const CALENDAR_BOUND_DAYS = 45
 
 /** PD-8: the typed detail of a FinMind maintenance deferral (receipt detail / storage_error row) */
 function maintenanceDetail({ resumeAt }) {
@@ -82,33 +86,19 @@ class RevisionRestart extends Error {
   }
 }
 
-const addDays = (date, n) =>
-  new Date(Date.parse(`${date}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10)
+const createRunnerBoundError = (message) => new RunnerBug(message)
 /** the next trading day strictly after `date` (bounded: the calendar never has 45 closed days in a row) */
 export function nextTradingDay(date, calendar = isTradingDay) {
-  for (let i = 1; i <= CALENDAR_BOUND_DAYS; i += 1) {
-    const candidate = addDays(date, i)
-    if (calendar(candidate)) return candidate
-  }
-  throw new RunnerBug(`no trading day within ${CALENDAR_BOUND_DAYS} days after ${date}`)
+  return nextHpiTradingDay(date, calendar, { createBoundError: createRunnerBoundError })
 }
 export function previousTradingDay(date, calendar = isTradingDay) {
-  for (let i = 1; i <= CALENDAR_BOUND_DAYS; i += 1) {
-    const candidate = addDays(date, -i)
-    if (calendar(candidate)) return candidate
-  }
-  throw new RunnerBug(`no trading day within ${CALENDAR_BOUND_DAYS} days before ${date}`)
+  return previousHpiTradingDay(date, calendar, { createBoundError: createRunnerBoundError })
 }
 /** the economic dates of a generation: trading days in [start, end] */
 export function tradingDaysBetween(start, end, calendar = isTradingDay) {
-  const out = []
-  if (!(start <= end)) return out
-  let d = calendar(start) ? start : nextTradingDay(start, calendar)
-  while (d <= end) {
-    out.push(d)
-    d = nextTradingDay(d, calendar)
-  }
-  return out
+  return hpiTradingDaysBetween(start, end, calendar, {
+    createBoundError: createRunnerBoundError,
+  })
 }
 const isoAt = (ms) => new Date(ms).toISOString()
 const maxIso = (a, b) => (Date.parse(a) >= Date.parse(b) ? a : b)
@@ -391,9 +381,12 @@ export async function runPortfolio(input) {
     const chainNodes = []
     const chainSet = new Set([G])
     let current = ctx.plan
-    for (let depth = 1; predecessorOf(current) !== null; depth += 1) {
-      if (depth > CHAIN_BOUND) throw new RunnerBug('predecessor chain exceeds the bound')
+    for (let depth = 1; ; depth += 1) {
       const planHash = predecessorOf(current)
+      if (planHash === null) break
+      if (chainSet.has(planHash))
+        throw new RunnerBug(`predecessor chain cycle: ${planHash} appears more than once`)
+      if (depth > CHAIN_BOUND) break
       const read = await readPlan(planHash)
       if (!read.payload)
         throw new RunnerBug(`dangling lineage: ${planHash} named as a predecessor does not resolve`)

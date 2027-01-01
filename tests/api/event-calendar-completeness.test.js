@@ -4,6 +4,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { buildEmptyTpexExRightsPayload } from '../fixtures/tpex-ex-rights-empty.js'
 import eventCalendarHandler, {
   buildDgbasMacroCalendarEvents,
   buildFinMindDividendEventsFromRows,
@@ -287,6 +288,14 @@ function createFixtureFetch({ modeBySource = {}, fixtures = {} } = {}) {
             : [],
         }),
       }
+    }
+    if (url.includes('TWT49U')) {
+      const body = JSON.stringify({ stat: '很抱歉，沒有符合條件的資料!' })
+      return { ok: true, status: 200, text: async () => body, json: async () => JSON.parse(body) }
+    }
+    if (url.includes('exDailyQ')) {
+      const body = JSON.stringify(buildEmptyTpexExRightsPayload(url))
+      return { ok: true, status: 200, text: async () => body, json: async () => JSON.parse(body) }
     }
     return { ok: false, status: 404, text: async () => '' }
   })

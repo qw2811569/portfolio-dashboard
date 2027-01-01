@@ -2,6 +2,7 @@ import { createElement as h } from 'react'
 import { displayPortfolioName } from '../../lib/portfolioDisplay.js'
 import { formatPortfolioReturnPct, isUnpricedAggregate } from '../../lib/holdingDisplayMetrics.js'
 import { formatLeftOutNote } from '../../lib/dayValuation.js'
+import { formatDifferentQuoteDatesReason } from '../../lib/portfolioHeadlineEnvelope.js'
 import {
   parseFormattedNumber,
   roundForSignedDisplay,
@@ -57,12 +58,18 @@ function formatSignedWholeNumber(value, locale = undefined) {
 // 「合計市值 0」; a partial group silently understated. Show — when nothing is priced, and disclose
 // the excluded count when only some are priced. Explicit finite-guard (no `Number(x) || 0`).
 function formatDuplicateGroupValueText(item) {
-  const missing = Number.isFinite(item?.missingPriceCount) ? item.missingPriceCount : 0
+  const missingPrice = Number.isFinite(item?.missingPriceCount) ? item.missingPriceCount : 0
+  const invalidQty = Number.isFinite(item?.invalidQtyCount) ? item.invalidQtyCount : 0
   const value = toNullableNumber(item?.totalValue)
-  if (missing > 0 && !(value > 0)) return '合計市值 —'
-  const valueText = Math.round(value ?? 0).toLocaleString()
-  return missing > 0
-    ? `合計已知市值 ${valueText}（${missing} 檔缺價未計入）`
+  if (value == null || (missingPrice > 0 && invalidQty === 0 && !(value > 0))) {
+    return '合計市值 —'
+  }
+  const valueText = Math.round(value).toLocaleString()
+  const omittedParts = []
+  if (missingPrice > 0) omittedParts.push(`${missingPrice} 檔缺價未計入`)
+  if (invalidQty > 0) omittedParts.push(`${invalidQty} 檔股數讀不到未計入`)
+  return omittedParts.length > 0
+    ? `合計已知市值 ${valueText}（${omittedParts.join('、')}）`
     : `合計市值 ${valueText}`
 }
 
@@ -141,6 +148,8 @@ export function OverviewHeader({
   portfolioCount,
   totalValue,
   totalPnl,
+  pnlReason = null,
+  quoteDates = [],
   // SWEEP-41: true when no portfolio has any priced value — overview total P&L is unknown, not 0.
   allUnpriced = false,
   missingCostCount = 0,
@@ -381,10 +390,29 @@ export function OverviewHeader({
           }),
           h(MetricCard, {
             label: '總損益',
-            value: allUnpriced || totalPnl == null ? '—' : formatSignedWholeNumber(totalPnl),
-            tone: allUnpriced || totalPnl == null ? 'muted' : totalPnl >= 0 ? 'up' : 'down',
+            value:
+              allUnpriced || totalPnl == null || pnlReason === 'different-dates'
+                ? '—'
+                : formatSignedWholeNumber(totalPnl),
+            tone:
+              allUnpriced || totalPnl == null || pnlReason === 'different-dates'
+                ? 'muted'
+                : totalPnl >= 0
+                  ? 'up'
+                  : 'down',
           })
         ),
+        pnlReason === 'different-dates'
+          ? h(
+              'div',
+              {
+                'data-testid': 'overview-different-dates-note',
+                className: 'text-xs',
+                style: { color: C.textMute, marginTop: 4 },
+              },
+              formatDifferentQuoteDatesReason(quoteDates)
+            )
+          : null,
         missingCostCount > 0
           ? h(
               'div',
@@ -618,11 +646,11 @@ export function DuplicateHoldings({ holdings }) {
           h(
             'div',
             { style: { display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 4 } },
-            item.portfolios.map((portfolio) =>
+            item.portfolios.map((portfolio, legIndex) =>
               h(
                 'span',
                 {
-                  key: `${item.code}-${portfolio.id}`,
+                  key: `${item.code}-${portfolio.id}-${legIndex}`,
                   style: {
                     // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
                     fontSize: 11,
@@ -645,7 +673,7 @@ export function DuplicateHoldings({ holdings }) {
                 `${displayPortfolioName(portfolio)} · ${(() => {
                   const qtyNum = parseFormattedNumber(portfolio.qty)
                   return qtyNum == null ? '股數讀不到' : `${qtyNum.toLocaleString('zh-TW')} 股`
-                })()} · ${portfolio.hasMissingPrice ? '—' : formatSignedWholeNumber(portfolio.pnl, 'zh-TW')}`
+                })()} · ${portfolio.hasMissingPrice || portfolio.hasInvalidQty ? '—' : formatSignedWholeNumber(portfolio.pnl, 'zh-TW')}`
               )
             )
           )
@@ -782,6 +810,8 @@ export function OverviewPanel({
   portfolioCount,
   totalValue,
   totalPnl,
+  pnlReason = null,
+  quoteDates = [],
   portfolios,
   tradeLog = [],
   activePortfolioId,
@@ -849,17 +879,23 @@ export function OverviewPanel({
     (sum, portfolio) => sum + (portfolio?.invalidQtyCount || 0),
     0
   )
+  const isDifferentDates = pnlReason === 'different-dates'
+  const rawQuoteCoverage = sumQuoteCoverage(portfolioList)
+  const effectiveQuoteCoverage =
+    isDifferentDates && rawQuoteCoverage ? { ...rawQuoteCoverage, day: null } : rawQuoteCoverage
   return h(
     'div',
     null,
     h(OverviewHeader, {
       portfolioCount,
       totalValue,
-      totalPnl,
+      totalPnl: isDifferentDates ? null : totalPnl,
+      pnlReason: isDifferentDates ? 'different-dates' : null,
+      quoteDates: isDifferentDates ? quoteDates : [],
       allUnpriced: overviewAllUnpriced,
       missingCostCount: totalMissingCostCount,
       invalidQtyCount: totalInvalidQtyCount,
-      quoteCoverage: sumQuoteCoverage(portfolioList),
+      quoteCoverage: effectiveQuoteCoverage,
       watchlistCount,
       staleStatus,
       missingTargetCount,

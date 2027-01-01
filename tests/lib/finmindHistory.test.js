@@ -328,3 +328,27 @@ it('#1478 optional legacy failure does not contaminate required healthy datasets
   expect(result.coreConfirmed).toBe(true)
   expect(result.coverage[0].datasets.shareholding.status).toBe('pending')
 })
+
+it('PD-96 M3: legacy corrupted financials quarter omits Revenue from failure-row history values', () => {
+  const legacyBrokenQuarter = {
+    date: '2025-12-31',
+    quarter: '2025Q4',
+    statementPeriodMode: 'reported-unverified',
+    monthlyRevenueQuarterSum: 100_000,
+    reportedRevenue: 300_000,
+    Revenue: 100_000,
+    GrossProfit: 120_000,
+    EPS: 3.5,
+    statementWarnings: ['revenue-period-mismatch:300000:100000:4'],
+  }
+  const merged = mergeFinmindHistory(
+    { financials: [legacyBrokenQuarter] },
+    { financials: [] },
+    { financials: failure('quota-exceeded') },
+    '2330'
+  )
+  const [row] = buildFinmindFailureRows([{ code: '2330', finmind: merged }])
+  expect(row.dataset).toBe('financials')
+  expect(row.history?.values.some((text) => text.startsWith('營收:'))).toBe(false)
+  expect(row.history?.values).toContain('每股盈餘: 3.5')
+})

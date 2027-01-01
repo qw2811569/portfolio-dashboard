@@ -1,14 +1,20 @@
 // @ts-check
+import os from 'node:os'
 import { readTargetEligibility } from '../../src/lib/targetEligibility.js'
 import { buildInternalAuthHeaders } from '../_lib/auth-middleware.js'
 import { getPrivateBlobToken } from '../_lib/blob-tokens.js'
+import { isLockStale } from '../_lib/cron-lock.js'
 import { withUpstreamTimeout } from '../_lib/upstream-timeout.js'
 import { PORTFOLIO_STATE_FIELD_SPECS } from '../_lib/daily-snapshot.js'
 import { readLastSuccess, writeLastSuccess } from '../_lib/last-success-store.js'
 import { loadLocalEnvIfPresent } from '../_lib/local-env.js'
 import { getPortfolioPolicy, signAuthClaim } from '../_lib/portfolio-policy.js'
 import { resolveInternalApiOrigin } from '../_lib/signed-url.js'
-import { readRecentAnalysisHistory, saveAnalysisHistoryReport } from '../_lib/analysis-history.js'
+import {
+  adoptUnindexedAnalysisHistoryReport,
+  readRecentAnalysisHistory,
+  saveAnalysisHistoryReport,
+} from '../_lib/analysis-history.js'
 import {
   listSnapshotPortfolioStateObjects,
   readSnapshotPortfolioStateObject,
@@ -86,6 +92,7 @@ import { loadSharedResearchPacket, selectSharedResearchRecords } from '../_lib/s
 import { loadFixedMarketNoteData } from '../_lib/fixed-market-note-data.js'
 import { compareDailyReportsByCanonicalPriority } from '../../src/lib/dailyReportContract.js'
 import {
+  FIXED_DAILY_REPORT_FORMAT,
   buildFixedClosingReport,
   compareFixedClosingReports,
   evaluateFixedClosingCoverage,
@@ -126,11 +133,14 @@ import {
 import { formatPersonaContext } from '../../src/lib/personaEngine.js'
 import { formatPortfolioNotesContext, pfKey } from '../../src/lib/portfolioUtils.js'
 import { projectStoredPortfolioTargetDates } from '../../src/lib/portfolioReadings.js'
+import { parseFormattedNumber } from '../../src/lib/numericUtils.js'
 import {
   buildBudgetedBrainContext,
   buildBudgetedCoverageContext,
   buildBudgetedHoldingSummary,
+  comparePromptWeightDesc,
   formatRecentLessons,
+  resolveHoldingPromptWeight,
 } from '../../src/lib/promptBudget.js'
 import { normalizeDailyReportEntry } from '../../src/lib/reportUtils.js'
 import {
@@ -652,8 +662,7 @@ function createDossierByCode({
         qty: holding.qty,
         cost: holding.cost,
         price: resolveHoldingPrice(holding),
-        // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-        value: Number(holding.value) || 0,
+        value: parseFormattedNumber(holding.value),
         pnl: getHoldingUnrealizedPnl(holding),
         pct: getHoldingReturnPct(holding),
       },
@@ -1962,7 +1971,24 @@ export async function generateFixedDailyAnalysisForPortfolio(
   }
 
   const loadedAny = /** @type {any} */ (loaded)
-  const existing = findBestTodayReport(history, dateSlash)
+  const targetStage = coverage.isConfirmed ? 't1-confirmed' : 't0-preliminary'
+  let effectiveHistory = history
+  if (saveReport === saveAnalysisHistoryReport) {
+    const adoption = await adoptUnindexedAnalysisHistoryReport(
+      {
+        date: dateSlash,
+        portfolioId,
+        analysisStage: targetStage,
+        reportFormat: FIXED_DAILY_REPORT_FORMAT,
+      },
+      { now, logger }
+    )
+    if (adoption.adopted) {
+      effectiveHistory =
+        adoption.reports.length > 0 ? adoption.reports : [adoption.adopted, ...history]
+    }
+  }
+  const existing = findBestTodayReport(effectiveHistory, dateSlash)
   const reportId = existing && isFixedFormatDailyReport(existing) ? existing.id : now.getTime()
   const candidate = buildFixedClosingReport({
     dataDate: todayMarketDate,
@@ -1988,7 +2014,7 @@ export async function generateFixedDailyAnalysisForPortfolio(
     eventsGeneratedDate: loadedAny.eventsGeneratedDate ?? null,
     eventsStatus: loaded.eventsStatus,
     eventsCoverage: loadedAny.eventsCoverage ?? null,
-    analysisStage: coverage.isConfirmed ? 't1-confirmed' : 't0-preliminary',
+    analysisStage: targetStage,
     analysisStatus: coverage.isConfirmed ? 'succeeded' : 'partial',
     id: reportId,
     time: formatTaipeiClockHHMM(now),
@@ -2056,6 +2082,23 @@ function isConcurrentRunActive(marker = null, now = new Date()) {
 
   const nowMs = new Date(now).getTime()
   if (!Number.isFinite(nowMs)) return false
+
+  const hasPid = typeof marker.pid === 'number' && Number.isInteger(marker.pid) && marker.pid > 0
+  const hostname = typeof marker.hostname === 'string' ? marker.hostname.trim() : ''
+  if (hasPid && hostname) {
+    return !isLockStale(
+      {
+        pid: marker.pid,
+        hostname,
+        acquiredAt: attemptMs,
+        expiresAt: attemptMs + CONCURRENT_RUN_WINDOW_MS,
+        token: '',
+        name: CRON_JOB,
+      },
+      nowMs
+    )
+  }
+
   return attemptMs > nowMs - CONCURRENT_RUN_WINDOW_MS
 }
 
@@ -2078,6 +2121,8 @@ async function writeDailyAnalysisAttemptMarker({
   previousMarker = null,
   token,
   now = new Date(),
+  pid = process.pid,
+  hostname = os.hostname(),
   writeLastSuccessImpl = writeLastSuccess,
   logger = console,
 } = {}) {
@@ -2088,6 +2133,8 @@ async function writeDailyAnalysisAttemptMarker({
     lastAttemptAt: attemptedAt,
     lastAttemptStatus: 'running',
     attemptedAt,
+    pid,
+    hostname,
     expectedCadence: 'weekday-daily',
   }
   try {
@@ -2357,6 +2404,15 @@ function buildReversalContext({ holdings = [], reversalConditions = {} } = {}) {
     .join('\n')}`
 }
 
+function resolveDailyDossierPromptWeight(dossier, change = null) {
+  return resolveHoldingPromptWeight({
+    value: dossier?.position?.value,
+    price: parseFormattedNumber(change?.price) ?? dossier?.position?.price,
+    cost: dossier?.position?.cost,
+    qty: dossier?.position?.qty,
+  })
+}
+
 function buildHoldingPrompt({
   dossiers = [],
   changes = [],
@@ -2380,10 +2436,7 @@ function buildHoldingPrompt({
       key: dossier.code,
       code: dossier.code,
       name: dossier.name,
-      weight:
-        Number(dossier?.position?.value) ||
-        // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-        Number(change?.price || 0) * Number(dossier?.position?.qty || 0),
+      weight: resolveDailyDossierPromptWeight(dossier, change),
       text,
     }
   })
@@ -2400,10 +2453,7 @@ function buildCoverageContext({ dossiers = [], changes = [] } = {}) {
         key: dossier.code,
         code: dossier.code,
         name: dossier.name,
-        weight:
-          Number(dossier?.position?.value) ||
-          // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-          Number(change?.price || 0) * Number(dossier?.position?.qty || 0),
+        weight: resolveDailyDossierPromptWeight(dossier, change),
         text: [
           dossier?.freshness?.fundamentals ? `財報:${dossier.freshness.fundamentals}` : '',
           dossier?.freshness?.targets ? `目標價:${dossier.freshness.targets}` : '',
@@ -2831,11 +2881,14 @@ export async function generateDailyAnalysisForPortfolio(
     ])
   )
   const orderedCodes = dailyDossiers
-    // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-    .map((dossier) => ({ code: dossier.code, weight: Number(dossier?.position?.value) || 0 }))
+    .map((dossier) => ({
+      code: dossier.code,
+      weight: resolveDailyDossierPromptWeight(dossier),
+    }))
     .sort(
       (left, right) =>
-        right.weight - left.weight || String(left.code).localeCompare(String(right.code))
+        comparePromptWeightDesc(left.weight, right.weight) ||
+        String(left.code).localeCompare(String(right.code))
     )
     .map((entry) => entry.code)
   const crossPortfolioEvents = buildCrossPortfolioEventMatrix({

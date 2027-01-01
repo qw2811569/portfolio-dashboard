@@ -44,6 +44,7 @@ import { formatStaleBadgeRelativeLabel } from '../lib/staleBadge.js'
 import { resolveViewMode, isViewModeEnabled } from '../lib/viewModeContract.js'
 import { normalizeWatchlist, projectWatchlistQuote } from '../lib/watchlistUtils.js'
 import { getHoldingDisplayMetric } from '../lib/holdingDisplayMetrics.js'
+import { readHoldingRowCode } from '../lib/holdings.js'
 import { parseFormattedNumber, toNullableNumber } from '../lib/numericUtils.js'
 import {
   hydrateLegacyPriceCache,
@@ -1413,11 +1414,9 @@ export function usePortfolioDerivedData({
         : Array.isArray(projection.holdings)
           ? projection.holdings
           : []
-      // Mirror normalizeHoldingRow's row admission and code trimming so each normalized row
-      // keeps its own raw unreadable-qty status even for numeric/padded codes or same-code rows.
-      const validRawHoldings = rawHoldingsSource.filter(
-        (item) => item && typeof item === 'object' && String(item.code || '').trim() !== ''
-      )
+      // Reuse normalizeHoldingRow's readHoldingRowCode so each normalized row keeps its own raw
+      // unreadable-qty status even for numeric/padded codes or same-code rows.
+      const validRawHoldings = rawHoldingsSource.filter((item) => readHoldingRowCode(item) !== '')
       const quotedHoldings = applyMarketQuotesToHoldings(
         Array.isArray(holdingsValue) ? holdingsValue : projection.holdings,
         marketPriceCache?.prices
@@ -1425,7 +1424,7 @@ export function usePortfolioDerivedData({
       const rawUnreadableQtyByRowIndex = quotedHoldings.map((item, rowIndex) => {
         const rawRow = validRawHoldings[rowIndex]
         const sameNormalizedCode =
-          rawRow && String(rawRow.code || '').trim() === String(item?.code || '').trim()
+          Boolean(rawRow) && readHoldingRowCode(rawRow) === readHoldingRowCode(item)
         return Boolean(sameNormalizedCode && parseFormattedNumber(rawRow.qty) == null)
       })
       const eventsValue = useLiveState ? currentNewsEvents : projection.newsEvents
@@ -1642,7 +1641,7 @@ export function usePortfolioDerivedData({
         ? portfolio.rawUnreadableQtyByRowIndex
         : []
       ;(portfolio.holdings || []).forEach((item, rowIndex) => {
-        const normalizedCode = String(item?.code || '').trim()
+        const normalizedCode = readHoldingRowCode(item)
         const existing = byCode.get(normalizedCode) || {
           code: normalizedCode,
           name: item.name,

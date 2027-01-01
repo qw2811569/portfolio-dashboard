@@ -237,7 +237,11 @@ describe('summarizeBacktestBatch · accuracy excludes unevaluable unknown rounds
       { correct: true, evaluation: { actualDirection: 'down' }, analysis: { matchedRules: [] } },
       { correct: false, evaluation: { actualDirection: 'flat' }, analysis: { matchedRules: [] } },
       // No FinMind ground truth → actualDirection 'unknown', correct:false but NOT a real miss.
-      { correct: false, evaluation: { actualDirection: 'unknown' }, analysis: { matchedRules: [] } },
+      {
+        correct: false,
+        evaluation: { actualDirection: 'unknown' },
+        analysis: { matchedRules: [] },
+      },
     ]
     const summary = summarizeBacktestBatch(results, { code: '2330', rounds: 4 })
     expect(summary.completed).toBe(4)

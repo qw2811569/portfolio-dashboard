@@ -1382,10 +1382,7 @@ describe('PD-92 · buildInstitutionalFlow 5 trading-day completeness window', ()
   })
 
   it('marks duplicate rows on the same date as unknown and nulls total5d', () => {
-    const rows = [
-      ...ROWS_5,
-      { date: '2026-11-10', foreign: 100_000, investment: 0, dealer: 0 },
-    ]
+    const rows = [...ROWS_5, { date: '2026-11-10', foreign: 100_000, investment: 0, dealer: 0 }]
     const flow = buildFlow(rows)
     expect(flow.total5d).toBeNull()
     expect(flow.presentDays).toBe(4)

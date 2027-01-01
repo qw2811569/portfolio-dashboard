@@ -180,7 +180,8 @@ describe('PD-92 chips single-stock missing day isolation', () => {
       endDate: DAY,
       includePriceSanity: true,
       pauseMs: 0,
-      buildRecord: (code, buildOpts) => buildHoldingChipRecord(code, { ...buildOpts, market: 'otc' }),
+      buildRecord: (code, buildOpts) =>
+        buildHoldingChipRecord(code, { ...buildOpts, market: 'otc' }),
       writeSnapshot: async (_date, payload) => {
         stored = payload
       },

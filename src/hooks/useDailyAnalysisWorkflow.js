@@ -15,10 +15,7 @@ import { API_ENDPOINTS } from '../lib/apiEndpoints.js'
 import { summarizeTodayPnlCoverage } from '../lib/dailyPnlAggregate.js'
 import { formatHoldingDisplayValue, getHoldingDisplayMetric } from '../lib/holdingDisplayMetrics.js'
 import { roundForSignedDisplay, toNullableNumber } from '../lib/numericUtils.js'
-import {
-  INSTITUTIONAL_WINDOW_DAYS,
-  sumInstitutionalNetShares,
-} from '../lib/institutionalUnits.js'
+import { INSTITUTIONAL_WINDOW_DAYS, sumInstitutionalNetShares } from '../lib/institutionalUnits.js'
 import { formatTaipeiClockHHMM, getTaipeiClock } from '../lib/datetime.js'
 import { APP_STATUS_MESSAGES } from '../lib/appMessages.js'
 import {

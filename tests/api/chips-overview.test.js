@@ -632,7 +632,9 @@ describe('POST /api/chips-overview · aggregation happy path', () => {
   it('parallelizes across codes — independent failures do not block siblings', async () => {
     instAdapterMock.fetchInstitutionalFromOfficialSourceResult.mockImplementation(async (code) => {
       if (code === 'BROKEN') throw new Error('upstream 500')
-      return { data: fiveDayInstRows([{ date: '2026-06-10', foreign: 100, investment: 0, dealer: 0 }]) }
+      return {
+        data: fiveDayInstRows([{ date: '2026-06-10', foreign: 100, investment: 0, dealer: 0 }]),
+      }
     })
     marginAdapterMock.fetchMarginFromOfficialSourceResult.mockResolvedValue({
       data: fiveDayMarginWindow('2026-06-10', 1100, 1000),
@@ -1600,10 +1602,13 @@ describe('POST /api/chips-overview · cache-first scenarios', () => {
     // cache-first read: today snapshot absent → live-fetch path.
     chipsSnapshotStoreMock.readChipsSnapshot.mockResolvedValue(null)
     instAdapterMock.fetchInstitutionalFromOfficialSourceResult.mockResolvedValue({
-      data: fiveDayInstRows([
-        { date: today, foreign: 500_000, investment: 0, dealer: 0 },
-        { date: '2026-06-09', foreign: 500_000, investment: 0, dealer: 0 },
-      ], today),
+      data: fiveDayInstRows(
+        [
+          { date: today, foreign: 500_000, investment: 0, dealer: 0 },
+          { date: '2026-06-09', foreign: 500_000, investment: 0, dealer: 0 },
+        ],
+        today
+      ),
     })
     marginAdapterMock.fetchMarginFromOfficialSourceResult.mockResolvedValue({
       data: fiveDayMarginWindow(today, 10000, 10000),
@@ -1717,10 +1722,13 @@ describe('POST /api/chips-overview · cache-first scenarios', () => {
     const today = __internal.todayTaipeiIso()
     chipsSnapshotStoreMock.readChipsSnapshot.mockResolvedValue(null) // force live-fetch → opportunistic merge
     instAdapterMock.fetchInstitutionalFromOfficialSourceResult.mockResolvedValue({
-      data: fiveDayInstRows([
-        { date: today, foreign: 1000, investment: 0, dealer: 0 },
-        { date: '2026-06-09', foreign: 1000, investment: 0, dealer: 0 },
-      ], today),
+      data: fiveDayInstRows(
+        [
+          { date: today, foreign: 1000, investment: 0, dealer: 0 },
+          { date: '2026-06-09', foreign: 1000, investment: 0, dealer: 0 },
+        ],
+        today
+      ),
     })
     marginAdapterMock.fetchMarginFromOfficialSourceResult.mockResolvedValue({
       data: fiveDayMarginWindow(today, 1000, 1000),
@@ -1765,10 +1773,13 @@ describe('POST /api/chips-overview · cache-first scenarios', () => {
     const today = __internal.todayTaipeiIso()
     chipsSnapshotStoreMock.readChipsSnapshot.mockResolvedValue(null)
     instAdapterMock.fetchInstitutionalFromOfficialSourceResult.mockResolvedValue({
-      data: fiveDayInstRows([
-        { date: today, foreign: 1, investment: 0, dealer: 0 },
-        { date: '2026-06-09', foreign: 1, investment: 0, dealer: 0 },
-      ], today),
+      data: fiveDayInstRows(
+        [
+          { date: today, foreign: 1, investment: 0, dealer: 0 },
+          { date: '2026-06-09', foreign: 1, investment: 0, dealer: 0 },
+        ],
+        today
+      ),
     })
     marginAdapterMock.fetchMarginFromOfficialSourceResult.mockResolvedValue({
       data: fiveDayMarginWindow(today, 1, 1),
@@ -1797,10 +1808,13 @@ describe('POST /api/chips-overview · cache-first scenarios', () => {
   it('self-heal matrix: TDCC-only partial stays cached; 法人/融資 failure re-fetches', async () => {
     const today = __internal.todayTaipeiIso()
     instAdapterMock.fetchInstitutionalFromOfficialSourceResult.mockResolvedValue({
-      data: fiveDayInstRows([
-        { date: today, foreign: 1, investment: 0, dealer: 0 },
-        { date: '2026-06-09', foreign: 1, investment: 0, dealer: 0 },
-      ], today),
+      data: fiveDayInstRows(
+        [
+          { date: today, foreign: 1, investment: 0, dealer: 0 },
+          { date: '2026-06-09', foreign: 1, investment: 0, dealer: 0 },
+        ],
+        today
+      ),
     })
     marginAdapterMock.fetchMarginFromOfficialSourceResult.mockResolvedValue({
       data: fiveDayMarginWindow(today, 1, 1),

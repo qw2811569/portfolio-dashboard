@@ -147,8 +147,16 @@ describe('PD-92 institutional 5 trading-day window contract', () => {
 
   it('test 4: official total is honored even when one component is blank (including total = 0)', () => {
     const rows = COMPLETE_5D_ROWS.map((row) => {
-      if (row.date === '2026-11-06') return { date: '2026-11-06', foreign: null, investment: 150_000, dealer: -30_000, total: 20_000 }
-      if (row.date === '2026-11-10') return { date: '2026-11-10', foreign: 0, investment: null, dealer: 0, total: 0 }
+      if (row.date === '2026-11-06')
+        return {
+          date: '2026-11-06',
+          foreign: null,
+          investment: 150_000,
+          dealer: -30_000,
+          total: 20_000,
+        }
+      if (row.date === '2026-11-10')
+        return { date: '2026-11-10', foreign: 0, investment: null, dealer: 0, total: 0 }
       return row
     })
     expect(institutionalRowNetShares(rows[4])).toBe(20_000)

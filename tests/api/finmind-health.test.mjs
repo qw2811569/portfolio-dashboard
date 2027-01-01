@@ -324,6 +324,8 @@ describe('finmind-health cron helpers', () => {
     ['null payload', null],
     ['error payload without tier', { status: 200, msg: 'error' }],
     ['blank level_title', { level_title: '   ' }],
+    ['object level_title', { level_title: {} }],
+    ['boolean level_title', { level_title: true }],
   ])(
     'PD-102 M5: rejects HTTP 200 %s without account tier as check failure (does not write degraded completion)',
     async (_label, body) => {
@@ -339,4 +341,24 @@ describe('finmind-health cron helpers', () => {
       expect(writeHealthMarker).not.toHaveBeenCalled()
     }
   )
+
+  it('PD-102 M5/M8: falls back to level when level_title is empty string and completes as degraded', async () => {
+    const writeHealthMarker = vi.fn(async () => ({ ok: true }))
+    const result = await runFinMindHealthCheck({
+      token: 'test-token',
+      now: new Date('2026-12-30T07:05:00+08:00'),
+      fetchImpl: vi.fn(async () => jsonResponse({ level_title: '', level: 'Free' })),
+      writeHealthMarker,
+    })
+    expect(result.ok).toBe(true)
+    expect(result.levelTitle).toBe('Free')
+    expect(result.markers).toEqual([
+      expect.objectContaining({
+        key: 'finmind-tier-degraded',
+        tier: 'Free',
+        levelTitle: 'Free',
+      }),
+    ])
+    expect(writeHealthMarker).toHaveBeenCalledTimes(1)
+  })
 })

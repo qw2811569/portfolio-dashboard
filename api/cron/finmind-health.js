@@ -30,13 +30,21 @@ function roundDays(value) {
   return Number(value.toFixed(2))
 }
 
-function normalizeLevelTitle(userInfo) {
-  return String(userInfo?.level_title || userInfo?.level || '').trim() || 'unknown'
+function extractScalarTier(value) {
+  if (typeof value === 'string') return value.trim()
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+  return ''
 }
 
-function hasValidAccountTier(userInfo) {
-  if (!userInfo || typeof userInfo !== 'object' || Array.isArray(userInfo)) return false
-  return String(userInfo.level_title ?? userInfo.level ?? '').trim().length > 0
+/**
+ * Single parser for FinMind account tier (`level_title || level`). Accepts only
+ * non-empty strings or finite numbers; objects, booleans, blanks and missing
+ * fields return `null`.
+ */
+export function resolveAccountTier(userInfo) {
+  if (!userInfo || typeof userInfo !== 'object' || Array.isArray(userInfo)) return null
+  const tier = extractScalarTier(userInfo.level_title) || extractScalarTier(userInfo.level)
+  return tier || null
 }
 
 export async function fetchFinMindUserInfo({
@@ -68,11 +76,11 @@ export async function fetchFinMindUserInfo({
 
 export function evaluateFinMindTierHealth(
   userInfo,
-  { now = new Date(), warningDays = DEFAULT_EXPIRY_WARNING_DAYS } = {}
+  { now = new Date(), warningDays = DEFAULT_EXPIRY_WARNING_DAYS, levelTitle = undefined } = {}
 ) {
   const checkedAt = new Date(now).toISOString()
   const fetchedAt = checkedAt
-  const levelTitle = normalizeLevelTitle(userInfo)
+  const resolvedLevelTitle = levelTitle ?? resolveAccountTier(userInfo) ?? 'unknown'
   const expiryRaw = String(userInfo?.BackerInfo?.subscription_expired_date || '').trim()
   const expiryDate = parseTaipeiDateStart(expiryRaw)
   const markers = []
@@ -92,21 +100,21 @@ export function evaluateFinMindTierHealth(
         severity: expired ? 'critical' : 'warning',
         checkedAt,
         fetchedAt,
-        levelTitle,
+        levelTitle: resolvedLevelTitle,
         expiresAt: expiryRaw,
         daysRemaining: roundDays(daysRemaining),
       })
     }
   }
 
-  if (!isHealthyFinMindTier(levelTitle)) {
+  if (!isHealthyFinMindTier(resolvedLevelTitle)) {
     markers.push({
       key: 'finmind-tier-degraded',
       severity: 'critical',
       checkedAt,
       fetchedAt,
-      tier: levelTitle,
-      levelTitle,
+      tier: resolvedLevelTitle,
+      levelTitle: resolvedLevelTitle,
       expiresAt: expiryRaw || null,
     })
   } else if (daysRemaining == null || daysRemaining >= warningDays) {
@@ -116,8 +124,8 @@ export function evaluateFinMindTierHealth(
       severity: 'info',
       checkedAt,
       fetchedAt,
-      tier: levelTitle,
-      levelTitle,
+      tier: resolvedLevelTitle,
+      levelTitle: resolvedLevelTitle,
       expiresAt: expiryRaw || null,
       ...(daysRemaining != null ? { daysRemaining: roundDays(daysRemaining) } : {}),
     })
@@ -135,17 +143,18 @@ export async function runFinMindHealthCheck({
   clock = finmindMaintenanceNow,
 } = {}) {
   const userInfo = await fetchFinMindUserInfo({ token, fetchImpl, clock })
-  if (!hasValidAccountTier(userInfo)) {
+  const levelTitle = resolveAccountTier(userInfo)
+  if (!levelTitle) {
     throw new Error('FinMind user_info failed: missing account tier')
   }
-  const markers = evaluateFinMindTierHealth(userInfo, { now })
+  const markers = evaluateFinMindTierHealth(userInfo, { now, levelTitle })
   for (const marker of markers) {
     await writeHealthMarker(marker, { logger, now })
   }
   return {
     ok: true,
     checkedAt: new Date(now).toISOString(),
-    levelTitle: normalizeLevelTitle(userInfo),
+    levelTitle,
     markerCount: markers.length,
     markers,
   }

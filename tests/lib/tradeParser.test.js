@@ -996,7 +996,7 @@ describe('lib/tradeParser', () => {
     for (const line of [
       '2330 買進 0.5元 100元',
       '2330 買進 股數:null 0.5元 100元',
-      '2330 買進 股數: 0.5元 100元',
+      '2330 買進 股數:— 0.5元 100元',
       '2330 買進 — 0.5元 100元',
       '2330 買進 0股 0.5元 100元',
     ]) {
@@ -1006,6 +1006,13 @@ describe('lib/tradeParser', () => {
         '讀不出股數和成交價'
       )
     }
+
+    // Decimal share count after explicit "股數:" hits the non-integer share guard rather than L785.
+    const decimalQty = parseTradesFromText('2330 買進 股數: 0.5元 100元', FALLBACK)
+    expect(decimalQty.trades).toEqual([])
+    expect(decimalQty.rowWarnings.flatMap((w) => w.issues).join('\n')).toContain(
+      '股數不是整數，請寫成 1000股 950元'
+    )
 
     // With a valid comma-formatted share count ("1,080"), matching price × shares = total still works.
     expect(

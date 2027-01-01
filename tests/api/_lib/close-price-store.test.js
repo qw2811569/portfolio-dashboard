@@ -178,6 +178,23 @@ describe('api/_lib/close-price-store', () => {
     expect(conflict.outcome).toBe('sealed_conflict')
     expect(conflict.sourceRecordHash).toBe(first.sourceRecordHash)
     expect((await readClosePrices(firstPayload.date)).prices['1503'].close).toBe(241.5)
+
+    // Changing only meta.universeCoverage (same prices/date/asOf) still produces sealed_conflict.
+    const differentCoverage = structuredClone(firstPayload)
+    differentCoverage.meta.collectedAt = '2026-06-18T14:07:00.000Z'
+    differentCoverage.meta.universeCoverage = {
+      status: 'partial',
+      missingHoldingsPortfolios: ['p2'],
+      conflictingHoldingsPortfolios: [],
+      unresolvedIdentityCodes: [],
+    }
+    const coverageConflict = await writeClosePricesCreateOnly(
+      differentCoverage.date,
+      differentCoverage
+    )
+    expect(coverageConflict.outcome).toBe('sealed_conflict')
+    expect(coverageConflict.sourceRecordHash).toBe(first.sourceRecordHash)
+    expect((await readClosePrices(firstPayload.date)).meta.universeCoverage).toEqual(COVERAGE)
   })
 
   it('uses the close-price remote key format', () => {

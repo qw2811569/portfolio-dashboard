@@ -434,11 +434,15 @@ export const closePriceStore = createHybridStore({
 })
 
 /** READ normalisation (§2.2): `errors` absent on a legacy snapshot reads as `[]`; the stored bytes are untouched. */
+function normalizeClosePriceErrors(errors) {
+  return Array.isArray(errors) ? errors : []
+}
+
 function normalizeReadPayload(payload) {
   return {
     ...payload,
     basis: payload.basis || 'shioaji-raw',
-    errors: Array.isArray(payload.errors) ? payload.errors : [],
+    errors: normalizeClosePriceErrors(payload.errors),
   }
 }
 
@@ -520,7 +524,7 @@ function canonicalizeClosePriceForComparison(payload) {
       : meta
   return {
     ...payload,
-    errors: Array.isArray(payload.errors) ? payload.errors : [],
+    errors: normalizeClosePriceErrors(payload.errors),
     meta: normalizedMeta,
   }
 }

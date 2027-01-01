@@ -46,6 +46,7 @@ import {
   buildHoldingChipDomain,
   fetchChipDataForCode,
   computeStartDateForTrailingWindow,
+  computeChipsWindowStartDate,
   todayTaipeiIso,
   recordHasUsableCoreSignals,
   FETCH_TIMEOUT_MS,
@@ -621,10 +622,6 @@ async function handler(req, res) {
   }
   const requestedToday = date === serverToday && isTradingDay(date)
   const generatedAt = new Date().toISOString()
-  // 5 trading days fit in ~9 calendar days (one long weekend). TWSE/TPEX range
-  // mode needs BOTH startDate + endDate per
-  // feedback_day_cache_gate_requires_start_end_dates.
-  const startDate = computeStartDateForTrailingWindow(date, 9)
 
   try {
     // --- cache-first. Only a snapshot whose own `date` equals the requested
@@ -771,7 +768,9 @@ async function handler(req, res) {
       build: (code, targetDate) =>
         buildHoldingChipRecord(code, {
           date: targetDate,
-          startDate: computeStartDateForTrailingWindow(targetDate, 9),
+          // TWSE/TPEX range mode needs BOTH startDate + endDate per
+          // feedback_day_cache_gate_requires_start_end_dates.
+          startDate: computeChipsWindowStartDate(targetDate),
           endDate: targetDate,
           includePriceSanity: true,
         }).catch(() => fetchFailedRecord(code)),
@@ -1128,6 +1127,7 @@ export const __internal = {
   fetchChipDataForCode,
   buildHoldingChipRecord,
   computeStartDateForTrailingWindow,
+  computeChipsWindowStartDate,
   recordQuality,
   mergeFreshIntoSnapshot,
   waitForBackgroundMerges: () => Promise.all([...backgroundMerges]),

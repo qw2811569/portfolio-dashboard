@@ -1,6 +1,6 @@
 // @ts-check
 import { formatTaipeiDate } from '../../../src/lib/dataAdapters/twseOfficialUtils.js'
-import { buildHoldingChipDomain, computeStartDateForTrailingWindow } from './build-record.js'
+import { buildHoldingChipDomain, computeChipsWindowStartDate } from './build-record.js'
 
 const memo = new Map()
 const failures = new Map()
@@ -28,7 +28,7 @@ export async function readRetargetDay({ code, date, budget, build, isComplete, d
   if (budget.isExpired()) return null
   const domain = buildHoldingChipDomain(code, {
     date,
-    startDate: computeStartDateForTrailingWindow(date, 9),
+    startDate: computeChipsWindowStartDate(date),
     endDate: date,
     includePriceSanity: true,
   })

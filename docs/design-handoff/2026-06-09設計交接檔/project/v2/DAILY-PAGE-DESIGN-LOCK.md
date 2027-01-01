@@ -689,7 +689,7 @@ walk-back 的 window-exhausted／invalid-request／read-error／invalid-snapshot
   3. 檔數不可讀且無 `changes`（或為空）時，合計可讀則加註「（沒存幾檔沒報價）」，合計不可讀則印「—」。
 - `DailyReportSummary` 沿用「無法計算（N 檔今日無報價，未計入）」「±X（N 檔今日無報價，未計入）」「±X（沒存幾檔沒報價）」「—」。合規壓縮模式展開的 `HoldingsChanges` 有收到 `report` 時，改以 `readReportTodayPnl(report)` 驅動 `AggregateDailySummary` 的合計與缺報價註記（全缺沿用 `AggregateDailySummary` 既有 `—` 寫法，未收 `report` 的呼叫端不變）。
 - **（2027-01-02 補，PD-107 漲跌家數缺值揭露）** 固定格式晨報／收盤摘要（`fixedMarketNote`）、壓縮版異常波動（`AnomaliesSection`）與事件連動摘要（`EventCorrelations`／`AggregateDailySummary`）共用 `countChangeDirections` 計算漲／跌／平盤／缺漲跌檔數：沒有漲跌資料的不計入漲、跌或平盤，且缺值筆數大於 0 時多印「另有 N 檔沒有漲跌資料」，0 檔時不印。
-- **（2027-01-02 補，PD-107 同日版本差異缺今日損益）** `dailyReportDiff` 與 `SameDayDiffCard` 在新舊兩版恰有一版缺今日損益時，不得宣稱「目前沒有偵測到實質差異」或「本日無差異」，改印「今日損益：有一版沒有資料，沒辦法比」；兩版皆有今日損益且相同時維持原句。
+- **（2027-01-02 補，PD-107 同日版本差異缺今日損益）** `dailyReportDiff` 與 `SameDayDiffCard` 在新舊兩版恰有一版缺今日損益時，不得宣稱「目前沒有偵測到實質差異」或「本日無差異」，改印「今日損益：有一版沒有資料，沒辦法比」；兩版皆缺今日損益時改印「今日損益：兩版都沒有資料，沒辦法比」，同樣不得宣稱「目前沒有偵測到實質差異」或「本日無差異」；兩版皆有今日損益且相同時維持原句。
 - 「持倉浮動」退回使用報告數字三處（`DailyReportPanel`、`DailyWaitingState`、`dailyPartialSurfaceData`／`DailyPartialState`）：全缺主值印「—」，缺幾檔或未存缺檔數於同格副標補註「N 檔今日無報價，未計入」或「沒存幾檔沒報價」；即時持股估值與缺 0 檔齊全報告維持不變。
 - 列印／PDF（`dailyPrintPayload`＋`public/daily-print-render.js`）：全缺不印 0（`kpi-today-pnl` 印 `--`），`kpi-today-pnl-sub` 維持單日非比較（契約 7），有缺檔或未存缺檔數時補註「N 檔今日無報價，未計入」或「沒存幾檔沒報價」。
 - 沿用既有 class，不加新 CSS、不動 `src/index.css`。

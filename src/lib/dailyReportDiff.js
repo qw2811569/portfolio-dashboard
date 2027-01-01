@@ -287,16 +287,25 @@ export function buildSameDayDailyReportDiff({ currentReport, analysisHistory = [
     })
   }
 
+  const bothMissingTodayPnl = previousPnl == null && currentPnl == null
   const oneSidedMissingTodayPnl = (previousPnl == null) !== (currentPnl == null)
-  const uncomparableItems = oneSidedMissingTodayPnl
+  const uncomparableItems = bothMissingTodayPnl
     ? [
         {
           key: 'totalTodayPnl',
           label: '今日損益',
-          message: '今日損益：有一版沒有資料，沒辦法比',
+          message: '今日損益：兩版都沒有資料，沒辦法比',
         },
       ]
-    : []
+    : oneSidedMissingTodayPnl
+      ? [
+          {
+            key: 'totalTodayPnl',
+            label: '今日損益',
+            message: '今日損益：有一版沒有資料，沒辦法比',
+          },
+        ]
+      : []
   const uncomparableSuffix =
     uncomparableItems.length > 0
       ? ` ${uncomparableItems.map((item) => item.message).join('；')}。`

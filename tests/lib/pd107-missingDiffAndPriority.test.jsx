@@ -93,6 +93,51 @@ describe('PD-107 Group F · honest missing-data disclosures instead of false all
       expect(diff?.summary).not.toContain('目前沒有偵測到實質差異')
     })
 
+    it.each(MISSING_VALUE_CASES)(
+      'reports 今日損益：兩版都沒有資料，沒辦法比 when both reports have $label todayPnl',
+      ({ makeField }) => {
+        const previous = {
+          id: 101,
+          date: '2026/12/30',
+          time: '14:03',
+          analysisStage: 't0-preliminary',
+          analysisStageLabel: '收盤快版',
+          analysisVersion: 1,
+          aiInsight: '論點不變',
+          ...makeField('totalTodayPnl'),
+        }
+        const current = {
+          id: 202,
+          date: '2026/12/30',
+          time: '18:40',
+          analysisStage: 't1-confirmed',
+          analysisStageLabel: '資料確認版',
+          analysisVersion: 2,
+          aiInsight: '論點不變',
+          ...makeField('totalTodayPnl'),
+        }
+        const diff = buildSameDayDailyReportDiff({
+          currentReport: current,
+          analysisHistory: [current, previous],
+        })
+        expect(diff).not.toBeNull()
+        expect(diff?.summary).toContain('今日損益：兩版都沒有資料，沒辦法比')
+        expect(diff?.summary).not.toContain('目前沒有偵測到實質差異')
+        expect(diff?.changes.map((c) => c.key)).not.toContain('totalTodayPnl')
+
+        render(<SameDayDiffCard report={current} analysisHistory={[current, previous]} />)
+        const card = screen.getByTestId('daily-diff-card')
+        expect(card.textContent).toContain('今日損益：兩版都沒有資料，沒辦法比')
+        expect(card.textContent).not.toContain('目前沒有偵測到實質差異')
+        expect(card.textContent).not.toContain('本日無差異')
+
+        fireEvent.click(screen.getByTestId('daily-diff-toggle'))
+        const pane = screen.getByTestId('daily-diff-pane')
+        expect(pane.textContent).toContain('今日損益：兩版都沒有資料，沒辦法比')
+        expect(pane.textContent).not.toContain('無實質差異')
+      }
+    )
+
     it('control group: equal valid todayPnl still says 目前沒有偵測到實質差異', () => {
       const previous = {
         id: 101,

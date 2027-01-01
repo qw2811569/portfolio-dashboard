@@ -1544,9 +1544,10 @@ describe('PD-98 Major 3 & 4: decimal rounding boundary noise stripping (positive
       -25.62
     )
 
-    // 3. Same-batch buy + sell realized P&L:
+    // 3. Same-batch buy + sell realized P&L (digits !== 0 matches 46475f14 Math.round(x * 100) / 100):
     //    existing 1 @ 10.05, buy 1 @ 15.10 + fee 1 => avg 13.075
-    //    sell 1 @ 15.15 => +2.075 -> +2.08; negative sell 1 @ 11.00 => -2.075 -> -2.07
+    //    sell 1 @ 15.15 => 15.15 - 13.075 = 2.0749999999999993 -> 2.07 (same as 46475f14);
+    //    sell 1 @ 11.00 => 11.00 - 13.075000000000001 = -2.075000000000001 -> -2.08 (same as 46475f14).
     const posBatch = previewTradeApply({
       holdings: [{ code: '2330', name: '台積電', qty: 1, cost: 10.05, price: 10.05, type: '股票' }],
       trades: [
@@ -1575,7 +1576,7 @@ describe('PD-98 Major 3 & 4: decimal rounding boundary noise stripping (positive
       ],
     })
     expect(posBatch.after[0]?.cost).toBe(13.075)
-    expect(posBatch.realizedPnl).toBe(2.08)
+    expect(posBatch.realizedPnl).toBe(2.07)
 
     const negBatch = previewTradeApply({
       holdings: [{ code: '2330', name: '台積電', qty: 1, cost: 10.05, price: 10.05, type: '股票' }],
@@ -1605,7 +1606,7 @@ describe('PD-98 Major 3 & 4: decimal rounding boundary noise stripping (positive
       ],
     })
     expect(negBatch.after[0]?.cost).toBe(13.075)
-    expect(negBatch.realizedPnl).toBe(-2.07)
+    expect(negBatch.realizedPnl).toBe(-2.08)
   })
 
   it('matches exact BigInt decimal rounding across 3,000 fixed-seed randomized P&L cases including exact half-yuan boundaries', () => {
@@ -1715,7 +1716,12 @@ describe('PD-98 Major 3 & 4: decimal rounding boundary noise stripping (positive
     let newWrongOnLegacyDiff = 0
     for (let i = 0; i < 200000; i += 1) {
       const qty = (nextRand() % 50000) + 1
-      const costScaled = (nextRand() % 5000000) + 100 // 0.0100 .. 500.0099 (4dp)
+      // Mix 2dp integer/tick costs (where exact .xx5% half-basis-points frequently occur and expose
+      // float order bugs in legacy formulas) with 4dp weighted-average costs.
+      const costScaled =
+        i % 2 === 0
+          ? ((nextRand() % 5000) + 1) * 100 // 0.01 .. 50.00 (2dp)
+          : (nextRand() % 5000000) + 100 // 0.0100 .. 500.0099 (4dp)
       const priceScaled = (nextRand() % 50000) + 10 // 0.10 .. 500.09 (2dp)
       const cost = costScaled / 10000
       const price = priceScaled / 100
@@ -1744,8 +1750,10 @@ describe('PD-98 Major 3 & 4: decimal rounding boundary noise stripping (positive
     }
     expect(exactDiffs).toBe(0)
     expect(newWrongOnLegacyDiff).toBe(0)
-    // Confirm the 200,000 sample actually exercises float discrepancies where legacy was wrong
-    expect(diffVsLegacyNormalize + diffVsLegacyMerge + diffVsLegacyDaily).toBeGreaterThan(0)
+    // Confirm all 3 legacy formulas hit float errors on this 200,000 sample while roundReturnPct got 0 wrong
+    expect(diffVsLegacyNormalize).toBeGreaterThan(0)
+    expect(diffVsLegacyMerge).toBeGreaterThan(0)
+    expect(diffVsLegacyDaily).toBeGreaterThan(0)
 
     let realizedDiffs = 0
     for (let i = 0; i < 200000; i += 1) {

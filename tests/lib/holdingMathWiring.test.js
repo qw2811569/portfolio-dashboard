@@ -496,14 +496,14 @@ describe('PD-98 wiring canary: Rule 6 holding day P&L & Rule 7 reverse-prev-clos
     expect(resolveRowExactTodayPnl(row)).toBe(DAY_PNL_SENTINEL)
     expect(summarizeTodayPnlCoverage([row]).totalTodayPnl).toBe(DAY_PNL_SENTINEL)
 
-    // 3. fixedClosingReport.buildFixedClosingChanges (Rule 6 + Rule 7)
+    // 3. fixedClosingReport.buildFixedClosingChanges (Rule 6 row + Rule 7 changePct)
+    // (totalTodayPnl delegates to dayValuation.summarizeDayValuation; verified below + in-body in .tmp/mutate-canon.mjs)
     const fc = buildFixedClosingChanges(
       [{ code: '2330', name: '台積電', qty: 1, cost: 10, type: '股票' }],
       { 2330: { close: 11, change: 1, asOf: '2026-12-23' } },
       '2026-12-23'
     )
     expect(fc.changes[0]?.todayPnl).toBe(DAY_PNL_SENTINEL)
-    expect(fc.totalTodayPnl).toBe(DAY_PNL_SENTINEL)
     expect(fc.changes[0]?.changePct).toBe(CHG_PCT_SENTINEL)
 
     // 4. fixedMarketNote.buildFixedMarketNote (Rule 6 + Rule 7)
@@ -561,6 +561,27 @@ describe('PD-98 wiring canary: Rule 6 holding day P&L & Rule 7 reverse-prev-clos
     expect(ranked.items[0]?.kind).toBe('daily-move')
     expect(ranked.items[0]?.evidence).toContain('19.25%')
     expect(ranked.items[0]?.sortValue).toBe(DAY_PNL_SENTINEL)
+
+    // 8. fixedClosingReport.buildFixedClosingChanges().totalTodayPnl delegates to dayValuation.summarizeDayValuation
+    vi.resetModules()
+    vi.doMock('../../src/lib/dayValuation.js', async (importOriginal) => {
+      const actual = /** @type {Record<string, any>} */ (await importOriginal())
+      return {
+        ...actual,
+        summarizeDayValuation: vi.fn((rows) => {
+          const base = actual.summarizeDayValuation(rows)
+          return { ...base, today: { ...base.today, todayTotalPnl: DAY_PNL_SENTINEL } }
+        }),
+      }
+    })
+    const { buildFixedClosingChanges: buildFixedClosingChangesMocked } =
+      await import('../../src/lib/fixedClosingReport.js')
+    const fcTotal = buildFixedClosingChangesMocked(
+      [{ code: '2330', name: '台積電', qty: 1, cost: 10, type: '股票' }],
+      { 2330: { close: 11, change: 1, asOf: '2026-12-23' } },
+      '2026-12-23'
+    )
+    expect(fcTotal.totalTodayPnl).toBe(DAY_PNL_SENTINEL)
   })
 })
 

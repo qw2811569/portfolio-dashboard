@@ -44,6 +44,7 @@ import { formatStaleBadgeRelativeLabel } from '../lib/staleBadge.js'
 import { resolveViewMode, isViewModeEnabled } from '../lib/viewModeContract.js'
 import { normalizeWatchlist, projectWatchlistQuote } from '../lib/watchlistUtils.js'
 import { getHoldingDisplayMetric } from '../lib/holdingDisplayMetrics.js'
+import { calculateHoldingCostBasis, calculateHoldingMarketValue } from '../lib/holdingMath.js'
 import { readHoldingRowCode } from '../lib/holdings.js'
 import { parseFormattedNumber, toNullableNumber } from '../lib/numericUtils.js'
 import {
@@ -273,7 +274,9 @@ function getHoldingValueForCode(D, code) {
   const qty = Number(row.qty) || 0
   // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
   const price = Number(row.price ?? row.cost) || 0
-  return qty * price
+  return row.price != null
+    ? calculateHoldingMarketValue(price, qty)
+    : calculateHoldingCostBasis(price, qty)
 }
 
 export function sortCodesByHoldingValueDesc(D, codes) {

@@ -356,6 +356,9 @@ describe('lib/promptBudget', () => {
           .sort((a, b) => a.pos - b.pos)
         const actualCompleteKeys = completeWithPos.map((item) => item.key)
         const actualCompleteSet = new Set(actualCompleteKeys)
+        for (const entry of entries) {
+          if (actualCompleteSet.has(entry.key)) expect(budgeted.text).toContain(entry.text)
+        }
         const actualOmittedKeys = entries
           .filter((entry) => !actualCompleteSet.has(entry.key))
           .map((entry) => entry.key)

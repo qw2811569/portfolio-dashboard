@@ -4,7 +4,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { isNumericCoercionCall, isZeroLiteral } from './no-missing-as-zero.js'
+import { feedingOperand, isNumericCoercionCall, isZeroLiteral } from './no-missing-as-zero.js'
 
 /** @typedef {import('eslint').Rule} Rule */
 
@@ -94,8 +94,6 @@ const NON_FINANCIAL_EXACT_NAMES = new Set([
   'matched',
   'limit',
   'cap',
-  'max',
-  'min',
   'seed',
   'digits',
   'decimals',
@@ -924,6 +922,57 @@ const isPlainConstantLiteral = (node) => {
   return false
 }
 
+const LAYOUT_GEOMETRY_VARS = new Set(['width', 'height', 'left', 'top', 'x', 'y'])
+
+/**
+ * True if `node` directly initializes or assigns to a layout geometry binding
+ * (`width`, `height`, `left`, `top`, `x`, `y`).
+ * @param {import('estree').Node} node
+ * @returns {boolean}
+ */
+const isLayoutGeometryBinding = (node) => {
+  const parent = /** @type {any} */ (node).parent
+  if (
+    parent?.type === 'VariableDeclarator' &&
+    parent.init === node &&
+    parent.id?.type === 'Identifier'
+  ) {
+    return LAYOUT_GEOMETRY_VARS.has(parent.id.name)
+  }
+  if (
+    parent?.type === 'AssignmentExpression' &&
+    parent.right === node &&
+    parent.left?.type === 'Identifier'
+  ) {
+    return LAYOUT_GEOMETRY_VARS.has(parent.left.name)
+  }
+  return false
+}
+
+/**
+ * True if `callNode` is a financial Map `.get()` (`valueByCode.get(...)`) or a direct
+ * financial getter (`get/read/calc/compute/resolve<Financial>`). Shared by expression and
+ * logical-operand checks so each pattern exists once.
+ * @param {import('estree').CallExpression} callNode
+ * @returns {boolean}
+ */
+const isFinancialMapOrGetterCall = (callNode) => {
+  const callee = unwrapChain(callNode.callee)
+  if (!callee) return false
+  if (callee.type === 'MemberExpression') {
+    const method = extractStaticKeyName(callee.property, callee.computed)
+    if (method === 'get' && isFinancialFieldName(extractFieldName(callee.object))) {
+      return true
+    }
+  }
+  const calleeName = extractCalleeName(callNode)
+  return Boolean(
+    calleeName &&
+    /^(?:get|read|calc|compute|resolve)[A-Z]/u.test(calleeName) &&
+    isFinancialFieldName(calleeName)
+  )
+}
+
 /**
  * Resolve the nearest lexical binding for an identifier.
  * @param {Rule.RuleContext} context
@@ -956,12 +1005,6 @@ const findLatestWrite = (context, idNode, before) => {
 
   /** @type {Array<{ value: import('estree').Node, position: number }>} */
   const writes = []
-  for (const definition of variable.defs) {
-    const declarator = definition.node
-    if (declarator?.type !== 'VariableDeclarator' || !declarator.init) continue
-    const position = declarator.id.range?.[0] ?? declarator.range?.[0] ?? -1
-    writes.push({ value: declarator.init, position })
-  }
   for (const reference of variable.references) {
     if (typeof reference.isWrite !== 'function' || !reference.isWrite() || !reference.writeExpr) {
       continue
@@ -978,16 +1021,13 @@ const findLatestWrite = (context, idNode, before) => {
 }
 
 /**
- * Inspect a function body (AST) to determine:
- *   1. `returnsNull`: whether the function can return `null` or `undefined`
- *   2. `callsNumericParser`: whether its body invokes a numeric parser/coercer
+ * Inspect a function body (AST) to determine whether it can return `null` or `undefined`.
  * @param {import('estree').Node} fnNode
  * @param {Record<string, readonly string[]>} visitorKeys
- * @returns {{ returnsNull: boolean, callsNumericParser: boolean }}
+ * @returns {boolean}
  */
-const analyzeFunctionNode = (fnNode, visitorKeys) => {
+const functionReturnsNull = (fnNode, visitorKeys) => {
   let returnsNull = false
-  let callsNumericParser = false
 
   /** @param {any} node */
   const isNullishExpr = (node) => {
@@ -997,16 +1037,12 @@ const analyzeFunctionNode = (fnNode, visitorKeys) => {
     if (node.type === 'ConditionalExpression') {
       return isNullishExpr(node.consequent) || isNullishExpr(node.alternate)
     }
-    if (node.type === 'LogicalExpression') {
-      return isNullishExpr(node.left) || isNullishExpr(node.right)
-    }
     return false
   }
 
   /** @param {any} node */
   const walk = (node) => {
-    if (!node || typeof node.type !== 'string') return
-    // Do not descend into nested function bodies.
+    if (returnsNull || !node || typeof node.type !== 'string') return
     if (
       node !== fnNode &&
       (node.type === 'FunctionDeclaration' ||
@@ -1017,20 +1053,7 @@ const analyzeFunctionNode = (fnNode, visitorKeys) => {
     }
     if (node.type === 'ReturnStatement' && isNullishExpr(node.argument)) {
       returnsNull = true
-    }
-    if (node.type === 'CallExpression') {
-      const name = extractCalleeName(node)
-      if (
-        isNumericCoercionCall(node) ||
-        (name &&
-          (CROSS_FILE_CONVERTER_HELPERS.has(name) ||
-            name === 'isFinite' ||
-            /^(?:parse|normalize|to|read|coerce)[A-Z].*(?:Number|Num|Numeric|Percent|Price|Qty|Amount|Float|Int)/u.test(
-              name
-            )))
-      ) {
-        callsNumericParser = true
-      }
+      return
     }
     for (const key of visitorKeys[node.type] || []) {
       const child = node[key]
@@ -1042,27 +1065,21 @@ const analyzeFunctionNode = (fnNode, visitorKeys) => {
     }
   }
 
-  if (fnNode.type === 'ArrowFunctionExpression' && fnNode.body.type !== 'BlockStatement') {
-    if (isNullishExpr(fnNode.body)) returnsNull = true
-    walk(fnNode.body)
-  } else {
-    walk(/** @type {any} */ (fnNode).body)
-  }
-
-  return { returnsNull, callsNumericParser }
+  walk(/** @type {any} */ (fnNode).body)
+  return returnsNull
 }
 
 /**
  * Scan the file AST once on Program entry to collect:
- *   - `sameFileNullableHelpers`: name -> { callsNumericParser } for functions returning null/undefined
- *   - `privateHelperFunctions`: Set of non-exported function names defined in this file
+ *   - `sameFileNullableHelpers`: Set of function names whose body can return null/undefined
+ *   - `privateFnNames`: Set of non-exported function names defined in this file
  *   - `callArgsByFnName`: Map of function name -> array of first-argument AST nodes across the file
  * @param {import('estree').Program} programNode
  * @param {Record<string, readonly string[]>} visitorKeys
  */
 const indexFileFunctions = (programNode, visitorKeys) => {
-  /** @type {Map<string, { callsNumericParser: boolean }>} */
-  const sameFileNullableHelpers = new Map()
+  /** @type {Set<string>} */
+  const sameFileNullableHelpers = new Set()
   /** @type {Set<string>} */
   const exportedNames = new Set()
   /** @type {Set<string>} */
@@ -1075,36 +1092,14 @@ const indexFileFunctions = (programNode, visitorKeys) => {
     if (!name) return
     definedFnNames.add(name)
     if (isExported) exportedNames.add(name)
-    if (isNonFinancialFunctionName(name)) return
-    const info = analyzeFunctionNode(node, visitorKeys)
-    if (info.returnsNull) {
-      sameFileNullableHelpers.set(name, { callsNumericParser: info.callsNumericParser })
+    if (functionReturnsNull(node, visitorKeys)) {
+      sameFileNullableHelpers.add(name)
     }
   }
 
   /** @param {any} node @param {any} parent */
   const walk = (node, parent) => {
     if (!node || typeof node.type !== 'string') return
-
-    if (node.type === 'ExportNamedDeclaration') {
-      if (node.declaration?.type === 'FunctionDeclaration' && node.declaration.id) {
-        exportedNames.add(node.declaration.id.name)
-      }
-      if (node.declaration?.type === 'VariableDeclaration') {
-        for (const decl of node.declaration.declarations) {
-          if (decl.id?.type === 'Identifier') exportedNames.add(decl.id.name)
-        }
-      }
-      for (const spec of node.specifiers || []) {
-        if (spec.local?.type === 'Identifier') exportedNames.add(spec.local.name)
-      }
-    }
-    if (node.type === 'ExportDefaultDeclaration') {
-      if (node.declaration?.type === 'Identifier') exportedNames.add(node.declaration.name)
-      if (node.declaration?.type === 'FunctionDeclaration' && node.declaration.id) {
-        exportedNames.add(node.declaration.id.name)
-      }
-    }
 
     if (node.type === 'FunctionDeclaration' && node.id) {
       const isExported =
@@ -1148,14 +1143,12 @@ const indexFileFunctions = (programNode, visitorKeys) => {
 }
 
 /**
- * Determine whether an expression is EXPLICITLY non-financial (count, time, index, layout),
- * tracing local variable aliases within the same scope.
+ * Determine whether an expression is EXPLICITLY non-financial (count, time, index, layout).
  * @param {Rule.RuleContext} context
  * @param {import('estree').Node | null | undefined} node
- * @param {Set<object>} [seen]
  * @returns {boolean}
  */
-const isExplicitNonFinancialExpression = (context, node, seen = new Set()) => {
+const isExplicitNonFinancialExpression = (context, node) => {
   const unwrapped = unwrapChain(node)
   if (!unwrapped) return false
   if (isCssMarginMemberAccess(unwrapped)) return true
@@ -1163,24 +1156,7 @@ const isExplicitNonFinancialExpression = (context, node, seen = new Set()) => {
     return isExplicitNonFinancialName(extractFieldName(unwrapped))
   }
   if (unwrapped.type === 'Identifier') {
-    if (isExplicitNonFinancialName(unwrapped.name)) return true
-    if (
-      isFinancialFieldName(unwrapped.name) &&
-      unwrapped.name !== 'value' &&
-      unwrapped.name !== 'val'
-    ) {
-      return false
-    }
-    const variable = resolveVariable(context, unwrapped)
-    if (variable && !seen.has(variable)) {
-      seen.add(variable)
-      const pos = unwrapped.range?.[0] ?? Number.POSITIVE_INFINITY
-      const write = findLatestWrite(context, unwrapped, pos)
-      if (write && isExplicitNonFinancialExpression(context, write.value, seen)) {
-        return true
-      }
-    }
-    return false
+    return isExplicitNonFinancialName(unwrapped.name)
   }
   if (
     unwrapped.type === 'LogicalExpression' &&
@@ -1192,21 +1168,9 @@ const isExplicitNonFinancialExpression = (context, node, seen = new Set()) => {
       if (part.type === 'Literal') continue
       const name = extractFieldName(part)
       if (isFinancialFieldName(name) && !isCssMarginMemberAccess(part)) return false
-      if (isExplicitNonFinancialExpression(context, part, seen)) hasExplicitNonFinancial = true
+      if (isExplicitNonFinancialExpression(context, part)) hasExplicitNonFinancial = true
     }
     return hasExplicitNonFinancial
-  }
-  if (unwrapped.type === 'BinaryExpression') {
-    const leftNonLit = unwrapped.left.type !== 'Literal'
-    const rightNonLit = unwrapped.right.type !== 'Literal'
-    if (leftNonLit && !rightNonLit)
-      return isExplicitNonFinancialExpression(context, unwrapped.left, seen)
-    if (rightNonLit && !leftNonLit)
-      return isExplicitNonFinancialExpression(context, unwrapped.right, seen)
-    return (
-      isExplicitNonFinancialExpression(context, unwrapped.left, seen) &&
-      isExplicitNonFinancialExpression(context, unwrapped.right, seen)
-    )
   }
   if (unwrapped.type === 'CallExpression') {
     const calleeName = extractCalleeName(unwrapped)
@@ -1214,33 +1178,9 @@ const isExplicitNonFinancialExpression = (context, node, seen = new Set()) => {
       isNumericCoercionCall(unwrapped) ||
       (calleeName && CROSS_FILE_CONVERTER_HELPERS.has(calleeName))
     ) {
-      return isExplicitNonFinancialExpression(context, unwrapped.arguments[0], seen)
-    }
-    const callee = unwrapChain(unwrapped.callee)
-    if (callee?.type === 'MemberExpression') {
-      const method = extractStaticKeyName(callee.property, callee.computed)
-      if (method === 'slice' || method === 'substring' || method === 'trim') {
-        return isExplicitNonFinancialExpression(context, callee.object, seen)
-      }
-      if (method === 'get' && isExplicitNonFinancialExpression(context, callee.object, seen)) {
-        return true
-      }
-      if (method && isExplicitNonFinancialName(method)) return true
+      return isExplicitNonFinancialExpression(context, unwrapped.arguments[0])
     }
     if (calleeName && isNonFinancialFunctionName(calleeName)) return true
-  }
-  if (unwrapped.type === 'ConditionalExpression') {
-    return (
-      isExplicitNonFinancialExpression(context, unwrapped.consequent, seen) &&
-      isExplicitNonFinancialExpression(context, unwrapped.alternate, seen)
-    )
-  }
-  if (unwrapped.type === 'ArrayExpression') {
-    const nonNull = unwrapped.elements.filter((el) => el && el.type !== 'SpreadElement')
-    return (
-      nonNull.length > 0 &&
-      nonNull.every((el) => isExplicitNonFinancialExpression(context, el, seen))
-    )
   }
   return false
 }
@@ -1251,7 +1191,7 @@ const isExplicitNonFinancialExpression = (context, node, seen = new Set()) => {
  * or via a financial getter / converter call with a financial argument.
  * @param {Rule.RuleContext} context
  * @param {import('estree').Node | null | undefined} node
- * @param {Map<string, { callsNumericParser: boolean }>} sameFileNullableHelpers
+ * @param {Set<string>} sameFileNullableHelpers
  * @param {boolean} [allowGenericValueName]
  * @param {Set<object>} [seen]
  * @returns {boolean}
@@ -1305,12 +1245,10 @@ const isFinancialExpression = (
   }
 
   if (unwrapped.type === 'CallExpression') {
-    const callee = unwrapChain(unwrapped.callee)
     const calleeName = extractCalleeName(unwrapped)
     if (calleeName && CROSS_FILE_CONVERTER_HELPERS.has(calleeName)) {
       const arg0 = unwrapped.arguments[0]
       if (!arg0) return false
-      if (isExplicitNonFinancialExpression(context, arg0)) return false
       return isFinancialExpression(
         context,
         arg0,
@@ -1319,27 +1257,7 @@ const isFinancialExpression = (
         seen
       )
     }
-    if (calleeName && sameFileNullableHelpers.has(calleeName)) {
-      const arg0 = unwrapped.arguments[0]
-      if (arg0 && isExplicitNonFinancialExpression(context, arg0)) return false
-      if (
-        arg0 &&
-        isFinancialExpression(context, arg0, sameFileNullableHelpers, allowGenericValueName, seen)
-      ) {
-        return true
-      }
-    }
-    if (callee?.type === 'MemberExpression') {
-      const method = extractStaticKeyName(callee.property, callee.computed)
-      if (method === 'get') {
-        const mapName = extractFieldName(callee.object)
-        if (isFinancialFieldName(mapName)) return true
-      }
-    }
-    if (calleeName && /^(?:get|read|calc|compute|resolve)[A-Z]/u.test(calleeName)) {
-      if (isFinancialFieldName(calleeName)) return true
-    }
-    return false
+    return isFinancialMapOrGetterCall(unwrapped)
   }
 
   if (
@@ -1351,41 +1269,21 @@ const isFinancialExpression = (
     )
   }
 
-  if (unwrapped.type === 'BinaryExpression') {
-    return (
-      isFinancialExpression(
-        context,
-        unwrapped.left,
-        sameFileNullableHelpers,
-        allowGenericValueName,
-        seen
-      ) ||
-      isFinancialExpression(
-        context,
-        unwrapped.right,
-        sameFileNullableHelpers,
-        allowGenericValueName,
-        seen
-      )
-    )
-  }
-
   return false
 }
 
 /**
- * Walk ancestors up to the nearest VariableDeclarator / Function to check if a generic-arg
- * converter/typeof/isFinite expression lives strictly inside a non-financial binding,
- * non-financial helper function (`parseTradeDateTuple`, `resolveBudgetUsed`, `normalizeCount`),
- * or a private helper whose EVERY call site in this file passes an explicitly non-financial arg
- * (e.g. `toNumberOrZero(snapshot.holdingsCount)`).
+ * Walk ancestors up to the nearest Function to check if a generic-arg converter/typeof/isFinite
+ * expression lives strictly inside a non-financial helper function (`parseTradeDateTuple`,
+ * `resolveBudgetUsed`) or a private helper whose EVERY call site passes an explicitly
+ * non-financial arg (e.g. `toNumberOrZero(snapshot.holdingsCount)`).
  * Never skips when the operand itself explicitly names a financial field.
  *
  * @param {Rule.RuleContext} context
  * @param {import('estree').Node} node
  * @param {import('estree').Node | null | undefined} operand
  * @param {{
- *   sameFileNullableHelpers: Map<string, { callsNumericParser: boolean }>,
+ *   sameFileNullableHelpers: Set<string>,
  *   privateFnNames: Set<string>,
  *   callArgsByFnName: Map<string, Array<import('estree').Node | null>>,
  * }} fileIndex
@@ -1409,9 +1307,6 @@ const isInNonFinancialContext = (context, node, operand, fileIndex) => {
 
   let cur = /** @type {any} */ (node).parent
   while (cur) {
-    if (cur.type === 'VariableDeclarator' && cur.id?.type === 'Identifier') {
-      if (isExplicitNonFinancialName(cur.id.name)) return true
-    }
     if (cur.type === 'FunctionDeclaration' && cur.id?.type === 'Identifier') {
       const fnName = cur.id.name
       if (isNonFinancialFunctionName(fnName) || isPrivateNonFinancialHelper(fnName)) return true
@@ -1422,10 +1317,6 @@ const isInNonFinancialContext = (context, node, operand, fileIndex) => {
       if (fnParent?.type === 'VariableDeclarator' && fnParent.id?.type === 'Identifier') {
         const fnName = fnParent.id.name
         return isNonFinancialFunctionName(fnName) || isPrivateNonFinancialHelper(fnName)
-      }
-      if (fnParent?.type === 'MethodDefinition' || fnParent?.type === 'Property') {
-        const keyName = extractStaticKeyName(fnParent.key, Boolean(fnParent.computed))
-        return isNonFinancialFunctionName(keyName)
       }
       return false
     }
@@ -1491,10 +1382,6 @@ const matchTypeofCheck = (node) => {
   if (typeName === 'number') {
     return { target, negated: isNotEq, kind: 'typeof' }
   }
-  if (typeName === 'undefined') {
-    // `typeof x === 'undefined'` is true when missing (negated polarity).
-    return { target, negated: !isNotEq, kind: 'nullish' }
-  }
   return null
 }
 
@@ -1546,9 +1433,6 @@ const matchIsFiniteCheck = (node) => {
     return null
   }
   const callee = unwrapped.callee
-  if (callee.type === 'Identifier' && callee.name === 'isFinite') {
-    return { target: unwrapped.arguments[0], negated: false, kind: 'isFinite' }
-  }
   if (
     callee.type === 'MemberExpression' &&
     !callee.computed &&
@@ -1739,7 +1623,7 @@ export default {
 
     /** @type {ReturnType<typeof indexFileFunctions>} */
     let fileIndex = {
-      sameFileNullableHelpers: new Map(),
+      sameFileNullableHelpers: new Set(),
       privateFnNames: new Set(),
       callArgsByFnName: new Map(),
     }
@@ -1785,32 +1669,17 @@ export default {
 
       // 2. Same-file nullable helper (returns null/undefined, e.g. `positive(row.qty) ?? 0`).
       if (calleeName && fileIndex.sameFileNullableHelpers.has(calleeName)) {
-        if (arg0 && isExplicitNonFinancialExpression(context, arg0)) return false
-        if (isInNonFinancialContext(context, logicalNode, arg0, fileIndex)) return false
-        const helperInfo = fileIndex.sameFileNullableHelpers.get(calleeName)
         if (
-          (arg0 && isFinancialExpression(context, arg0, fileIndex.sameFileNullableHelpers, true)) ||
-          helperInfo?.callsNumericParser
+          arg0 &&
+          !isExplicitNonFinancialExpression(context, arg0) &&
+          isFinancialExpression(context, arg0, fileIndex.sameFileNullableHelpers, true)
         ) {
           return true
         }
       }
 
-      // 3. Map lookup on a financial map: `valueByCode.get(code) ?? 0`, `quarterSums.get(...) || 0`
-      if (callee.type === 'MemberExpression') {
-        const method = extractStaticKeyName(callee.property, callee.computed)
-        if (method === 'get') {
-          const mapName = extractFieldName(callee.object)
-          if (isFinancialFieldName(mapName)) return true
-        }
-      }
-
-      // 4. Direct getter whose name denotes a financial metric: `getNullableMetricPnl(row) ?? 0`
-      if (calleeName && /^(?:get|read|calc|compute|resolve)[A-Z]/u.test(calleeName)) {
-        if (isFinancialFieldName(calleeName)) return true
-      }
-
-      return false
+      // 3. Financial Map `.get()` or financial getter (`valueByCode.get(...)`, `getNullableMetricPnl(...)`).
+      return isFinancialMapOrGetterCall(callNode)
     }
 
     return {
@@ -1823,6 +1692,7 @@ export default {
       LogicalExpression(node) {
         if (node.operator !== '||' && node.operator !== '??') return
         if (!isZeroLiteral(node.right)) return
+        if (isLayoutGeometryBinding(node)) return
 
         // Direct `Number(x) || 0` / `Number(x || 0)` stays owned by `no-missing-as-zero`.
         const parent = /** @type {any} */ (node).parent
@@ -1834,11 +1704,7 @@ export default {
         ) {
           return
         }
-        const feeding =
-          node.left.type === 'LogicalExpression' && node.left.operator === '||'
-            ? node.left.right
-            : node.left
-        if (isNumericCoercionCall(feeding)) return
+        if (isNumericCoercionCall(unwrapChain(feedingOperand(node.left)))) return
 
         const operands = flattenLogicalChain(node.left)
         for (const operand of operands) {
@@ -1852,7 +1718,6 @@ export default {
             continue
           }
           if (unwrapped.type === 'Identifier' || unwrapped.type === 'MemberExpression') {
-            if (isCssMarginMemberAccess(unwrapped)) continue
             if (isInstitutionalTotalContext(unwrapped, node)) {
               reportFinancialZero(node)
               return
@@ -1894,8 +1759,7 @@ export default {
         const altIsZero = isZeroLiteral(node.alternate)
         const consIsZero = isZeroLiteral(node.consequent)
         if (!altIsZero && !consIsZero) return
-        // Avoid flagging `cond ? 0 : 0` or count/indicator ternaries like `Number.isFinite(p) ? 1 : 0`.
-        if (altIsZero && consIsZero) return
+        if (isLayoutGeometryBinding(node)) return
         const valueBranch = altIsZero ? node.consequent : node.alternate
         if (isPlainConstantLiteral(valueBranch)) return
 

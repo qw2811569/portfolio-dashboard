@@ -39,7 +39,7 @@
     "file": "api/_lib/fixed-market-note-data.js",
     "expression": "parseFormattedNumber(row.qty) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：上游 normalizeHoldingsList（api/_lib/fixed-market-note-data.js:142-154）先標記無效股數並濾掉 qty==null，第 879 行再以 !isUnreadableHoldingQty(row) 守衛，第 880 行僅作布林篩選決定要讀哪幾檔估值快照且不會印出 0；異常股數於 src/lib/fixedMarketNote.js:787,1394-1401 明確輸出「N 檔持股股數無法判讀…沒算進市值與損益。」。"
+    "reason": "畫面已經會講：〔src/lib/fixedMarketNote.js｜`${invalidQtyHoldings.length} 檔持股股數無法判讀${!isInsider && names ? `（${names}）` : ''}，沒算進市值與損益。`〕 上游 normalizeHoldingsList（api/_lib/fixed-market-note-data.js:142-154）先標記無效股數並濾除缺 qty 的無效列，第 879 行再以 !isUnreadableHoldingQty(row) 守衛，第 880 行僅作布林篩選決定讀取哪些持股估值快照；異常股數於每日排程與固定收盤報告 src/lib/fixedMarketNote.js:1394-1401 明確輸出「N 檔持股股數無法判讀…沒算進市值與損益。」。"
   },
   {
     "file": "api/_lib/portfolio-snapshots.js",
@@ -57,19 +57,13 @@
     "file": "api/finmind.js",
     "expression": "Number.isFinite(number) ? number : 0",
     "count": 1,
-    "reason": "第二批在修：此為 parseNumberValue 函式，正是證交所上市股價備援 api/finmind.js:800-807 呼叫的轉換器，當天無成交時會把收盤價轉成 0，已列在 list-564.md 第二批 B6 修復範圍。"
+    "reason": "第二批在修：此為 parseNumberValue 函式，正是證交所上市股價備援 api/finmind.js:800-807 呼叫的轉換器，當天無成交時會把收盤價轉成 0，已排入同期第二批修復範圍。"
   },
   {
     "file": "api/finmind.js",
     "expression": "stockDividend ?? 0",
     "count": 1,
     "reason": "沒有頁面在用：位於 transformDividend (api/finmind.js:229,975)，git grep -n \"fetchDividendHistory|finmindMethodRegistry\\.dividend|dataset=dividend\" 證實無任何掛載頁面、PDF、AI 或排程呼叫 /api/finmind?dataset=dividend（事件頁 api/event-calendar.js:1543 直接呼叫 queryFinMindDataset 繞過此函式），且第 240 行已擋下兩者皆 null 回傳 null。"
-  },
-  {
-    "file": "src/components/chips/ChipFlowSpine.jsx",
-    "expression": "isMeasured ? Math.max(7, (Math.abs(amt) / max) * 80) : 0",
-    "count": 1,
-    "reason": "只影響排序或長條：掛載於籌碼頁（AppPanels.jsx:277→ChipsPanel.jsx→ChipFlowSpine.jsx:167→FlowSpineRow），L29 width 僅用於 L53 長條寬度且 !isMeasured 時 L48 bar 為 null 不渲染，文字則由 ChipFlowSpine.jsx:75-83 明確顯示「未提供」。"
   },
   {
     "file": "src/components/chips/ChipFlowSpine.jsx",
@@ -81,85 +75,85 @@
     "file": "src/components/chips/ChipMetricCell.jsx",
     "expression": "isNull ? 0 : Number(value)",
     "count": 1,
-    "reason": "畫面已經會講：掛載於籌碼頁（AppPanels.jsx:277→ChipHoldingRow.jsx:118,132,145→ChipMetricCell.jsx:26），isNull 時 L41-42 與 L69 明確顯示「—」、L32 著灰色、L99-100 省略填色條，v=0 不會印出到畫面。"
+    "reason": "畫面已經會講：〔src/components/chips/ChipMetricCell.jsx｜const display = isNull\n    ? '—'〕 掛載於籌碼頁（ChipHoldingRow.jsx:118,132,145 → ChipMetricCell.jsx:26），當 value 缺值（isNull）時第 41-42 與 69 行明確顯示「—」、第 32 行著中性灰色、第 99-100 行省略填色條，v=0 不會渲染到畫面。"
   },
   {
     "file": "src/components/Header.jsx",
     "expression": "roundForSignedDisplay(value, 0) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：formatSignedRoundedLocale 全檔唯一呼叫點在 src/components/Header.jsx:1412（透過 portfolioSelectorBlock 於 Header.jsx:1956,2376 掛載），上游 usePortfolioManagement.js:215,219 經 dayValuation.js:450 僅回傳有限數或 null，且呼叫處 Header.jsx:1409-1412 已守衛缺值並於第 1411 行直接顯示「—」。"
+    "reason": "畫面已經會講：〔src/components/Header.jsx｜activePortfolioSummary?.totalPnl == null\n                ? '—'〕 formatSignedRoundedLocale 全檔唯一呼叫點在 src/components/Header.jsx:1412，外層第 1409-1412 行先以 isUnpricedAggregate(activePortfolioSummary) || activePortfolioSummary?.totalPnl == null 守衛，缺值時直接顯示「—」。"
   },
   {
     "file": "src/components/holdings/HoldingDetailPane.jsx",
     "expression": "roundForSignedDisplay(distancePct, 1) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：src/components/holdings/HoldingDetailPane.jsx:720-725 先守衛 targetPrice/currentPrice 缺值時 distancePct = null 並回傳 roundedDistancePct = null，實際渲染處 HoldingDetailPane.jsx:776-778 於 roundedDistancePct == null 時明確顯示「—」。"
+    "reason": "畫面已經會講：〔src/components/holdings/HoldingDetailPane.jsx｜roundedDistancePct == null\n          ? '—'〕 src/components/holdings/HoldingDetailPane.jsx:720-725 先守衛 targetPrice 或 currentPrice 缺值時 distancePct 與 roundedDistancePct 為 null，實際渲染距目標價欄位時於第 776-778 行明確顯示「—」。"
   },
   {
     "file": "src/components/holdings/HoldingDetailPane.jsx",
     "expression": "roundForSignedDisplay(explicitTotal, 0) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：FlowBars（掛載於 HoldingDetailPane.jsx:2562）在 HoldingDetailPane.jsx:1672-1674 先守衛 isComplete = explicitTotal != null && values.length >= resolvedWindowDays，資料不齊時於 HoldingDetailPane.jsx:1677-1681,1703 明確顯示「近 N 個交易日只有 M 天資料，不算累計」或「資料不齊，不算累計」，全無資料時於 2569-2571 顯示 EMPTY_FLOW_COPY。"
+    "reason": "畫面已經會講：〔src/components/holdings/HoldingDetailPane.jsx｜近 ${resolvedWindowDays} 個交易日資料不齊，不算累計〕 FlowBars（掛載於 HoldingDetailPane.jsx:2562）在第 1672-1673 行先守衛 isComplete = explicitTotal != null && values.length >= resolvedWindowDays，資料不足或缺少 total5d 時於第 1677-1681,1703 行明確顯示「近 N 個交易日只有 M 天資料，不算累計」或「近 N 個交易日資料不齊，不算累計」，全無資料時於第 2569-2571 行顯示 EMPTY_FLOW_COPY。"
   },
   {
     "file": "src/components/holdings/HoldingDetailPane.jsx",
     "expression": "roundForSignedDisplay(number / 1_000_000_000_000, digits) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：formatCompactEvidenceAmount 於 src/components/holdings/HoldingDetailPane.jsx:1178-1179 先以 toNullableNumber(value) 守衛空值回傳 ''，呼叫端 buildRevenueBoundaryChip（1246,1253）、buildBalanceSheetBoundaryChip（1290-1295）、buildCashFlowBoundaryChip（1308-1309）皆先擋 null 並於 1389 過濾空字串，連同 missingDataChips（1371-1374,1396）渲染於 HoldingDetailPane.jsx:2441-2449。"
+    "reason": "沒印假數字，但也沒講缺什麼：formatCompactEvidenceAmount（HoldingDetailPane.jsx:1177-1201）遇 null 回傳空字串，所有呼叫端 buildRevenueBoundaryChip（1246,1253）、buildBalanceSheetBoundaryChip（1290-1295）、buildCashFlowBoundaryChip（1308-1309）遇缺值即回傳空字串或略過該子欄，經第 1389 行濾除後直接隱藏 chip，元件本身不會顯示「—」也不會主動提示缺該欄（外部 row.missingData 與此欄位彼此獨立）。"
   },
   {
     "file": "src/components/holdings/HoldingDetailPane.jsx",
     "expression": "roundForSignedDisplay(number / 1_000_000_000, digits) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：formatCompactEvidenceAmount 於 src/components/holdings/HoldingDetailPane.jsx:1178-1179 先以 toNullableNumber(value) 守衛空值回傳 ''，呼叫端 1246,1290-1295,1308 擋下 null 並於 1389 濾除空 chip，連同 missingDataChips（1371-1374,1396）渲染於 HoldingDetailPane.jsx:2441-2449。"
+    "reason": "沒印假數字，但也沒講缺什麼：formatCompactEvidenceAmount（HoldingDetailPane.jsx:1177-1201，十億量級分支）遇 null 回傳空字串，呼叫端 buildRevenueBoundaryChip（1246,1253）、buildBalanceSheetBoundaryChip（1290-1295）、buildCashFlowBoundaryChip（1308-1309）遇缺值會回傳空字串或略過該子欄並於第 1389 行被濾掉，不印 0 但也未針對該缺欄顯示「—」或缺失說明。"
   },
   {
     "file": "src/components/holdings/HoldingDetailPane.jsx",
     "expression": "roundForSignedDisplay(number / 1_000_000, digits) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：formatCompactEvidenceAmount 於 src/components/holdings/HoldingDetailPane.jsx:1178-1179 先以 toNullableNumber(value) 守衛空值回傳 ''，呼叫端 1246,1290-1295,1308 擋下 null 並於 1389 濾除空 chip，連同 missingDataChips（1371-1374,1396）渲染於 HoldingDetailPane.jsx:2441-2449。"
+    "reason": "沒印假數字，但也沒講缺什麼：formatCompactEvidenceAmount（HoldingDetailPane.jsx:1177-1201，百萬量級分支）遇 null 回傳空字串，呼叫端 buildRevenueBoundaryChip（1246,1253）、buildBalanceSheetBoundaryChip（1290-1295）、buildCashFlowBoundaryChip（1308-1309）遇缺值會回傳空字串或略過該子欄並於第 1389 行被濾掉，不印 0 但也未針對該缺欄顯示「—」或缺失說明。"
   },
   {
     "file": "src/components/holdings/HoldingDetailPane.jsx",
     "expression": "roundForSignedDisplay(number, 0) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：formatDrawerSignedMoney 於 src/components/holdings/HoldingDetailPane.jsx:220-221 先以 const number = toNullableNumber(value); if (number == null) return '—' 守衛，唯一呼叫並顯示於 HoldingDetailPane.jsx:2214（缺值時直接印出「—」）。"
+    "reason": "畫面已經會講：〔src/components/holdings/HoldingDetailPane.jsx｜if (number == null) return '—'〕 formatDrawerSignedMoney（HoldingDetailPane.jsx:219-223）先以 toNullableNumber(value) 守衛缺值並回傳「—」，全檔唯一呼叫點於第 2214 行直接渲染至抽屜 P&L 區塊，缺值時顯示「—」。"
   },
   {
     "file": "src/components/holdings/HoldingDetailPane.jsx",
     "expression": "roundForSignedDisplay(number, 3) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：formatCompactEvidenceAmount 於 src/components/holdings/HoldingDetailPane.jsx:1178-1179 先以 toNullableNumber(value) 守衛空值回傳 ''，呼叫端 1246,1290-1295,1308 擋下 null 並於 1389 濾除空 chip，連同 missingDataChips（1371-1374,1396）渲染於 HoldingDetailPane.jsx:2441-2449。"
+    "reason": "沒印假數字，但也沒講缺什麼：formatCompactEvidenceAmount（HoldingDetailPane.jsx:1177-1201，百萬以下分支）遇 null 回傳空字串，呼叫端 buildRevenueBoundaryChip（1246,1253）、buildBalanceSheetBoundaryChip（1290-1295）、buildCashFlowBoundaryChip（1308-1309）遇缺值會回傳空字串或略過該子欄並於第 1389 行被濾掉，不印 0 但也未針對該缺欄顯示「—」或缺失說明。"
   },
   {
     "file": "src/components/holdings/HoldingDetailPane.jsx",
     "expression": "roundForSignedDisplay(number, digits) ?? 0",
     "count": 2,
-    "reason": "畫面已經會講：L236：formatDrawerSignedPercent 於 src/components/holdings/HoldingDetailPane.jsx:232-233 先以 const number = toNullableNumber(value); if (number == null) return '—' 守衛，呼叫並顯示於 HoldingDetailPane.jsx:2220（直接印出「—」）與 HoldingDetailPane.jsx:1252（yoy == null 時省略）。；L243：formatDrawerSignedPercentagePoints 於 src/components/holdings/HoldingDetailPane.jsx:241-242 先以 const number = toNullableNumber(value); if (number == null) return '—' 守衛，呼叫點 HoldingDetailPane.jsx:1744-1746 與 1775-1777 另於 deltaForeignRatio5d == null 時顯示「外資持股 5 日變化資料不足」及「5 日變化 —」。"
+    "reason": "畫面已經會講：〔src/components/holdings/HoldingDetailPane.jsx｜外資持股 5 日變化資料不足〕 兩處皆先守衛空值並回傳「—」：L236 formatDrawerSignedPercent（232-233）於第 2220 行直接顯示 P&L 報酬率「—」（第 1252 行僅在 yoy 非空時才呼叫以組月營收 YoY）；L243 formatDrawerSignedPercentagePoints（241-242）於第 1744-1746 與 1775-1777 行另明確顯示「外資持股 5 日變化資料不足」及「5 日變化 —」。"
   },
   {
     "file": "src/components/holdings/HoldingDrillPane.jsx",
     "expression": "roundForSignedDisplay(number, digits) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：formatPercent 於 HoldingDrillPane.jsx:194-195 先以 const number = toNullableNumber(value); if (number == null) return null 守衛，唯一呼叫處 TargetReferenceRows（HoldingDrillPane.jsx:662-664,708-712，掛載於 HoldingDetailPane.jsx:2336）在 distance == null 時省略距離列，無合格目標時於 HoldingDrillPane.jsx:703 顯示「目前無可核對的券商共識」。"
+    "reason": "沒印假數字，但也沒講缺什麼：formatPercent（HoldingDrillPane.jsx:193-199）遇缺值回傳 null，全檔唯一呼叫點 TargetReferenceRows（第 662-664,708-712 行，掛載於 HoldingDetailPane.jsx:2336）在 distance == null（例如現價缺失）時以三元運算直接回傳 null 隱藏整列「距目標價」，不會印 0% 也沒有顯示「—」或說明為何缺少距離（第 703 行「目前無可核對的券商共識」僅對應缺券商目標價）。"
   },
   {
     "file": "src/components/holdings/HoldingsAggregateOnlyPanel.jsx",
     "expression": "parseFormattedNumber(h0?.price) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：HoldingsAggregateOnlyPanel.jsx:104,114-118,138-139,148 以 isMissingPriceLike(h0) || !hasDayQuote(h0) 擋下缺價持股，不計入 pricedValue/totalValue 並設 resolvedPnl = null，畫面於 HoldingsAggregateOnlyPanel.jsx:279-292,425 明確顯示「沒有當天報價／沒算進來」，全缺價時於 344,350,365 顯示「—」。"
+    "reason": "畫面已經會講：〔src/components/holdings/HoldingsAggregateOnlyPanel.jsx｜全部沒有當天報價，賺虧分布無法計算〕 HoldingsAggregateOnlyPanel.jsx:104,114-118,138-139,148 先以 isMissingPriceLike(h0) || !hasDayQuote(h0) 排除缺價持股、不計入市值並設 resolvedPnl = null，畫面於第 279-292,425 行明確顯示「全部沒有當天報價，賺虧分布無法計算」或「N 檔沒算進來 · M 檔沒有當天報價」，全缺價時於第 344,350,365 行顯示「—」。"
   },
   {
     "file": "src/components/holdings/HoldingsAggregateOnlyPanel.jsx",
     "expression": "parseFormattedNumber(h0?.qty) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：掛載於持倉頁保守模式（AppPanels.jsx:253→HoldingsPanelChunk.jsx:1049→HoldingsTable.jsx:1804,1861），HoldingsAggregateOnlyPanel.jsx:84-88 先以 isInvalidQtyLike(h0) 跳過無效股數並累計 invalidQtyCount/uncomputedCount，畫面於 HoldingsAggregateOnlyPanel.jsx:277-292,425 顯示「股數讀不到／沒算進來」，全無效時於 344,350,365 顯示「—」。"
+    "reason": "畫面已經會講：〔src/components/holdings/HoldingsAggregateOnlyPanel.jsx｜全部股數讀不到，賺虧分布無法計算〕 HoldingsAggregateOnlyPanel.jsx:84-88 先以 isInvalidQtyLike(h0) 跳過無效股數並累計 invalidQtyCount 與 uncomputedCount，畫面於第 277-292,425 行明確顯示「全部股數讀不到，賺虧分布無法計算」、「N 檔股數讀不到」或「N 檔沒算進來」，全無效時於第 344,350,365 行顯示「—」。"
   },
   {
     "file": "src/components/holdings/HoldingsAggregateOnlyPanel.jsx",
     "expression": "rawCost ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：累積模式下 HoldingsAggregateOnlyPanel.jsx:106,119-121,138-139 以 hasMissingHoldingCost(h0) 排除缺成本持股，不計入 totalCost 並設 resolvedPnl = null，畫面於 HoldingsAggregateOnlyPanel.jsx:284-292,425 明確顯示「N 檔沒算進來 · M 檔缺成本」且無可算損益時於 350-352 顯示「—」；當日模式不使用 cost/totalCost。"
+    "reason": "畫面已經會講：〔src/components/holdings/HoldingsAggregateOnlyPanel.jsx｜${aggregate.missingCostCount} 檔缺成本〕 累積模式下 HoldingsAggregateOnlyPanel.jsx:106,119-121,138-139 以 hasMissingHoldingCost(h0) 排除缺成本持股，不計入 totalCost 並設 resolvedPnl = null，畫面於第 284-292,425 行明確顯示「N 檔沒算進來 · M 檔缺成本」，無可算損益時於第 350-352 行顯示「—」；當日模式不使用 cost。"
   },
   {
     "file": "src/components/holdings/HoldingsGlanceViews.jsx",
@@ -183,19 +177,19 @@
     "file": "src/components/holdings/HoldingsGlanceViews.jsx",
     "expression": "roundForSignedDisplay(number / 10000, 1) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：formatCompactWan 於 HoldingsGlanceViews.jsx:55-56 先以 const number = toNullableNumber(value); if (number == null) return '—' 守衛，呼叫於 HoldingsGlanceViews.jsx:331,333 並渲染於 AgateRow 第 363-364 行（缺值直接顯示「—」）。"
+    "reason": "畫面已經會講：〔src/components/holdings/HoldingsGlanceViews.jsx｜if (number == null) return '—'〕 formatCompactWan（HoldingsGlanceViews.jsx:54-66）先以 toNullableNumber(value) 守衛缺值並回傳「—」，於第 331,333 行呼叫並渲染於 AgateRow 第 363-364 行，缺值直接顯示「—」。"
   },
   {
     "file": "src/components/holdings/HoldingsGlanceViews.jsx",
     "expression": "roundForSignedDisplay(number, usesDecimals ? 2 : 0) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：formatSignedPlainMoney 於 HoldingsGlanceViews.jsx:39-40 先以 const number = toNullableNumber(value); if (number == null) return '—' 守衛，呼叫於 HoldingsGlanceViews.jsx:58,333 並渲染於 AgateRow 第 363-364 行（缺值直接顯示「—」）。"
+    "reason": "畫面已經會講：〔src/components/holdings/HoldingsGlanceViews.jsx｜if (number == null) return '—'〕 formatSignedPlainMoney（HoldingsGlanceViews.jsx:38-52）先以 toNullableNumber(value) 守衛缺值並回傳「—」，於第 58,333 行呼叫並渲染於 AgateRow 第 363-364 行，缺值直接顯示「—」。"
   },
   {
     "file": "src/components/holdings/HoldingsGlanceViews.jsx",
     "expression": "roundForSignedDisplay(value, 1) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：signedPctCompact 全檔唯一呼叫點在 HoldingsGlanceViews.jsx:285，外層 HoldingsGlanceViews.jsx:191-192,282-286 以 hasData（getNullableMetricPct(row) != null）守衛，缺值時於第 286 行直接顯示「—」。"
+    "reason": "畫面已經會講：〔src/components/holdings/HoldingsGlanceViews.jsx｜`${signedPctCompact(pct)} ${pnl > 0 ? '↑賺' : '↓賠'}`\n                      : '—'〕 signedPctCompact 全檔唯一呼叫點在 HoldingsGlanceViews.jsx:285，外層第 191-192,282-286 行以 hasData（nullablePct != null）守衛，缺值時於第 286 行直接顯示「—」。"
   },
   {
     "file": "src/components/holdings/HoldingsGlanceViews.jsx",
@@ -207,13 +201,13 @@
     "file": "src/components/holdings/HoldingsGlanceViews.jsx",
     "expression": "toNullableNumber(value) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：formatPlainNumber 全檔僅 3 處呼叫且皆先擋 null 並印「—」：第 58 行前有第 55-56 行 if (number == null) return '—'（渲染於 363-364）、第 332 行前有第 329-330 行 row.marketValue == null ? '—'（渲染於 363）、第 471 行前有 marketTotal == null ? MISSING_METRIC_LABEL（「—」）。"
+    "reason": "畫面已經會講：〔src/components/holdings/HoldingsGlanceViews.jsx｜if (number == null) return '—'〕 formatPlainNumber（HoldingsGlanceViews.jsx:34-36）全檔僅 3 處呼叫且皆先擋 null 並顯示「—」：第 58 行前有第 56 行 if (number == null) return '—'、第 332 行前有第 329-330 行 row.marketValue == null ? '—'、第 471 行前有 marketTotal == null ? MISSING_METRIC_LABEL（「—」）。"
   },
   {
     "file": "src/components/holdings/HoldingsPanel.jsx",
     "expression": "hasNetPnl ? rawNetPnl : 0",
     "count": 1,
-    "reason": "畫面已經會講：掛載於持倉頁（AppPanels.jsx:253→HoldingsPanelChunk.jsx→HoldingsPanel.jsx:266），所有讀 netPnl 處（L352-358 色調、L525-545 標題）皆先守 !hasNetPnl 並在缺值時顯示「損益，待估暫不判斷。」，L590 數值則直接傳原值 summary.netPnl 給 formatSignedMoney（holdingsGlanceMetrics.js:402-403）印出「—」。"
+    "reason": "畫面已經會講：〔src/components/holdings/HoldingsPanel.jsx｜? '暫不判斷。'〕 HoldingsPanel.jsx:266 所有讀取 netPnl 之處（L353 色調、L525-545 標題）皆先守衛 !hasNetPnl，缺值時標題顯示「損益，待估暫不判斷。」，L590 數值則傳原始 summary.netPnl 給 formatSignedMoney 顯示「—」。"
   },
   {
     "file": "src/components/holdings/HoldingsPanel.jsx",
@@ -237,7 +231,7 @@
     "file": "src/components/holdings/HoldingsPanelChunk.jsx",
     "expression": "panelProps?.totalVal || 0",
     "count": 3,
-    "reason": "畫面已經會講：L1043（沒有頁面在用）：僅作為 portfolioTotalValue 傳給 HoldingsGlanceViews（HoldingsGlanceViews.jsx:494,509→src/lib/holdingsGlanceMetrics.js:285-297,314）計算 weightPct，git grep -n \"weightPct\" src/components/holdings/HoldingsGlanceViews.jsx 結果 0 筆，該視圖完全未讀取或顯示 weightPct。；L1059：傳入 HoldingsTable 後，HoldingEditorialExpandedDetails 於 HoldingsTable.jsx:602-606 守衛 !(totalValue > 0) 回傳 weight = null，並於 HoldingsTable.jsx:736-740 經 formatHoldingDisplayValue 顯示「—」且隱藏「%」。；L1079：傳入 HoldingDetailPane 後，resolveDrawerPositionMetrics 於 HoldingDetailPane.jsx:545-566 守衛 totalValue > 0（為 0 或缺報價時回傳 null 或既有權重），並於 HoldingDetailPane.jsx:2257-2259 在 weightPct == null 時明確顯示「—」。"
+    "reason": "畫面已經會講：L1043（沒有頁面在用）：僅作為 portfolioTotalValue 傳給 HoldingsGlanceViews（HoldingsGlanceViews.jsx:494,509→src/lib/holdingsGlanceMetrics.js:285-297,314）計算 weightPct，git grep -n \"weightPct\" src/components/holdings/HoldingsGlanceViews.jsx 結果 0 筆，該視圖完全未讀取或顯示 weightPct。；L1059：〔src/components/holdings/HoldingsTable.jsx｜formatHoldingDisplayValue(weight, (pct) => pct.toFixed(1)),〕 共 3 處傳遞 portfolioTotalValue：L1043 傳給 HoldingsGlanceViews（該視圖未渲染 weightPct）；L1059 傳給 HoldingsTable 後，HoldingEditorialExpandedDetails（HoldingsTable.jsx:602-606,736-740）在 !(totalValue > 0) 時將 weight 設為 null 並顯示「—」且隱藏「%」；L1079 傳給 HoldingDetailPane 後，resolveDrawerPositionMetrics（HoldingDetailPane.jsx:545-566）守衛 totalValue > 0，缺值時於第 2257-2259 行明確顯示「—」。；L1079：〔src/components/holdings/HoldingsTable.jsx｜formatHoldingDisplayValue(weight, (pct) => pct.toFixed(1)),〕 共 3 處傳遞 portfolioTotalValue：L1043 傳給 HoldingsGlanceViews（該視圖未渲染 weightPct）；L1059 傳給 HoldingsTable 後，HoldingEditorialExpandedDetails（HoldingsTable.jsx:602-606,736-740）在 !(totalValue > 0) 時將 weight 設為 null 並顯示「—」且隱藏「%」；L1079 傳給 HoldingDetailPane 後，resolveDrawerPositionMetrics（HoldingDetailPane.jsx:545-566）守衛 totalValue > 0，缺值時於第 2257-2259 行明確顯示「—」。"
   },
   {
     "file": "src/components/holdings/HoldingsSummary.jsx",
@@ -249,25 +243,25 @@
     "file": "src/components/holdings/HoldingsTable.jsx",
     "expression": "parseFormattedNumber(holding?.qty) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：formatHoldingQtyText 於 HoldingsTable.jsx:102-105 先以 isInvalidQtyLike(holding) 攔截 null/空字串/「—」/無法解析字串並回傳「股數讀不到」（渲染於 HoldingsTable.jsx:1169-1172，掛載路徑 AppPanels.jsx:253→HoldingsPanelChunk.jsx:1049）；缺 qty 鍵在 holdingDisplayMetrics.js:48,58 屬已賣出列預設 0 契約。"
+    "reason": "畫面已經會講：〔src/components/holdings/HoldingsTable.jsx｜return raw == null || String(raw).trim() === '' ? '股數讀不到' : `股數讀不到（${raw}）`〕 formatHoldingQtyText（HoldingsTable.jsx:101-108，渲染於第 1169-1172 行）先以 isInvalidQtyLike(holding) 攔截 null、空字串、無法解析字串等無效股數並明確顯示「股數讀不到」或「股數讀不到（原值）」；缺少 qty 屬性則依 holdingDisplayMetrics.js:48,58 屬於已賣出列 0 股契約。"
   },
   {
     "file": "src/components/holdings/HoldingsTable.jsx",
     "expression": "portfolioTotalValue = 0",
     "count": 4,
-    "reason": "畫面已經會講：L441：HoldingExpandedDetails 僅於 HoldingsTable.jsx:465 轉傳給 HoldingEditorialExpandedDetails，後者於 HoldingsTable.jsx:602-606 以 !(totalValue > 0) 將 weight 設為 null，並於 HoldingsTable.jsx:736-740 顯示「—」且隱藏「%」。；L581：HoldingEditorialExpandedDetails 於 HoldingsTable.jsx:602-606 守衛 !(totalValue > 0) 將 weight 設為 null，並於 HoldingsTable.jsx:736-740 經 formatHoldingDisplayValue 顯示「—」且隱藏「%」。；L905：HoldingRow 僅於 HoldingsTable.jsx:1431 轉傳給 HoldingExpandedDetails→HoldingEditorialExpandedDetails，後者於 HoldingsTable.jsx:602-606 守衛 !(totalValue > 0) 並於 736-740 顯示「—」。；L1500：HoldingsTable 僅於 HoldingsTable.jsx:1745,1848 轉傳給 HoldingRow→HoldingEditorialExpandedDetails，後者於 HoldingsTable.jsx:602-606 守衛 !(totalValue > 0) 並於 736-740 顯示「—」。"
+    "reason": "畫面已經會講：〔src/lib/holdingDisplayMetrics.js｜export const MISSING_METRIC_LABEL = '—'〕 4 處預設參數（HoldingsTable.jsx:441,581,905,1500）皆流向 HoldingEditorialExpandedDetails（第 602-606 行），當 !(totalValue > 0) 時將 weight 設為 null，於第 736-740 行經 formatHoldingDisplayValue（src/lib/holdingDisplayMetrics.js:31,252 回傳 MISSING_METRIC_LABEL「—」）明確顯示「—」並隱藏「%」。"
   },
   {
     "file": "src/components/holdings/HoldingsTable.jsx",
     "expression": "roundForSignedDisplay(pnl, 0) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：HoldingsTable.jsx:940 先以 hasPnl = metricFlagAllowsValue(resolvedMetric, 'pnl') && pnl != null 守衛，roundedPnl 僅於 HoldingsTable.jsx:1272-1292 的 hasPnl 為真時才渲染，缺值時於第 1292 行直接顯示「—」。"
+    "reason": "畫面已經會講：〔src/components/holdings/HoldingsTable.jsx｜: h('span', null, '—')〕 HoldingsTable.jsx:940 先以 hasPnl = metricFlagAllowsValue(resolvedMetric, 'pnl') && pnl != null 守衛，roundedPnl 僅於 hasPnl 為真時渲染，缺值時於第 1292 行明確顯示「—」。"
   },
   {
     "file": "src/components/holdings/HoldingsTable.jsx",
     "expression": "roundForSignedDisplay(value, 2) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：受 HoldingsTable.jsx:941,1319 的 hasPct 與 HoldingsTable.jsx:1320 的 formatHoldingDisplayValue(pct, ...) 雙重守衛，缺值時於第 1324 行直接顯示「—」，進入 callback 的 value 必為有限數字。"
+    "reason": "畫面已經會講：〔src/components/holdings/HoldingsTable.jsx｜return `${roundedPct >= 0 ? '+' : ''}${roundedPct.toFixed(2)}%`\n              })\n            : '—'〕 受 HoldingsTable.jsx:941,1319 的 hasPct 與第 1320 行 formatHoldingDisplayValue(pct, ...) 雙重守衛，缺值時於第 1324 行直接顯示「—」，不會印出假 0%。"
   },
   {
     "file": "src/components/holdings/HoldingsTopWinLoss.jsx",
@@ -279,25 +273,25 @@
     "file": "src/components/holdings/PricePositionBar.jsx",
     "expression": "roundForSignedDisplay(gainPct, 1) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：computePricePositionSummary（僅由 PricePositionBar.jsx:204 呼叫，掛載於 HoldingsTable.jsx:692 與 HoldingDetailPane.jsx:2266）於 PricePositionBar.jsx:71-73 擋下缺值或 <=0 的 cost/currentPrice，且外層元件於 PricePositionBar.jsx:195-202 先擋下缺值並直接顯示「價格資料不完整」。"
+    "reason": "畫面已經會講：〔src/components/holdings/PricePositionBar.jsx｜價格資料不完整〕 computePricePositionSummary（僅由 PricePositionBar.jsx:204 呼叫，掛載於 HoldingsTable.jsx:692 與 HoldingDetailPane.jsx:2266）於第 71-73 行擋下缺值或 <=0 的 cost/currentPrice，且外層元件於第 195-202 行先行守衛並直接顯示「價格資料不完整」。"
   },
   {
     "file": "src/components/news/CanonicalNewsSurface.jsx",
     "expression": "roundForSignedDisplay(n, 2) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：formatTickerPct 於 CanonicalNewsSurface.jsx:228-229 先以 toNullableNumber(pct) 守衛 n == null 回傳 ''，呼叫端 CanonicalNewsSurface.jsx:279-282 亦檢查 hasPct 並於缺值時省略 pct、設為中性色調，渲染處 CanonicalNewsSurface.jsx:672-674 以 [code, pct].filter(Boolean).join(' ') 僅顯示股號（掛載於 AppPanels.jsx:295→NewsPanel.jsx:251）。"
+    "reason": "沒印假數字，但也沒講缺什麼：formatTickerPct（CanonicalNewsSurface.jsx:228-233）遇缺值回傳空字串，呼叫端 timelineEventToStreamItem（第 279-284 行）在缺當日漲跌幅時將 pct 設為空字串與中性色，渲染處第 672-674 行以 [code, pct].filter(Boolean).join(' ') 只印股號而直接省略漲跌幅，沒有顯示「—」或告知缺少漲跌幅。"
   },
   {
     "file": "src/components/overview/DashboardPanel.jsx",
     "expression": "roundForSignedDisplay(item.pnl, 0) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：DashboardRecapItem 未匯出，唯一呼叫端 DashboardRecapSection（DashboardPanel.jsx:1465,2384）於 DashboardPanel.jsx:1385,1393 過濾 isMissingPriceLike 與 !Number.isFinite(pnl) 保證 item.pnl 必為有限數，無有效資料時於 DashboardPanel.jsx:1409 回傳 null 誠實省略該區塊。"
+    "reason": "沒印假數字，但也沒講缺什麼：DashboardRecapItem 僅由 DashboardRecapSection（DashboardPanel.jsx:1385,1393,1409,1465）呼叫，缺價或非有限損益的持股會在第 1385,1393 行直接被濾除不列入卡片，若全數缺損益則第 1409 行回傳 null 隱藏整個區塊，畫面不印假 0 但也不會顯示「—」或告知有持股或區塊因缺損益被省略。"
   },
   {
     "file": "src/components/overview/DashboardPanel.jsx",
     "expression": "todayTotalPnl = 0",
     "count": 2,
-    "reason": "畫面已經會講：L442：DashboardPanel.jsx:2122-2128,2316 由 dashboardMetricRead（usePortfolioPanelsContextComposer.js:683）傳入有限數字或 null（不觸發預設 0），TodayPnlHero 於 DashboardPanel.jsx:505-510,526-530 守衛缺資料並於第 590-592,1075-1077 行畫面顯示「—」與 aria-label「無法計算」。；L2028：掛載路徑 AppPanels.jsx:241→usePortfolioPanelsContextComposer.js:683,696 恆傳入物件型 dashboardMetricRead 與 number|null 型 todayTotalPnl，DashboardPanel.jsx:2122-2128 不落到預設 0，缺資料時由 TodayPnlHero（DashboardPanel.jsx:526-530,590-592,1075-1077）畫面顯示「—」與「無法計算」。"
+    "reason": "畫面已經會講：〔src/components/overview/DashboardPanel.jsx｜const pnlText = cumulativePnlUnknown ? '無法計算' : `${animatedSign}$${pnlMagnitude}`〕 兩處預設參數（DashboardPanel.jsx:442 TodayPnlHero、2028 DashboardPanel）由 AppPanels.jsx → usePortfolioPanelsContextComposer.js:683,696 傳入 dashboardMetricRead 與 number|null 型 todayTotalPnl，缺資料時 TodayPnlHero 於第 526-530,590-592,1075-1077 行畫面明確顯示「—」與 aria-label「無法計算」。"
   },
   {
     "file": "src/components/overview/DashboardPanel.jsx",
@@ -315,13 +309,13 @@
     "file": "src/components/overview/KpiCards.jsx",
     "expression": "roundForSignedDisplay(value * 100, 1) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：formatPercent 於 KpiCards.jsx:13 先擋非 number 或 NaN 回傳「—」，唯一呼叫者 buildAnnualizedCard（KpiCards.jsx:43,53,63，渲染於 KpiCards.jsx:396,417，掛載於 AppPanels.jsx:247→OverviewPanel.jsx:875）亦先檢查 result.status !== 'ok' || !Number.isFinite(result.annualizedReturn) 並顯示「N/A」。"
+    "reason": "畫面已經會講：〔src/components/overview/KpiCards.jsx｜if (typeof value !== 'number' || Number.isNaN(value)) return '—'〕 formatPercent（KpiCards.jsx:12-16）先擋非 number 或 NaN 回傳「—」，全檔唯一呼叫者 buildAnnualizedCard（第 43-63 行，渲染於第 396,417 行）亦先判斷 result.status !== 'ok' || !Number.isFinite(result.annualizedReturn) 並顯示「N/A」與具體缺資料說明 tooltip。"
   },
   {
     "file": "src/components/overview/OverviewPanel.jsx",
     "expression": "roundForSignedDisplay(number, 0) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：formatSignedWholeNumber 於 OverviewPanel.jsx:49-50 先以 const number = toNullableNumber(value); if (number == null) return '-' 守衛，且全部 3 處渲染呼叫點 OverviewPanel.jsx:384,537,648 亦先擋缺價／null 並顯示「—」（掛載於 AppPanels.jsx:247）。"
+    "reason": "畫面已經會講：〔src/components/overview/OverviewPanel.jsx｜allUnpriced || totalPnl == null ? '—' : formatSignedWholeNumber(totalPnl)〕 formatSignedWholeNumber（OverviewPanel.jsx:48-53）先以 toNullableNumber(value) 守衛缺值回傳「-」，且全檔全部 3 處渲染呼叫點（第 384,537,648 行）皆先擋缺價或 null 並直接顯示「—」。"
   },
   {
     "file": "src/components/overview/OverviewPanel.jsx",
@@ -333,31 +327,31 @@
     "file": "src/components/overview/OverviewPanel.jsx",
     "expression": "value ?? 0",
     "count": 1,
-    "reason": "真的就是 0：上游 usePortfolioDerivedData.js:1620-1637 已將重複持股群組的 totalValue 初始化為數字 0，無證據會傳入 null 合計；跨組合缺價漏算的真實歸因已併入 usePortfolioDerivedData.js:1637（同 report-F-1.md m4）。"
+    "reason": "真的就是 0：上游 src/hooks/usePortfolioDerivedData.js:1620-1637 已將重複持股群組的 totalValue 初始化為數字 0，無證據會傳入 null 合計；跨組合缺價漏算的真實歸因已併入 src/hooks/usePortfolioDerivedData.js:1637。"
   },
   {
     "file": "src/components/reports/AggregateDailySummary.jsx",
     "expression": "roundForSignedDisplay(value, 0) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：formatSignedRoundedLocale 唯一呼叫並渲染於 AggregateDailySummary.jsx:145-147，先判斷 totalTodayPnl == null ? '—' : formatSignedRoundedLocale(totalTodayPnl) 並附註缺報價檔數；唯一傳入 totalTodayPnl 的呼叫端 DailyReportSections.jsx:221-226 經 summarizeTodayPnlCoverage（dailyPnlAggregate.js:39）僅傳入有限數字或 null。"
+    "reason": "畫面已經會講：〔src/components/reports/AggregateDailySummary.jsx｜`組合今日損益 ${totalTodayPnl == null ? '—' : formatSignedRoundedLocale(totalTodayPnl)}${〕 formatSignedRoundedLocale 全檔唯一呼叫並渲染於 AggregateDailySummary.jsx:145-147，先以 totalTodayPnl == null 守衛顯示「—」，有缺報價檔數時並附註「（N 檔今日無報價，未計入）」。"
   },
   {
     "file": "src/components/reports/DailyPartialState.jsx",
     "expression": "roundForSignedDisplay(number, decimals) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：formatNumber 於 DailyPartialState.jsx:271-272 先以 toNullableNumber(value) 守衛 number == null 回傳 DASH（DailyPartialState.jsx:28「—」），呼叫於 resolveSnapshotRows（DailyPartialState.jsx:440,452,464,471）並渲染於 DailyPartialState.jsx:755-767（掛載於 AppPanels.jsx:271→DailyReportStateRouter.jsx:398,459）。"
+    "reason": "畫面已經會講：〔src/components/reports/DailyPartialState.jsx｜const DASH = '—'〕 formatNumber（DailyPartialState.jsx:269-286）於第 271-272 行以 toNullableNumber(value) 守衛缺值回傳 DASH（第 28 行「—」），呼叫於 resolveSnapshotRows（第 440,452,464,471 行）並直接渲染於市場速覽列（第 755-767 行）。"
   },
   {
     "file": "src/components/reports/DailyReportPanel.jsx",
     "expression": "totalVal = 0",
     "count": 1,
-    "reason": "畫面已經會講：掛載端 usePortfolioDerivedData.js:1364→usePortfolioPanelsContextComposer.js:875→AppPanels.jsx:271 恆傳入有限數字或 null（不觸發預設 0），下游 dailyPrintPayload.js:1221-1229,1286-1287 在全無報價或 !(totalVal > 0) 時設 totalVal = null 並隱藏權重，PDF 渲染於 public/daily-print-render.js:41-45,547-560,573-576 明確印出「--」與「這份報告沒有存當天市值」。"
+    "reason": "畫面已經會講：〔public/daily-print-render.js｜setAllText('stat-top-concentration-sub', '這份報告沒有存當天市值')〕 DailyReportPanel.jsx:394 的 totalVal 僅於第 976,1213 行傳入 PDF 匯出管線（usePortfolioPanelsContextComposer.js:875 傳入衍生值或 null），下游 src/lib/dailyPrintPayload.js:1221-1229,1286-1287 在缺報價或 !(totalVal > 0) 時設 totalVal = null 並隱藏權重，PDF 渲染端 public/daily-print-render.js:41-45,548-560,570-577 明確顯示「--」與「這份報告沒有存當天市值」。"
   },
   {
     "file": "src/components/reports/DailyReportSections.jsx",
     "expression": "item?.changePct || 0",
     "count": 2,
-    "reason": "會印錯：L383：DailyReportSections.jsx:378-389 在組合層級壓縮摘要中以 (item?.changePct || 0) > 0 計算上漲筆數，缺 changePct 的異常項目會被排除於漲跌平三數外，但 AggregateDailySummary.jsx:69-77 僅顯示總筆數與漲跌平，未告知少算幾檔缺漲跌資料（同 report-F-1.md m4）。；L384：DailyReportSections.jsx:378-389 在組合層級壓縮摘要中以 (item?.changePct || 0) < 0 計算下跌筆數，缺 changePct 的異常項目會被排除於漲跌平三數外，但 AggregateDailySummary.jsx:69-77 僅顯示總筆數與漲跌平，未告知少算幾檔缺漲跌資料（同 report-F-1.md m4）。"
+    "reason": "會印錯：L383：src/components/reports/DailyReportSections.jsx:378-389 在組合層級壓縮摘要中以 (item?.changePct || 0) > 0 計算上漲筆數，缺 changePct 的異常項目被排除於漲跌平三數外，但 src/components/reports/AggregateDailySummary.jsx:69-77 僅顯示總筆數與漲跌平，未告知少算幾檔缺漲跌資料。；L384：src/components/reports/DailyReportSections.jsx:378-389 在組合層級壓縮摘要中以 (item?.changePct || 0) < 0 計算下跌筆數，缺 changePct 的異常項目被排除於漲跌平三數外，但 src/components/reports/AggregateDailySummary.jsx:69-77 僅顯示總筆數與漲跌平，未告知少算幾檔缺漲跌資料。"
   },
   {
     "file": "src/components/reports/DailyReportSections.jsx",
@@ -369,19 +363,19 @@
     "file": "src/components/reports/DailyReportSections.jsx",
     "expression": "stock?.changePct || 0",
     "count": 2,
-    "reason": "會印錯：L437：DailyReportSections.jsx:432-449 在組合層級壓縮摘要中以 (stock?.changePct || 0) > 0 統計事件連動上漲筆數，缺 changePct 標的被排除於漲跌平之外，但 AggregateDailySummary.jsx:69-77 未顯示缺漲跌資料筆數（同 report-F-1.md m4）。；L440：DailyReportSections.jsx:432-449 在組合層級壓縮摘要中以 (stock?.changePct || 0) < 0 統計事件連動下跌筆數，缺 changePct 標的被排除於漲跌平之外，但 AggregateDailySummary.jsx:69-77 未顯示缺漲跌資料筆數（同 report-F-1.md m4）。"
+    "reason": "會印錯：L437：src/components/reports/DailyReportSections.jsx:432-449 在組合層級壓縮摘要中以 (stock?.changePct || 0) > 0 統計事件連動上漲筆數，缺 changePct 標的被排除於漲跌平之外，但 src/components/reports/AggregateDailySummary.jsx:69-77 未顯示缺漲跌資料筆數。；L440：src/components/reports/DailyReportSections.jsx:432-449 在組合層級壓縮摘要中以 (stock?.changePct || 0) < 0 統計事件連動下跌筆數，缺 changePct 標的被排除於漲跌平之外，但 src/components/reports/AggregateDailySummary.jsx:69-77 未顯示缺漲跌資料筆數。"
   },
   {
     "file": "src/components/reports/DailyReportSummary.jsx",
     "expression": "roundForSignedDisplay(value, 0) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：formatSignedRoundedLocale 唯一呼叫處 DailyReportSummary.jsx:81 受第 77 行 hasTodayPnl = Number.isFinite(report.totalTodayPnl) && !isTodayPnlUnavailable 守衛，無資料時於第 78-84 行組出「無法計算（N 檔今日無報價，未計入）」或「—」，並渲染於 DailyReportSummary.jsx:159（掛載於 DailyReadyMetaDisclosure.jsx:181 與 DailyReportEvidenceSections.jsx:371）。"
+    "reason": "畫面已經會講：〔src/components/reports/DailyReportSummary.jsx｜無法計算（${missingTodayPnlCount} 檔今日無報價，未計入）〕 formatSignedRoundedLocale 全檔唯一呼叫處 DailyReportSummary.jsx:81 受第 77 行 hasTodayPnl = Number.isFinite(report.totalTodayPnl) && !isTodayPnlUnavailable 守衛，缺值或全無報價時於第 78-84 行明確顯示「無法計算（N 檔今日無報價，未計入）」或「—」，渲染於第 159 行。"
   },
   {
     "file": "src/components/reports/DailyWaitingState.jsx",
     "expression": "roundForSignedDisplay(number, 0) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：formatSignedNumber 於 DailyWaitingState.jsx:197-198 先以 toNullableNumber 守衛 number == null 直接回傳「—」，唯一呼叫於 DailyWaitingState.jsx:417 並渲染於 DailyWaitingState.jsx:537（掛載於 AppPanels.jsx:271→DailyReportStateRouter.jsx:364）。"
+    "reason": "畫面已經會講：〔src/components/reports/DailyWaitingState.jsx｜if (number == null) return '—'〕 formatSignedNumber 於 DailyWaitingState.jsx:197-198 先以 toNullableNumber 守衛 number == null 直接回傳「—」，於第 417 行呼叫並於第 537 行渲染在「持倉浮動」欄位，缺值時直接顯示「—」。"
   },
   {
     "file": "src/components/reports/StockBreakdownSection.jsx",
@@ -393,31 +387,31 @@
     "file": "src/components/reports/StockBreakdownSection.jsx",
     "expression": "roundForSignedDisplay(number, digits) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：formatSignedEvidencePct 於 StockBreakdownSection.jsx:206-207 先以 parseNullablePercent(value) 守衛 number == null 回傳 ''，呼叫於 StockBreakdownSection.jsx:395-396 與 748-749（僅非空時才 push 漲幅提示，否則省略）並渲染於 StockBreakdownSection.jsx:1890-1896,1927（掛載於 AppPanels.jsx:271→DailyReadyState.jsx:754 與 DailyReportEvidenceSections.jsx:361）。"
+    "reason": "沒印假數字，但也沒講缺什麼：formatSignedEvidencePct 於 StockBreakdownSection.jsx:206-207 在 number == null 時回傳空字串，兩處唯一呼叫端（第 395-396 行與第 748-749 行）皆採 if (upside) push，缺目標價潛在漲跌幅時僅靜默省略該片段，未顯示「—」或揭露缺值。"
   },
   {
     "file": "src/components/watchlist/WatchlistFocus.jsx",
     "expression": "roundForSignedDisplay(focus.upside, 1) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：上游 usePortfolioDerivedData.js:563-564,1750-1753,1799 經 normalizeWatchlist 僅產出有限數字或 null；WatchlistFocus.jsx:38 先守 focus.upside == null ? null : ...，缺值時於掛載頁（AppPanels.jsx:258→WatchlistPanel.jsx:310）在 WatchlistFocus.jsx:142 顯示「報價未取得」（watchlistReference.js:3,56）、WatchlistFocus.jsx:161 顯示「進場 未設定」，並於 WatchlistFocus.jsx:179-185 改顯示事件筆數或「還沒有查事件」。"
+    "reason": "沒印假數字，但也沒講缺什麼：WatchlistFocus.jsx:38 雖在 focus.upside == null 時保留 null，但第 178-184 行在 roundedUpside == null 時直接將「距進場」標籤替換成事件筆數或「還沒有查事件」，並未針對距進場欄位顯示「—」或說明無法計算。"
   },
   {
     "file": "src/components/watchlist/WatchlistRow.jsx",
     "expression": "roundForSignedDisplay(entryDistancePct, 1) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：WatchlistRow.jsx:54 僅在 entryPrice > 0 且 currentPrice 有效（watchlistReference.js:23-35,48）時產出有限數，否則為 null；WatchlistRow.jsx:60 守 entryDistancePct == null，缺值時於 WatchlistRow.jsx:62-64,337 顯示「—」與 WatchlistRow.jsx:66,354 顯示「觀察中」（掛載於 AppPanels.jsx:258→WatchlistPanel.jsx:442）。"
+    "reason": "畫面已經會講：〔src/components/watchlist/WatchlistRow.jsx｜roundedEntryDistancePct == null\n      ? '—'〕 WatchlistRow.jsx:54 僅在 entryPrice > 0 且 currentPrice 有效時計算 entryDistancePct，否則為 null；第 60-64 行與第 337 行在缺值時於「距進場價」欄位直接顯示「—」並將狀態標為「觀察中」。"
   },
   {
     "file": "src/components/watchlist/WatchlistRow.jsx",
     "expression": "toNullableNumber(w.entryPrice) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：上游 usePortfolioDerivedData.js:563-564 已經 normalizeWatchlist（watchlistUtils.js:180-220）解析千分位；WatchlistRow.jsx:51 缺進場價為 0，僅用於 WatchlistRow.jsx:323 以 entryPrice > 0 守衛並顯示「未設定」，及 WatchlistRow.jsx:54 算出 entryDistancePct=null，進而在 WatchlistRow.jsx:62-64,337 顯示「—」與 WatchlistRow.jsx:66,354 顯示「觀察中」（掛載於 AppPanels.jsx:258→WatchlistPanel.jsx:442）。"
+    "reason": "畫面已經會講：〔src/components/watchlist/WatchlistRow.jsx｜entryPrice > 0 ? entryPrice.toLocaleString() : '未設定'〕 WatchlistRow.jsx:51 缺進場價時轉為 0，於第 323 行「進場價」欄位以 entryPrice > 0 守衛直接顯示「未設定」，並讓第 54 行的 entryDistancePct 維持 null 以在「距進場價」顯示「—」。"
   },
   {
     "file": "src/hooks/useCountUp.js",
     "expression": "Number.isFinite(target) ? target : 0",
     "count": 1,
-    "reason": "畫面已經會講：git grep \"useCountUp\" src/ 顯示唯一呼叫端為掛載於 AppPanels.jsx:225 的 DashboardPanel.jsx:569；缺值時 DashboardPanel.jsx:505-510,526-529 設 cumulativePnlUnknown=true，並於 DashboardPanel.jsx:590-592,1075-1077 渲染「—」與無障礙文字「無法計算」，不會印出動畫 0。"
+    "reason": "畫面已經會講：〔src/components/overview/DashboardPanel.jsx｜const pnlText = cumulativePnlUnknown ? '無法計算' :〕 唯一呼叫端為 DashboardPanel.jsx:569；當 primaryPnlValue 缺失時，第 526-529 行設 cumulativePnlUnknown=true，並於第 590-597 與第 1075-1077 行於視覺顯示「—」且以 aria-label 標示「無法計算」，不會輸出動畫 0。"
   },
   {
     "file": "src/hooks/useDailyAnalysisWorkflow.js",
@@ -429,7 +423,7 @@
     "file": "src/hooks/useDailyAnalysisWorkflow.js",
     "expression": "toNullableNumber(holding.qty) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：git grep \"mergeDailyQuoteIntoHolding\" src/ api/ 顯示唯一呼叫點為 useDailyAnalysisWorkflow.js:2310-2316，回傳保留原 holding.qty 後立刻進入 normalizeHoldings(..., priceMap)（holdings.js:144-152,219-222,257-260），會以 isInvalidQtyLike 將不可讀股數覆寫為 value/pnl/pct=null 並以 parseFormattedNumber 解析千分位，由 HoldingsTable.jsx:102-105,1292,1324、HoldingsPanel.jsx:631-643、DashboardPanel.jsx:1128-1144 與 Header.jsx:373-374 顯示「股數讀不到」與「—」。"
+    "reason": "畫面已經會講：〔src/components/holdings/HoldingsTable.jsx｜return raw == null || String(raw).trim() === '' ? '股數讀不到' :〕 mergeDailyQuoteIntoHolding 唯一呼叫點於 useDailyAnalysisWorkflow.js:2310-2316，保留原 holding.qty 後立即經過 normalizeHoldings(..., priceMap)，由 isInvalidQtyLike 將不可讀股數的 value/pnl/pct 設為 null，並於 HoldingsTable.jsx:103、HoldingsPanel.jsx:642 與 DashboardPanel.jsx:1136 顯示「股數讀不到」與「—」。"
   },
   {
     "file": "src/hooks/usePortfolioDerivedData.js",
@@ -447,31 +441,31 @@
     "file": "src/hooks/usePortfolioDerivedData.js",
     "expression": "portfolio.costedPnl || 0",
     "count": 1,
-    "reason": "沒有頁面在用：僅供計算 overviewRetPct（usePortfolioDerivedData.js:1562-1563）與 displayedRetPct（L1593）；git grep 證實 overviewRetPct 無消費者，displayedRetPct 雖經 useAppRuntimeComposer.header.js:34 傳給 Header.jsx，但 Header.jsx:48-92,334 未讀取該 prop（同 report-F-1.md m4）。"
+    "reason": "沒有頁面在用：僅供計算 overviewRetPct（src/hooks/usePortfolioDerivedData.js:1562-1563）與 displayedRetPct（L1593）；git grep 證實 overviewRetPct 無消費者，displayedRetPct 雖經 src/hooks/useAppRuntimeComposer.header.js:34 傳給 Header.jsx，但 src/components/Header.jsx:48-92,334 未讀取該 prop。"
   },
   {
     "file": "src/hooks/usePortfolioDerivedData.js",
     "expression": "portfolio.totalCost || 0",
     "count": 1,
-    "reason": "沒有頁面在用：僅供計算 overviewRetPct（usePortfolioDerivedData.js:1562-1563）與 displayedRetPct（L1593）；git grep 證實 overviewRetPct 無消費者，displayedRetPct 雖經 useAppRuntimeComposer.header.js:34 傳給 Header.jsx，但 Header.jsx:48-92,334 未讀取該 prop（同 report-F-1.md m4）。"
+    "reason": "沒有頁面在用：僅供計算 overviewRetPct（src/hooks/usePortfolioDerivedData.js:1562-1563）與 displayedRetPct（L1593）；git grep 證實 overviewRetPct 無消費者，displayedRetPct 雖經 src/hooks/useAppRuntimeComposer.header.js:34 傳給 Header.jsx，但 src/components/Header.jsx:48-92,334 未讀取該 prop。"
   },
   {
     "file": "src/hooks/usePortfolioDerivedData.js",
     "expression": "portfolio.totalPnl == null ? 0 : portfolio.costedPnl || 0",
     "count": 1,
-    "reason": "沒有頁面在用：僅供計算 overviewRetPct（usePortfolioDerivedData.js:1562-1563）與 displayedRetPct（L1593）；經全倉 git grep 驗證，overviewRetPct 無任何消費者，displayedRetPct 雖經 useAppRuntimeComposer.header.js:34 傳給 Header.jsx，但 Header.jsx:48-92 全檔未讀取該 prop（同 report-F-1.md m4）。"
+    "reason": "沒有頁面在用：僅供計算 overviewRetPct（usePortfolioDerivedData.js:1562-1563）與 displayedRetPct（L1593）；經全倉 git grep 驗證，overviewRetPct 無任何消費者，displayedRetPct 雖經 useAppRuntimeComposer.header.js:34 傳給 Header.jsx，但 Header.jsx:48-92 全檔未讀取該 prop。"
   },
   {
     "file": "src/hooks/usePortfolioDerivedData.js",
     "expression": "portfolio.totalPnl == null ? 0 : portfolio.totalCost || 0",
     "count": 1,
-    "reason": "沒有頁面在用：僅供計算 overviewRetPct（usePortfolioDerivedData.js:1562-1563）與 displayedRetPct（L1593）；經全倉 git grep 驗證，overviewRetPct 無任何消費者，displayedRetPct 雖經 useAppRuntimeComposer.header.js:34 傳給 Header.jsx，但 Header.jsx:48-92 全檔未讀取該 prop（同 report-F-1.md m4）。"
+    "reason": "沒有頁面在用：僅供計算 overviewRetPct（usePortfolioDerivedData.js:1562-1563）與 displayedRetPct（L1593）；經全倉 git grep 驗證，overviewRetPct 無任何消費者，displayedRetPct 雖經 useAppRuntimeComposer.header.js:34 傳給 Header.jsx，但 Header.jsx:48-92 全檔未讀取該 prop。"
   },
   {
     "file": "src/hooks/usePortfolioDerivedData.js",
     "expression": "portfolio.totalPnl == null ? 0 : portfolio.totalPnl",
     "count": 1,
-    "reason": "畫面已經會講：唯一掛載消費者為總覽頁（usePortfolioPanelsContextComposer.js:665→AppPanels.jsx:247→OverviewPanel.jsx:845→OverviewHeader；Header.jsx 未讀 displayedTotalPnl）；portfolio.totalPnl 為 null 的三種原因（缺報價／缺成本／股數讀不到，見 dayValuation.js:420-439、holdingDisplayMetrics.js:376）皆在 OverviewPanel.jsx:332-339（QuoteCoverageLine.jsx:29-39 印「N 檔沒有當天報價，沒算在裡面」）、387-397（「總損益不含 N 檔缺成本」）、398-408（「總損益不含 N 檔股數讀不到」）明講，全不明時 L382-385 印「—」。"
+    "reason": "畫面已經會講：〔src/components/overview/OverviewPanel.jsx｜value: allUnpriced || totalPnl == null ? '—' : formatSignedWholeNumber(totalPnl)〕 總覽頁總損益加總於全不明時回傳 null 並在 OverviewPanel.jsx:384 顯示「—」；部分組合缺損益時，同頁第 332 行（QuoteCoverageLine）、第 395 行（「總損益不含 N 檔缺成本」）與第 406 行（「總損益不含 N 檔股數讀不到」）均會明講排除原因。"
   },
   {
     "file": "src/hooks/usePortfolioDerivedData.js",
@@ -495,19 +489,19 @@
     "file": "src/hooks/usePortfolioPanelsContextComposer.js",
     "expression": "roundForSignedDisplay(watchlistFocus.upside, 1) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：上游 usePortfolioDerivedData.js:563-564,1750-1753,1799 僅產出有限數字或 null；usePortfolioPanelsContextComposer.js:521-527 先守 typeof watchlistFocus?.upside === 'number'，缺值時回傳空字串，於 OperatingContextCard.jsx:270-282,436-448（掛載於 AppPanels.jsx:258→WatchlistPanel.jsx:273 與 AppPanels.jsx:263→EventsPanel.jsx:214）省略距進場標籤，同頁 WatchlistFocus.jsx:142,161 同步標示「報價未取得／進場 未設定」。"
+    "reason": "沒印假數字，但也沒講缺什麼：usePortfolioPanelsContextComposer.js:521-528 在 watchlistFocus.upside 非數字時將 focusUpsideLabel 設為空字串，OperatingContextCard.jsx:280 與第 446 行（掛載於觀察名單與事件頁）直接省略該標籤，未顯示「—」或說明缺距進場百分比。"
   },
   {
     "file": "src/hooks/useWatchlistActions.js",
     "expression": "currentPrice > 0 ? currentPrice : 0",
     "count": 1,
-    "reason": "畫面已經會講：存檔以 0 代表未填現價（同時寫 asOf:null），所有讀取端均經 resolveWatchlistPriceSource（watchlistReference.js:50，<=0 判 'missing'）：觀察名單頁 WatchlistRow.jsx:49-50,263,309 顯示「—／未取得報價」、WatchlistFocus.jsx:18-24,146 顯示「未取得報價」，週報與 AI（weeklyExportViewModel.js:99-102,178-181、promptTemplateCatalog.js:96）透過 watchlistReference.js:85-101 輸出「未取得報價」，晨報 morningNoteBuilder.js:167 略過。"
+    "reason": "畫面已經會講：〔src/components/watchlist/WatchlistRow.jsx｜currentPrice != null ? currentPrice.toLocaleString() : '—'〕 存檔以 currentPrice: 0 與 asOf: null 表示未填現價，所有顯示端經 resolveWatchlistPriceSource 判為 missing，於 WatchlistRow.jsx:263,309 顯示「—」與「未取得報價」、WatchlistFocus.jsx:142 顯示「報價未取得」，週報與 AI prompt 亦經 watchlistReference.js 輸出「報價未取得」。"
   },
   {
     "file": "src/hooks/useWatchlistActions.js",
     "expression": "entryPrice > 0 ? entryPrice : 0",
     "count": 1,
-    "reason": "畫面已經會講：存檔以 0 代表未設進場價，所有讀取端均將 <=0 顯示為「未設定」：觀察名單頁 WatchlistRow.jsx:51,323 印「未設定」、WatchlistFocus.jsx:163 印「進場 未設定」，週報 weeklyExportAdapters.js:131 與 AI promptTemplateCatalog.js:96 皆印「進場未設定」，編輯器 watchlistPanelHelpers.js:32 還原空字串，晨報 morningNoteBuilder.js:167 略過。"
+    "reason": "畫面已經會講：〔src/components/watchlist/WatchlistRow.jsx｜entryPrice > 0 ? entryPrice.toLocaleString() : '未設定'〕 存檔以 entryPrice: 0 表示未設進場價，畫面於 WatchlistRow.jsx:323 顯示「未設定」、WatchlistFocus.jsx:163 顯示「進場 未設定」，週報與 AI prompt 亦顯示「進場未設定」。"
   },
   {
     "file": "src/lib/backtestRuntime.js",
@@ -549,13 +543,13 @@
     "file": "src/lib/concentrationMetrics.js",
     "expression": "industryBreakdown[0]?.weight || 0",
     "count": 1,
-    "reason": "畫面已經會講：concentrationMetrics.js:83,95 已保證執行至此必有 totalValue > 0 且至少一筆正權重產業（|| 0 不可達）；缺價時由唯一呼叫端 AppPanels.jsx:231→OverviewPanel.jsx:876→ConcentrationDashboard.jsx:89-92,158-198,240,256,264,297 顯示「無法計算」與缺價提示，空持股時於 ConcentrationDashboard.jsx:298-300 顯示「目前沒有可計算的持股市值。」。"
+    "reason": "畫面已經會講：〔src/components/overview/ConcentrationDashboard.jsx｜'價格資料不完整，集中度與占比暫不計算。'〕 concentrationMetrics.js:95 已在 totalValue <= 0 時提前回傳（第 132 行必有正權重產業，|| 0 不可達）；任一持股缺價時 hasIncompleteMetrics=true，唯一呼叫端 ConcentrationDashboard.jsx:198,240,256,297 顯示「價格資料不完整，集中度與占比暫不計算。」、「無法計算」與「—」。"
   },
   {
     "file": "src/lib/concentrationMetrics.js",
     "expression": "weightedRows[0]?.weight || 0",
     "count": 1,
-    "reason": "畫面已經會講：concentrationMetrics.js:83,95 已保證執行至此必有 totalValue > 0 且 weightedRows[0].weight > 0（|| 0 不可達）；缺價時 concentrationMetrics.js:77-78 設 hasIncompleteMetrics=true，由唯一呼叫端 AppPanels.jsx:231→OverviewPanel.jsx:876→ConcentrationDashboard.jsx:89-92,158-198,240,256,264,297 顯示「無法計算」、「N 檔未計價」、「—」並隱藏占比條。"
+    "reason": "畫面已經會講：〔src/components/overview/ConcentrationDashboard.jsx｜hasIncompleteMetrics ? '—' : concentration.hhi.toLocaleString()〕 concentrationMetrics.js:95 已保證執行至第 117 行時 totalValue > 0 且 weightedRows[0].weight > 0（|| 0 不可達）；缺價時由唯一呼叫端 ConcentrationDashboard.jsx:198,240,256 顯示「—」、「無法計算」與「N 檔未計價」，並隱藏占比條。"
   },
   {
     "file": "src/lib/dailyAnalysisRuntime.js",
@@ -567,37 +561,37 @@
     "file": "src/lib/dailyAnalysisRuntime.js",
     "expression": "cost ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：dailyAnalysisRuntime.js:452,470,483 先以 hasMissingCost = !invalidQty && qty > 0 && cost == null 守門，缺成本持股的 totalPnl 與 totalPct 直接輸出 null（line 473 僅在 cost 非空或 qty <= 0 空倉時到達）；AI prompt 於 dossierUtils.js:54,58-59,504,513,515,555 顯示「資料缺失」與「缺少成本資料·損益與報酬率無法計算」。"
+    "reason": "畫面已經會講：〔src/lib/dossierUtils.js｜return '資料缺失 (缺少成本資料·損益與報酬率無法計算)'〕 dailyAnalysisRuntime.js:452,470 先以 hasMissingCost = !invalidQty && qty > 0 && cost == null 攔截，缺成本持股的 totalPnl 與 totalPct 皆輸出 null；AI prompt 由 dossierUtils.js:54,59 明確顯示「資料缺失」與「資料缺失 (缺少成本資料·損益與報酬率無法計算)」。"
   },
   {
     "file": "src/lib/dailyAnalysisRuntime.js",
     "expression": "parseFormattedNumber(holding.qty) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：dailyAnalysisRuntime.js:449-450 先以 isInvalidQtyLike(holding)（holdingDisplayMetrics.js:53-59）攔截無效股數，將 qty 設 null、標記 integrityIssue:'invalid-qty' 並使 todayPnl/totalPnl/totalPct 皆為 null（lines 467-478）；下游 summarizeTodayPnlCoverage 計入 missingTodayPnlCount，於 AI prompt（dailyAnalysisRuntime.js:2916-2920）印出「持倉損益無法計算／N 檔今日無報價，未計入」，於畫面 DailyReportSummary.jsx:78-84,159、AggregateDailySummary.jsx:145-147 與 DailyReportSections.jsx:80-83,167 顯示「無法計算／—」。"
+    "reason": "畫面已經會講：〔src/components/reports/DailyReportSummary.jsx｜`無法計算（${missingTodayPnlCount} 檔今日無報價，未計入）`〕 dailyAnalysisRuntime.js:449-450 先以 isInvalidQtyLike 攔截無效股數並將 qty/todayPnl/totalPnl/totalPct 設為 null；下游計入 missingTodayPnlCount，於 AI prompt（dailyAnalysisRuntime.js:2916-2920）輸出「持倉損益無法計算／未計入」，於收盤報告頁 DailyReportSummary.jsx:78-84 顯示「無法計算」或「—」。"
   },
   {
     "file": "src/lib/dailyAnalysisRuntime.js",
     "expression": "parseFormattedNumber(item.y) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：dailyAnalysisRuntime.js:502,513-517 當 yesterday <= 0 時將 changePct 設為 null，於 formatIndexLine 明確輸出「漲跌不明·無昨收基準」並送入 AI prompt（useDailyAnalysisWorkflow.js:885、api/cron/generate-daily-analysis.js:2255→dailyAnalysisRuntime.js:2922），不會偽造 0% 漲跌幅。"
+    "reason": "畫面已經會講：〔src/lib/dailyAnalysisRuntime.js｜? '漲跌不明·無昨收基準'〕 dailyAnalysisRuntime.js:502,506 在昨收 yesterday <= 0 時將 changePct 設為 null，並於第 515 行 formatIndexLine 明確輸出「漲跌不明·無昨收基準」送入 AI prompt，不會偽造 0% 漲跌幅。"
   },
   {
     "file": "src/lib/dailyAnalysisRuntime.js",
     "expression": "parseFormattedNumber(item.z) ?? parseFormattedNumber(item.pz) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：dailyAnalysisRuntime.js:502,511-517 當 price <= 0 時將 changePct 設為 null，於 formatIndexLine 明確輸出「無報價」與「漲跌不明·無昨收基準」並送入 AI prompt（useDailyAnalysisWorkflow.js:885、api/cron/generate-daily-analysis.js:2255→dailyAnalysisRuntime.js:2922），不會印出 0 點或 +0.00%。"
+    "reason": "畫面已經會講：〔src/lib/dailyAnalysisRuntime.js｜const priceText = idx.price > 0 ? idx.price.toFixed(2) : '無報價'〕 dailyAnalysisRuntime.js:501,506 在現價 price <= 0 時將 changePct 設為 null，並於第 511 與 515 行明確輸出「無報價」與「漲跌不明·無昨收基準」送入 AI prompt，不會印出 0 點或 +0.00%。"
   },
   {
     "file": "src/lib/dailyAnalysisRuntime.js",
     "expression": "parseFormattedNumber(position.price) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：dailyAnalysisRuntime.js:598-599,608-610 先以 invalidQty 與 missingPrice = isMissingPriceLike(position) 守門，缺價持股的 value/pnl/pct 全輸出 null 且保留原 position.price（line 588）；AI prompt 由 dossierUtils.js:500-507,514 顯示「收盤:無收盤價」、MISSING_PRICE_PROMPT_NOTE 與「市值:—」。"
+    "reason": "畫面已經會講：〔src/lib/dossierUtils.js｜'收盤:無收盤價'〕 dailyAnalysisRuntime.js:599,608-610 先以 missingPrice = isMissingPriceLike(position) 守門，缺價持股的 value/pnl/pct 全為 null；AI prompt 由 dossierUtils.js:503,505,514 明確輸出「收盤:無收盤價」、缺價說明與「市值:—」。"
   },
   {
     "file": "src/lib/dailyAnalysisRuntime.js",
     "expression": "parseFormattedNumber(position.qty) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：dailyAnalysisRuntime.js:598,602,607-610 先以 invalidQty = isInvalidQtyLike(position) 守門，無效股數寫入 integrityIssue:'invalid-qty' 並使 value/pnl/pct 全輸出 null（保留原 position.qty 於 line 595）；AI prompt 由 dossierUtils.js:514-515 輸出「市值:—」與「無損益比例資料」（dossierUtils.js:502,511 自身的 position.qty || 0 已另列會印錯）。"
+    "reason": "畫面已經會講：〔src/lib/dossierUtils.js｜`市值:${toNullableNumber(position.value) ?? '—'}`〕 dailyAnalysisRuntime.js:598,602,608-610 先以 invalidQty = isInvalidQtyLike(position) 守門，將 value/pnl/pct 全設為 null；此變數僅用於計算 position.value，於 AI prompt 的 dossierUtils.js:514 明確輸出「市值:—」與「無損益比例資料」。"
   },
   {
     "file": "src/lib/dailyAnalysisRuntime.js",
@@ -609,7 +603,7 @@
     "file": "src/lib/dailyAnalysisRuntime.js",
     "expression": "totalTodayPnl = 0",
     "count": 3,
-    "reason": "畫面已經會講：L2795：此為參數預設值（僅攔截 undefined，不攔截 null）；全部正式呼叫端 api/cron/generate-daily-analysis.js:2755,2880 與 useDailyAnalysisWorkflow.js:868,1637（backtestRuntime.js 無呼叫者）均傳入 summarizeTodayPnlCoverage 三態值，且 AI prompt 於 dailyAnalysisRuntime.js:2916-2920 守門輸出「持倉損益無法計算」或「N 檔今日無報價，未計入」。；L2991：此為參數預設值（不攔截 null）；唯一活躍呼叫端 useDailyAnalysisWorkflow.js:2357 明確傳入 summarizeTodayPnlCoverage 三態值，且 AI prompt 於 dailyAnalysisRuntime.js:2997-3002 守門輸出「今日損益：全部 N 檔持股皆無今日報價變動，無法計算」或「N 檔今日無報價，未計入」。；L3257：此為參數預設值（不攔截 null）；全部呼叫端 api/cron/generate-daily-analysis.js:2998 與 useDailyAnalysisWorkflow.js:2214 皆明確傳入三態欄位，dailyAnalysisRuntime.js:3317-3319 保留 totalTodayPnl=null 與覆蓋筆數，並於畫面 DailyReportSummary.jsx:75-85,159（無法計算／—）與 AggregateDailySummary.jsx:145-147（組合今日損益 —／未計入）顯示。"
+    "reason": "畫面已經會講：〔src/lib/dailyAnalysisRuntime.js｜`今日全部 ${missingTodayPnlCount} 檔持股皆無今日報價變動，持倉損益無法計算。`〕 三處（L2795、L2991、L3257）皆為解構參數預設值且不攔截 null；正式呼叫端傳入三態值後，AI prompt（L2916-2920、L2997-3002）會明講「持倉損益無法計算／N 檔今日無報價，未計入」，儲存報告亦保留 null 並於 DailyReportSummary.jsx:78-84 顯示「無法計算／—」。"
   },
   {
     "file": "src/lib/dailyPrintPayload.js",
@@ -645,13 +639,13 @@
     "file": "src/lib/dailyPrintPayload.js",
     "expression": "pnl == null ? 0 : pnl",
     "count": 1,
-    "reason": "畫面已經會講：themeRowTodayPnl 僅用於 pickThemeEdgeRow（L600 排序）與 computeThemeReturnPct（L683 加權權重，全缺 todayPnl 時退回等權平均、全缺 changePct 時 L693 回 null 印「--」）；任一檔缺 todayPnl 且群有貢獻時，dailyPrintPayload.js:641-646 與 public/daily-print-render.js:763-786 緊鄰「群平均報酬」明確印出「少算 N 檔...」揭露。"
+    "reason": "畫面已經會講：〔public/daily-print-render.js｜groupOmission = '（少算 ' + section.missingTodayPnlCount + ' 檔）'〕 themeRowTodayPnl 僅用於主題排序與權重；全缺漲跌幅時 computeThemeReturnPct 回傳 null 印出「--」，任一持股缺 todayPnl 時 buildThemeSections 會累計 missingTodayPnlCount，並由 public/daily-print-render.js:763-786 緊鄰群淨貢獻與群平均報酬明確印出「少算 N 檔」。"
   },
   {
     "file": "src/lib/dailyPrintPayload.js",
     "expression": "qty > 0 ? holding.dayQuote.price * qty : 0",
     "count": 1,
-    "reason": "畫面已經會講：quotedHoldingMarketValue 的三個呼叫端中，industryAllocation 與 changes[].value/weightPct 均未被 public/daily-print-render.js 讀取（pdfNarrativeTemplate.js 全倉零呼叫者）；唯一實際渲染到 PDF 的是 pickTopHolding（L829→public/daily-print-render.js:564,585-588），L809 回 0 會讓缺股數／0 股列被略過，PDF 並在 public/daily-print-render.js:443-444,586-588 明確加註「未含 N 檔無報價／未含 N 檔股數讀不到」或於 L574-594 印「--」。"
+    "reason": "畫面已經會講：〔public/daily-print-render.js｜if (missingQtyCount > 0) parts.push(prefix + missingQtyCount + ' 檔股數讀不到')〕 quotedHoldingMarketValue 唯一實際渲染到 PDF 的呼叫鏈為 pickTopHolding→bindStatBlocks；缺股數列回 0 被略過，PDF 於 public/daily-print-render.js:443-444 與第 586-588 行透過 formatOmissionSuffix 明確加註「未含 N 檔股數讀不到／未含 N 檔無報價」或印「--」。"
   },
   {
     "file": "src/lib/dailyPrintPayload.js",
@@ -663,25 +657,25 @@
     "file": "src/lib/dailyReportDiff.js",
     "expression": "roundForSignedDisplay(currentPnl, 0) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：dailyReportDiff.js:272-274 先以 parseFormattedNumber 守門 currentPnl != null 且為有限數，缺值時略過不列入差異（進入時 roundForSignedDisplay 不會回 null）；掛載於 AppPanels.jsx:268→DailyReportStateRouter.jsx:564→DailyReadyMetaDisclosure.jsx:142→SameDayDiffCard.jsx:23,70,107，同頁 DailyReportSummary.jsx:78-84,159 顯示「無法計算／—」。"
+    "reason": "沒印假數字，但也沒講缺什麼：dailyReportDiff.js:272-284 先守 previousPnl != null && currentPnl != null，當新版報告缺 totalTodayPnl 時直接省略「今日損益」差異列；SameDayDiffCard.jsx 不會告知今日損益無法比對，若無其他欄位變動還會顯示「目前沒有偵測到實質差異」。"
   },
   {
     "file": "src/lib/dailyReportDiff.js",
     "expression": "roundForSignedDisplay(previousPnl, 0) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：dailyReportDiff.js:272-274 先以 parseFormattedNumber 解析並守門 if (previousPnl != null && currentPnl != null && previousPnl !== currentPnl)，任一側缺值即省略今日損益差異列（進入時必為有限數，?? 0 不可達）；掛載於 AppPanels.jsx:268→DailyReportStateRouter.jsx:564→DailyReadyMetaDisclosure.jsx:142→SameDayDiffCard.jsx:23,70,107 顯示無差異說明，且同頁 DailyReportSummary.jsx:78-84,159 明確顯示「無法計算／—」。"
+    "reason": "沒印假數字，但也沒講缺什麼：dailyReportDiff.js:272-284 先守 previousPnl != null && currentPnl != null，當舊版報告缺 totalTodayPnl 時直接省略「今日損益」差異列；SameDayDiffCard.jsx 不會揭露舊版缺今日損益而無法比對。"
   },
   {
     "file": "src/lib/dailyReportHelpers.js",
     "expression": "roundForSignedDisplay(number, digits) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：formatSignedPct() 於 dailyReportHelpers.js:38-43 已攔截非數字／空字串／NaN／Infinity 並回傳 fallback（預設「—」），執行至 line 47 時必為有限數（?? 0 不可達）；於 DailyReportSections.jsx:151,413,489、DailyReadyState.jsx:480、DailyPartialState.jsx:294、DailyWaitingState.jsx:209 與 StockBreakdownSection.jsx:96 顯示「—」。"
+    "reason": "畫面已經會講：〔src/lib/dailyReportHelpers.js｜export function formatSignedPct(value, digits = 2, fallback = '—')〕 formatSignedPct 於第 38-43 行已攔截非數字、空字串、NaN 與 Infinity 並回傳 fallback（預設「—」），執行至第 47 行時必為有限數，各收盤分析與個股拆解元件缺值時皆顯示「—」。"
   },
   {
     "file": "src/lib/dailyReportHelpers.js",
     "expression": "roundForSignedDisplay(value, digits) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：formatSignedPct() 於 dailyReportHelpers.js:38,51 已攔截非數字與 !Number.isFinite(value) 並回傳 fallback（預設「—」），執行至 line 52 時必為有限數（?? 0 不可達）；於 DailyReportSections.jsx:151,413,489、DailyReadyState.jsx:480、DailyPartialState.jsx:294、DailyWaitingState.jsx:209 與 StockBreakdownSection.jsx:96 顯示「—」。"
+    "reason": "畫面已經會講：〔src/lib/dailyReportHelpers.js｜export function formatSignedPct(value, digits = 2, fallback = '—')〕 formatSignedPct 於第 38 與 51 行已攔截非數字與 !Number.isFinite(value) 並回傳 fallback（預設「—」），執行至第 52 行時必為有限數，各收盤分析與個股拆解元件缺值時皆顯示「—」。"
   },
   {
     "file": "src/lib/dataAdapters/twseOfficialUtils.js",
@@ -723,7 +717,7 @@
     "file": "src/lib/dayValuation.js",
     "expression": "parseFormattedNumber(row.qty) ?? 0",
     "count": 2,
-    "reason": "畫面已經會講：L408：summarizeDayValuation() 於 dayValuation.js:354-358,376-377 分流 invalidQtyRows 並以 isHeld 保證迴圈內 parseFormattedNumber(row.qty) > 0（line 408 的 ?? 0 不可達），且於 dayValuation.js:439-449 回傳 invalidQtyCount、missingPriceCount 與 nullable 合計；畫面於 Header.jsx:373-374、DashboardPanel.jsx:590-592,1075-1077,1128-1144、DashboardHeroMetrics.jsx:203、HoldingsPanel.jsx:631-643 與 OverviewPanel.jsx:399-407,507-515 顯示「股數讀不到／無法計算／—」。；L499：buildQuoteDayReport()（由 DashboardPanel.jsx:743 與 usePortfolioPanelsContextComposer.js:620 呼叫）於 dayValuation.js:354-358,486-489 先以 isHeld(row) && row.dayQuote?.change != null 過濾（保證 parseFormattedNumber(row.qty) > 0，line 499 的 ?? 0 不可達），無資料時回 null；兩處頁面同步於 DashboardPanel.jsx:1128-1144、DashboardHeroMetrics.jsx:203 與 HoldingsPanel.jsx:631-643 顯示「不含 N 檔股數讀不到」與缺報價提示。"
+    "reason": "畫面已經會講：〔src/components/overview/DashboardPanel.jsx｜`不含 ${cumulativeAggregate.invalidQtyCount} 檔股數讀不到`〕 summarizeDayValuation（L408）與 buildQuoteDayReport（L499）皆先以 isHeld 過濾 isInvalidQtyLike 且要求 qty > 0（?? 0 不可達），並回傳 invalidQtyCount 與可為 null 的總計；畫面於 DashboardPanel.jsx:1136、HoldingsPanel.jsx:642、OverviewPanel.jsx:406 與 Header.jsx:1409-1411 明講「不含 N 檔股數讀不到」或顯示「—」。"
   },
   {
     "file": "src/lib/dossierUtils.js",
@@ -747,7 +741,7 @@
     "file": "src/lib/exRightsNote.js",
     "expression": "toNullableNumber(e.cashPerShare) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：formatRowBadge() 於 exRightsNote.js:68-71 先守 hasUnknown（含 e.kind==='cash' && toNullableNumber(e.cashPerShare)==null）直接回傳「除權息」而不觸及 line 75，並於 HoldingsPanelChunk.jsx:819,1068→HoldingsTable.jsx:1754,1858 顯示徽章；且 formatDetailLine（exRightsNote.js:88-90）於 HoldingsPanelChunk.jsx:1109-1111→HoldingDetailPane.jsx:2239-2245 顯示「除息，金額不知道，成本沒有扣這筆。」。"
+    "reason": "畫面已經會講：〔src/lib/exRightsNote.js｜`${md} 除息，金額不知道，成本沒有扣這筆。`〕 formatRowBadge 於第 68-71 行先以 hasUnknown 攔截缺 cashPerShare 的除息事件並顯示「除權息」不進入 ?? 0 加總；同時 formatDetailLine 於第 91 行（掛載於 HoldingDetailPane.jsx:2239-2245）明確顯示「除息，金額不知道，成本沒有扣這筆。」。"
   },
   {
     "file": "src/lib/finmindPeriodUtils.js",
@@ -765,19 +759,19 @@
     "file": "src/lib/finmindPeriodUtils.js",
     "expression": "quarterSums.get(`${parsed.year}Q${q}`) || 0",
     "count": 1,
-    "reason": "第二批在修：屬 list-564.md B5（finmindPeriodUtils.js:55,65,70,117），buildQuarterRevenueMaps 累加 ytdSums 時缺季直接補 0，導致累計營收期別判斷基準失真，排第二批修。"
+    "reason": "第二批在修：同期第二批修復（finmindPeriodUtils.js:55,65,70,117），buildQuarterRevenueMaps 累加 ytdSums 時缺季直接補 0，導致累計營收期別判斷基準失真，排第二批修。"
   },
   {
     "file": "src/lib/finmindPeriodUtils.js",
     "expression": "quarterSums.get(`${parsed.year}Q3`) || 0",
     "count": 1,
-    "reason": "第二批在修：屬 list-564.md B5（finmindPeriodUtils.js:55,65,70,117），buildQuarterRevenueMaps 算 Q4 下半年 h2Sums 時缺 Q3 直接補 0，導致 H2 累計判斷失真，排第二批修。"
+    "reason": "第二批在修：同期第二批修復（finmindPeriodUtils.js:55,65,70,117），buildQuarterRevenueMaps 算 Q4 下半年 h2Sums 時缺 Q3 直接補 0，導致 H2 累計判斷失真，排第二批修。"
   },
   {
     "file": "src/lib/finmindPeriodUtils.js",
     "expression": "quarterSums.get(quarterKey) || 0",
     "count": 1,
-    "reason": "第二批在修：屬 list-564.md B5（finmindPeriodUtils.js:55,65,70,117），buildQuarterRevenueMaps 加總各季月營收時缺月未檢核就直接補 0 累加，經 api/finmind.js:218 與 finmindValuationAdapter.js:391 影響整季營收存檔，排第二批修。"
+    "reason": "第二批在修：同期第二批修復（finmindPeriodUtils.js:55,65,70,117），buildQuarterRevenueMaps 加總各季月營收時缺月未檢核就直接補 0 累加，經 api/finmind.js:218 與 finmindValuationAdapter.js:391 影響整季營收存檔，排第二批修。"
   },
   {
     "file": "src/lib/finmindPeriodUtils.js",
@@ -789,37 +783,37 @@
     "file": "src/lib/fixedClosingReport.js",
     "expression": "toNullableNumber(row.qty) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：fixedClosingReport.js:202-206 已以 toNullableNumber(row.qty) > 0 過濾 heldRows（line 214 的 ?? 0 不可達）；兩條正式排程呼叫鏈 api/cron/generate-daily-analysis.js:1883,1967 與 confirm-daily-report.js:483,583 皆經 api/_lib/fixed-market-note-data.js:142-157 以 parseFormattedNumber 轉正數並標 invalid-qty，並由 fixedClosingReport.js:506→fixedMarketNote.js:1394-1401 產出「N 檔持股股數無法判讀…沒算進市值與損益。」，顯示於 AppPanels.jsx:268→DailyReportStateRouter.jsx:333→FixedClosingReportView.jsx:92→FixedMarketNoteBlocks.jsx:355-378 與 PDF（dailyPrintPayload.js:1303-1306）。"
+    "reason": "畫面已經會講：〔src/lib/fixedMarketNote.js｜`${invalidQtyHoldings.length} 檔持股股數無法判讀${!isInsider && names ? `（${names}）` : ''}，沒算進市值與損益。`〕 fixedClosingReport.js:202-206 先過濾 qty > 0（第 214 行 ?? 0 不可達），且同一份報告於第 506 行呼叫 buildFixedMarketNote，由 fixedMarketNote.js:1399 產出「N 檔持股股數無法判讀…沒算進市值與損益。」並渲染於 FixedMarketNoteBlocks.jsx 與 PDF。"
   },
   {
     "file": "src/lib/fixedMarketNote.js",
     "expression": "row.dayQuote?.change ?? 0",
     "count": 2,
-    "reason": "會印錯：L811：fixedMarketNote.js:389-403,810-813,1080,1370-1386 當持股已有收盤價（row.dayQuote.current === true）但缺漲跌數（change == null）時，upCount 將其視為 0 不計入上漲也不觸發缺價提示，畫面 FixedMarketNoteBlocks.jsx 與晨報未說明少算幾檔缺漲跌（同 report-F-1.md m4）。；L812：fixedMarketNote.js:389-403,810-813,1080,1370-1386 當持股已有收盤價（row.dayQuote.current === true）但缺漲跌數（change == null）時，downCount 將其視為 0 不計入下跌也不觸發缺價提示，畫面 FixedMarketNoteBlocks.jsx 與晨報未說明少算幾檔缺漲跌（同 report-F-1.md m4）。"
+    "reason": "會印錯：L811：src/lib/fixedMarketNote.js:389-403,810-813,1080,1370-1386 當持股已有收盤價（row.dayQuote.current === true）但缺漲跌數（change == null）時，upCount 將其視為 0 不計入上漲也不觸發缺價提示，畫面 FixedMarketNoteBlocks.jsx 與晨報未說明少算幾檔缺漲跌。；L812：src/lib/fixedMarketNote.js:389-403,810-813,1080,1370-1386 當持股已有收盤價（row.dayQuote.current === true）但缺漲跌數（change == null）時，downCount 將其視為 0 不計入下跌也不觸發缺價提示，畫面 FixedMarketNoteBlocks.jsx 與晨報未說明少算幾檔缺漲跌。"
   },
   {
     "file": "src/lib/fixedMarketNote.js",
     "expression": "toNullableNumber(row.qty) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：fixedMarketNote.js:788-794 已以 isInvalidQtyLike 分離 invalidQtyHoldings 並於 fixedMarketNote.js:1394-1401 揭露「N 檔持股股數無法判讀…沒算進市值與損益。」，顯示於 FixedClosingReportView.jsx:92／MorningNoteSection.jsx:301→FixedMarketNoteBlocks.jsx:355-378；且全部 3 條正式呼叫鏈（morning-note-worker.mjs:651,682、generate-daily-analysis.js:1883,1967、confirm-daily-report.js:483,583）皆經 api/_lib/fixed-market-note-data.js:142-157 以 parseFormattedNumber 轉有限正數，line 970 不會把缺值或千分位字串補成 0。"
+    "reason": "畫面已經會講：〔src/lib/fixedMarketNote.js｜`${invalidQtyHoldings.length} 檔持股股數無法判讀${!isInsider && names ? `（${names}）` : ''}，沒算進市值與損益。`〕 fixedMarketNote.js:788-794 先分離 invalidQtyHoldings，並於第 1399 行在缺漏揭露區塊輸出「N 檔持股股數無法判讀…沒算進市值與損益。」，渲染於 FixedClosingReportView.jsx 與 MorningNoteSection.jsx（經 FixedMarketNoteBlocks.jsx）。"
   },
   {
     "file": "src/lib/holdingDetailDossier.js",
     "expression": "roundForSignedDisplay(changePct, 1) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：holdingDetailDossier.js:404,409 先以 toNullableNumber 解析並守 if (changePct != null)，缺值時略過該段（進入時必為有限數，?? 0 不可達）；若整筆提及無內容則由掛載於 AppPanels.jsx:239→HoldingsPanelChunk.jsx:1109 的 HoldingDetailPane.jsx:1063-1067 顯示「系統提及該檔但未抽出敘述。」。"
+    "reason": "沒印假數字，但也沒講缺什麼：buildChangeMention 於 holdingDetailDossier.js:404,409-412 僅在 changePct != null 時才加入「日變動」，缺值時直接略過該欄位；同筆提及若仍有收盤價或敘述，HoldingDetailPane 畫面不會對日變動顯示「—」或告知缺值。"
   },
   {
     "file": "src/lib/holdingDetailDossier.js",
     "expression": "roundForSignedDisplay(todayPnl, 0) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：holdingDetailDossier.js:406,413 先以 toNullableNumber 解析並守 if (todayPnl != null)，缺值時略過該段（進入時必為有限數，?? 0 不可達）；若整筆提及無內容則由掛載於 AppPanels.jsx:239→HoldingsPanelChunk.jsx:1109 的 HoldingDetailPane.jsx:1063-1067 顯示「系統提及該檔但未抽出敘述。」。"
+    "reason": "沒印假數字，但也沒講缺什麼：buildChangeMention 於 holdingDetailDossier.js:406,413-416 僅在 todayPnl != null 時才加入「日損益」，缺值時直接略過該欄位；同筆提及若仍有其他內容，HoldingDetailPane 畫面不會對日損益顯示「—」或告知缺值。"
   },
   {
     "file": "src/lib/holdingDisplayMetrics.js",
     "expression": "toNullableNumber(aggregate.pricedValue ?? aggregate.totalValue) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：isUnpricedAggregate（holdingDisplayMetrics.js:410-414）本身是缺價守門函式，pricedValue/totalValue 缺失時補 0 使 !(pricedValue > 0) 成立回傳 true，驅動 Header.jsx:1409-1411 顯示「—」、OverviewPanel.jsx:441 顯示「—／無法計算」、HoldingsAggregateOnlyPanel.jsx:276-282,365 顯示「無法計算／—」、dailyPrintPayload.js:1227 保留 null 市值與 api/report.js:423 輸出缺價提示。"
+    "reason": "畫面已經會講：〔src/components/holdings/HoldingsAggregateOnlyPanel.jsx｜value: hideAggregateNumbers ? '—' : formatCurrency(aggregate.totalValue)〕 isUnpricedAggregate（holdingDisplayMetrics.js:410-414）在 pricedValue/totalValue 缺失時補 0 使 !(pricedValue > 0) 回傳 true，驅動 HoldingsAggregateOnlyPanel.jsx:281,355、Header.jsx:1409-1411 與 OverviewPanel.jsx:384 明確顯示「—」與「全部沒有當天報價，賺虧分布無法計算」。"
   },
   {
     "file": "src/lib/holdingMath.js",
@@ -831,13 +825,13 @@
     "file": "src/lib/holdingMath.js",
     "expression": "parseFormattedNumber(price) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：git grep 顯示僅由 holdings.js:72,176 與 holdingMath.js:57（來自 holdings.js:117,187）呼叫；所有入口均先守 isInvalidQtyLike 與 isMissingPriceForGetter/isMissingPrice（holdings.js:69-71,108-111,144,166）缺價直接回 null，並於 HoldingsTable.jsx:102-105,1292,1324、Header.jsx:1409-1411 與 DashboardPanel.jsx:590-592,1075-1077 顯示「—／無法計算」。"
+    "reason": "畫面已經會講：〔src/components/holdings/HoldingsTable.jsx｜: h('span', null, '—')〕 所有呼叫入口（holdings.js:72,117,176,187）皆先守 isInvalidQtyLike 與 isMissingPriceForGetter/isMissingPrice，缺價持股的市值、損益與報酬率一律回傳 null，並於 HoldingsTable.jsx:1292,1324、Header.jsx:1409-1411 與 DashboardPanel.jsx:590-592 顯示「—」與「無法計算」。"
   },
   {
     "file": "src/lib/holdingMath.js",
     "expression": "parseFormattedNumber(qty) ?? 0",
     "count": 4,
-    "reason": "會印錯：L34：呼叫鏈 agent-bridge-standalone/workers/snapshot-worker.mjs:727 與 api/cron/snapshot-portfolios.js:791,913 → buildPortfolioSnapshot（snapshot-portfolios.js:681）→ getPortfolioCost（holdings.js:457）→ getHoldingCostBasis（holdings.js:61）→ holdingMath.js:34 未擋 invalid-qty 持股（normalizeHoldingRow 於 holdings.js:222 保留無法判讀股數），qty 無法判讀時會被當 0 寫入快照 totalCost 且未標示。；L43（畫面已經會講）：所有呼叫入口（holdings.js:69,108,144,176）均已先守 isInvalidQtyLike 攔截無法判讀股數並回 null，僅真實 0 股／已清倉缺欄列會以 0 計算；異常股數於 HoldingsTable.jsx:102-105,1292,1324、HoldingsPanel.jsx:631-643、DashboardPanel.jsx:1128-1144 與 Header.jsx:373-374 顯示「股數讀不到」與「—」。；L53（畫面已經會講）：calculateHoldingUnrealizedPnl 僅由 holdings.js:117,187 與 holdingMath.js:78（來自 holdings.js:134,188）呼叫，入口均先守 isInvalidQtyLike（holdings.js:108,125,144）回 null，且 line 56 守 normalizedQty > 0 && cost == null 回 null；異常股數與缺成本於 HoldingsTable.jsx:102-105,1292,1324、HoldingsPanel.jsx:631-643 與 Header.jsx:373-374 顯示「股數讀不到／—」。；L76（畫面已經會講）：calculateHoldingReturnPct 僅由 holdings.js:134,188 呼叫，入口均先守 isInvalidQtyLike／isMissingPrice／isMissingCost 回 null，且 line 76 在 costBasis <= 0 時對 qty > 0 回 null（僅空倉回 0）；畫面於 HoldingsTable.jsx:1324 顯示「—」、fixedMarketNote.js:1388-1393 與 dossierUtils.js:62-63 標明「報酬率無法計算」。"
+    "reason": "會印錯：L34：呼叫鏈 agent-bridge-standalone/workers/snapshot-worker.mjs:727 與 api/cron/snapshot-portfolios.js:791,913 → buildPortfolioSnapshot（snapshot-portfolios.js:681）→ getPortfolioCost（holdings.js:457）→ getHoldingCostBasis（holdings.js:61）→ holdingMath.js:34 未擋 invalid-qty 持股（normalizeHoldingRow 於 holdings.js:222 保留無法判讀股數），qty 無法判讀時會被當 0 寫入快照 totalCost 且未標示。；L43（畫面已經會講）：〔src/components/holdings/HoldingsTable.jsx｜return raw == null || String(raw).trim() === '' ? '股數讀不到' : `股數讀不到（${raw}）`〕 所有呼叫入口（holdings.js:69,108,144,176）均已先守 isInvalidQtyLike 攔截無法判讀股數並回 null，僅真實 0 股／已清倉缺欄列會以 0 計算；異常股數於 HoldingsTable.jsx:102-105,1292,1324、HoldingsPanel.jsx:631-643、DashboardPanel.jsx:1128-1144 與 Header.jsx:373-374 顯示「股數讀不到」與「—」。；L53（畫面已經會講）：〔src/components/holdings/HoldingsTable.jsx｜return raw == null || String(raw).trim() === '' ? '股數讀不到' : `股數讀不到（${raw}）`〕 calculateHoldingUnrealizedPnl 僅由 holdings.js:117,187 與 holdingMath.js:78（來自 holdings.js:134,188）呼叫，入口均先守 isInvalidQtyLike（holdings.js:108,125,144）回 null，且 line 56 守 normalizedQty > 0 && cost == null 回 null；異常股數與缺成本於 HoldingsTable.jsx:102-105,1292,1324、HoldingsPanel.jsx:631-643 與 Header.jsx:373-374 顯示「股數讀不到／—」。；L76（畫面已經會講）：〔src/components/holdings/HoldingsTable.jsx｜return raw == null || String(raw).trim() === '' ? '股數讀不到' : `股數讀不到（${raw}）`〕 calculateHoldingReturnPct 僅由 holdings.js:134,188 呼叫，入口均先守 isInvalidQtyLike／isMissingPrice／isMissingCost 回 null，且 line 76 在 costBasis <= 0 時對 qty > 0 回 null（僅空倉回 0）；畫面於 HoldingsTable.jsx:1324 顯示「—」、fixedMarketNote.js:1388-1393 與 dossierUtils.js:62-63 標明「報酬率無法計算」。"
   },
   {
     "file": "src/lib/holdings.js",
@@ -849,31 +843,31 @@
     "file": "src/lib/holdings.js",
     "expression": "parseFormattedNumber(h.qty) ?? 0",
     "count": 2,
-    "reason": "畫面已經會講：L352：holdings.js:351 已先守 if (isInvalidQtyLike(h)) return normalizeHoldings(arr, quotes)，遇無法判讀股數直接略過不更新並保留 invalid-qty（line 352 僅對應清倉 0 股／缺欄列）；預覽端於 tradeApply.js:261,293 顯示「存的股數讀不到，這筆先記不了」，持倉頁於 HoldingsTable.jsx:102-105,1292,1324 與 HoldingsPanel.jsx:631-643 顯示「股數讀不到／—」。；L388：holdings.js:387 已先守 if (isInvalidQtyLike(h)) return normalizeHoldings(arr, quotes)，賣出遇無法判讀股數直接攔截不扣減並保留 invalid-qty（line 388 僅對應清倉 0 股／缺欄列）；預覽端於 tradeApply.js:261,293 顯示「存的股數讀不到，這筆先記不了」，持倉頁於 HoldingsTable.jsx:102-105,1292,1324 與 HoldingsPanel.jsx:631-643 顯示「股數讀不到／—」。"
+    "reason": "畫面已經會講：〔src/lib/tradeApply.js｜存的股數讀不到，這筆先記不了。把這筆勾掉，其他筆可以照記。〕 買進（L352）與賣出（L388）前一行皆先守 if (isInvalidQtyLike(h)) return normalizeHoldings(arr, quotes)，遇無法判讀股數直接攔截不改動並保留 invalid-qty；交易套用預覽於 tradeApply.js:261 明講「存的股數讀不到，這筆先記不了」，持倉頁亦顯示「股數讀不到／—」。"
   },
   {
     "file": "src/lib/holdings.js",
     "expression": "parseFormattedNumber(item?.qty) ?? 0",
     "count": 4,
-    "reason": "畫面已經會講：L45：resolveHoldingPrice（holdings.js:45-50）僅在 Priority 3 以 if (qty > 0 && storedValue > 0) 檢查除數，缺股數補 0 使條件為 false 拒絕除零並回 0（無可解價格）；再由 isInvalidQtyLike 與 isMissingPriceForGetter/isMissingPrice（holdings.js:69-71,90,144,166）轉為 null，於 HoldingsTable.jsx:102-105,1292,1324、Header.jsx:373-374,1409-1411 與 DashboardPanel.jsx:590-592,1075-1077 顯示「股數讀不到／—／無法計算」。；L90：isMissingPriceForGetter（holdings.js:89-92）本身為缺價守門函式，回傳布林 qty > 0 && !(price > 0) 讓 holdings.js:71,111,128 缺價回 null，且呼叫端（holdings.js:69,108,125）均已先由 isInvalidQtyLike 攔截無效股數回 null；畫面於 HoldingsTable.jsx:1292,1324、Header.jsx:1409-1411 與 DashboardPanel.jsx:590-592,1075-1077 顯示「—／無法計算」。；L99：isMissingCostForGetter（holdings.js:98-101）本身為缺成本守門函式，回傳布林 qty > 0 && cost == null 讓 holdings.js:112,129 缺成本回 null，且呼叫端（holdings.js:108,125）均已先由 isInvalidQtyLike 攔截無效股數回 null；畫面於 HoldingsTable.jsx:1292,1324 顯示「—」，AI prompt 於 dossierUtils.js:54,58-59 顯示「資料缺失」。；L156：normalizeHoldingMetrics（holdings.js:144-152）已先以 isInvalidQtyLike(item) 攔截 null／空字串／「—」等無法判讀股數並回 { value: null, pnl: null, pct: null }，到達 line 156 的 ?? 0 僅涵蓋真實 0 股、清倉缺欄列或已標 invalid-numeric-field 的布林列；異常列於 HoldingsTable.jsx:102-105,1292,1324、HoldingsPanel.jsx:631-643 與 Header.jsx:373-374 顯示「股數讀不到」與「—」。"
+    "reason": "畫面已經會講：〔src/components/holdings/HoldingsTable.jsx｜return raw == null || String(raw).trim() === '' ? '股數讀不到' : `股數讀不到（${raw}）`〕 L45（resolveHoldingPrice）缺股數補 0 僅作除數防護避免除零；L90（isMissingPriceForGetter）與 L99（isMissingCostForGetter）皆由上游 isInvalidQtyLike 攔截無效股數回 null；L156（normalizeHoldingMetrics）亦已先以 isInvalidQtyLike 回傳 { value: null, pnl: null, pct: null }。異常股數或無價／無成本列於 HoldingsTable.jsx:100-105,1292,1324 與 HoldingsPanel.jsx:626-643 明確顯示「股數讀不到」與「—」。"
   },
   {
     "file": "src/lib/holdings.js",
     "expression": "parseFormattedNumber(trade.fee) ?? 0",
     "count": 1,
-    "reason": "會印錯：屬 list-564.md 第一批 A3（尚未修）：AppPanels.jsx:120,274（TradePanel）→ useTradeCaptureRuntime.js:509 → tradeApply.js:575 → applyTradeEntryToHoldings（holdings.js:339,341-342），買進沒填手續費就當 0 元算均價，連帶偏低總成本、偏高損益與報酬率，且畫面只在賣出標「沒扣賣出的手續費和交易稅」（TradeWizardStep3Preview.jsx:124），買進沒講。"
+    "reason": "會印錯：AppPanels.jsx:120,274（TradePanel）→ useTradeCaptureRuntime.js:509 → tradeApply.js:575 → applyTradeEntryToHoldings（holdings.js:339,341-342），買進沒填手續費就當 0 元算均價，連帶偏低總成本、偏高損益與報酬率，且畫面只在賣出標「沒扣賣出的手續費和交易稅」（TradeWizardStep3Preview.jsx:124），買進沒講。"
   },
   {
     "file": "src/lib/holdings.js",
     "expression": "parseFormattedNumber(trade.tax) ?? 0",
     "count": 1,
-    "reason": "會印錯：屬 list-564.md 第一批 A3（尚未修）：AppPanels.jsx:120,274（TradePanel）→ useTradeCaptureRuntime.js:509 → tradeApply.js:575 → applyTradeEntryToHoldings（holdings.js:340-342），買進成本公式 price * qty + fee + tax 對缺值 trade.tax 靜默當 0 元且買進流程未揭露（TradeWizardStep3Preview.jsx:124 僅於賣出提示）。"
+    "reason": "會印錯：AppPanels.jsx:120,274（TradePanel）→ useTradeCaptureRuntime.js:509 → tradeApply.js:575 → applyTradeEntryToHoldings（holdings.js:340-342），買進成本公式 price * qty + fee + tax 對缺值 trade.tax 靜默當 0 元且買進流程未揭露（TradeWizardStep3Preview.jsx:124 僅於賣出提示）。"
   },
   {
     "file": "src/lib/holdings.js",
     "expression": "rawQty ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：normalizeHoldingRow（holdings.js:219-222,257-260）先以 hasInvalidQty = !hasBooleanQty && isInvalidQtyLike(item) 保留原壞股數並標 integrityIssue:'invalid-qty'（衍生值皆 null），布林值標 invalid-numeric-field；rawQty ?? 0 僅套用於清倉缺欄列或布林防護，異常股數於 HoldingsTable.jsx:102-105,1292,1324、HoldingsPanel.jsx:631-643、DashboardPanel.jsx:1128-1144 與 Header.jsx:373-374 顯示「股數讀不到」與「—」。"
+    "reason": "畫面已經會講：〔src/components/holdings/HoldingsPanel.jsx｜`不含 ${invalidQtyCount} 檔股數讀不到`〕 normalizeHoldingRow（holdings.js:219-222,257-260）先以 hasInvalidQty = !hasBooleanQty && isInvalidQtyLike(item) 保留壞股數原值並標 integrityIssue:'invalid-qty'（衍生值皆 null），rawQty ?? 0 僅用於缺 qty 鍵的舊清倉列或布林防護；異常股數於 HoldingsTable.jsx:100-105,1292,1324 與 HoldingsPanel.jsx:631-643 顯示「股數讀不到」與「—」。"
   },
   {
     "file": "src/lib/holdings.js",
@@ -906,10 +900,16 @@
     "reason": "加總的起始值：buildRetailPortfolioContext（holdingsFilters.js:839）以 Map 依產業分組累加各檔權重，首次見到該 sectorLabel 時 Map.get 回 undefined，|| 0 單純是加總的起始值 0。"
   },
   {
+    "file": "src/lib/holdingsFilters.js",
+    "expression": "totalValue > 0 && value != null ? value / totalValue : 0",
+    "count": 1,
+    "reason": "會印錯：buildRetailPortfolioContext（src/lib/holdingsFilters.js:814-839）透過 getHoldingDisplayMetric（src/lib/holdingDisplayMetrics.js:158-166,181-190）於缺價或股數無法判讀時得到 value: null，L835 將該檔權重補為 0 並寫入 weightsByCode／sectorWeights，流向 deriveRetailIntent（src/lib/holdingsFilters.js:888-890,952-959）的 singleOver20／sectorOver40 集中度判斷，且在 buildHoldingsFilterModel（src/lib/holdingsFilters.js:1386-1397）供持倉頁篩選與風險標籤使用。"
+  },
+  {
     "file": "src/lib/holdingsGlanceMetrics.js",
     "expression": "roundForSignedDisplay(number, 2) ?? 0",
     "count": 2,
-    "reason": "畫面已經會講：L411：formatSignedMoney 於 holdingsGlanceMetrics.js:403-404 已先守 toNullableNumber(value) 並在 number == null 回傳「—」，實際顯示於掛載畫面 Header.jsx:413、HoldingsPanel.jsx:590、HoldingsGlanceViews.jsx:214,481；抵達 L411 時 number 必為有限數，roundForSignedDisplay(numericUtils.js:132-137) 不會回 null，?? 0 不可達。；L428：formatSignedPct 於 holdingsGlanceMetrics.js:422-423 已先守 toNullableNumber(value) 並在 number == null 回傳「—」，實際顯示於掛載畫面 Header.jsx:423、HoldingsGlanceViews.jsx:215、HoldingsTable.jsx:297；抵達 L428 時 number 必為有限數，roundForSignedDisplay(numericUtils.js:132-137) 不會回 null，?? 0 不可達。"
+    "reason": "畫面已經會講：〔src/lib/holdingsGlanceMetrics.js｜if (number == null) return '—'〕 L411（formatSignedMoney）與 L428（formatSignedPct）在 L404、L423 已先以 toNullableNumber(value) 守衛並在 number == null 回傳「—」，掛載於 HoldingsPanel.jsx:590、HoldingsGlanceViews.jsx:214-215 等畫面；抵達 roundForSignedDisplay 時 number 必為有限數，?? 0 不可達。"
   },
   {
     "file": "src/lib/holdingsGlanceMetrics.js",
@@ -921,7 +921,7 @@
     "file": "src/lib/holdingsGlanceMetrics.js",
     "expression": "valuation.totalPnl ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：holdingsGlanceMetrics.js:366 緊接著設 hasAnyPnl = rows.length > 0 && valuation.totalPnl != null，並在 L377 回傳 netPnl: hasAnyPnl ? netPnl : null（缺值絕不變 0）；掛載畫面 HoldingsPanel.jsx:590 呼叫 formatSignedMoney(summary.netPnl) 於 holdingsGlanceMetrics.js:404 顯示「—」，並於 HoldingsPanel.jsx:592-644 顯示報價覆蓋數、沒有當天報價、不含缺成本與不含股數讀不到明細。"
+    "reason": "畫面已經會講：〔src/lib/holdingsGlanceMetrics.js｜if (number == null) return '—'〕 holdingsGlanceMetrics.js:366 緊接著以 hasAnyPnl = rows.length > 0 && valuation.totalPnl != null 守衛，於 L377 回傳 netPnl: hasAnyPnl ? netPnl : null；掛載畫面 HoldingsPanel.jsx:590 呼叫 formatSignedMoney(summary.netPnl) 顯示「—」，並於 HoldingsPanel.jsx:592-644 列出報價覆蓋數、沒有當天報價、不含缺成本與不含股數讀不到明細。"
   },
   {
     "file": "src/lib/knowledgeBase.js",
@@ -933,7 +933,7 @@
     "file": "src/lib/market.js",
     "expression": "normalizedFallback != null ? normalizedFallback : 0",
     "count": 2,
-    "reason": "畫面已經會講：L498：getCurrentPrice 全倉唯一正式呼叫端為 tradeRowCheck.js:160（HoldingDrillPane.jsx:249 為同名區域函式），呼叫處立刻包成 positive(getCurrentPrice(...))（tradeRowCheck.js:71-74 將 0 轉回 null），並由 checkPrice（tradeRowCheck.js:309-310）回傳「沒有這檔的價格可以比，請核對每股 ... 元」印於上傳成交頁 TradeWizardStep2Parse.jsx:175,182,308-311。；L506：getCurrentPrice 全倉唯一正式呼叫端為 tradeRowCheck.js:160，呼叫處立刻包成 positive(getCurrentPrice(...))（tradeRowCheck.js:71-74 將 0 轉回 null），並由 checkPrice（tradeRowCheck.js:309-310）回傳「沒有這檔的價格可以比，請核對每股 ... 元」印於上傳成交頁 TradeWizardStep2Parse.jsx:175,182,308-311。"
+    "reason": "畫面已經會講：〔src/lib/tradeRowCheck.js｜if (last == null) return [`沒有這檔的價格可以比，請核對每股 ${figure(price)} 元`]〕 getCurrentPrice（market.js:498,506）全倉唯一正式呼叫端為 tradeRowCheck.js:160，立即包成 positive(getCurrentPrice(...)) 將 0 轉回 null，並由 checkPrice（tradeRowCheck.js:309-310）輸出「沒有這檔的價格可以比，請核對每股 ... 元」，實際顯示於 TradeWizardStep2Parse.jsx:308-314。"
   },
   {
     "file": "src/lib/market.js",
@@ -993,7 +993,7 @@
     "file": "src/lib/peerRanking.js",
     "expression": "roundForSignedDisplay(value, 1) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：私有函式 formatSignedPct 於 peerRanking.js:28 先守 if (value == null) return '—'，且僅於 peerRanking.js:168 呼叫；上游 peerRanking.js:138-145 先檢查 stockPct == null 回傳「今日漲跌資料不足」，掛載畫面 HoldingsTable.jsx:1216 → PeerRankingBadge.jsx:84,96-102 於缺漲跌或無可比 benchmark 時隱藏徽章，進入 L29 必為有限數，?? 0 不可達。"
+    "reason": "沒印假數字，但也沒講缺什麼：peerRanking.js:28,138-145,168 雖在資料不足時產生「今日漲跌資料不足」或「缺少可比較 benchmark」文字，但唯一掛載元件 PeerRankingBadge.jsx:84 於 stockChangePct == null 直接 return null，L96-102 於缺少可比較基準（chips.length === 0）時僅渲染空白 aria-hidden 佔位 div，畫面沒有印 0 也沒有向使用者說明缺了什麼資料。"
   },
   {
     "file": "src/lib/portfolioMetrics.js",
@@ -1035,7 +1035,7 @@
     "file": "src/lib/priceDeviation.js",
     "expression": "roundForSignedDisplay(result.deviation * 100, 1) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：priceDeviation.js:28,54,66 先將缺現價或目標價回傳 null，掛載畫面 HoldingsTable.jsx:943,1175 於回傳 null 時隱藏目標價偏離徽章（缺現價另於 HoldingsTable.jsx:1167-1169 顯示「現價 —」）；抵達 L68 時 result.deviation 必為有限數，roundForSignedDisplay(numericUtils.js:132-137) 不會回 null，?? 0 不可達。"
+    "reason": "沒印假數字，但也沒講缺什麼：buildPriceDeviationBadgeMeta（priceDeviation.js:51-68）在缺現價或缺目標價時回傳 null，唯一掛載呼叫端 HoldingsTable.jsx:943,1175 以 deviationBadge && ... 直接省略目標價偏離徽章；列上雖在缺現價時於旁側顯示「現價 —」，但缺目標價或無法計算偏離時徽章直接消失，不會告知使用者缺目標價或偏離無法計算。"
   },
   {
     "file": "src/lib/promptBudget.js",
@@ -1047,19 +1047,19 @@
     "file": "src/lib/promptTemplateCatalog.js",
     "expression": "totalCost = 0",
     "count": 1,
-    "reason": "畫面已經會講：唯一生產呼叫端 Header.jsx:667,683 → useWeeklyReportClipboard.js:168,210 → weeklyExportAdapters.js:190-200 必傳 aggregate.costBasis（holdingDisplayMetrics.js:316,376）不觸發預設值，且 weeklyExportAdapters.js:211-220 以 valuationSummary(weeklyExportAdapters.js:50-71) 覆寫合計與導語，promptTemplateCatalog.js:372-379,419-424 亦已寫明「無法計算／資料不完整」。"
+    "reason": "畫面已經會講：〔src/lib/promptTemplateCatalog.js｜`總成本：資料不完整 | 持股市值：${totalVal.toLocaleString()} | 未實現損益／報酬率無法計算（${weeklyMissingCostCount} 檔缺成本）`〕 唯一正式呼叫端 weeklyExportAdapters.js:190-220 必傳 aggregate.costBasis 不觸發 = 0 預設，且以 valuationSummary（weeklyExportAdapters.js:50-71）覆寫合計與導語揭露缺成本與缺收盤價檔數；promptTemplateCatalog.js:372-378,419-424 本身亦於缺價／缺成本時寫明「總成本：資料不完整」與「無法計算」。"
   },
   {
     "file": "src/lib/promptTemplateCatalog.js",
     "expression": "totalPnl = 0",
     "count": 1,
-    "reason": "畫面已經會講：唯一生產呼叫端 Header.jsx:667,683 → useWeeklyReportClipboard.js:168,210 → weeklyExportAdapters.js:190-200 明傳 aggregate.pnl（number 或 null，null 不觸發 JS = 0 預設），且 weeklyExportAdapters.js:211-220 以 valuationSummary(weeklyExportAdapters.js:64-69) 覆寫為「未實現損益／報酬率無法計算」，promptTemplateCatalog.js:373,378,421-422 亦擋下 null。"
+    "reason": "畫面已經會講：〔src/lib/weeklyExportAdapters.js｜`未實現損益／報酬率無法計算（${aggregate.missingCostCount} 檔缺成本）`〕 唯一正式呼叫端 weeklyExportAdapters.js:190-220 明傳 aggregate.pnl（null 不觸發 JS 預設值 = 0），並以 valuationSummary（weeklyExportAdapters.js:64-69）覆寫為「未實現損益／報酬率無法計算（N 檔缺成本）」；promptTemplateCatalog.js:373,378,421-422 亦擋下 null 並寫明無法計算。"
   },
   {
     "file": "src/lib/promptTemplateCatalog.js",
     "expression": "totalVal = 0",
     "count": 1,
-    "reason": "畫面已經會講：唯一生產呼叫端 Header.jsx:667,683 → useWeeklyReportClipboard.js:168,210 → weeklyExportAdapters.js:190-200 必傳 aggregate.pricedValue（holdingDisplayMetrics.js:315,375）不觸發預設值，且 weeklyExportAdapters.js:211-220 以 valuationSummary(weeklyExportAdapters.js:50-71) 覆寫合計與導語，缺價時於 L62 明寫「0/N 檔有收盤價，未計持股市值」（promptTemplateCatalog.js:372-377,419-420 亦寫明無法計算）。"
+    "reason": "畫面已經會講：〔src/lib/weeklyExportAdapters.js｜if (priced === 0) return `0/${eligible} 檔有收盤價，未計持股市值。${invalidQtySuffix}`〕 唯一正式呼叫端 weeklyExportAdapters.js:190-220 必傳 aggregate.pricedValue 不觸發 = 0 預設，且以 valuationSummary（weeklyExportAdapters.js:50-71）於全部缺價時寫明「0/N 檔有收盤價，未計持股市值」、於部分缺價時標註「（僅含 M 檔）」；promptTemplateCatalog.js:372-376,419-420 亦寫明持股市值無法計算。"
   },
   {
     "file": "src/lib/promptTemplateCatalog.js",
@@ -1071,7 +1071,7 @@
     "file": "src/lib/researchRequestRuntime.js",
     "expression": "cost ?? 0",
     "count": 1,
-    "reason": "會印錯：POST /api/research(api/research.js:823)呼叫 normalizeResearchStock（同 list-564.md B4 範圍端點，前端研究頁已改 ChipsPanel）；qty>0 時會保留 null 由 api/research.js:282-283 印「成本：資料缺失」，但 qty<=0 無持股標的缺成本時此行補成 0，使 formatStockPnlSummary(api/research.js:291-292→1008,1062)對 AI 印出「成本：0」而非「成本：資料缺失」。"
+    "reason": "會印錯：POST /api/research(api/research.js:823)呼叫 normalizeResearchStock（前端研究頁已改 ChipsPanel）；qty>0 時會保留 null 由 api/research.js:282-283 印「成本：資料缺失」，但 qty<=0 無持股標的缺成本時此行補成 0，使 formatStockPnlSummary(api/research.js:291-292→1008,1062)對 AI 印出「成本：0」而非「成本：資料缺失」。"
   },
   {
     "file": "src/lib/researchRequestRuntime.js",
@@ -1089,25 +1089,25 @@
     "file": "src/lib/researchRequestRuntime.js",
     "expression": "parseFormattedNumber(stock.pct) ?? 0",
     "count": 1,
-    "reason": "第二批在修：list-564.md 第二批 B4 明確列管（researchRequestRuntime.js:28、34）：POST /api/research(api/research.js:823)在 stock.pct 為空字串或「—」時（非 == null）補成 0，導致 formatStockPnlSummary(api/research.js:292)告訴 AI (0%)。"
+    "reason": "第二批在修：同期第二批修復（researchRequestRuntime.js:28、34）：POST /api/research(api/research.js:823)在 stock.pct 為空字串或「—」時（非 == null）補成 0，導致 formatStockPnlSummary(api/research.js:292)告訴 AI (0%)。"
   },
   {
     "file": "src/lib/researchRequestRuntime.js",
     "expression": "parseFormattedNumber(stock.pnl) ?? 0",
     "count": 1,
-    "reason": "第二批在修：list-564.md 第二批 B4 明確列管（researchRequestRuntime.js:28、34）：POST /api/research(api/research.js:823)有價有成本但 pnl 空白時補成 0，導致 formatStockPnlSummary(api/research.js:291-292)告訴 AI 損益 +0。"
+    "reason": "第二批在修：同期第二批修復（researchRequestRuntime.js:28、34）：POST /api/research(api/research.js:823)有價有成本但 pnl 空白時補成 0，導致 formatStockPnlSummary(api/research.js:291-292)告訴 AI 損益 +0。"
   },
   {
     "file": "src/lib/researchRequestRuntime.js",
     "expression": "parseFormattedNumber(stock.price) ?? 0",
     "count": 1,
-    "reason": "會印錯：雖研究頁已由 AppPanels.jsx:104-110,209-216 改掛 ChipsPanel，但 POST /api/research(api/research.js:823)仍是啟用中的 AI 端點（同 list-564.md B4）；缺價時 price 變 0，qty=0 標的會繞過 isMissingPriceLike 在 formatStockPnlSummary(api/research.js:291-292→1008,1062)送「現價：0」給 AI，且 api/research.js:1031,1116 連 qty>0 也會把 priceAtResearch 存成 0。"
+    "reason": "會印錯：雖研究頁已由 AppPanels.jsx:104-110,209-216 改掛 ChipsPanel，但 POST /api/research(api/research.js:823)仍是啟用中的 AI 端點；缺價時 price 變 0，qty=0 標的會繞過 isMissingPriceLike 在 formatStockPnlSummary(api/research.js:291-292→1008,1062)送「現價：0」給 AI，且 api/research.js:1031,1116 連 qty>0 也會把 priceAtResearch 存成 0。"
   },
   {
     "file": "src/lib/researchRequestRuntime.js",
     "expression": "qty != null ? price * qty : 0",
     "count": 1,
-    "reason": "畫面已經會講：researchRequestRuntime.js:12 僅在 invalidQty 為 true 時使 qty=null，而 L27（value: invalidQty || missing ? null : pricedValue）立刻覆寫為 null 不採用該 0；下游 api/research.js:240,276 遇 invalidQty 明確送出 INVALID_QTY_PROMPT_NOTE（「【此持股股數無法判讀·市值與損益無法計算】」）告知 AI。"
+    "reason": "畫面已經會講：〔api/research.js｜return `現價：${priceText} | 成本：${costText} | 損益：股數讀不到，無法計算 | ${INVALID_QTY_PROMPT_NOTE}${basisNote}`〕 researchRequestRuntime.js:9-12 僅在 invalidQty 為 true 時令 qty = null，L27 隨即以 value: invalidQty || missing ? null : pricedValue 覆寫為 null 不採用該 0；下游 AI prompt 建構函式 api/research.js:233-241,270-277 遇 invalidQty 明確輸出「股數讀不到，無法計算」與 INVALID_QTY_PROMPT_NOTE。"
   },
   {
     "file": "src/lib/researchRuntime.js",
@@ -1119,25 +1119,25 @@
     "file": "src/lib/stockSignalsBatch.js",
     "expression": "roundForSignedDisplay(mom, 1) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：buildBatchTargetContextLines（useDailyAnalysisWorkflow.js:1704,1795 與 api/cron/generate-daily-analysis.js:2485）在 stockSignalsBatch.js:313,320 先以 toNullableNumber(revenue.revenueMoM) 並守 if (mom != null)，缺值直接省略「MoM ...%」段落不送假 0 給 AI；有限數經 roundForSignedDisplay(numericUtils.js:132-137) 不會回 null，?? 0 不可達。"
+    "reason": "沒印假數字，但也沒講缺什麼：buildBatchTargetContextLines（stockSignalsBatch.js:313,320-323）先以 if (mom != null) 守衛避免輸出假 0%，但缺值時僅直接省略「MoM ...%」段落，沒有在送給 AI 的 prompt 裡明確標記 MoM 缺資料。"
   },
   {
     "file": "src/lib/stockSignalsBatch.js",
     "expression": "roundForSignedDisplay(pct, 2) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：buildBatchTargetContextLines（useDailyAnalysisWorkflow.js:1704,1795 與 api/cron/generate-daily-analysis.js:2485）在 stockSignalsBatch.js:291-292 先以 toNullableNumber(change?.changePct) 並守 if (pct != null)，缺值直接省略「今日 ...%」段落不送假 0 給 AI；有限數經 roundForSignedDisplay(numericUtils.js:132-137) 不會回 null，?? 0 不可達。"
+    "reason": "沒印假數字，但也沒講缺什麼：buildBatchTargetContextLines（stockSignalsBatch.js:291-295）先以 if (pct != null) 守衛避免輸出假 0%，但缺值時僅直接省略「今日 ...%」段落，沒有在送給 AI 的 prompt 裡明確標記今日漲跌幅缺資料。"
   },
   {
     "file": "src/lib/stockSignalsBatch.js",
     "expression": "roundForSignedDisplay(totalPct, 1) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：buildBatchTargetContextLines（useDailyAnalysisWorkflow.js:1704,1795 與 api/cron/generate-daily-analysis.js:2485）在 stockSignalsBatch.js:296-297 先以 toNullableNumber(change?.totalPct) 並守 if (totalPct != null)，缺值直接省略「累計 ...%」段落不送假 0 給 AI；有限數經 roundForSignedDisplay(numericUtils.js:132-137) 不會回 null，?? 0 不可達。"
+    "reason": "沒印假數字，但也沒講缺什麼：buildBatchTargetContextLines（stockSignalsBatch.js:296-300）先以 if (totalPct != null) 守衛避免輸出假 0%，但缺值時僅直接省略「累計 ...%」段落，沒有在送給 AI 的 prompt 裡明確標記累計報酬率缺資料。"
   },
   {
     "file": "src/lib/stockSignalsBatch.js",
     "expression": "roundForSignedDisplay(yoy, 1) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：buildBatchTargetContextLines（useDailyAnalysisWorkflow.js:1704,1795 與 api/cron/generate-daily-analysis.js:2485）在 stockSignalsBatch.js:312,316 先以 toNullableNumber(revenue.revenueYoY) 並守 if (yoy != null)，缺值直接省略「YoY ...%」段落不送假 0 給 AI；有限數經 roundForSignedDisplay(numericUtils.js:132-137) 不會回 null，?? 0 不可達。"
+    "reason": "沒印假數字，但也沒講缺什麼：buildBatchTargetContextLines（stockSignalsBatch.js:312,316-319）先以 if (yoy != null) 守衛避免輸出假 0%，但缺值時僅直接省略「YoY ...%」段落，沒有在送給 AI 的 prompt 裡明確標記 YoY 缺資料。"
   },
   {
     "file": "src/lib/stressTestRuntime.js",
@@ -1161,13 +1161,13 @@
     "file": "src/lib/todayPriorityRanking.js",
     "expression": "roundForSignedDisplay(move.dailyPct, 1) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：DashboardPanel.jsx:2286 → TodayPriorityList.jsx:86 → detectStopLoss；當日無報價或漲跌幅缺值時 resolveDailyMoveInfo(todayPriorityRanking.js:217,219,231) 回傳 null，L254-258 直接省略 moveNote（於 TodayPriorityList.jsx:354 僅顯示停損證據不印 0%）；抵達 L256 時 |move.dailyPct|>=5 必為有限數，?? 0 不可達。"
+    "reason": "沒印假數字，但也沒講缺什麼：detectStopLoss（todayPriorityRanking.js:253-258）於單檔缺當日報價或漲跌幅時由 resolveDailyMoveInfo 回傳 null，直接把 moveNote 設為空字串省略「今日漲／跌 ...%」補充說明；TodayPriorityList.jsx 該停損卡片不會印假 0%，但也不會告知缺少當日漲跌幅資料。"
   },
   {
     "file": "src/lib/todayPriorityRanking.js",
     "expression": "roundForSignedDisplay(move.dailyPct, 2) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：DashboardPanel.jsx:2286 → TodayPriorityList.jsx:86 → detectDailyMove；當日無報價或漲跌幅缺值時 resolveDailyMoveInfo(todayPriorityRanking.js:217,219,231) 與 L285 回傳 null 隱藏卡片（全部無項目時於 TodayPriorityList.jsx:158-168 顯示 SoftStateMessage 空狀態）；抵達 L286 時 |move.dailyPct|>=5 必為有限數，?? 0 不可達。"
+    "reason": "沒印假數字，但也沒講缺什麼：detectDailyMove（todayPriorityRanking.js:284-286）於缺當日報價或漲跌幅時回傳 null 直接移除該檔卡片；當整區無項目時 TodayPriorityList.jsx:158-168 只顯示一般空狀態（SoftStateMessage），不會印假 0%，也沒有告知哪些持股因缺漲跌資料而未納入判斷。"
   },
   {
     "file": "src/lib/tradeApply.js",
@@ -1185,7 +1185,7 @@
     "file": "src/lib/tradeApply.js",
     "expression": "parseFormattedNumber(holding?.qty) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：tradeApply.js:293 先以 isInvalidQtyLike(holding)（holdingDisplayMetrics.js:55-62）攔截 null／空字串／「—」／無法判讀股數並改走 buildInvalidHoldingQtyWarning（tradeApply.js:259,308-322），實際顯示於 TradeWizardStep3Preview.jsx:269-274,314（「存的股數讀不到，這筆先記不了」）；TradeWizard.jsx:260,505 傳入的 holdings 已由 normalizeHoldings(holdings.js:216-222) 處理，僅保留缺 qty 鍵的舊 0 股列預設為 0。"
+    "reason": "畫面已經會講：〔src/lib/tradeApply.js｜message: `${label} 存的股數讀不到，這筆先記不了。把這筆勾掉，其他筆可以照記。`,〕 detectTradeApplyWarnings（tradeApply.js:293-322）先以 isInvalidQtyLike(holding) 攔截無效或空白股數，並由 buildInvalidHoldingQtyWarning（L259）輸出「存的股數讀不到，這筆先記不了」，實際顯示於 TradeWizardStep3Preview.jsx:269-274,314；?? 0 僅涵蓋缺 qty 鍵的合法 0 股列。"
   },
   {
     "file": "src/lib/tradeApply.js",
@@ -1209,7 +1209,7 @@
     "file": "src/lib/tradeApply.js",
     "expression": "toNullableNumber(later?.qty) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：laterSameDayBuys 切自已過 normalizeTrades(tradeApply.js:115,121 強制正整數 qty) 的 normalizedTrades；缺股數列已在 Step 2 由 TradeWizardStep2Parse.jsx:48,328-332（及 tradeParser.js:61,110）顯示「讀不出股數，請補上。沒補的話這筆不會套用。」並濾除，抵達 L344 必為正整數，?? 0 不可達。"
+    "reason": "畫面已經會講：〔src/components/trade/TradeWizardStep2Parse.jsx｜if (missing.length > 0) return `讀不出${missing.join('和')}，請補上。沒補的話這筆不會套用。`〕 laterSameDayBuys 來自已過 normalizeTrades（tradeApply.js:115,121 強制正整數 qty）的 normalizedTrades；缺股數或格式錯列在 Step 2 即由 TradeWizardStep2Parse.jsx:42-50,328-332 明確顯示「讀不出股數，請補上。沒補的話這筆不會套用。」並濾除，抵達 L344 時 ?? 0 不可達。"
   },
   {
     "file": "src/lib/tradeApply.js",
@@ -1227,25 +1227,25 @@
     "file": "src/lib/tradeApply.js",
     "expression": "toNullableNumber(trade?.fee) ?? 0",
     "count": 1,
-    "reason": "會印錯：即清單 A3（list-564.md、src/lib/tradeApply.js:558,572）：經 AppPanels.jsx:127-130 → TradePanel.jsx:1892 → TradeWizard.jsx:258,480 → previewTradeApply，買進未填手續費（或含逗號字串）時直接當 0 元計入 exactBook 均價，且 TradeWizardStep3Preview.jsx:115 只註明「沒扣賣出的手續費和交易稅」、未標明買進沒算手續費，使同批先買後賣的實現損益與均價失準。"
+    "reason": "會印錯：（src/lib/tradeApply.js:558,572）：經 AppPanels.jsx:127-130 → TradePanel.jsx:1892 → TradeWizard.jsx:258,480 → previewTradeApply，買進未填手續費（或含逗號字串）時直接當 0 元計入 exactBook 均價，且 TradeWizardStep3Preview.jsx:115 只註明「沒扣賣出的手續費和交易稅」、未標明買進沒算手續費，使同批先買後賣的實現損益與均價失準。"
   },
   {
     "file": "src/lib/tradeApply.js",
     "expression": "toNullableNumber(trade?.price) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：normalizedTrades 已由 normalizeTrades(tradeApply.js:117-121) 強制要求有限數 price > 0 並濾除缺價列；缺成交價列已在 Step 2 由 TradeWizardStep2Parse.jsx:48,328-332（及 tradeParser.js:62,111）顯示「讀不出成交價，請補上。沒補的話這筆不會套用。」，抵達 L557 必為正數，?? 0 不可達。"
+    "reason": "畫面已經會講：〔src/components/trade/TradeWizardStep2Parse.jsx｜if (missing.length > 0) return `讀不出${missing.join('和')}，請補上。沒補的話這筆不會套用。`〕 normalizedTrades 已由 normalizeTrades（tradeApply.js:117-121）強制要求有限正數 price 並濾除缺價列；缺成交價列在 Step 2 即由 TradeWizardStep2Parse.jsx:42-50,328-332 明確顯示「讀不出成交價，請補上。沒補的話這筆不會套用。」，抵達 L557 時 ?? 0 不可達。"
   },
   {
     "file": "src/lib/tradeApply.js",
     "expression": "toNullableNumber(trade?.qty) ?? 0",
     "count": 2,
-    "reason": "畫面已經會講：L325：私有函式 detectTradeApplyWarnings 僅由 previewTradeApply(tradeApply.js:535) 以 normalizeTrades(trades)(tradeApply.js:115,121 強制正整數 qty) 結果呼叫；缺股數草稿已先在 Step 2 由 TradeWizardStep2Parse.jsx:48,328-332（及 tradeParser.js:61,110）顯示「讀不出股數，請補上。沒補的話這筆不會套用。」並於無有效列時由 TradeWizardStep2Parse.jsx:104-106,360-363 擋下，抵達 L325 必為正整數，?? 0 不可達。；L556：normalizedTrades 已由 normalizeTrades(tradeApply.js:115,121) 強制過濾為正整數股數；缺股數列已在 Step 2 由 TradeWizardStep2Parse.jsx:48,328-332（及 tradeParser.js:61,110）顯示「讀不出股數，請補上。沒補的話這筆不會套用。」，抵達 L556 必為正整數，?? 0 不可達。"
+    "reason": "畫面已經會講：〔src/components/trade/TradeWizardStep2Parse.jsx｜if (missing.length > 0) return `讀不出${missing.join('和')}，請補上。沒補的話這筆不會套用。`〕 L325（detectTradeApplyWarnings）與 L556（previewTradeApply）皆處理經 normalizeTrades（tradeApply.js:115,121）濾除缺股數列後的正整數 qty；缺股數草稿已在 Step 2 由 TradeWizardStep2Parse.jsx:42-50,104-106,328-332 明確顯示「讀不出股數，請補上。沒補的話這筆不會套用。」並擋下無有效列批次，?? 0 不可達。"
   },
   {
     "file": "src/lib/tradeApply.js",
     "expression": "toNullableNumber(trade?.tax) ?? 0",
     "count": 1,
-    "reason": "會印錯：即清單 A3（list-564.md、src/lib/tradeApply.js:559,572）：經 AppPanels.jsx:127-130 → TradePanel.jsx:1892 → TradeWizard.jsx:258,480 → previewTradeApply，買進未填交易稅（或含逗號字串）時直接當 0 元計入 exactBook 均價且未於 TradeWizardStep3Preview.jsx:115 標明買進費用缺漏。"
+    "reason": "會印錯：（src/lib/tradeApply.js:559,572）：經 AppPanels.jsx:127-130 → TradePanel.jsx:1892 → TradeWizard.jsx:258,480 → previewTradeApply，買進未填交易稅（或含逗號字串）時直接當 0 元計入 exactBook 均價且未於 TradeWizardStep3Preview.jsx:115 標明買進費用缺漏。"
   },
   {
     "file": "src/lib/tradeRowCheck.js",
@@ -1269,37 +1269,37 @@
     "file": "src/lib/tradeRowCheck.js",
     "expression": "parseFormattedNumber(item?.qty) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：tradeRowCheck.js:147 先以 isInvalidQtyLike(item)（holdingDisplayMetrics.js:55-62）把 null／空字串／「—」／無法判讀股數收入 invalidQtyCodes，並於 checkTradeRow(tradeRowCheck.js:483-487) 輸出「存的股數讀不到，這筆先記不了。」，實際渲染於 TradeWizardStep2Parse.jsx:308-314；僅缺 qty 鍵的舊 0 股列走 ?? 0。"
+    "reason": "畫面已經會講：〔src/lib/tradeRowCheck.js｜? [`${label(code, known)} 存的股數讀不到，${UNAPPLICABLE_HOLDING_QTY_SUFFIX}`]〕 buildTradeKnowledge（tradeRowCheck.js:147-151）先以 isInvalidQtyLike(item) 將異常股數收入 invalidQtyCodes，並由 checkTradeRow（L486-487）輸出「存的股數讀不到，這筆先記不了。」，實際渲染於 TradeWizardStep2Parse.jsx:308-314；?? 0 僅套用於缺 qty 鍵的 0 股列。"
   },
   {
     "file": "src/lib/tradeRowCheck.js",
     "expression": "positive(later?.qty) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：上游 L554 已用 isApplicableTradeRow(later) 過濾（tradeRowCheck.js:509-512→tradeParseUtils.js:79-99 保證 qty 必為正整數，?? 0 不可達），股數讀不到或空白的列會被排除不套用，並於上傳成交頁 TradeWizardStep2Parse.jsx:113,175,182,308-311 顯示格式／缺股數警告。"
+    "reason": "畫面已經會講：〔src/components/trade/TradeWizardStep2Parse.jsx｜if (missing.length > 0) return `讀不出${missing.join('和')}，請補上。沒補的話這筆不會套用。`〕 上游 tradeRowCheck.js:554 先以 isApplicableTradeRow(later)（L509-512 → parseManualTradeNumericInputs）保證 later.qty 為正整數，?? 0 不可達；缺股數或格式錯列在 TradeWizardStep2Parse.jsx:42-50,328-332 明確顯示「讀不出股數，請補上。沒補的話這筆不會套用。」或格式錯誤提示。"
   },
   {
     "file": "src/lib/tradeRowCheck.js",
     "expression": "positive(other?.qty) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：上游 L573 已用 isApplicableTradeRow(other) 過濾（tradeRowCheck.js:509-512→tradeParseUtils.js:79-99 保證 qty 必為正整數，?? 0 不可達），股數讀不到或空白的列會被排除不套用，並於上傳成交頁 TradeWizardStep2Parse.jsx:113,175,182,308-311 顯示格式／缺股數警告。"
+    "reason": "畫面已經會講：〔src/components/trade/TradeWizardStep2Parse.jsx｜if (missing.length > 0) return `讀不出${missing.join('和')}，請補上。沒補的話這筆不會套用。`〕 上游 tradeRowCheck.js:573 先以 isApplicableTradeRow(other)（L509-512 → parseManualTradeNumericInputs）保證 other.qty 為正整數，?? 0 不可達；缺股數或格式錯列在 TradeWizardStep2Parse.jsx:42-50,328-332 明確顯示「讀不出股數，請補上。沒補的話這筆不會套用。」或格式錯誤提示。"
   },
   {
     "file": "src/lib/tradeRowCheck.js",
     "expression": "positive(row.qty) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：同行前置條件 isApplicableTradeRow(row)（tradeRowCheck.js:509-512→tradeParseUtils.js:79-99）保證進入 true 分支時 row.qty 必為正整數（?? 0 不可達），非可套用列（缺股數／格式錯）不計入 running 股數且於上傳成交頁 TradeWizardStep2Parse.jsx:113,175,182,308-311 明確警告。"
+    "reason": "畫面已經會講：〔src/components/trade/TradeWizardStep2Parse.jsx｜if (missing.length > 0) return `讀不出${missing.join('和')}，請補上。沒補的話這筆不會套用。`〕 同行前置守衛 isApplicableTradeRow(row)（tradeRowCheck.js:509-512,595）保證進入 true 分支時 row.qty 必為正整數，?? 0 不可達；非可套用列不計入 running 股數，且於 TradeWizardStep2Parse.jsx:42-50,328-332 明確顯示缺股數或格式錯誤提示。"
   },
   {
     "file": "src/lib/tradeTextLine.js",
     "expression": "pair.find(({ kind }) => kind === 'P')?.value ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：tradeTextLine.js:689-699 先驗證 /^(QP|PQ)\\1$/ 與 pairs.every(({ value }) => value > 0)，不符即回傳 unreadable 並經 tradeParser.js:121,131 顯示於 TradeWizardStep2Parse.jsx:119-123（全無有效列時顯示於 TradeWizard.jsx:327-331）；抵達 L702 時 P 必存在且 >0，?? 0 不可達。"
+    "reason": "畫面已經會講：〔src/lib/tradeParser.js｜const issue = `第 ${sourceIndex + 1} 行讀不出來，沒有列入：「${quoteLine(line)}」（${reason}）`〕 tradeTextLine.js:689-699 先驗證 /^(QP|PQ)\\1$/ 與 pairs.every(({ value }) => value > 0)，缺價或非正數即回傳 unreadable，經 tradeParser.js:121,131 轉為「第 N 行讀不出來，沒有列入」顯示於 TradeWizardStep2Parse.jsx:120-124 或 TradeWizard.jsx:327-331；抵達 L702 時 P 必存在且 > 0，?? 0 不可達。"
   },
   {
     "file": "src/lib/tradeTextLine.js",
     "expression": "pair.find(({ kind }) => kind === 'Q')?.value ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：tradeTextLine.js:689-699 先驗證 /^(QP|PQ)\\1$/（每組必含一個 Q 與一個 P）且 pairs.every(({ value }) => value > 0)，不符即回傳 unreadable 並經 tradeParser.js:121,131 轉成「第 N 行讀不出來，沒有列入」顯示於 TradeWizardStep2Parse.jsx:119-123（全無有效列時顯示於 TradeWizard.jsx:327-331）；抵達 L701 時 Q 必存在且 >0，?? 0 不可達。"
+    "reason": "畫面已經會講：〔src/lib/tradeParser.js｜const issue = `第 ${sourceIndex + 1} 行讀不出來，沒有列入：「${quoteLine(line)}」（${reason}）`〕 tradeTextLine.js:689-699 先驗證 /^(QP|PQ)\\1$/（每組必含 Q 與 P）且 pairs.every(({ value }) => value > 0)，缺股數或非正數即回傳 unreadable，經 tradeParser.js:121,131 轉為「第 N 行讀不出來，沒有列入」顯示於 TradeWizardStep2Parse.jsx:120-124 或 TradeWizard.jsx:327-331；抵達 L701 時 Q 必存在且 > 0，?? 0 不可達。"
   },
   {
     "file": "src/lib/tradeTextLine.js",
@@ -1317,43 +1317,43 @@
     "file": "src/lib/tradeUndo.js",
     "expression": "parseOptionalNumber(row.qty) ?? 0",
     "count": 2,
-    "reason": "畫面已經會講：L219：私有函式 restoreTouchedHoldings 唯一呼叫端 evaluateTradeBatchUndo(tradeUndo.js:415) 已先經 findDuplicateTouchedCode(tradeUndo.js:398-408) 與 doesTouchedHoldingsMatchAuditAfter → readExactQtyAndCost(tradeUndo.js:156-184,411-413) 驗證 currentHoldings 中每檔碰到的 row.qty 必為非負有限數，否則拒絕復原並於 LogPanel.jsx:1626-1634 顯示「這批碰到的持股股數或成本跟當時記完不一樣，不能復原」；抵達 L219 時 ?? 0 不可達。；L255：與 L219 相同，evaluateTradeBatchUndo(tradeUndo.js:415) 已先經 findDuplicateTouchedCode(tradeUndo.js:398-408) 與 doesTouchedHoldingsMatchAuditAfter → readExactQtyAndCost(tradeUndo.js:156-184,411-413) 驗證 currentHoldings 的 row.qty 必為非負有限數，缺值或異常已擋下並顯示於 LogPanel.jsx:1626-1634；抵達 L255 時 ?? 0 不可達。"
+    "reason": "畫面已經會講：〔src/lib/tradeUndo.js｜return fail('holdings_mismatch', '這批碰到的持股股數或成本跟當時記完不一樣，不能復原')〕 restoreTouchedHoldings（tradeUndo.js:219,255）唯一呼叫端 evaluateTradeBatchUndo（L415）先經 findDuplicateTouchedCode（L398-408）與 doesTouchedHoldingsMatchAuditAfter → readExactQtyAndCost（L156-184,411-413）驗證每檔 currentHoldings 的 row.qty 必為非負有限數，缺值或異常即拒絕復原並於 LogPanel.jsx:1626-1634 顯示該原因；抵達 L219、L255 時 ?? 0 不可達。"
   },
   {
     "file": "src/lib/watchlistReference.js",
     "expression": "Number.isFinite(number) && number > 0 ? number : 0",
     "count": 1,
-    "reason": "畫面已經會講：私有函式 toPositiveNumber(watchlistReference.js:21-34) 僅由 resolveWatchlistPriceSource(L50，<=0 即判 'missing') 與 formatWatchlistReferenceSegment(L85-101，'missing' 回傳 L3,14 的「報價未取得」) 呼叫；實際顯示於 WatchlistRow.jsx:49,52,258、WatchlistFocus.jsx:18,22-25,146、MorningNoteSection.jsx:171-172 與 weeklyExportViewModel.js:111-181，缺價一律印「報價未取得」不印 0。"
+    "reason": "畫面已經會講：〔src/components/watchlist/WatchlistRow.jsx｜currentPrice != null ? currentPrice.toLocaleString() : '—'〕 私有函式 toPositiveNumber（watchlistReference.js:21-34）僅由 resolveWatchlistPriceSource（L50，<= 0 即判 'missing'）與 formatWatchlistReferenceSegment（L85-101，回傳 WATCHLIST_REFERENCE_UNAVAILABLE「報價未取得」）呼叫；掛載元件 WatchlistRow.jsx:49-52,258,262 缺價時明確顯示「報價未取得」與「—」。"
   },
   {
     "file": "src/lib/weeklyPdfBuilder.js",
     "expression": "retPct = 0",
     "count": 1,
-    "reason": "畫面已經會講：解構預設值不攔截 null；唯一正式呼叫端 weeklyExportAdapters.js:268 明傳 aggregate.retPct（無正成本基準時為 null），故不觸發 = 0 而走 returnUnknown（weeklyPdfBuilder.js:298,304,411）與 weeklyExportAdapters.js:79-89,308-313,356-371 覆寫顯示「未實現報酬率 —／不適用／無法計算」。"
+    "reason": "畫面已經會講：〔src/lib/weeklyPdfBuilder.js｜? '未實現報酬率 —'〕 解構預設值僅於 undefined 觸發；唯一正式呼叫端 weeklyExportAdapters.js:268 明傳 aggregate.retPct（無正成本基準時為 null），走 returnUnknown（weeklyPdfBuilder.js:298,304,411）與 weeklyExportAdapters.js:79-89,308-313,356-371 覆寫顯示「未實現報酬率 —／不適用／無法計算」。"
   },
   {
     "file": "src/lib/weeklyPdfBuilder.js",
     "expression": "roundForSignedDisplay(value, 2) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：私有函式 pct(weeklyPdfBuilder.js:48-51) 僅於 L305,413 呼叫，皆先經 allMissing(L294) 與 returnUnknown(L298 roundForSignedDisplay(retPct, 2) == null，改印「未實現報酬率無法計算／—」) 守衛，且唯一正式呼叫鏈 weeklyExportAdapters.js:291-313,356-371 覆寫 KPI 與敘事為「未實現報酬率 —／不適用／無法計算」。"
+    "reason": "畫面已經會講：〔src/lib/weeklyPdfBuilder.js｜未實現報酬率無法計算。〕 私有函式 pct（weeklyPdfBuilder.js:48-51）僅於 L305、L413 呼叫，皆先經 allMissing（L294）與 returnUnknown（L298，改印「未實現報酬率無法計算。」／「未實現報酬率 —」）守衛，且唯一正式呼叫鏈 weeklyExportAdapters.js:291-313,356-371 覆寫 KPI 與敘事顯示「未實現報酬率 —／不適用／無法計算」。"
   },
   {
     "file": "src/lib/weeklyPdfBuilder.js",
     "expression": "toNullableNumber(value) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：私有函式 money(weeklyPdfBuilder.js:43-46) 所有呼叫點均有缺失守衛（weeklyPdfBuilder.js:294-305,397-415 遇 allMissing／pnlUnknown 顯示「無法計算」，topByPnl 於 L93 過濾 Number.isFinite），且唯一正式呼叫鏈 Header.jsx:700 → useWeeklyReportClipboard.js:235 → weeklyExportAdapters.js:262-371 會以 replaceWeeklyPdfValuationNodes(weeklyExportAdapters.js:29,50-71,291-371) 覆寫 KPI、排名與敘事，缺值改印「無法計算／不適用／資料缺失」。"
+    "reason": "畫面已經會講：〔src/lib/weeklyExportAdapters.js｜const money = (value) => toNullableNumber(value)?.toLocaleString('zh-TW') ?? '資料缺失'〕 私有函式 money（weeklyPdfBuilder.js:43-46）所有呼叫點皆有缺失守衛（L294-305,397-415 遇 allMissing／pnlUnknown 改印「無法計算」，topByPnl 於 L93 過濾 Number.isFinite），且唯一正式呼叫鏈 weeklyExportAdapters.js:29,50-71,291-371 覆寫 KPI、排名與敘事，缺值明確顯示「資料缺失／無法計算／不適用」。"
   },
   {
     "file": "src/lib/weeklyPdfBuilder.js",
     "expression": "totalPnl = 0",
     "count": 1,
-    "reason": "畫面已經會講：解構預設值不攔截 null；唯一正式呼叫端 weeklyExportAdapters.js:267 明傳 aggregate.pnl（缺成本／異常股數時為 null），故不觸發 = 0 而走 pnlUnknown（weeklyPdfBuilder.js:295,302,405）與 weeklyExportAdapters.js:64-69,301-305,356-371 覆寫顯示「未實現損益 無法計算／不適用」。"
+    "reason": "畫面已經會講：〔src/lib/weeklyPdfBuilder.js｜? '未實現損益 無法計算'〕 解構預設值僅於 undefined 觸發；唯一正式呼叫端 weeklyExportAdapters.js:267 明傳 aggregate.pnl（缺成本／異常股數時為 null），走 pnlUnknown（weeklyPdfBuilder.js:295,302,405）與 weeklyExportAdapters.js:64-69,301-305,356-371 覆寫顯示「未實現損益 無法計算／不適用」。"
   },
   {
     "file": "src/lib/weeklyPdfBuilder.js",
     "expression": "totalVal = 0",
     "count": 1,
-    "reason": "畫面已經會講：解構預設值僅於 undefined 時觸發；唯一正式呼叫端 Header.jsx:700 → useWeeklyReportClipboard.js:235 → weeklyExportAdapters.js:262-271 永遠明傳 aggregate.pricedValue（holdingDisplayMetrics.js:315,375），且缺價時由 weeklyPdfBuilder.js:294,300,399 與 weeklyExportAdapters.js:50-71,291-298,356-371 覆寫顯示「持股市值 無法計算／不適用」及「0/N 檔有收盤價，未計持股市值」。"
+    "reason": "畫面已經會講：〔src/lib/weeklyPdfBuilder.js｜? '持股市值 無法計算'〕 解構預設值僅於 undefined 觸發；唯一正式呼叫端 weeklyExportAdapters.js:262-271 永遠明傳 aggregate.pricedValue，且缺價時由 weeklyPdfBuilder.js:294,300,399 與 weeklyExportAdapters.js:50-71,291-298,356-371 覆寫顯示「持股市值 無法計算／不適用」及「0/N 檔有收盤價，未計持股市值」。"
   },
   {
     "file": "src/stores/holdingsStore.js",

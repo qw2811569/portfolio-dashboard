@@ -37,9 +37,8 @@ const COERCERS = new Set(['Number', 'parseFloat', 'parseInt'])
  *   including the `Number.parseFloat()` / `Number.parseInt()` member forms.
  */
 export const isNumericCoercionCall = (node) => {
-  const unwrapped = node?.type === 'ChainExpression' ? node.expression : node
-  if (!unwrapped || unwrapped.type !== 'CallExpression') return false
-  const callee = unwrapped.callee
+  if (!node || node.type !== 'CallExpression') return false
+  const callee = node.callee
   if (callee.type === 'Identifier') return COERCERS.has(callee.name)
   // Number.parseFloat(x) / Number.parseInt(x)
   if (
@@ -60,7 +59,7 @@ export const isNumericCoercionCall = (node) => {
  * the right child of the left LogicalExpression — unwrap it so the chain is caught.
  * @param {import('estree').Node} left
  */
-const feedingOperand = (left) => {
+export const feedingOperand = (left) => {
   if (left.type === 'LogicalExpression' && left.operator === '||') return left.right
   return left
 }

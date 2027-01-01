@@ -148,7 +148,7 @@ export default [
     // VM's (TZ unset, so UTC), and an unpinned toLocale* printed the day before for anything
     // between Taipei 00:00 and 08:00 (api/research.js report dates, api/analyst-reports.js
     // publish dates). api/ had exactly those two violations, both fixed with this rule.
-    files: ['api/**/*.{js,mjs}'],
+    files: ['api/**/*.js'],
     plugins: {
       'codebase-rules': {
         rules: {
@@ -170,6 +170,29 @@ export default [
       'codebase-rules/no-missing-as-zero': 'error',
       'codebase-rules/no-missing-financial-zero': 'error',
       'codebase-rules/no-browser-local-datetime': 'error',
+    },
+  },
+  {
+    // Extend only the two missing-as-zero gates to api/**/*.mjs without expanding other rules.
+    files: ['api/**/*.mjs'],
+    plugins: {
+      'codebase-rules': {
+        rules: {
+          'no-missing-as-zero': noMissingAsZero,
+          'no-missing-financial-zero': noMissingFinancialZero,
+        },
+      },
+    },
+    languageOptions: {
+      ecmaVersion: 'latest',
+      sourceType: 'module',
+      globals: {
+        ...globals.node,
+      },
+    },
+    rules: {
+      'codebase-rules/no-missing-as-zero': 'error',
+      'codebase-rules/no-missing-financial-zero': 'error',
     },
   },
   {

@@ -10,7 +10,10 @@ import {
   summarizeDayValuation,
 } from '../../lib/dayValuation.js'
 import { resolveHoldingGlanceMetric } from '../../lib/holdingsGlanceMetrics.js'
-import { calculateHoldingMarketValue } from '../../lib/holdingMath.js'
+import {
+  calculateHoldingMarketValue,
+  calculateHoldingUnrealizedPnl,
+} from '../../lib/holdingMath.js'
 import {
   hasMissingHoldingCost,
   isInvalidQtyLike,
@@ -145,7 +148,9 @@ export function computeHoldingsAggregate(holdings, options = {}) {
           ? metricPnl
           : pnl != null
             ? pnl
-            : resolvedValue - resolvedCost
+            : value != null
+              ? resolvedValue - resolvedCost
+              : calculateHoldingUnrealizedPnl(price, qty, rawCost)
     if (!missing) totalValue += resolvedValue
     if (!missing && !isCashHolding(h0)) quotedCount += 1
     if (resolvedPnl != null) {

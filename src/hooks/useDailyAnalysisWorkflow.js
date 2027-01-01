@@ -14,7 +14,10 @@ import { isTradingDay } from '../lib/market.js'
 import { API_ENDPOINTS } from '../lib/apiEndpoints.js'
 import { summarizeTodayPnlCoverage } from '../lib/dailyPnlAggregate.js'
 import { formatHoldingDisplayValue, getHoldingDisplayMetric } from '../lib/holdingDisplayMetrics.js'
-import { calculateHoldingMarketValue } from '../lib/holdingMath.js'
+import {
+  calculateHoldingMarketValue,
+  calculateHoldingUnrealizedPnl,
+} from '../lib/holdingMath.js'
 import {
   parseFormattedNumber,
   roundForSignedDisplay,
@@ -449,7 +452,9 @@ export function mergeDailyQuoteIntoHolding(holding, marketPrice, resolveHoldingP
   const qty = parseFormattedNumber(holding.qty) ?? 0
   const cost = parseFormattedNumber(holding.cost)
   const newValue = Math.round(calculateHoldingMarketValue(price, qty))
-  const newPnl = cost == null ? null : Math.round((price - cost) * qty)
+  const rawPnl = cost == null ? null : calculateHoldingUnrealizedPnl(price, qty, cost)
+  const roundedPnl = rawPnl == null ? null : Math.round(rawPnl)
+  const newPnl = roundedPnl === 0 ? 0 : roundedPnl
   const newPct = cost != null && cost > 0 ? Math.round((price / cost - 1) * 10000) / 100 : null
   return {
     ...holding,

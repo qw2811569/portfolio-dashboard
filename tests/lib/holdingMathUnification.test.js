@@ -1,7 +1,11 @@
 // @ts-check
 import { describe, expect, it } from 'vitest'
-import { calculateHoldingMarketValue } from '../../src/lib/holdingMath.js'
+import {
+  calculateHoldingMarketValue,
+  calculateHoldingUnrealizedPnl,
+} from '../../src/lib/holdingMath.js'
 import { mergeDailyQuoteIntoHolding } from '../../src/hooks/useDailyAnalysisWorkflow.js'
+import { buildDailyChanges } from '../../src/lib/dailyAnalysisRuntime.js'
 import { buildStressTestSnapshot } from '../../src/lib/stressTestRuntime.js'
 import { computeHoldingsAggregate } from '../../src/components/holdings/HoldingsAggregateOnlyPanel.jsx'
 import {
@@ -143,5 +147,82 @@ describe('PD-98 Rule 1: holding market value canonicalization', () => {
       todayDay: '2026-12-23',
     })
     expect(ranked.items[0]?.weight).toBeCloseTo(1, 5)
+  })
+})
+
+describe('PD-98 Rule 2: holding unrealized P&L canonicalization', () => {
+  it('routes mergeDailyQuoteIntoHolding, buildDailyChanges, HoldingsAggregateOnlyPanel, and todayPriorityRanking through calculateHoldingUnrealizedPnl', () => {
+    // Canonical unrounded
+    expect(calculateHoldingUnrealizedPnl(10.4, 1, 10)).toBeCloseTo(0.4, 10)
+    expect(calculateHoldingUnrealizedPnl(10.4, 1, 0)).toBeCloseTo(10.4, 10)
+    expect(calculateHoldingUnrealizedPnl(10.4, 1, null)).toBeNull()
+    expect(calculateHoldingUnrealizedPnl(10.4, null, 10)).toBe(0)
+    expect(calculateHoldingUnrealizedPnl('1,080', '1,000', '1,000')).toBe(80000)
+    expect(calculateHoldingUnrealizedPnl(0.45, 500, 0.4)).toBeCloseTo(25, 10)
+
+    // mergeDailyQuoteIntoHolding
+    const mergedZeroCost = mergeDailyQuoteIntoHolding(
+      { code: '2330', qty: 1, cost: 0, price: 10 },
+      { price: 10.4 }
+    )
+    expect(mergedZeroCost.pnl).toBe(10)
+    const mergedMissingCost = mergeDailyQuoteIntoHolding(
+      { code: '2330', qty: 1, cost: null, price: 10 },
+      { price: 10.4 }
+    )
+    expect(mergedMissingCost.pnl).toBeNull()
+    const mergedComma = mergeDailyQuoteIntoHolding(
+      { code: '2330', qty: '1,080', cost: '1,000', price: 1000 },
+      { price: '1,080' }
+    )
+    expect(mergedComma.pnl).toBe(86400)
+
+    // buildDailyChanges
+    const changes = buildDailyChanges({
+      holdings: [
+        { code: '2330', name: '台積電', qty: 1, cost: 10, price: 10, type: '股票' },
+        { code: '2317', name: '鴻海', qty: 1, cost: 0, price: 10, type: '股票' },
+        { code: '2454', name: '聯發科', qty: 1, cost: null, price: 10, type: '股票' },
+        { code: '030001', name: '權證', qty: 500, cost: 0.4, price: 0.4, type: '權證' },
+        { code: '2308', name: '台達電', qty: '1,080', cost: '1,000', price: 1000, type: '股票' },
+      ],
+      priceMap: {
+        2330: { price: 10.4, yesterday: 10, change: 0.4, changePct: 4 },
+        2317: { price: 10.4, yesterday: 10, change: 0.4, changePct: 4 },
+        2454: { price: 10.4, yesterday: 10, change: 0.4, changePct: 4 },
+        '030001': { price: 0.45, yesterday: 0.4, change: 0.05, changePct: 12.5 },
+        2308: { price: 1080, yesterday: 1000, change: 80, changePct: 8 },
+      },
+    })
+    expect(changes.find((c) => c.code === '2330')?.totalPnl).toBe(0)
+    expect(changes.find((c) => c.code === '2317')?.totalPnl).toBe(10)
+    expect(changes.find((c) => c.code === '2454')?.totalPnl).toBeNull()
+    expect(changes.find((c) => c.code === '030001')?.totalPnl).toBe(25)
+    expect(changes.find((c) => c.code === '2308')?.totalPnl).toBe(86400)
+
+    // HoldingsAggregateOnlyPanel sums unrounded unrealized P&L
+    const agg = computeHoldingsAggregate([
+      { code: '2330', qty: 1, cost: 10, price: 10.4 },
+      { code: '2317', qty: 1, cost: 10, price: 10.4 },
+      { code: '2454', qty: 1, cost: 10, price: 10.4 },
+    ])
+    expect(agg.totalPnl).toBeCloseTo(1.2, 10)
+
+    // todayPriorityRanking stop-loss sortValue uses canonical unrealized P&L
+    const ranked = rankTodayPriorities({
+      holdings: [
+        {
+          code: '2330',
+          name: '台積電',
+          qty: '1,080',
+          cost: 100,
+          price: 80,
+          dayQuote: { day: '2026-12-23', current: true, price: 80, change: -1 },
+        },
+      ],
+      totalVal: 86400,
+      todayDay: '2026-12-23',
+    })
+    expect(ranked.items[0]?.sortValue).toBe(21600)
   })
 })

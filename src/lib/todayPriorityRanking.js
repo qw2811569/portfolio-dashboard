@@ -120,7 +120,10 @@ import { readTargetEligibility, targetCompositionLabel } from './targetEligibili
 // raw newsEvents this ranker sees. `classifyNewsPriority` + `inferImpact` are the canonical classifiers.
 import { calendarDaysBetween, formatTaipeiDate, normalizeTradingDayKey } from './datetime.js'
 import { getEventStockCodes } from './eventUtils.js'
-import { calculateHoldingMarketValue } from './holdingMath.js'
+import {
+  calculateHoldingMarketValue,
+  calculateHoldingUnrealizedPnl,
+} from './holdingMath.js'
 import { classifyNewsPriority, inferImpact } from './newsPanelHelpers.js'
 import { parseFormattedNumber, roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
 import { resolveStopLossState, STOP_LOSS_LEVELS, STOP_LOSS_RULE_LABEL } from './stopLossState.js'
@@ -174,11 +177,12 @@ function weightMultiplier(weight) {
 }
 
 function computeStopLossAmount(holding) {
-  const qty = toNullableNumber(holding?.qty)
-  const price = toNullableNumber(holding?.dayQuote?.price ?? holding?.price)
-  const cost = toNullableNumber(holding?.cost)
+  const qty = parseFormattedNumber(holding?.qty)
+  const price = parseFormattedNumber(holding?.dayQuote?.price ?? holding?.price)
+  const cost = parseFormattedNumber(holding?.cost)
   if (qty != null && qty > 0 && price != null && cost != null) {
-    return Math.max(0, (cost - price) * qty)
+    const pnl = calculateHoldingUnrealizedPnl(price, qty, cost)
+    return pnl != null ? Math.max(0, -pnl) : 0
   }
   const pnl = toNullableNumber(holding?.pnl)
   return pnl != null ? Math.max(0, -pnl) : 0

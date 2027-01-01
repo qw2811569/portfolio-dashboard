@@ -34,6 +34,7 @@ import { getDailyPromptNewsKey } from './dailyPromptEventSelector.js'
 import { inferRowKind } from './dailyReportContract.js'
 import { normalizeEventType } from './eventTypeMeta.js'
 import { buildValuationSlice } from './holdingDetailDossier.js'
+import { calculateHoldingUnrealizedPnl } from './holdingMath.js'
 import { isInvalidQtyLike, isMissingCostLike, isMissingPriceLike } from './holdingDisplayMetrics.js'
 import { computeTargetConsensus } from './targetConsensus.js'
 import { computeInstitutionalStreak } from './institutionalStreak.js'
@@ -450,6 +451,11 @@ export function buildDailyChanges({
       const qty = invalidQty ? null : (parseFormattedNumber(holding.qty) ?? 0)
       const cost = parseFormattedNumber(holding.cost)
       const hasMissingCost = !invalidQty && qty > 0 && cost == null
+      const rawLiveTotalPnl =
+        invalidQty || hasMissingCost || usableMarketPrice == null
+          ? null
+          : calculateHoldingUnrealizedPnl(usableMarketPrice, qty, cost)
+      const roundedLiveTotalPnl = rawLiveTotalPnl == null ? null : Math.round(rawLiveTotalPnl)
       return {
         code: holding.code,
         name: holding.name,
@@ -470,7 +476,9 @@ export function buildDailyChanges({
           invalidQty || hasMissingCost
             ? null
             : usableMarketPrice != null
-              ? Math.round((usableMarketPrice - (cost ?? 0)) * qty)
+              ? roundedLiveTotalPnl === 0
+                ? 0
+                : roundedLiveTotalPnl
               : getHoldingUnrealizedPnl(holding),
         // SWEEP-44 (zero/missing cost-basis): mirror calculateHoldingReturnPct's contract exactly.
         // An EMPTY position (qty<=0, fully sold) has a legitimate 0 return. A HELD position (qty>0)

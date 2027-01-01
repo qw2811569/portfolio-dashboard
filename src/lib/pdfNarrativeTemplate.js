@@ -1,5 +1,6 @@
 // @ts-check
 
+import { parseTodayPnl } from './dailyPnlAggregate.js'
 import { roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
 
 /**
@@ -62,7 +63,7 @@ function rankIndustries(allocation) {
     .slice()
     .sort((a, b) => {
       const diff =
-        Math.abs(toNullableNumber(b?.todayPnl) ?? 0) - Math.abs(toNullableNumber(a?.todayPnl) ?? 0)
+        Math.abs(parseTodayPnl(b?.todayPnl) ?? 0) - Math.abs(parseTodayPnl(a?.todayPnl) ?? 0)
       if (diff !== 0) return diff
       return (toNullableNumber(b?.value) ?? 0) - (toNullableNumber(a?.value) ?? 0)
     })
@@ -74,7 +75,7 @@ function changesForIndustry(changes, industry, count) {
     .slice()
     .sort((a, b) => {
       const diff =
-        Math.abs(toNullableNumber(b?.todayPnl) ?? 0) - Math.abs(toNullableNumber(a?.todayPnl) ?? 0)
+        Math.abs(parseTodayPnl(b?.todayPnl) ?? 0) - Math.abs(parseTodayPnl(a?.todayPnl) ?? 0)
       if (diff !== 0) return diff
       return String(a?.code || '').localeCompare(String(b?.code || ''), 'zh-Hant')
     })
@@ -125,7 +126,7 @@ function emptySection(rank) {
 function buildSection(rank, industryRow, payload) {
   if (!industryRow) return emptySection(rank)
   const industry = String(industryRow.industry || '其他')
-  const todayPnl = toNullableNumber(industryRow.todayPnl)
+  const todayPnl = parseTodayPnl(industryRow.todayPnl)
   const count = toNullableNumber(industryRow.count) ?? 0
   const pricedCount = toNullableNumber(industryRow.pricedCount) ?? count
   const todayPnlCount = toNullableNumber(industryRow.todayPnlCount) ?? count

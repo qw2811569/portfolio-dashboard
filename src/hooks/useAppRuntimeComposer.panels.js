@@ -13,6 +13,8 @@ export function composePortfolioPanelsContextInput({
     overviewPortfolios: data.overviewPortfolios,
     overviewTotalValue: data.overviewTotalValue,
     overviewTotalPnl: data.overviewTotalPnl,
+    overviewPnlReason: data.overviewPnlReason ?? null,
+    overviewQuoteDates: data.overviewQuoteDates ?? [],
     overviewDuplicateHoldings: data.overviewDuplicateHoldings,
     overviewPendingItems: data.overviewPendingItems,
     holdings: data.holdings,

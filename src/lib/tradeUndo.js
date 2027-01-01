@@ -153,15 +153,42 @@ export function findDuplicateTouchedCode(touchedCodes, ...holdingSnapshots) {
   return null
 }
 
-function readExactQtyAndCost(row) {
+function readExactQty(row) {
   if (!row || isInvalidQtyLike(row)) return null
   const qty = parseOptionalNumber(row.qty)
-  if (qty == null || qty < 0) return null
+  return qty != null && qty >= 0 ? qty : null
+}
+
+function readExactQtyAndCost(row) {
+  const qty = readExactQty(row)
+  if (qty == null) return null
   if (row.cost === undefined || row.cost === null || row.cost === '') {
     return { qty, cost: null }
   }
   const cost = parseOptionalNumber(row.cost)
   return cost == null ? null : { qty, cost }
+}
+
+/**
+ * Validate every touched row present in `beforeHoldings` once and return its parsed qty map
+ * so `restoreTouchedHoldings` consumes the already-validated numbers directly.
+ *
+ * @param {string[]} touchedCodes
+ * @param {Array<Record<string, any>>} beforeHoldings
+ * @returns {{ ok: true, beforeQtyByCode: Map<string, number> } | { ok: false, invalidCode: string }}
+ */
+function readValidatedBeforeQtyByCode(touchedCodes, beforeHoldings) {
+  const beforeByCode = indexTouchedRowsByCode(beforeHoldings, new Set(touchedCodes))
+  /** @type {Map<string, number>} */
+  const beforeQtyByCode = new Map()
+  for (const code of touchedCodes) {
+    const beforeRow = beforeByCode.get(code)
+    if (!beforeRow) continue
+    const qty = readExactQty(beforeRow)
+    if (qty == null) return { ok: false, invalidCode: code }
+    beforeQtyByCode.set(code, qty)
+  }
+  return { ok: true, beforeQtyByCode }
 }
 
 /** Rule 四: exact qty & cost match for touched codes only; untouched codes stay untouched. */
@@ -195,7 +222,13 @@ function indexTouchedRowsByCode(rows, touchedCodeSet) {
   return map
 }
 
-function restoreTouchedHoldings(touchedCodes, currentHoldings, beforeHoldings, afterHoldings) {
+function restoreTouchedHoldings(
+  touchedCodes,
+  currentHoldings,
+  beforeHoldings,
+  afterHoldings,
+  beforeQtyByCode
+) {
   const touchedCodeSet = new Set(touchedCodes)
   const beforeByCode = indexTouchedRowsByCode(beforeHoldings, touchedCodeSet)
   const afterByCode = indexTouchedRowsByCode(afterHoldings, touchedCodeSet)
@@ -225,7 +258,7 @@ function restoreTouchedHoldings(touchedCodes, currentHoldings, beforeHoldings, a
       continue
     }
 
-    const restoredQty = parseOptionalNumber(beforeRow.qty) ?? 0
+    const restoredQty = /** @type {number} */ (beforeQtyByCode.get(code))
     const restoredCost = parseOptionalNumber(beforeRow.cost)
     const currentPrice = parseOptionalNumber(row.price)
     const afterPrice = parseOptionalNumber(afterByCode.get(code)?.price)
@@ -264,9 +297,11 @@ function restoreTouchedHoldings(touchedCodes, currentHoldings, beforeHoldings, a
     if (seenCodes.has(code)) continue
     const beforeRow = beforeByCode.get(code)
     if (!beforeRow) continue
+    const restoredQty = /** @type {number} */ (beforeQtyByCode.get(code))
     const beforePrice = parseOptionalNumber(beforeRow.price)
     const clonedRow = {
       ...structuredClone(beforeRow),
+      qty: restoredQty,
       value: null,
       pnl: null,
       pct: null,
@@ -277,7 +312,7 @@ function restoreTouchedHoldings(touchedCodes, currentHoldings, beforeHoldings, a
         row: beforeRow,
         fallbackCode: code,
         beforeQty: 0,
-        afterQty: parseOptionalNumber(beforeRow.qty) ?? 0,
+        afterQty: restoredQty,
         beforeCost: null,
         afterCost: parseOptionalNumber(beforeRow.cost),
       })
@@ -412,11 +447,20 @@ export function evaluateTradeBatchUndo({
     return fail('holdings_mismatch', '這批碰到的持股股數或成本跟當時記完不一樣，不能復原')
   }
 
+  const beforeQtyResult = readValidatedBeforeQtyByCode(touchedCodes, beforeHoldings)
+  if (!beforeQtyResult.ok) {
+    return fail(
+      'invalid_before_holding_qty',
+      `${beforeQtyResult.invalidCode} 舊紀錄裡的股數讀不到，不能復原`
+    )
+  }
+
   const restored = restoreTouchedHoldings(
     touchedCodes,
     currentHoldings,
     beforeHoldings,
-    afterHoldings
+    afterHoldings,
+    beforeQtyResult.beforeQtyByCode
   )
   return {
     ok: true,

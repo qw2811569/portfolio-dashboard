@@ -9,6 +9,7 @@ import StockBreakdownSection, {
   resolveLegacyMissingAiSignal,
 } from '../../src/components/reports/StockBreakdownSection.jsx'
 import { STOCK_SIGNAL_PENDING_LABEL } from '../../src/lib/stockSignalContract.js'
+import { computeInstitutionalStreak } from '../../src/lib/institutionalStreak.js'
 
 function boundReport(firm, target, date = '2026-10-09') {
   const sourceUrl = `https://reports.example/${firm}`
@@ -1233,5 +1234,133 @@ describe('D7 collapsed-row summary copy describes actual moves truthfully', () =
 
     const collapsed = screen.getByTestId('stock-breakdown-collapsed')
     expect(collapsed.textContent).toContain('未列入「今日異常」：1 檔下跌、1 檔平盤。')
+  })
+
+  it('M3: renders 資料不足 instead of 無連續 when latest institutional actor is null, while preserving 無連續 for genuine 0 and saved legacy reports', () => {
+    // 1. Latest day foreign is null (from real computeInstitutionalStreak) and other actors are 0
+    const missingStreak = computeInstitutionalStreak([
+      { date: '2026-12-31', foreign: null, trust: 0, dealer: 0 },
+      { date: '2026-12-30', foreign: 500, trust: 100, dealer: 50 },
+    ])
+    const { unmount } = render(
+      <StockBreakdownSection
+        holdings={[]}
+        dailyReport={buildDailyReport([
+          {
+            code: '2330',
+            name: '台積電',
+            signal: '穩 · 按計畫檢查',
+            isAnomaly: true,
+            todayPct: 1.2,
+            weight: 0.28,
+            verdict: '法人缺外資數字。',
+            rowKind: 'ai',
+            financialEvidence: {
+              targetConsensus: null,
+              valuation: {},
+              institutionalStreak: {
+                ...missingStreak,
+                rowCount: 2,
+                latestDate: '2026-12-31',
+              },
+            },
+          },
+        ])}
+      />
+    )
+    const missingKpi = getKpiCell('foreignStreak')
+    expect(missingKpi).toHaveTextContent('資料不足')
+    expect(missingKpi).not.toHaveTextContent('無連續')
+    const missingStrip = screen.getByTestId('stock-breakdown-evidence-strip')
+    expect(missingStrip).toHaveTextContent('法人買賣超：資料不足')
+    expect(missingStrip).not.toHaveTextContent('無連續買賣')
+    unmount()
+
+    // 2. Genuine 0 on latest day (and saved old reports with 0) still shows 無連續 / 無連續買賣
+    const zeroStreak = computeInstitutionalStreak([
+      { date: '2026-12-31', foreign: 0, trust: 0, dealer: 0 },
+      { date: '2026-12-30', foreign: 500, trust: 100, dealer: 50 },
+    ])
+    const renderedZero = render(
+      <StockBreakdownSection
+        holdings={[]}
+        dailyReport={buildDailyReport([
+          {
+            code: '2317',
+            name: '鴻海',
+            signal: '穩 · 按計畫檢查',
+            isAnomaly: true,
+            todayPct: 0,
+            weight: 0.15,
+            verdict: '當日法人皆無買賣超。',
+            rowKind: 'ai',
+            financialEvidence: {
+              targetConsensus: null,
+              valuation: {},
+              institutionalStreak: {
+                ...zeroStreak,
+                rowCount: 2,
+                latestDate: '2026-12-31',
+              },
+            },
+          },
+        ])}
+      />
+    )
+    const zeroKpi = getKpiCell('foreignStreak')
+    expect(zeroKpi).toHaveTextContent('無連續')
+    expect(zeroKpi).not.toHaveTextContent('資料不足')
+    expect(screen.getByTestId('stock-breakdown-evidence-strip')).toHaveTextContent(
+      '法人買賣超：無連續買賣'
+    )
+    renderedZero.unmount()
+
+    // 3. Mixed: foreign null (資料不足 in KPI) while trust has a 2-day streak (shown in strip)
+    renderFinancialEvidenceRow({
+      targetConsensus: null,
+      valuation: {},
+      institutionalStreak: {
+        foreignStreakDays: null,
+        trustStreakDays: 2,
+        dealerStreakDays: 0,
+        rowCount: 2,
+        latestDate: '2026-12-31',
+      },
+    })
+    expect(getKpiCell('foreignStreak')).toHaveTextContent('資料不足')
+    expect(screen.getByTestId('stock-breakdown-evidence-strip')).toHaveTextContent('投信連 2 買')
+  })
+
+  it('Fix-10 Major 2: parses comma-formatted todayPnl "1,080" identically to 1080 and keeps true/—/"" null', () => {
+    const formattedRow = normalizeFirstStockRow({
+      code: '2330',
+      name: '台積電',
+      signal: '穩 · 按計畫檢查',
+      todayPct: 2.16,
+      todayPnl: '1,080',
+      rowKind: 'ai',
+    })
+    const numericRow = normalizeFirstStockRow({
+      code: '2330',
+      name: '台積電',
+      signal: '穩 · 按計畫檢查',
+      todayPct: 2.16,
+      todayPnl: 1080,
+      rowKind: 'ai',
+    })
+    expect(formattedRow.todayPnl).toBe(1080)
+    expect(formattedRow.todayPnl).toBe(numericRow.todayPnl)
+
+    for (const badPnl of [true, '—', '']) {
+      const invalidRow = normalizeFirstStockRow({
+        code: '2330',
+        name: '台積電',
+        signal: '穩 · 按計畫檢查',
+        todayPct: 2.16,
+        todayPnl: badPnl,
+        rowKind: 'ai',
+      })
+      expect(invalidRow.todayPnl).toBeNull()
+    }
   })
 })

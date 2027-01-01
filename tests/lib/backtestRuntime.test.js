@@ -352,4 +352,52 @@ describe('PD-92 · buildBacktestDossier 5 trading-day institutional window', () 
     )
     expect(shuffled.signals.institutional5d).toEqual(ordered.signals.institutional5d)
   })
+
+  it('keeps sub-lot institutional5d unrounded and prints integer lots in backtest prompt packet', async () => {
+    const subLotRows = [
+      {
+        code: '2330',
+        date: '2026-11-12',
+        Foreign_Investor_buy_sell: 600,
+        Investment_Trust_buy_sell: -200,
+        Dealer_self_buy_sell: 0,
+      },
+      {
+        code: '2330',
+        date: '2026-11-11',
+        Foreign_Investor_buy_sell: 0,
+        Investment_Trust_buy_sell: 0,
+        Dealer_self_buy_sell: 0,
+      },
+      {
+        code: '2330',
+        date: '2026-11-10',
+        Foreign_Investor_buy_sell: 0,
+        Investment_Trust_buy_sell: 0,
+        Dealer_self_buy_sell: 0,
+      },
+      {
+        code: '2330',
+        date: '2026-11-09',
+        Foreign_Investor_buy_sell: 0,
+        Investment_Trust_buy_sell: 0,
+        Dealer_self_buy_sell: 0,
+      },
+      {
+        code: '2330',
+        date: '2026-11-06',
+        Foreign_Investor_buy_sell: 0,
+        Investment_Trust_buy_sell: 0,
+        Dealer_self_buy_sell: 0,
+      },
+    ]
+    const dossier = await buildBacktestDossier('2330', '2026-11-12', makeDeps(subLotRows))
+    expect(dossier.signals.institutional5d).toEqual({
+      foreign: 0.6,
+      investmentTrust: -0.2,
+      dealer: 0,
+    })
+    const analysis = runBacktestAnalysis(dossier, '2026-11-12')
+    expect(analysis.promptPacket.userPrompt).toContain('外資5日=1；投信5日=0')
+  })
 })

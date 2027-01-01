@@ -13,7 +13,11 @@ import { isMissingPriceLike, MISSING_METRIC_LABEL } from '../../lib/holdingDispl
 import { hasDayQuote, summarizeDayValuation } from '../../lib/dayValuation.js'
 import { formatStalePriceSuffix } from '../../lib/asOfPresentation.js'
 import { STOP_LOSS_RULE_LABEL } from '../../lib/stopLossState.js'
-import { roundForSignedDisplay, toNullableNumber } from '../../lib/numericUtils.js'
+import {
+  parseFormattedNumber,
+  roundForSignedDisplay,
+  toNullableNumber,
+} from '../../lib/numericUtils.js'
 import { useIsMobile } from '../../hooks/useIsMobile.js'
 
 const SPECTRUM_TAP_TARGET_SIZE_PX = 44
@@ -76,15 +80,11 @@ function formatSignedPlainPct(value) {
 }
 
 function getNullableMetricPnl(row) {
-  return toNullableNumber(row?.metric?.pnl)
+  return parseFormattedNumber(row?.metric?.pnl)
 }
 
 function getNullableMetricPct(row) {
-  return toNullableNumber(row?.metric?.pct)
-}
-
-function getMetricPnl(row) {
-  return getNullableMetricPnl(row) ?? 0
+  return parseFormattedNumber(row?.metric?.pct)
 }
 
 function getMetricPct(row) {
@@ -189,9 +189,9 @@ export function SpectrumView({
             // on the break-even line (the default Spectrum view's most-prominent lie) —
             // the sibling AgateRow already shows "—" for the same null row.
             const nullablePct = getNullableMetricPct(row)
+            const nullablePnl = getNullableMetricPnl(row)
             const hasData = nullablePct != null
             const pct = getMetricPct(row)
-            const pnl = getMetricPnl(row)
             const up = pct >= 0
             const ratio = sortedRows.length > 1 ? index / (sortedRows.length - 1) : 0.5
             const x = 3 + ratio * 94
@@ -280,9 +280,11 @@ export function SpectrumView({
                   </span>
                   <span className="num holdings-glance-spectrum-callout-pct">
                     {hasData
-                      ? pnl === 0
-                        ? '0.0% 打平'
-                        : `${signedPctCompact(pct)} ${pnl > 0 ? '↑賺' : '↓賠'}`
+                      ? nullablePnl == null
+                        ? signedPctCompact(pct)
+                        : nullablePnl === 0
+                          ? '0.0% 打平'
+                          : `${signedPctCompact(pct)} ${nullablePnl > 0 ? '↑賺' : '↓賠'}`
                       : '—'}
                     {staleLabel}
                   </span>

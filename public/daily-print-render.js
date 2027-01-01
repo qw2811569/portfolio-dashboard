@@ -1051,7 +1051,7 @@
       })
   }
 
-  function groupRollCallRows(rows) {
+  function groupRollCallRows(rows, precomputedTotals) {
     var byGroup = new Map()
     ROLL_CALL_GROUPS.forEach(function (group) {
       byGroup.set(group.key, [])
@@ -1061,16 +1061,28 @@
       if (!byGroup.has(key)) key = 'other'
       byGroup.get(key).push(row)
     })
+    var hasTotalsMap =
+      precomputedTotals &&
+      typeof precomputedTotals === 'object' &&
+      !Array.isArray(precomputedTotals)
     return ROLL_CALL_GROUPS.map(function (group) {
       var groupRows = byGroup.get(group.key) || []
-      var pricedCount = 0
-      var todayTotalSum = 0
-      groupRows.forEach(function (row) {
-        var pnl = toRollCallNumber(row.todayPnl)
-        if (pnl == null) return
-        pricedCount += 1
-        todayTotalSum += pnl
-      })
+      var hasPrecomputed =
+        hasTotalsMap && Object.prototype.hasOwnProperty.call(precomputedTotals, group.key)
+      var todayTotal = null
+      if (hasPrecomputed) {
+        todayTotal = toRollCallNumber(precomputedTotals[group.key])
+      } else {
+        var pricedCount = 0
+        var todayTotalSum = 0
+        groupRows.forEach(function (row) {
+          var pnl = toRollCallNumber(row.todayPnl)
+          if (pnl == null) return
+          pricedCount += 1
+          todayTotalSum += pnl
+        })
+        todayTotal = pricedCount > 0 ? todayTotalSum : null
+      }
       var counts = countMissingReasons(groupRows)
       var totalMissing =
         counts.missingPriceCount +
@@ -1081,7 +1093,7 @@
         key: group.key,
         label: group.label,
         rows: groupRows,
-        todayTotal: pricedCount > 0 ? todayTotalSum : null,
+        todayTotal: todayTotal,
         missingTodayPnlCount: totalMissing,
         missingPriceCount: counts.missingPriceCount,
         missingQtyCount: counts.missingQtyCount,
@@ -1201,7 +1213,7 @@
       setAllText('roll-call-title', '0 檔的今日成績')
       return
     }
-    var grouped = groupRollCallRows(rows)
+    var grouped = groupRollCallRows(rows, payload && payload.rollCallGroupTotals)
     var shouldCapRows = rows.length > 20
     grouped.forEach(function (entry) {
       var group = document.createElement('div')

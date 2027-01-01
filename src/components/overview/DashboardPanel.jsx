@@ -71,7 +71,8 @@ export function formatDashboardSignedPct(value) {
   if (value == null) return ''
   const number = Number(value)
   if (!Number.isFinite(number)) return ''
-  const rounded = Number(number.toFixed(2))
+  const rounded = roundForSignedDisplay(number, 2)
+  if (rounded == null) return ''
   return `${rounded > 0 ? '+' : ''}${rounded.toFixed(2)}%`
 }
 
@@ -1492,10 +1493,9 @@ function DashboardRecapItem({ item }) {
   const color = positive ? C.cta : C.ctaSoft || C.cta
   // Guard on the ROUNDED value so an effectively-flat mover (e.g. -0.004 → "-0.00%") is hidden like an
   // exact zero, instead of rendering a misleading signed zero.
+  const roundedRecapPct = Number.isFinite(item.pct) ? roundForSignedDisplay(item.pct, 2) : null
   const pctLabel =
-    Number.isFinite(item.pct) && Number(item.pct.toFixed(2)) !== 0
-      ? formatDashboardSignedPct(item.pct)
-      : ''
+    roundedRecapPct != null && roundedRecapPct !== 0 ? formatDashboardSignedPct(item.pct) : ''
   const roundedPnl = roundForSignedDisplay(item.pnl, 0) ?? 0
   const pnlLabel = `${roundedPnl >= 0 ? '+' : '-'}${Math.abs(roundedPnl).toLocaleString()}`
   const resultLabel =

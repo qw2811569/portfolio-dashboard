@@ -32,6 +32,10 @@ const money = (value) => {
   return rounded == null ? '資料缺失' : rounded.toLocaleString('zh-TW')
 }
 const missing = '無法計算'
+const formatPct2 = (value) => {
+  const rounded = roundDecimal(value, 2)
+  return rounded == null ? missing : `${rounded.toFixed(2)}%`
+}
 
 function provenance(model) {
   if (model.closePrice.state !== 'certified' || model.holdingValuationNeed === 'none') return null
@@ -88,7 +92,7 @@ function returnText(aggregate) {
     ].filter(Boolean)
     return `${missing}${reasons.length ? `（${reasons.join('、')}）` : ''}`
   }
-  return `${aggregate.retPct.toFixed(2)}%${zeroCost ? `（不含 ${zeroCost}的持股）` : ''}`
+  return `${formatPct2(aggregate.retPct)}${zeroCost ? `（不含 ${zeroCost}的持股）` : ''}`
 }
 
 function valuationNotes(model) {
@@ -126,7 +130,7 @@ function holdingLine(row, model) {
   const pnl =
     metric.pnl == null
       ? '未實現損益資料缺失'
-      : `未實現損益${money(metric.pnl)} | 未實現報酬率${metric.pct == null ? missing : `${metric.pct.toFixed(2)}%`}`
+      : `未實現損益${money(metric.pnl)} | 未實現報酬率${formatPct2(metric.pct)}`
   return `${prefix} | ${value} | ${pnl} | ${row.type || ''}`
 }
 
@@ -311,7 +315,7 @@ export function buildWeeklyPdfDataFromViewModel(model) {
       {
         text:
           canShow && aggregate.retPct != null
-            ? `未實現報酬率 ${aggregate.retPct.toFixed(2)}%`
+            ? `未實現報酬率 ${formatPct2(aggregate.retPct)}`
             : needsEstimate
               ? '未實現報酬率 —'
               : '未實現報酬率 不適用',

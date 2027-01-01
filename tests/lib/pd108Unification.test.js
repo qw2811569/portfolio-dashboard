@@ -61,6 +61,8 @@ import {
 import { summarizeClosedEventHitRate } from '../../src/lib/eventUtils.js'
 import { buildWeeklyReportTemplate } from '../../src/lib/promptTemplateCatalog.js'
 import { buildWeeklyPdfData, buildWeeklyPdfDefinition } from '../../src/lib/weeklyPdfBuilder.js'
+import { buildWeeklyPdfDataFromViewModel } from '../../src/lib/weeklyExportAdapters.js'
+import { formatDashboardSignedPct } from '../../src/components/overview/DashboardPanel.jsx'
 import { resolveStopLossState } from '../../src/lib/stopLossState.js'
 import { buildTodayActions } from '../../src/lib/holdingsActionRail.js'
 import { pnlBand } from '../../src/lib/brainRuntime.js'
@@ -244,6 +246,39 @@ describe('PD-108 Group A: unrounded holding metrics across all outlets (M1, M2, 
     expect(
       computePricePositionSummary({ cost: 10.368, currentPrice: 16.2, targetPrice: null }).text
     ).toBe('+56.3% 超過成本')
+
+    // fix-2b: 7 shares, cost 12.8, price 10 => -21.875% rounds via roundDecimal to -21.87% across PDF detail, KPI, and dashboard.
+    const negHalfRow = normalizeHoldingMetrics({
+      code: '2330',
+      name: '台積電',
+      type: '股票',
+      qty: 7,
+      cost: 12.8,
+      price: 10,
+    })
+    const negHalfSnapshot = {
+      asOf: FIXED_DAY,
+      prices: { 2330: { close: 10 } },
+    }
+    const negHalfVal = valueHoldingsFromCloseSnapshot([negHalfRow], negHalfSnapshot)
+    const negHalfPdfDef = buildWeeklyPdfDataFromViewModel({
+      portfolioName: '持倉看板',
+      complianceMode: 'retail',
+      closePrice: { state: 'certified', snapshot: negHalfSnapshot },
+      holdingValuationNeed: 'needed',
+      valuationUnavailable: false,
+      partial: false,
+      degraded: false,
+      valuation: negHalfVal,
+      watchlist: [],
+      watchlistRows: [],
+      tradeLog: [],
+      newsEvents: [],
+    })
+    const pdfText = JSON.stringify(negHalfPdfDef.content)
+    expect(pdfText).toContain('-21.87%')
+    expect(pdfText).not.toContain('-21.88%')
+    expect(formatDashboardSignedPct(getHoldingReturnPct(negHalfRow))).toBe('-21.87%')
   })
 
   it('M3 & A3: cost 10.05/price 11 (1000 shares) and cost 20/price 20.05 (7 shares) agree across AgateView and PricePositionBar', () => {

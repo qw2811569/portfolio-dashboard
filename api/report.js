@@ -419,8 +419,9 @@ async function handler(req, res) {
           if (rounded == null) return '—'
           return `${rounded >= 0 ? '+' : ''}${rounded}${suffix}`
         })
+      const roundedAggRet = roundForSignedDisplay(agg.retPct, 2)
       const retText =
-        agg.retPct == null ? '—' : `${agg.retPct >= 0 ? '+' : ''}${agg.retPct.toFixed(2)}%`
+        roundedAggRet == null ? '—' : `${roundedAggRet >= 0 ? '+' : ''}${roundedAggRet.toFixed(2)}%`
       const noClose = priced.excluded.filter((item) => item.reason === 'no-close')
       const notCovered = priced.excluded.filter((item) => item.reason === 'not-covered')
       const invalidQty = priced.excluded.filter((item) => item.reason === 'invalid-qty')

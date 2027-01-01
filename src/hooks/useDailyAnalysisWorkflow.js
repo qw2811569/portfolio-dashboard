@@ -9,6 +9,7 @@ import {
   REPORT_REFRESH_DAILY_LIMIT,
 } from '../constants.js'
 import { selectDayCloses } from '../lib/dayValuation.js'
+import { summarizeClosedEventHitRate } from '../lib/eventUtils.js'
 import { headlineTargetSession } from '../lib/portfolioHeadlineEnvelope.js'
 import { isTradingDay } from '../lib/market.js'
 import { API_ENDPOINTS } from '../lib/apiEndpoints.js'
@@ -1542,9 +1543,7 @@ ${losers
           const blindPredBlock = buildBlindPredictionBlock(blindPredictions)
 
           setAnalyzeStepForRun(APP_STATUS_MESSAGES.dailyAiAnalysis)
-          const historicalEvents = (newsEvents || defaultNewsEvents).filter(isClosedEvent)
-          const hits = historicalEvents.filter((event) => event.correct === true).length
-          const total = historicalEvents.filter((event) => event.correct !== null).length
+          const { hits, total } = summarizeClosedEventHitRate(newsEvents || defaultNewsEvents)
           const streamStockSignalMeta = {
             ...buildDisabledStockSignalMeta(changes),
             contractEnabled: stockSignalsContractEnabled,
@@ -2373,9 +2372,7 @@ ${losers
           // eslint-disable-next-line codebase-rules/no-component-trycatch -- legacy/2026-05-03
           try {
             setAnalyzeStepForRun('策略大腦進化中（fallback）...')
-            const historicalEvents = (newsEvents || defaultNewsEvents).filter(isClosedEvent)
-            const hits = historicalEvents.filter((event) => event.correct === true).length
-            const total = historicalEvents.filter((event) => event.correct !== null).length
+            const { hits, total } = summarizeClosedEventHitRate(newsEvents || defaultNewsEvents)
             const fallbackBrainRequestBody = buildFallbackBrainUpdateRequest({
               aiInsight,
               strategyBrain,

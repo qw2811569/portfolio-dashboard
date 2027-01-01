@@ -38,16 +38,18 @@
     }
   }
 
+  // New payloads supply roundDecimal results. Fall back for already-open legacy exports.
+  var wholeYuan = {}
   function fmtMoney(n) {
     var num = toRollCallNumber(n)
     if (num == null) return '--'
-    return Number(Math.round(num)).toLocaleString()
+    return (wholeYuan[num] ?? Math.round(num)).toLocaleString()
   }
 
   function fmtSignedMoney(n) {
     var num = toRollCallNumber(n)
     if (num == null) return '--'
-    var rounded = Number(Math.round(num))
+    var rounded = wholeYuan[num] ?? Math.round(num)
     return (rounded >= 0 ? '+' : '') + rounded.toLocaleString()
   }
 
@@ -1510,6 +1512,7 @@
       return
     }
     try {
+      wholeYuan = payload.wholeYuan || {}
       var compressed = payload.viewMode === 'insider-compressed'
       applyCompressedMode(compressed)
       applyQuickMode(Boolean(payload.isQuickPdf))

@@ -4,7 +4,7 @@ import {
   normalizeReportDateKey,
 } from './reportUtils.js'
 import { readReportTodayPnl } from './dailyPnlAggregate.js'
-import { parseNonNegativeCount, roundForSignedDisplay } from './numericUtils.js'
+import { roundDecimal, parseNonNegativeCount, roundForSignedDisplay } from './numericUtils.js'
 
 /**
  * @typedef {{
@@ -268,12 +268,12 @@ export function buildSameDayDailyReportDiff({ currentReport, analysisHistory = [
   // a false "no change".
   const previousTodayPnl = readReportTodayPnl(previousReport)
   const currentTodayPnl = readReportTodayPnl(resolvedCurrentReport)
-  const previousPnl = previousTodayPnl.totalTodayPnl
-  const currentPnl = currentTodayPnl.totalTodayPnl
+  const previousPnl = roundDecimal(previousTodayPnl.totalTodayPnl, 0)
+  const currentPnl = roundDecimal(currentTodayPnl.totalTodayPnl, 0)
   if (
     previousPnl != null &&
     currentPnl != null &&
-    (previousPnl !== currentPnl ||
+    (previousTodayPnl.totalTodayPnl !== currentTodayPnl.totalTodayPnl ||
       previousTodayPnl.coverageSuffix !== currentTodayPnl.coverageSuffix)
   ) {
     const previousPnlRounded = roundForSignedDisplay(previousPnl, 0) ?? 0
@@ -281,16 +281,42 @@ export function buildSameDayDailyReportDiff({ currentReport, analysisHistory = [
     pushChange({
       key: 'totalTodayPnl',
       label: '今日損益',
-      previous: `${previousPnlRounded >= 0 ? '+' : ''}${Math.round(previousPnlRounded).toLocaleString()}${previousTodayPnl.coverageSuffix}`,
-      current: `${currentPnlRounded >= 0 ? '+' : ''}${Math.round(currentPnlRounded).toLocaleString()}${currentTodayPnl.coverageSuffix}`,
+      previous: `${previousPnlRounded >= 0 ? '+' : ''}${previousPnlRounded.toLocaleString()}${previousTodayPnl.coverageSuffix}`,
+      current: `${currentPnlRounded >= 0 ? '+' : ''}${currentPnlRounded.toLocaleString()}${currentTodayPnl.coverageSuffix}`,
       format: 'text',
     })
   }
 
+  const bothMissingTodayPnl = previousPnl == null && currentPnl == null
+  const oneSidedMissingTodayPnl = (previousPnl == null) !== (currentPnl == null)
+  const uncomparableItems = bothMissingTodayPnl
+    ? [
+        {
+          key: 'totalTodayPnl',
+          label: '今日損益',
+          message: '今日損益：兩版都沒有資料，沒辦法比',
+        },
+      ]
+    : oneSidedMissingTodayPnl
+      ? [
+          {
+            key: 'totalTodayPnl',
+            label: '今日損益',
+            message: '今日損益：有一版沒有資料，沒辦法比',
+          },
+        ]
+      : []
+  const uncomparableSuffix =
+    uncomparableItems.length > 0
+      ? ` ${uncomparableItems.map((item) => item.message).join('；')}。`
+      : ''
+
   const summary =
     changes.length > 0
-      ? `同日已從 ${previousStageLabel} 升級到 ${currentStageLabel}，共有 ${changes.length} 項可感知更新。`
-      : `同日已從 ${previousStageLabel} 升級到 ${currentStageLabel}，但目前沒有偵測到實質差異。`
+      ? `同日已從 ${previousStageLabel} 升級到 ${currentStageLabel}，共有 ${changes.length} 項可感知更新。${uncomparableSuffix}`
+      : uncomparableItems.length > 0
+        ? `同日已從 ${previousStageLabel} 升級到 ${currentStageLabel}。${uncomparableItems.map((item) => item.message).join('；')}。`
+        : `同日已從 ${previousStageLabel} 升級到 ${currentStageLabel}，但目前沒有偵測到實質差異。`
 
   return {
     currentReport: resolvedCurrentReport,
@@ -298,6 +324,7 @@ export function buildSameDayDailyReportDiff({ currentReport, analysisHistory = [
     currentStageLabel,
     previousStageLabel,
     changes,
+    uncomparableItems,
     changeCount: changes.length,
     summary,
     rerunReason: resolvedCurrentReport?.rerunReason || null,

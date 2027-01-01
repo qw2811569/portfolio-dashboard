@@ -1,4 +1,5 @@
 // @ts-check
+import { roundReturnPctForDisplay } from '../src/lib/holdingMath.js'
 import { withPrimaryAccountOwnerAuth } from './_lib/primary-account-auth.js'
 // Vercel Serverless Function — 週報素材 API
 // 回傳 HTML 頁面，讓 Claude.ai 的 web fetch 能正確解析
@@ -26,9 +27,10 @@ import {
 } from './_lib/snapshot-walkback.js'
 import { formatTaipeiClockHHMM, getTaipeiClock } from '../src/lib/datetime.js'
 import { valueHoldingsFromCloseSnapshot } from '../src/lib/closeSnapshotValuation.js'
+import { isClosedEvent, summarizeClosedEventHitRate } from '../src/lib/eventUtils.js'
 import { isSkippedClosePriceInstrument } from '../src/lib/instrumentTypes.js'
 import { resolveLastTradingDayKey } from '../src/lib/market.js'
-import { parseFormattedNumber, toNullableNumber } from '../src/lib/numericUtils.js'
+import { parseFormattedNumber, roundDecimal, toNullableNumber } from '../src/lib/numericUtils.js'
 import { readReportTodayPnl } from '../src/lib/dailyPnlAggregate.js'
 import { FIXED_NO_AI_COPY, isFixedFormatDailyReport } from '../src/lib/fixedClosingReport.js'
 import { renderFixedMarketNotePlainText } from '../src/lib/fixedMarketNote.js'
@@ -402,11 +404,16 @@ async function handler(req, res) {
     if (rawHoldings.length > 0 && valuationUsable) {
       const rows = priced.rows
       const agg = priced.aggregate
-      const money = (v) => formatHoldingDisplayValue(v, (n) => Math.round(n).toLocaleString())
+      const money = (v) => formatHoldingDisplayValue(roundDecimal(v, 0), (n) => n.toLocaleString())
       const signed = (v, suffix = '') =>
-        formatHoldingDisplayValue(v, (n) => `${n >= 0 ? '+' : ''}${n}${suffix}`)
+        formatHoldingDisplayValue(v, (n) => {
+          const rounded = suffix === '%' ? roundReturnPctForDisplay(n, 2) : roundDecimal(n, 0)
+          if (rounded == null) return '—'
+          return `${rounded >= 0 ? '+' : ''}${rounded}${suffix}`
+        })
+      const roundedAggRet = roundReturnPctForDisplay(agg.retPct, 2)
       const retText =
-        agg.retPct == null ? '—' : `${agg.retPct >= 0 ? '+' : ''}${agg.retPct.toFixed(2)}%`
+        roundedAggRet == null ? '—' : `${roundedAggRet >= 0 ? '+' : ''}${roundedAggRet.toFixed(2)}%`
       const noClose = priced.excluded.filter((item) => item.reason === 'no-close')
       const notCovered = priced.excluded.filter((item) => item.reason === 'not-covered')
       const invalidQty = priced.excluded.filter((item) => item.reason === 'invalid-qty')
@@ -417,13 +424,25 @@ async function handler(req, res) {
         agg.missingCostCount > 0 ? `${agg.missingCostCount} 檔缺成本未計入損益／報酬` : '',
       ].filter(Boolean)
       const missingNote = missingParts.length > 0 ? `（另有 ${missingParts.join('；')}）` : ''
+      const noValuedParts = [
+        noClose.length > 0 ? `${noClose.length} 檔在截至日無收盤價未計入` : '',
+        notCovered.length > 0 ? `${notCovered.length} 檔此來源不涵蓋未估值` : '',
+        invalidQty.length > 0 ? `${invalidQty.length} 檔股數讀不到未計入` : '',
+        agg.missingCostCount > 0 ? `其中 ${agg.missingCostCount} 檔也缺成本` : '',
+      ].filter(Boolean)
+      const noValuedNote = noValuedParts.length > 0 ? `（${noValuedParts.join('；')}）` : ''
+
+      const hasNoValuedHoldings =
+        isUnpricedAggregate(agg) ||
+        (agg.pricedCount === 0 && (agg.missingPriceCount > 0 || agg.invalidQtyCount > 0))
 
       html += '<h2>投資組合總覽</h2>'
-      // SWEEP-41 (missing-price boundary): when every holding is unpriced, 市值／損益／報酬 are
-      // unknown, not zero — don't render `總成本 0 | 總市值 0 | 損益 +0`. Mirror the PDF/weekly copy.
-      html += isUnpricedAggregate(agg)
-        ? `<p>${agg.missingPriceCount} 檔持股皆無收盤價，總市值／損益／報酬無法計算${agg.missingCostCount > 0 ? `；其中 ${agg.missingCostCount} 檔也缺成本` : ''}。</p>`
-        : `<p>總成本：${Math.round(agg.costBasis).toLocaleString()} | 總市值：${money(agg.pricedValue)} | 損益：${signed(agg.pnl)}（${retText}）${missingNote}</p>`
+      // A8 / SWEEP-41: when zero holdings could be valued (all missing-price or all invalid-qty),
+      // cost / market value / P&L / return are unknown — render '—', never a fabricated 0.
+      // Preserve dual missing-price + missing-cost wording (`其中 N 檔也缺成本`).
+      html += hasNoValuedHoldings
+        ? `<p>總成本：— | 總市值：— | 損益：—（—）${noValuedNote}</p>`
+        : `<p>總成本：${money(agg.costBasis)} | 總市值：${money(agg.pricedValue)} | 損益：${signed(agg.pnl)}（${retText}）${missingNote}</p>`
       html += `<p>持股數：${rows.length} 檔</p>`
       if (noClose.length > 0) {
         html += `<p>以下 ${noClose.length} 檔在截至日無收盤價，未計入：${noClose.map(describeHoldingIdentity).join('、')}</p>`
@@ -461,10 +480,10 @@ async function handler(req, res) {
       const winners = withPct.filter(({ m }) => m.pnl > 0).sort((a, b) => b.m.pct - a.m.pct)
       const losers = withPct.filter(({ m }) => m.pnl < 0).sort((a, b) => a.m.pct - b.m.pct)
       if (winners.length > 0) {
-        html += `<p><strong>獲利排行：</strong>${winners.map(({ holding, m }) => `${esc(holding.name)}(+${m.pct}%)`).join('、')}</p>`
+        html += `<p><strong>獲利排行：</strong>${winners.map(({ holding, m }) => `${esc(holding.name)}(${signed(m.pct, '%')})`).join('、')}</p>`
       }
       if (losers.length > 0) {
-        html += `<p><strong>虧損排行：</strong>${losers.map(({ holding, m }) => `${esc(holding.name)}(${m.pct}%)`).join('、')}</p>`
+        html += `<p><strong>虧損排行：</strong>${losers.map(({ holding, m }) => `${esc(holding.name)}(${signed(m.pct, '%')})`).join('、')}</p>`
       }
     } else if (rawHoldings.length > 0) {
       // No provable valuation date, or nothing the close universe covers: identity + the owner's
@@ -517,10 +536,10 @@ async function handler(req, res) {
     }
 
     if (events && Array.isArray(events)) {
-      const past = events.filter((event) => event.status === 'past')
-      const pending = events.filter((event) => event.status === 'pending')
-      const hits = past.filter((event) => event.correct === true).length
-      const total = past.filter((event) => event.correct !== null).length
+      const safeEvents = events.filter(Boolean)
+      const past = safeEvents.filter(isClosedEvent)
+      const pending = safeEvents.filter((event) => !isClosedEvent(event))
+      const { hits, total } = summarizeClosedEventHitRate(safeEvents)
 
       html += '<h2>事件預測</h2>'
       html += `<p>命中率：${total > 0 ? `${Math.round((hits / total) * 100)}%（${hits}/${total}）` : '尚無'}</p>`
@@ -528,7 +547,8 @@ async function handler(req, res) {
       if (past.length > 0) {
         html += '<h3>已驗證</h3><ul>'
         past.forEach((event) => {
-          html += `<li>[${event.correct ? '✓' : '✗'}] ${esc(event.date)} ${esc(event.title)} — ${event.pred === 'up' ? '看漲' : event.pred === 'down' ? '看跌' : '中性'} | ${esc(event.actualNote || '—')}</li>`
+          const verdict = event.correct === true ? '✓' : event.correct === false ? '✗' : '未判'
+          html += `<li>[${verdict}] ${esc(event.date)} ${esc(event.title)} — ${event.pred === 'up' ? '看漲' : event.pred === 'down' ? '看跌' : '中性'} | ${esc(event.actualNote || '—')}</li>`
         })
         html += '</ul>'
       }

@@ -1,6 +1,7 @@
 // @ts-check
 import { useEffect, useState } from 'react'
 import { API_ENDPOINTS } from '../lib/apiEndpoints.js'
+import { calculateChangePctFromPriceAndPrevClose } from '../lib/dayValuation.js'
 import { toNullableNumber } from '../lib/numericUtils.js'
 
 /**
@@ -194,7 +195,7 @@ export function useBenchmarkPct(code) {
               rememberCache(cacheKey, errorState)
               return errorState
             }
-            const pct = ((latest - previous) / previous) * 100
+            const pct = calculateChangePctFromPriceAndPrevClose(latest, previous)
             const result = {
               status: /** @type {const} */ ('ready'),
               pct,

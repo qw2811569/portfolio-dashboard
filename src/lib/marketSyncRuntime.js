@@ -1,4 +1,4 @@
-import { isCashHolding } from './dayValuation.js'
+import { calculateChangePctFromPriceAndPrevClose, isCashHolding } from './dayValuation.js'
 import { getInstrumentTypeKey, isLikelyWarrantByName } from './instrumentTypes.js'
 import { normalizeTradingDayKey } from './datetime.js'
 import { computeTradingDayLag } from './market.js'
@@ -264,7 +264,7 @@ export function extractQuotesFromTwsePayload(
       // slip past the today-metric `change != null` gate as fake flat data. A y-only halt/no-trade
       // row may still use yesterday as a reference price, but both daily delta fields stay unknown.
       change: hasDailyDelta ? price - yesterday : null,
-      changePct: hasDailyDelta ? (price / yesterday - 1) * 100 : null,
+      changePct: hasDailyDelta ? calculateChangePctFromPriceAndPrevClose(price, yesterday) : null,
       ...(name ? { name } : {}),
     }
   })
@@ -328,7 +328,8 @@ export function extractPreviousSessionCloseFromTwsePayload(
       price,
       yesterday,
       change: yesterday == null ? null : price - yesterday,
-      changePct: yesterday == null ? null : (price / yesterday - 1) * 100,
+      changePct:
+        yesterday == null ? null : calculateChangePctFromPriceAndPrevClose(price, yesterday),
       asOf: targetDay,
       ...(name ? { name } : {}),
     }

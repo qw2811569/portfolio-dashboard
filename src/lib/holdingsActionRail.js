@@ -1,7 +1,8 @@
 // @ts-check
 import { resolveOperationalTarget } from './targetConsensus.js'
 import { targetCompositionLabel } from './targetEligibility.js'
-import { isMissingPriceLike } from './holdingDisplayMetrics.js'
+import { getHoldingDisplayMetric, isMissingPriceLike } from './holdingDisplayMetrics.js'
+import { roundReturnPctForThreshold, roundReturnPctForDisplay } from './holdingMath.js'
 
 function toFiniteNumber(value) {
   const number = Number(value)
@@ -105,7 +106,10 @@ export function buildTodayActions({
     // ROOT (missing-price boundary): an unpriced holding has no real return — don't emit a
     // "回撤 X%，確認停損" action off a fabricated/0 pct.
     const missingPrice = isMissingPriceLike({ ...holding, price })
-    const pct = toFiniteNumber(holding?.pct) || 0
+    const rawPct = toFiniteNumber(holding?.pct) || 0
+    const displayMetric = getHoldingDisplayMetric(holding)
+    const pct = displayMetric.pct ?? rawPct
+    const thresholdPct = displayMetric.thresholdPct ?? roundReturnPctForThreshold(rawPct) ?? rawPct
     const alertText = normalizeText(holding?.alert).replace(/^⚡\s*/, '')
     const thesisPillars = Array.isArray(dossier?.thesis?.pillars) ? dossier.thesis.pillars : []
     // PR-H R3 — `behind` is in the canonical `PILLAR_STATUSES` enum
@@ -146,12 +150,14 @@ export function buildTodayActions({
       })
     }
 
-    if (pct >= 10) {
+    const pctText = roundReturnPctForDisplay(pct, 1)?.toFixed(1) ?? '—'
+
+    if (thresholdPct >= 10) {
       dontItems.push({
         tone: 'mute',
         code,
         title: name,
-        body: `報酬 ${pct.toFixed(1)}%，剛漲多先不要追價。`,
+        body: `報酬 ${pctText}%，剛漲多先不要追價。`,
       })
     } else if (
       isRecentDate(holding?.createdAt || holding?.tradeDate || holding?.updatedAt, now, 2)
@@ -181,12 +187,12 @@ export function buildTodayActions({
       })
     }
 
-    if (!missingPrice && pct <= -10) {
+    if (!missingPrice && thresholdPct <= -10) {
       riskItems.push({
         tone: 'alert',
         code,
         title: name,
-        body: `回撤 ${pct.toFixed(1)}%，確認停損或投資理由是否仍成立。`,
+        body: `回撤 ${pctText}%，確認停損或投資理由是否仍成立。`,
       })
     }
 

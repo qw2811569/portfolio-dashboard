@@ -9,7 +9,9 @@
 // gated behind an explicit `isDemo` prop or fixture mode, not a stock-code
 // allow-list.
 
-import { toNullableNumber } from '../../lib/numericUtils.js'
+import { roundDecimal, toNullableNumber } from '../../lib/numericUtils.js'
+import { aggregateHoldingMetrics } from '../../lib/holdingDisplayMetrics.js'
+import { isBuyTradeMissingFee, isBuyTradeMissingTax } from '../../lib/tradeApply.js'
 
 function buildPreviewCards(preview) {
   return (preview?.changes || []).map((change) => ({
@@ -113,7 +115,24 @@ export default function TradeWizardStep3Preview({
         : `${realizedRaw < 0 ? '−' : '+'}$${Math.abs(realizedRaw).toLocaleString()}`
   const realizedUnknownCount = toNullableNumber(preview?.realizedUnknownCount)
   const missingBuyFeeCount = toNullableNumber(preview?.missingBuyFeeCount) ?? 0
-  const hasSale = (preview?.trades || []).some((trade) => trade?.action === '賣出')
+  const previewTrades = Array.isArray(preview?.trades) ? preview.trades : []
+  const missingBuyTaxCount =
+    toNullableNumber(preview?.missingBuyTaxCount) ??
+    previewTrades.filter((trade) => isBuyTradeMissingTax(trade)).length
+  const hasMissingBuyFee =
+    missingBuyFeeCount > 0 ||
+    (preview?.missingBuyFeeCount == null &&
+      previewTrades.some((trade) => isBuyTradeMissingFee(trade)))
+  const hasMissingBuyTax = missingBuyTaxCount > 0
+  const buyFeeTaxNote =
+    hasMissingBuyFee && hasMissingBuyTax
+      ? '手續費、交易稅沒填，均價沒算進去'
+      : hasMissingBuyFee
+        ? '手續費沒填，均價沒算進去'
+        : hasMissingBuyTax
+          ? '交易稅沒填，均價沒算進去'
+          : ''
+  const hasSale = previewTrades.some((trade) => trade?.action === '賣出')
   const realizedSub =
     realizedRaw == null || Number.isNaN(realizedRaw)
       ? preview?.blockReasons?.length
@@ -139,14 +158,13 @@ export default function TradeWizardStep3Preview({
   // position. Sum only priced rows and flag when any are missing, instead of fabricating a complete-
   // looking number. A genuine qty<=0 position keeps its real 0 (value 0, not null) and is still counted.
   const afterRows = Array.isArray(preview?.after) ? preview.after : null
-  const pricedValues = afterRows
-    ? afterRows.map((item) => toNullableNumber(item?.value)).filter((value) => value != null)
-    : []
-  const hasMissingPrice = afterRows ? pricedValues.length < afterRows.length : false
+  const hasMissingPrice = afterRows?.some((item) => toNullableNumber(item?.value) == null)
   // A blocked sale would take out the whole holding, and the difference tells how much was held.
   const hidesBlockedTotal = aggregateOnly && Boolean(preview?.blockReasons?.length)
   const totalSum =
-    afterRows && !hidesBlockedTotal ? pricedValues.reduce((sum, value) => sum + value, 0) : null
+    afterRows && !hidesBlockedTotal
+      ? roundDecimal(aggregateHoldingMetrics(afterRows).pricedValue, 0)
+      : null
   const totalValue = totalSum == null ? '—' : `$${totalSum.toLocaleString()}`
   const totalSub =
     totalSum == null
@@ -234,6 +252,11 @@ export default function TradeWizardStep3Preview({
               <div className="num trade-summary-sub">{realizedSub}</div>
             </>
           )}
+          {buyFeeTaxNote ? (
+            <div data-testid="trade-preview-buy-fee-tax-note" className="num trade-summary-sub">
+              {buyFeeTaxNote}
+            </div>
+          ) : null}
         </div>
         <div>
           <div className="caps">新總部位</div>

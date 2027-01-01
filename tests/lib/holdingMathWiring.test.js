@@ -265,13 +265,17 @@ describe('PD-98 wiring canary: Rule 2 unrealized P&L', () => {
     })
     expect(changes[0]?.totalPnl).toBe(PNL_SENTINEL)
 
-    // 3. HoldingsAggregateOnlyPanel (both derived and explicit-value paths)
+    // 3. HoldingsAggregateOnlyPanel (priced row recomputes via calculateHoldingUnrealizedPnl;
+    // value-only row without price falls back to calculateUnrealizedPnlFromValueAndCost)
     expect(computeHoldingsAggregate([{ code: '2330', qty: 1, cost: 10, price: 11 }]).totalPnl).toBe(
       PNL_SENTINEL
     )
     expect(
       computeHoldingsAggregate([{ code: '2330', qty: 1, cost: 10, price: 11, value: 11 }]).totalPnl
-    ).toBe(VALUE_COST_PNL_SENTINEL)
+    ).toBe(PNL_SENTINEL)
+    expect(computeHoldingsAggregate([{ code: '2330', value: 11 }]).totalPnl).toBe(
+      VALUE_COST_PNL_SENTINEL
+    )
 
     // 4. HoldingDetailPane.resolveDrawerPositionMetrics
     expect(

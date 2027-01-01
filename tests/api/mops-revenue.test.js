@@ -207,6 +207,8 @@ describe('api/mops-revenue', () => {
     })
     expect(res.payload.fetchedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/)
     expect(countMopsFetches(global.fetch)).toBe(2)
+    const mopsBody = new URLSearchParams(global.fetch.mock.calls[0][1].body)
+    expect(mopsBody.get('year')).toBe('115')
   })
 
   it('returns unpublished contract before the monthly publish window closes', async () => {

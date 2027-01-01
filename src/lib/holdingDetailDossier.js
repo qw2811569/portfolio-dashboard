@@ -1,7 +1,7 @@
 // @ts-check
 import { readTargetEligibility, resolveTargetPriceAsOf } from './targetEligibility.js'
 import { resolvePersonalTarget } from './targetProvenance.js'
-import { roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
+import { roundDecimal, roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
 
 import { computeFreshnessGrade, parseFlexibleDate } from './dateUtils.js'
 import { formatTaipeiDate, normalizeTradingDayKey } from './datetime.js'
@@ -404,7 +404,7 @@ function buildChangeMention(change = null) {
   if (!change || typeof change !== 'object') return ''
   const changePct = toNullableNumber(change?.changePct)
   const price = toNullableNumber(change?.price)
-  const todayPnl = parseTodayPnl(change?.todayPnl)
+  const todayPnl = roundDecimal(parseTodayPnl(change?.todayPnl), 0)
   const parts = []
   if (price != null) parts.push(`收盤 ${price}`)
   if (changePct != null) {
@@ -413,7 +413,7 @@ function buildChangeMention(change = null) {
   }
   if (todayPnl != null) {
     const roundedTodayPnl = roundForSignedDisplay(todayPnl, 0) ?? 0
-    parts.push(`日損益 ${roundedTodayPnl >= 0 ? '+' : ''}${Math.round(roundedTodayPnl)}`)
+    parts.push(`日損益 ${roundedTodayPnl >= 0 ? '+' : ''}${roundedTodayPnl}`)
   }
   return parts.join(' · ')
 }

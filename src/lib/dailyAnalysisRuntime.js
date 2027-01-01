@@ -38,7 +38,7 @@ import { LEADER_DIMENSION_KEYS, summarizeLeaderDimensions } from './analysisFram
 import { getDailyPromptNewsKey } from './dailyPromptEventSelector.js'
 import { parseTodayPnl } from './dailyPnlAggregate.js'
 import { inferRowKind } from './dailyReportContract.js'
-import { calculateHoldingDayPnl } from './dayValuation.js'
+import { calculateChangePctFromPriceAndPrevClose, calculateHoldingDayPnl } from './dayValuation.js'
 import { normalizeEventType } from './eventTypeMeta.js'
 import { buildValuationSlice } from './holdingDetailDossier.js'
 import {
@@ -46,8 +46,14 @@ import {
   calculateHoldingMarketValue,
   calculateHoldingUnrealizedPnl,
   roundReturnPct,
+  roundReturnPctForDisplay,
 } from './holdingMath.js'
-import { isInvalidQtyLike, isMissingCostLike, isMissingPriceLike } from './holdingDisplayMetrics.js'
+import {
+  countDistinctHoldingCodes,
+  isInvalidQtyLike,
+  isMissingCostLike,
+  isMissingPriceLike,
+} from './holdingDisplayMetrics.js'
 import { computeTargetConsensus } from './targetConsensus.js'
 import { computeInstitutionalStreak } from './institutionalStreak.js'
 import {
@@ -478,6 +484,27 @@ export function buildDailyChanges({
           : !(qty > 0)
             ? 0
             : roundReturnPct(rawLiveTotalPnl, liveCostBasis)
+      const fallbackRawTotalPnl =
+        invalidQty || hasMissingCost || usableMarketPrice != null
+          ? null
+          : getHoldingUnrealizedPnl(holding)
+      const fallbackCostBasis =
+        invalidQty || hasMissingCost || usableMarketPrice != null || !(qty > 0) || !(cost > 0)
+          ? null
+          : calculateHoldingCostBasis(cost, qty)
+      const rawFallbackTotalPct = !(qty > 0)
+        ? 0
+        : !(cost != null && cost > 0)
+          ? null
+          : getHoldingReturnPct(holding)
+      const fallbackTotalPct =
+        invalidQty || usableMarketPrice != null
+          ? null
+          : rawFallbackTotalPct == null
+            ? null
+            : fallbackRawTotalPnl != null && fallbackCostBasis != null && fallbackCostBasis > 0
+              ? roundReturnPct(fallbackRawTotalPnl, fallbackCostBasis)
+              : roundDecimal(rawFallbackTotalPct, 2)
       return {
         code: holding.code,
         name: holding.name,
@@ -501,19 +528,13 @@ export function buildDailyChanges({
               ? rawLiveTotalPnl == null
                 ? null
                 : roundDecimal(rawLiveTotalPnl, 0)
-              : getHoldingUnrealizedPnl(holding),
+              : fallbackRawTotalPnl == null
+                ? null
+                : roundDecimal(fallbackRawTotalPnl, 0),
         // SWEEP-44 (zero/missing cost-basis): delegate to canonical exact BigInt roundReturnPct.
         // An EMPTY position (qty<=0, fully sold) has a legitimate 0 return. A HELD position (qty>0)
         // with cost<=0 (gifted/配股, missing, or corrupt) has an UNDEFINED return → null.
-        totalPct: invalidQty
-          ? null
-          : usableMarketPrice != null
-            ? liveTotalPct
-            : !(qty > 0)
-              ? 0
-              : !(cost != null && cost > 0)
-                ? null
-                : getHoldingReturnPct(holding),
+        totalPct: invalidQty ? null : usableMarketPrice != null ? liveTotalPct : fallbackTotalPct,
       }
     })
     .sort((a, b) => (b.changePct ?? -Infinity) - (a.changePct ?? -Infinity))
@@ -527,7 +548,8 @@ export function buildMarketContextFromIndexData(indexData) {
     // SWEEP-45: the index change % is UNDEFINED (null) when there is no 昨收 baseline (or no price) —
     // the old `: 0` fabricated a flat +0.00% that was fed to the daily AI as if the market were
     // genuinely unchanged, poisoning every relative-strength judgement on a data-gap day.
-    const changePct = price > 0 && yesterday > 0 ? ((price - yesterday) / yesterday) * 100 : null
+    const changePct =
+      price > 0 && yesterday > 0 ? calculateChangePctFromPriceAndPrevClose(price, yesterday) : null
     return { name: item.n, price, yesterday, changePct }
   })
   const taiex = indices.find((item) => item.name?.includes('加權'))
@@ -1515,18 +1537,24 @@ export function buildConcentrationRiskContext({
   // Build market-value-weighted industry groups
   const industryGroups = new Map()
   let totalValue = 0
-  let missingPriceCount = 0
+  const missingPriceRows = []
+  const invalidQtyRows = []
 
   for (const h of items) {
+    if (isInvalidQtyLike(h)) {
+      invalidQtyRows.push(h)
+      continue
+    }
     const price = parseFormattedNumber(h.price ?? resolveHoldingPrice(h))
-    const qty = parseFormattedNumber(h.qty) ?? 0
+    const qty = parseFormattedNumber(h.qty)
     // ROOT (missing-price boundary): an unpriced held position has unknown market value —
     // exclude it from the weighting and disclose the count instead.
-    if (qty > 0 && !(price != null && price > 0)) {
-      missingPriceCount += 1
+    if (qty != null && qty > 0 && !(price != null && price > 0)) {
+      missingPriceRows.push(h)
       continue
     }
     const industry = String(h.industry || '').trim() || '其他'
+    if (qty == null) continue
     const value = calculateHoldingMarketValue(price, qty)
     totalValue += value
 
@@ -1539,9 +1567,20 @@ export function buildConcentrationRiskContext({
     group.value += value
   }
 
-  const missingNote = missingPriceCount > 0 ? ` · ${missingPriceCount} 檔缺收盤價未納入` : ''
+  const missingPriceCount = countDistinctHoldingCodes(missingPriceRows)
+  const invalidQtyCount = countDistinctHoldingCodes(invalidQtyRows)
+
+  const omittedParts = []
+  if (missingPriceCount > 0) omittedParts.push(`${missingPriceCount} 檔缺收盤價未納入`)
+  if (invalidQtyCount > 0) omittedParts.push(`${invalidQtyCount} 檔股數讀不到未納入`)
+  const missingNote = omittedParts.length > 0 ? ` · ${omittedParts.join('、')}` : ''
   if (totalValue === 0) {
-    return missingPriceCount > 0 ? `${missingPriceCount} 檔持股無收盤價，集中度無法計算` : ''
+    if (missingPriceCount > 0 && invalidQtyCount > 0) {
+      return `${missingPriceCount} 檔持股無收盤價、${invalidQtyCount} 檔股數讀不到，集中度無法計算`
+    }
+    if (missingPriceCount > 0) return `${missingPriceCount} 檔持股無收盤價，集中度無法計算`
+    if (invalidQtyCount > 0) return `${invalidQtyCount} 檔股數讀不到，集中度無法計算`
+    return ''
   }
 
   // Sort by raw value (not rounded percent) descending, with a stable
@@ -2599,9 +2638,9 @@ function formatCompactPct(value) {
 }
 
 function formatSignedRoundedLocale(value) {
-  const rounded = roundForSignedDisplay(value, 0)
+  const rounded = roundDecimal(value, 0)
   if (rounded == null) return ''
-  return `${rounded >= 0 ? '+' : ''}${Math.round(rounded).toLocaleString()}`
+  return `${rounded >= 0 ? '+' : ''}${rounded.toLocaleString()}`
 }
 
 function buildMarketSignalMap(taiwanMarketSignals) {
@@ -2667,6 +2706,10 @@ function buildStockSignalTargetLine(change, frameworkEntry, marketSignal, includ
     .filter(Boolean)
     .join(',')
   const missingPrice = isMissingPriceLike(change)
+  const totalPctText =
+    !missingPrice && include.totalPct
+      ? formatCompactPct(roundReturnPctForDisplay(change?.totalPct, 2))
+      : ''
 
   const optionalParts = [
     !missingPrice && formatCompactNumber(change?.price)
@@ -2678,9 +2721,7 @@ function buildStockSignalTargetLine(change, frameworkEntry, marketSignal, includ
     !missingPrice && include.todayPnl && formatCompactNumber(change?.todayPnl, '元')
       ? `todayPnl ${formatCompactNumber(change.todayPnl, '元')}`
       : '',
-    !missingPrice && include.totalPct && formatCompactPct(change?.totalPct)
-      ? `total ${formatCompactPct(change.totalPct)}`
-      : '',
+    totalPctText ? `total ${totalPctText}` : '',
     include.framework && frameworkText ? `framework ${frameworkText}` : '',
     dataFreshnessFlags ? `freshness ${dataFreshnessFlags}` : '',
     include.market && marketSignal ? `market ${marketSignal}` : '',

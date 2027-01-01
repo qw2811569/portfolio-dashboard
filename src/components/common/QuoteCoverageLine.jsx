@@ -11,6 +11,7 @@ import { AsOfLabel } from './AsOfLabel.jsx'
  * @param {{
  *   coveredCount?: number | null,
  *   expectedCount?: number | null,
+ *   invalidQtyCount?: number | null,
  *   resolvedTradingDay?: unknown,
  *   isFallback?: boolean,
  *   isIntraday?: boolean,
@@ -21,6 +22,7 @@ import { AsOfLabel } from './AsOfLabel.jsx'
 export function QuoteCoverageLine({
   coveredCount,
   expectedCount,
+  invalidQtyCount = 0,
   resolvedTradingDay = null,
   isFallback = false,
   isIntraday = false,
@@ -28,15 +30,15 @@ export function QuoteCoverageLine({
   style = {},
 }) {
   const coverage = formatQuoteCoverage(coveredCount, expectedCount)
-  if (!coverage) return null
-  const leftOut = formatLeftOutNote((expectedCount ?? 0) - (coveredCount ?? 0))
+  const leftOut = formatLeftOutNote((expectedCount ?? 0) - (coveredCount ?? 0), invalidQtyCount)
+  if (!coverage && !leftOut) return null
   return h(
     'div',
     { 'data-testid': testId, className: 'text-xs', style: { color: C.textSec, ...style } },
-    coverage,
-    resolvedTradingDay ? ' · ' : null,
-    h(AsOfLabel, { resolvedTradingDay, isFallback }),
-    resolvedTradingDay && isIntraday ? ' 盤中' : null,
-    leftOut ? ` · ${leftOut}` : null
+    coverage || null,
+    coverage && resolvedTradingDay ? ' · ' : null,
+    coverage ? h(AsOfLabel, { resolvedTradingDay, isFallback }) : null,
+    coverage && resolvedTradingDay && isIntraday ? ' 盤中' : null,
+    leftOut ? (coverage ? ` · ${leftOut}` : leftOut) : null
   )
 }

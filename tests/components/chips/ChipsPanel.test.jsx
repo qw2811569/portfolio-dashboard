@@ -1127,6 +1127,64 @@ describe('ChipsPanel · live data integration (PR2)', () => {
       expect(unknownRow?.textContent).not.toContain('0億')
     })
 
+    it.each([
+      ['missing inflow field', { total: 4 }],
+      ['null inflow', { inflow: null, total: 4 }],
+      ['empty string inflow', { inflow: '', total: 4 }],
+      ['em-dash inflow', { inflow: '—', total: 4 }],
+    ])(
+      'PD-96 B3: %s hides hero stat and uses neutral no-overlay copy instead of 0/4',
+      async (_label, heldHero) => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(new Date('2026-06-15T07:00:00Z'))
+        try {
+          fetchSpy.mockResolvedValue(
+            liveResponse({ sectorFlow: { ...liveSectorFlow, heldHero } })
+          )
+          renderWithQuery(<ChipsPanel holdings={makeHoldings()} portfolioId="me" />)
+
+          const hero = await screen.findByTestId('chips-ink-hero')
+          await waitFor(() => {
+            expect(hero).toHaveTextContent('市場資金流已更新，持倉族群判讀暫無資料。')
+          })
+          expect(within(hero).queryByTestId('chips-ink-hero-stat')).not.toBeInTheDocument()
+          expect(within(hero).queryByTestId('chips-ink-hero-stat-caption')).not.toBeInTheDocument()
+          expect(hero.textContent).not.toMatch(/0\s*\/\s*4/)
+        } finally {
+          vi.useRealTimers()
+        }
+      }
+    )
+
+    it('PD-96 B3: parses formatted count "1,080" and preserves genuine 0 inflow', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2026-06-15T07:00:00Z'))
+      try {
+        fetchSpy.mockResolvedValue(
+          liveResponse({
+            sectorFlow: { ...liveSectorFlow, heldHero: { inflow: '1,080', total: '1,080' } },
+          })
+        )
+        const formatted = renderWithQuery(<ChipsPanel holdings={makeHoldings()} portfolioId="me" />)
+        await waitFor(() => {
+          expect(screen.getByTestId('chips-ink-hero-stat').textContent).toBe('1080/1080')
+        })
+        formatted.unmount()
+
+        fetchSpy.mockResolvedValue(
+          liveResponse({
+            sectorFlow: { ...liveSectorFlow, heldHero: { inflow: 0, total: 4 } },
+          })
+        )
+        renderWithQuery(<ChipsPanel holdings={makeHoldings()} portfolioId="me" />)
+        await waitFor(() => {
+          expect(screen.getByTestId('chips-ink-hero-stat').textContent).toBe('0/4')
+        })
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
     it('heldHero:null keeps real rows but switches the hero to neutral, never mock', async () => {
       const marketRowsWithoutHero = { ...liveSectorFlow }
       delete marketRowsWithoutHero.heldHero

@@ -888,6 +888,8 @@ function buildSnapshotManifest({
   now,
   backupState,
   files,
+  artifactFailures,
+  outcome,
   retention,
   portfolioSnapshotResult = null,
   benchmarkLane = null,
@@ -895,33 +897,12 @@ function buildSnapshotManifest({
   const researchPrefix = getSnapshotResearchPrefix(snapshotDate)
   const brainPrefix = getSnapshotBrainPrefix(snapshotDate)
   const portfolioStatePrefix = getSnapshotPortfolioStatePrefix(snapshotDate)
-  const artifactFailures = files
-    .filter((file) => file?.writeFailed)
-    .map(({ pathname, source, error, errorCode }) => ({
-      pathname,
-      source,
-      status: 'failed',
-      error,
-      errorCode: errorCode || null,
-    }))
-
-  // 假平線 review (2026-07-16, Codex blocker #2) + PD-101 S1: manifest status shares
-  // the single run-outcome predicate so benchmark/portfolio/artifact failures cannot
-  // produce a contradictory `complete` manifest.
-  const portfolioSnapshotsFailed = Number(portfolioSnapshotResult?.failed) > 0
-  const manifestOutcome = evaluateDailySnapshotRun({
-    snapshotDate,
-    artifactFailures,
-    retentionFailures: retention?.failedPathnames || [],
-    portfolioSnapshotFailureCount: portfolioSnapshotsFailed ? 1 : 0,
-    benchmarkLane,
-  })
 
   return {
     schemaVersion: DAILY_SNAPSHOT_SCHEMA_VERSION,
     snapshotDate,
     generatedAt: new Date(now).toISOString(),
-    status: manifestOutcome.ok ? 'complete' : 'degraded',
+    status: outcome.ok ? 'complete' : 'degraded',
     timeZone: DAILY_SNAPSHOT_TIMEZONE,
     source: 'vm-worker',
     staleAfterHours: DAILY_SNAPSHOT_STALE_AFTER_HOURS,
@@ -1402,6 +1383,7 @@ function buildAlertPayload({ error, now, snapshotDate, attempts }) {
 
 export async function runSnapshotWorker({
   now = new Date(),
+  expectedDate = null,
   repoRoot = resolveRepoRoot(),
   token = getBlobToken(),
   putImpl = blobPut,
@@ -1498,11 +1480,31 @@ export async function runSnapshotWorker({
           delImpl,
           logger,
         })
+        const artifactFailures = writtenArtifacts
+          .filter((file) => file?.writeFailed)
+          .map(({ pathname, source, error, errorCode }) => ({
+            pathname,
+            source,
+            status: 'failed',
+            error,
+            errorCode: errorCode || null,
+          }))
+        const portfolioSnapshotFailures = Number(portfolioSnapshotResult?.failed) || 0
+        const outcome = evaluateDailySnapshotRun({
+          snapshotDate: bundle.snapshotDate,
+          expectedDate,
+          artifactFailures,
+          retentionFailures: retention.retentionFailures || [],
+          portfolioSnapshotFailureCount: portfolioSnapshotFailures,
+          benchmarkLane,
+        })
         const manifest = buildSnapshotManifest({
           snapshotDate: bundle.snapshotDate,
           now,
           backupState: bundle.backupState,
           files: writtenArtifacts,
+          artifactFailures,
+          outcome,
           retention: {
             hotDays: resolveDailySnapshotHotRetentionDays(),
             coldDays: resolveDailySnapshotColdRetentionDays(),
@@ -1513,16 +1515,6 @@ export async function runSnapshotWorker({
             failedPathnames: retention.failedPathnames || [],
           },
           portfolioSnapshotResult,
-          benchmarkLane,
-        })
-
-        const portfolioSnapshotFailures =
-          Number(manifest.canonicalPortfolioSnapshots?.failed) || 0
-        const outcome = evaluateDailySnapshotRun({
-          snapshotDate: bundle.snapshotDate,
-          artifactFailures: manifest.artifactFailures || [],
-          retentionFailures: retention.retentionFailures || [],
-          portfolioSnapshotFailureCount: portfolioSnapshotFailures,
           benchmarkLane,
         })
 
@@ -1638,6 +1630,7 @@ export async function runSnapshotWorker({
     return {
       ok: outcome.ok,
       status: runStatus,
+      outcome,
       ...(outcome.ok ? {} : { reason: outcome.reason, reasons: outcome.reasons }),
       portfolioSnapshotFailureCount: portfolioSnapshotFailures,
       portfolioSnapshotError: writtenRecords.manifest.portfolioSnapshotError || null,

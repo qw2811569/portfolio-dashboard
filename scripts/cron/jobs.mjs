@@ -416,21 +416,14 @@ export async function executeJob(job, ctx) {
     case 'daily-snapshot': {
       const { runSnapshotWorker } =
         await import('../../agent-bridge-standalone/workers/snapshot-worker.mjs')
-      const { evaluateDailySnapshotRun } = await import('../../api/_lib/daily-snapshot.js')
       const result = await runSnapshotWorker({
         now,
+        expectedDate: day,
         ...snapshotFiles(root),
         logger,
         fetchImpl: internalFetch,
       })
-      return evaluateDailySnapshotRun({
-        snapshotDate: result.snapshotDate,
-        expectedDate: day,
-        artifactFailures: result.artifactFailures,
-        retentionFailures: result.retentionFailures,
-        portfolioSnapshotFailureCount: result.portfolioSnapshotFailureCount,
-        benchmarkLane: result.benchmarkLane,
-      }).ok
+      return result.outcome.ok
     }
     case 'morning-note': {
       const { runMorningNoteWorker } =

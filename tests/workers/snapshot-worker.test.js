@@ -702,11 +702,13 @@ describe('snapshot-worker', () => {
     // PD-101 S1: daily-snapshot shares one outcome predicate with jobs.mjs. When canonical
     // portfolio snapshots fail, already-written backups stay on disk, but daily-snapshot
     // marks failed (preserving prior lastSuccessAt) and omits manifest and dated marker.
+    const expectedError = '[portfolio-snapshots] primary portfolio snapshot write failed'
     expect(result).toMatchObject({
       ok: false,
       status: 'failed',
       reason: 'portfolio_snapshot_failed',
       portfolioSnapshotFailureCount: 1,
+      portfolioSnapshotError: `me: ${expectedError}`,
       snapshotDate: '2026-04-24',
       manifestKey: null,
     })
@@ -740,6 +742,53 @@ describe('snapshot-worker', () => {
       status: 'failed',
       reason: 'portfolio_snapshot_failed',
       manifestKey: null,
+    })
+  })
+
+  it('PD-101 M2: marks worker marker and outcome failed when expectedDate mismatches snapshotDate', async () => {
+    tempRoot = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'snapshot-worker-'))
+    mockBenchmarkPrice()
+    await writeRequiredSnapshotData(tempRoot)
+    await writeMinimalLocalCheckpoint(tempRoot)
+
+    const writes = []
+    const putImpl = vi.fn(async (pathname, content) => {
+      writes.push([pathname, String(content)])
+      return { url: `https://blob.example/${pathname}` }
+    })
+
+    const result = await runSnapshotWorker({
+      now: new Date('2026-04-24T03:00:00+08:00'),
+      expectedDate: '2026-04-25',
+      repoRoot: tempRoot,
+      token: 'blob-token',
+      putImpl,
+      getImpl: vi.fn(),
+      resolveQuotesImpl: stubResolveQuotes(),
+      listImpl: vi.fn(async () => ({ blobs: [], cursor: null })),
+      delImpl: vi.fn(async () => undefined),
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    })
+
+    expect(result).toMatchObject({
+      ok: false,
+      status: 'failed',
+      reason: 'snapshot_date_mismatch',
+      manifestKey: null,
+      outcome: {
+        ok: false,
+        status: 'failed',
+        reason: 'snapshot_date_mismatch',
+        reasons: ['snapshot_date_mismatch'],
+      },
+    })
+    const writtenPathnames = writes.map(([pathname]) => pathname)
+    expect(writtenPathnames).not.toContain('snapshot/daily-manifest/2026-04-24.json')
+    expect(writtenPathnames).not.toContain('last-success/daily-snapshot/2026-04-24.txt')
+    expect(parseWrittenJson(writes, 'last-success-daily-snapshot.json')).toMatchObject({
+      job: 'daily-snapshot',
+      lastAttemptStatus: 'failed',
+      reason: 'snapshot_date_mismatch',
     })
   })
 

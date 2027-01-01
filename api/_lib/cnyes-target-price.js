@@ -1,4 +1,5 @@
 import { createHash } from 'crypto'
+import { parseFormattedNumber } from '../../src/lib/numericUtils.js'
 import {
   attachSourceProvenance,
   createSourceResult,
@@ -19,8 +20,8 @@ function normalizeTicker(value) {
 }
 
 function parsePositiveNumber(value) {
-  const parsed = Number(value)
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : null
+  const parsed = parseFormattedNumber(value)
+  return parsed != null && parsed > 0 ? parsed : null
 }
 
 function normalizeDate(value) {

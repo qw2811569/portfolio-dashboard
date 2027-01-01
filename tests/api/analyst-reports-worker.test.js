@@ -17,6 +17,11 @@ const { createAnalystReportsWorker } =
   await import('../../agent-bridge-standalone/workers/analyst-reports-worker.mjs')
 
 const silentLogger = { info() {}, error() {} }
+const healthyRssSourceHealth = {
+  status: 'fetched',
+  sources: [{ url: 'mock://rss', outcome: 'empty', itemCount: 0 }],
+  failed: [],
+}
 
 describe('analyst-reports-worker: target-prices materialization on completion', () => {
   beforeEach(() => {
@@ -70,6 +75,7 @@ describe('analyst-reports-worker: target-prices materialization on completion', 
       items: [],
       targetPriceSource: 'rss',
       fetchedAt: '2026-04-15T00:00:00.000Z',
+      rssSourceHealth: healthyRssSourceHealth,
     })
     // The store guard skipped the analyst write: a newer refresh already published a fresher generation, so THIS
     // result was not accepted as the authority.
@@ -99,7 +105,11 @@ describe('analyst-reports-worker: target-prices materialization on completion', 
   })
 
   it('A7: a job that finishes within the deadline is unaffected and still publishes', async () => {
-    runAnalystReportsPipeline.mockResolvedValue({ items: [], targetPriceSource: 'rss' })
+    runAnalystReportsPipeline.mockResolvedValue({
+      items: [],
+      targetPriceSource: 'rss',
+      rssSourceHealth: healthyRssSourceHealth,
+    })
     const worker = createAnalystReportsWorker({ logger: silentLogger, jobDeadlineMs: 60_000 })
 
     const job = await worker.submit({ code: '2330', name: '台積電', type: '股票' }, { wait: true })
@@ -121,7 +131,11 @@ describe('analyst-reports-worker: target-prices materialization on completion', 
 
     // Second submit for the SAME code must NOT join the dead job (which would poison the code forever) — it
     // starts a fresh job that completes.
-    runAnalystReportsPipeline.mockResolvedValueOnce({ items: [], targetPriceSource: 'rss' })
+    runAnalystReportsPipeline.mockResolvedValueOnce({
+      items: [],
+      targetPriceSource: 'rss',
+      rssSourceHealth: healthyRssSourceHealth,
+    })
     const fresh = await worker.submit(
       { code: '2330', name: '台積電', type: '股票' },
       { wait: true }
@@ -131,7 +145,11 @@ describe('analyst-reports-worker: target-prices materialization on completion', 
   })
 
   it('best-effort: a target-prices write failure does NOT fail the job (analyst-reports already written)', async () => {
-    runAnalystReportsPipeline.mockResolvedValue({ items: [], targetPriceSource: 'rss' })
+    runAnalystReportsPipeline.mockResolvedValue({
+      items: [],
+      targetPriceSource: 'rss',
+      rssSourceHealth: healthyRssSourceHealth,
+    })
     writeTargetPriceSnapshot.mockRejectedValueOnce(new Error('blob unavailable'))
     const worker = createAnalystReportsWorker({ logger: silentLogger })
 
@@ -170,7 +188,7 @@ describe('analyst-reports-worker: target-prices materialization on completion', 
     expect(jobA.jobId).toBe(jobB.jobId) // same job — no duplicate pipeline / double provider cost
     expect(runAnalystReportsPipeline).toHaveBeenCalledTimes(1)
 
-    resolvePipeline({ items: [] })
+    resolvePipeline({ items: [], rssSourceHealth: healthyRssSourceHealth })
     await new Promise((resolve) => setTimeout(resolve, 0))
   })
 
@@ -188,7 +206,10 @@ describe('analyst-reports-worker: target-prices materialization on completion', 
   })
 
   it('single-flight: once a job COMPLETES, a new same-code submit starts a fresh job (only in-flight is joined)', async () => {
-    runAnalystReportsPipeline.mockResolvedValue({ items: [] })
+    runAnalystReportsPipeline.mockResolvedValue({
+      items: [],
+      rssSourceHealth: healthyRssSourceHealth,
+    })
     const worker = createAnalystReportsWorker({ logger: silentLogger })
 
     const first = await worker.submit(

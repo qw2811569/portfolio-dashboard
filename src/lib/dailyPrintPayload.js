@@ -598,8 +598,8 @@ function themeRowChangePct(row) {
  */
 function pickThemeEdgeRow(rows, mode) {
   const withTodayPnl = rows.filter((row) => toNullableNumber(row?.todayPnl) != null)
-  const pool = withTodayPnl.length > 0 ? withTodayPnl : rows
-  const sorted = pool.slice().sort((a, b) => {
+  if (withTodayPnl.length === 0) return null
+  const sorted = withTodayPnl.slice().sort((a, b) => {
     const pnlDiff = themeRowTodayPnl(a) - themeRowTodayPnl(b)
     if (pnlDiff !== 0) return mode === 'champion' ? -pnlDiff : pnlDiff
     const pctDiff = themeRowChangePct(a) - themeRowChangePct(b)
@@ -647,10 +647,11 @@ function composeThemeNarrative(
       groupContribution
     )}${omissionNote}。`,
   ]
-  if (rows.length === 1 && champion) {
+  if (rows.length === 1) {
+    const onlyRow = rows[0]
     lines.push(
-      `單一持股: ${champion.name || champion.code} ${formatSignedPctForNarrative(
-        champion.changePct
+      `單一持股: ${onlyRow.name || onlyRow.code} ${formatSignedPctForNarrative(
+        onlyRow.changePct
       )}。`
     )
   } else if (champion && showLaggard && laggard) {

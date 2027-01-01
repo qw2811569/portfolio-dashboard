@@ -2252,8 +2252,12 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
       ).not.toContain('+0')
       document.querySelectorAll('[data-print-list="theme-section"]').forEach((el) => {
         expect(el.textContent).not.toContain('+0')
+        expect(el.textContent).not.toContain('領頭')
+        expect(el.textContent).not.toContain('拖累')
       })
       expect(document.body.textContent).not.toContain('+0')
+      expect(document.body.textContent).not.toContain('領頭')
+      expect(document.body.textContent).not.toContain('拖累')
     })
 
     it('keeps 15 genuine flat rows as 0 while excluding 5 all-null rows from contribution and tailwind/headwind', () => {
@@ -2367,6 +2371,86 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
         expect(row).toBeTruthy()
         expect(row.querySelector('.contri')?.textContent).toBe('—')
       }
+    })
+  })
+
+  describe('PD-93 fix-3 · theme leader omitted when all rows lack todayPnl', () => {
+    it('omits 領頭/拖累 for an all-missing theme while keeping them for a priced theme', () => {
+      seedDomWithThemes()
+      const holdings = [
+        { code: '2330', name: '台積電', industry: '半導體', qty: 100, price: 950, value: 95000 },
+        { code: '2454', name: '聯發科', industry: '半導體', qty: 100, price: 1200, value: 120000 },
+        { code: '2891', name: '中信金', industry: '金融', qty: 1000, price: 40, value: 40000 },
+        { code: '2882', name: '國泰金', industry: '金融', qty: 1000, price: 60, value: 60000 },
+      ]
+      const changes = [
+        { code: '2330', name: '台積電', price: 950, change: null, changePct: null, todayPnl: 0 },
+        { code: '2454', name: '聯發科', price: 1200, change: null, changePct: null, todayPnl: 0 },
+        { code: '2891', name: '中信金', price: 40, change: 1, changePct: 2.5, todayPnl: 2500 },
+        { code: '2882', name: '國泰金', price: 60, change: -0.9, changePct: -1.5, todayPnl: -1500 },
+      ]
+      const payload = normalizeDailyPrintPayload({
+        dailyReport: {
+          id: 'mixed-theme-missing',
+          date: '2026/05/12',
+          time: '18:30',
+          analysisStage: 't1-confirmed',
+          totalTodayPnl: 1000,
+          totalVal: 315000,
+          aiInsight: '',
+          changes,
+        },
+        holdings,
+        isPastArchiveExport: false,
+        viewMode: 'retail',
+      })
+      renderDailyPrint(payload)
+
+      const sections = Array.from(document.querySelectorAll('[data-print-list="theme-section"]'))
+      const semiText = sections.find((el) => el.textContent.includes('AI · 半導體'))?.textContent
+      const finText = sections.find((el) => el.textContent.includes('金融'))?.textContent
+
+      expect(semiText).toContain('今天 AI · 半導體 群 2 檔 · 群淨貢獻 —。')
+      expect(semiText).toContain('群平均報酬 --。')
+      expect(semiText).not.toContain('領頭')
+      expect(semiText).not.toContain('拖累')
+
+      expect(finText).toContain('領頭: 中信金 +2.50%; 拖累: 國泰金 -1.50%。')
+    })
+
+    it('keeps 單一持股: 名字 --。 for a single-stock theme with no todayPnl data', () => {
+      seedDomWithThemes()
+      const holdings = [
+        { code: '2891', name: '中信金', industry: '金融', qty: 1000, price: 40, value: 40000 },
+      ]
+      const changes = [
+        { code: '2891', name: '中信金', price: 40, change: null, changePct: null, todayPnl: 0 },
+      ]
+      const payload = normalizeDailyPrintPayload({
+        dailyReport: {
+          id: 'single-theme-missing',
+          date: '2026/05/12',
+          time: '18:30',
+          analysisStage: 't1-confirmed',
+          totalTodayPnl: 0,
+          totalVal: 40000,
+          aiInsight: '',
+          changes,
+        },
+        holdings,
+        isPastArchiveExport: false,
+        viewMode: 'retail',
+      })
+      renderDailyPrint(payload)
+
+      const sections = Array.from(document.querySelectorAll('[data-print-list="theme-section"]'))
+      const finText = sections.find((el) => el.textContent.includes('金融'))?.textContent
+
+      expect(finText).toContain('今天 金融 群 1 檔 · 群淨貢獻 —。')
+      expect(finText).toContain('單一持股: 中信金 --。')
+      expect(finText).toContain('群平均報酬 --。')
+      expect(finText).not.toContain('領頭')
+      expect(finText).not.toContain('拖累')
     })
   })
 })

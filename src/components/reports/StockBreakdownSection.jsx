@@ -33,6 +33,7 @@ import { formatSignedPct } from '../../lib/dailyReportHelpers.js'
 import { getInstrumentTypeKey } from '../../lib/instrumentTypes.js'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
 import {
+  parseFormattedNumber,
   parseNullablePercent,
   roundForSignedDisplay,
   toNullableNumber,
@@ -456,15 +457,22 @@ function formatInstitutionalStreakStrip(evidence) {
   const hasInstitutionalRows =
     (parseNullablePercent(streak.rowCount) != null && parseNullablePercent(streak.rowCount) > 0) ||
     Boolean(normalizeText(streak.latestDate))
-  const rows = [
-    ['外資', parseNullablePercent(streak.foreignStreakDays) || 0],
-    ['投信', parseNullablePercent(streak.trustStreakDays) || 0],
-    ['自營', parseNullablePercent(streak.dealerStreakDays) || 0],
+  /** @type {Array<[string, number | null]>} */
+  const entries = [
+    ['外資', parseFormattedNumber(streak.foreignStreakDays)],
+    ['投信', parseFormattedNumber(streak.trustStreakDays)],
+    ['自營', parseFormattedNumber(streak.dealerStreakDays)],
   ]
-    .filter(([, days]) => days !== 0)
-    .map(([label, days]) => `${label}連 ${Math.abs(days)} ${days > 0 ? '買' : '賣'}`)
+  const rows = entries
+    .filter(([, days]) => days != null && days !== 0)
+    .map(
+      ([label, days]) =>
+        `${label}連 ${Math.abs(/** @type {number} */ (days))} ${/** @type {number} */ (days) > 0 ? '買' : '賣'}`
+    )
   if (rows.length > 0) return rows.join(' / ')
-  return hasInstitutionalRows ? '法人買賣超：無連續買賣' : ''
+  if (!hasInstitutionalRows) return ''
+  const hasMissingActor = entries.some(([, days]) => days == null)
+  return hasMissingActor ? '法人買賣超：資料不足' : '法人買賣超：無連續買賣'
 }
 
 /**
@@ -701,7 +709,7 @@ function buildKpiCells({ todayPnl, changePct, weight, dateLabel, financialEviden
 
   // KPI 1 · 外資買賣超 (streak)
   const streak = asRecord(evidence.institutionalStreak)
-  const foreignDays = parseNullablePercent(streak.foreignStreakDays)
+  const foreignDays = parseFormattedNumber(streak.foreignStreakDays)
   const hasInstitutionalRows =
     (parseNullablePercent(streak.rowCount) != null && parseNullablePercent(streak.rowCount) > 0) ||
     Boolean(normalizeText(streak.latestDate))
@@ -713,11 +721,19 @@ function buildKpiCells({ todayPnl, changePct, weight, dateLabel, financialEviden
       sub: '三大法人',
       tone: foreignDays > 0 ? 'pos' : 'neg',
     })
-  } else if (hasInstitutionalRows) {
+  } else if (hasInstitutionalRows && foreignDays === 0) {
     cells.push({
       key: 'foreignStreak',
       label: '外資買賣超',
       value: '無連續',
+      sub: '三大法人',
+      tone: 'neutral',
+    })
+  } else if (hasInstitutionalRows) {
+    cells.push({
+      key: 'foreignStreak',
+      label: '外資買賣超',
+      value: '資料不足',
       sub: '三大法人',
       tone: 'neutral',
     })

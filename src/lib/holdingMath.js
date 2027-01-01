@@ -118,7 +118,9 @@ export function calculateHoldingReturnPct(price, qty, cost) {
  * Exact integer (`BigInt`) 2-decimal rounding for single-holding return % (`(pnl / costBasis) * 100`).
  *
  * Prices have at most 2dp, average costs have at most 4dp, and share counts are integers, so
- * scaling both `pnl` and `costBasis` by `10,000` produces exact integers without precision loss.
+ * scaling both `pnl` and `costBasis` by `10,000` yields exact integers as long as the scaled
+ * magnitude stays within IEEE-754 safe integers (`<= 2^53`, i.e., ~900 billion NTD / 約 9,000 億元);
+ * above that bound, floating-point multiplication already loses precision before entering `BigInt`.
  * Computes `pnl * 10000 / costBasis` in `BigInt` with half-toward-+Infinity rounding (matching JS
  * `Math.round`: `25.625 -> 25.63`, `-25.625 -> -25.62`), then divides by 100 and normalizes `-0`
  * to `0`. Returns `null` when `pnl` or `costBasis` is unreadable or `costBasis <= 0`.

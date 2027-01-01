@@ -1666,7 +1666,7 @@ describe('PD-98 Major 3 & 4: decimal rounding boundary noise stripping (positive
     expect(mismatches).toBe(0)
   })
 
-  it('Fix-5 Major 1: exact BigInt roundReturnPct matches independent BigInt fraction across 200,000 cases (0 diffs) and beats all 3 legacy formulas on every discrepancy; realized P&L stays 0 diffs vs 46475f14', () => {
+  it('Fix-5/Fix-6: exact BigInt roundReturnPct matches independent BigInt fraction across 200,000 cases (0 diffs); realized P&L matches 46475f14 across 200,000 cases (0 diffs)', () => {
     // Independent exact BigInt fraction from integer (priceScaled2dp, costScaled4dp):
     // returnPct = ((price - cost) / cost) * 100 = ((priceScaled * 100 - costScaled) * 10000) / costScaled / 100
     const exactReturnPctFromScaled = (priceScaled, costScaled) => {
@@ -1683,21 +1683,7 @@ describe('PD-98 Major 3 & 4: decimal rounding boundary noise stripping (positive
       return val === 0 ? 0 : val
     }
 
-    // 鎖住對照用（46475f14 三個入口各自原本的寫法，不是第二份規則）
-    const legacyNormalize = (price, qty, cost) => {
-      const val = price * qty
-      const cb = cost * qty
-      const r = Math.round(((val - cb) / cb) * 10000) / 100
-      return r === 0 ? 0 : r
-    }
-    const legacyMergeQuote = (price, cost) => {
-      const r = Math.round((price / cost - 1) * 10000) / 100
-      return r === 0 ? 0 : r
-    }
-    const legacyDailyChanges = (price, cost) => {
-      const r = Math.round(((price - cost) / cost) * 10000) / 100
-      return r === 0 ? 0 : r
-    }
+    // 鎖住 digits !== 0 已實現損益與 46475f14 相同，不是第二份規則
     const legacyRound2 = (x) => {
       const r = Math.round(x * 100) / 100
       return r === 0 ? 0 : r
@@ -1710,14 +1696,8 @@ describe('PD-98 Major 3 & 4: decimal rounding boundary noise stripping (positive
     }
 
     let exactDiffs = 0
-    let diffVsLegacyNormalize = 0
-    let diffVsLegacyMerge = 0
-    let diffVsLegacyDaily = 0
-    let newWrongOnLegacyDiff = 0
     for (let i = 0; i < 200000; i += 1) {
       const qty = (nextRand() % 50000) + 1
-      // Mix 2dp integer/tick costs (where exact .xx5% half-basis-points frequently occur and expose
-      // float order bugs in legacy formulas) with 4dp weighted-average costs.
       const costScaled =
         i % 2 === 0
           ? ((nextRand() % 5000) + 1) * 100 // 0.01 .. 50.00 (2dp)
@@ -1731,29 +1711,8 @@ describe('PD-98 Major 3 & 4: decimal rounding boundary noise stripping (positive
       const actual = roundReturnPct(pnl, cb)
       const exact = exactReturnPctFromScaled(priceScaled, costScaled)
       if (!Object.is(actual, exact)) exactDiffs += 1
-
-      const lNorm = legacyNormalize(price, qty, cost)
-      const lMerge = legacyMergeQuote(price, cost)
-      const lDaily = legacyDailyChanges(price, cost)
-      if (!Object.is(actual, lNorm)) {
-        diffVsLegacyNormalize += 1
-        if (!Object.is(actual, exact) || Object.is(lNorm, exact)) newWrongOnLegacyDiff += 1
-      }
-      if (!Object.is(actual, lMerge)) {
-        diffVsLegacyMerge += 1
-        if (!Object.is(actual, exact) || Object.is(lMerge, exact)) newWrongOnLegacyDiff += 1
-      }
-      if (!Object.is(actual, lDaily)) {
-        diffVsLegacyDaily += 1
-        if (!Object.is(actual, exact) || Object.is(lDaily, exact)) newWrongOnLegacyDiff += 1
-      }
     }
     expect(exactDiffs).toBe(0)
-    expect(newWrongOnLegacyDiff).toBe(0)
-    // Confirm all 3 legacy formulas hit float errors on this 200,000 sample while roundReturnPct got 0 wrong
-    expect(diffVsLegacyNormalize).toBeGreaterThan(0)
-    expect(diffVsLegacyMerge).toBeGreaterThan(0)
-    expect(diffVsLegacyDaily).toBeGreaterThan(0)
 
     let realizedDiffs = 0
     for (let i = 0; i < 200000; i += 1) {

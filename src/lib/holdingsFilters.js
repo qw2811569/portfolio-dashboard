@@ -3,12 +3,8 @@ import companyProfiles from '../data/companyProfiles.json' with { type: 'json' }
 import { STOCK_META } from '../seedData.js'
 import { getEventStockCodes, isClosedEvent, parseFlexibleDate } from './eventUtils.js'
 import { getTaipeiClock } from './datetime.js'
-import { hasDayQuote } from './dayValuation.js'
 import { resolveHoldingPrice } from './holdings.js'
-import {
-  HOLDINGS_GLANCE_METRIC_MODES,
-  resolveHoldingGlanceMetric,
-} from './holdingsGlanceMetrics.js'
+import { HOLDINGS_GLANCE_METRIC_MODES, classifyHoldingWinLoss } from './holdingsGlanceMetrics.js'
 import { getHoldingDisplayMetric, isMissingPriceLike } from './holdingDisplayMetrics.js'
 import { getInstrumentTypeLabel } from './instrumentTypes.js'
 import { getRelevantCases } from './knowledgeBase.js'
@@ -1023,13 +1019,11 @@ function resolveHoldingPnlBucket(
   _dossier = null,
   { metricMode = HOLDINGS_GLANCE_METRIC_MODES.CUMULATIVE, dailyReport = null } = {}
 ) {
-  // Match summarizeHoldingsGlance so headline wins/losses and filter chips never diverge:
-  // unquoted / stale-price rows do not enter the cumulative 賺/賠 counts.
-  const isToday = metricMode === 'today' || metricMode === 'daily'
-  if (isMissingPriceLike(holding) || (!isToday && !hasDayQuote(holding))) return 'flat'
-  const metric = resolveHoldingGlanceMetric(holding, dailyReport, metricMode)
-  if (metric.pnl != null && metric.pnl > 0) return 'positive'
-  if (metric.pnl != null && metric.pnl < 0) return 'negative'
+  // Share canonical win/loss classification with summarizeHoldingsGlance, countWinsLosses,
+  // and HoldingsAggregateOnlyPanel so headline counts and filter chips never diverge.
+  const outcome = classifyHoldingWinLoss(holding, { metricMode, dailyReport })
+  if (outcome === 'win') return 'positive'
+  if (outcome === 'loss') return 'negative'
   return 'flat'
 }
 

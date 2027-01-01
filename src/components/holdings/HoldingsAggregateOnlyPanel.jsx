@@ -14,7 +14,10 @@ import {
   summarizeDayValuation,
 } from '../../lib/dayValuation.js'
 import { pairDailyChanges } from '../../lib/dailyPnlAggregate.js'
-import { resolveHoldingGlanceMetric } from '../../lib/holdingsGlanceMetrics.js'
+import {
+  classifyHoldingWinLoss,
+  resolveHoldingGlanceMetric,
+} from '../../lib/holdingsGlanceMetrics.js'
 import {
   calculateHoldingCostBasis,
   calculateUnrealizedPnlFromValueAndCost,
@@ -180,12 +183,17 @@ export function computeHoldingsAggregate(holdings, options = {}) {
     if (resolvedPnl != null) {
       totalPnl += resolvedPnl
       hasAnyPnl = true
-      if (resolvedPnl > 0) profitableCount += 1
-      else if (resolvedPnl < 0) losingCount += 1
-      else flatCount += 1
-    } else {
-      uncomputedCount += 1
     }
+    const outcome = classifyHoldingWinLoss(h0, {
+      metricMode,
+      pnl: resolvedPnl,
+      hasExplicitPnl: true,
+      requireDayQuoteInTodayMode: true,
+    })
+    if (outcome === 'win') profitableCount += 1
+    else if (outcome === 'loss') losingCount += 1
+    else if (outcome === 'flat') flatCount += 1
+    else uncomputedCount += 1
     if (!useTodayMetrics) {
       if (missing) {
         cumulativeReturnRows.push({ ...h0, price: null, integrityIssue: 'missing-price' })

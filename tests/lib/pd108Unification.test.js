@@ -40,8 +40,11 @@ import {
 } from '../../src/components/holdings/HoldingsAggregateOnlyPanel.jsx'
 import {
   buildHoldingGlanceRows,
+  classifyHoldingWinLoss,
+  countWinsLosses,
   summarizeHoldingsGlance,
 } from '../../src/lib/holdingsGlanceMetrics.js'
+import { buildHoldingsFilterModel } from '../../src/lib/holdingsFilters.js'
 import { HoldingsGlanceViews } from '../../src/components/holdings/HoldingsGlanceViews.jsx'
 import { computePricePositionSummary } from '../../src/components/holdings/PricePositionBar.jsx'
 import { useHoldingsStore } from '../../src/stores/holdingsStore.js'
@@ -460,5 +463,67 @@ describe('PD-108 Group C: unified daily changePct (price - prevClose) / prevClos
     } finally {
       globalThis.fetch = origFetch
     }
+  })
+})
+
+describe('PD-108 Group D: unified win/loss classification across all 4 call sites', () => {
+  it('excludes stale-quote profitable rows identically in countWinsLosses, summarizeHoldingsGlance, holdingsFilters, and HoldingsAggregateOnlyPanel', () => {
+    const holdings = [
+      {
+        code: '2330',
+        name: '台積電',
+        type: '股票',
+        qty: 100,
+        cost: 100,
+        price: 120,
+        dayQuote: { day: FIXED_DAY, current: true, price: 120, change: 2 },
+      },
+      {
+        code: '2317',
+        name: '鴻海',
+        type: '股票',
+        qty: 100,
+        cost: 120,
+        price: 100,
+        dayQuote: { day: FIXED_DAY, current: true, price: 100, change: -2 },
+      },
+      {
+        code: '2454',
+        name: '聯發科',
+        type: '股票',
+        qty: 100,
+        cost: 100,
+        price: 150, // stale profitable quote must NOT count as a win
+        dayQuote: { day: FIXED_DAY, current: false, price: null, change: null },
+      },
+      {
+        code: '2308',
+        name: '台達電',
+        type: '股票',
+        qty: 100,
+        cost: 100,
+        price: 100,
+        dayQuote: { day: FIXED_DAY, current: true, price: 100, change: 0 },
+      },
+    ]
+
+    expect(classifyHoldingWinLoss(holdings[0])).toBe('win')
+    expect(classifyHoldingWinLoss(holdings[1])).toBe('loss')
+    expect(classifyHoldingWinLoss(holdings[2])).toBe('uncomputed')
+    expect(classifyHoldingWinLoss(holdings[3])).toBe('flat')
+
+    const fallbackCounts = countWinsLosses(holdings, 'cumulative')
+    const glance = summarizeHoldingsGlance(holdings, null, 'cumulative')
+    const filterState = buildHoldingsFilterModel({ holdings, metricMode: 'cumulative' })
+    const aggPanel = computeHoldingsAggregate(holdings, { metricMode: 'cumulative' })
+
+    expect(fallbackCounts).toEqual({ wins: 1, losses: 1 })
+    expect({ wins: glance.wins, losses: glance.losses }).toEqual({ wins: 1, losses: 1 })
+    expect(filterState.rows.filter((r) => r.pnlKey === 'positive')).toHaveLength(1)
+    expect(filterState.rows.filter((r) => r.pnlKey === 'negative')).toHaveLength(1)
+    expect({ wins: aggPanel.profitableCount, losses: aggPanel.losingCount }).toEqual({
+      wins: 1,
+      losses: 1,
+    })
   })
 })

@@ -55,6 +55,7 @@ import { formatAsOfMonthDay } from './asOfPresentation.js'
 import { buildFixedCalendarEvents } from './calendarFixedEvents.js'
 import { formatTaipeiDate, formatTaipeiMonthDayClock, normalizeTradingDayKey } from './datetime.js'
 import {
+  calculateChangePctFromPriceAndChange,
   calculateHoldingDayPnl,
   formatQuoteCoverage,
   isCashHolding,
@@ -971,8 +972,7 @@ export function buildFixedMarketNote(input) {
       const qty = parseFormattedNumber(row.qty) ?? 0
       const close = row.dayQuote.price
       const change = row.dayQuote.change
-      const previousClose = close - change
-      const changePct = previousClose > 0 ? (change / previousClose) * 100 : null
+      const changePct = calculateChangePctFromPriceAndChange(close, change)
       const dayPnl = calculateHoldingDayPnl(change, qty) ?? 0
       const rawChip = chipsMap?.[code]
       const chip = isUsableChipEntry(rawChip) ? rawChip : null

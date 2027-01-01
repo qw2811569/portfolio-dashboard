@@ -1,5 +1,10 @@
 // @ts-check
-import { calculateHoldingDayPnl, hasDayQuote, quoteDayWord } from './dayValuation.js'
+import {
+  calculateChangePctFromPriceAndChange,
+  calculateHoldingDayPnl,
+  hasDayQuote,
+  quoteDayWord,
+} from './dayValuation.js'
 import { resolveOperationalTarget } from './targetConsensus.js'
 import { readTargetEligibility, targetCompositionLabel } from './targetEligibility.js'
 /**
@@ -227,12 +232,10 @@ function resolveDailyMoveInfo(holding, { allQuotesStale = false, todayDay = null
     holding?.dayQuote?.changePct ?? holding?.changePct ?? holding?.todayPct
   )
   if (dailyPct == null) {
-    const price = toNullableNumber(holding?.dayQuote?.price)
-    const change = toNullableNumber(holding?.dayQuote?.change)
-    if (price != null && change != null) {
-      const prevClose = price - change
-      if (prevClose > 0) dailyPct = (change / prevClose) * 100
-    }
+    dailyPct = calculateChangePctFromPriceAndChange(
+      holding?.dayQuote?.price,
+      holding?.dayQuote?.change
+    )
   }
   if (dailyPct == null || Math.abs(dailyPct) < DAILY_MOVE_THRESHOLD_PCT) return null
   const resolvedToday = todayDay || formatTaipeiDate(new Date())

@@ -8,6 +8,7 @@
  */
 import { normalizeTradingDayKey } from './datetime.js'
 import {
+  calculateChangePctFromPriceAndChange,
   calculateHoldingDayPnl,
   isCashHolding,
   summarizeDayValuation,
@@ -222,10 +223,7 @@ export function buildFixedClosingChanges(holdings, closePrices, closeDate) {
     const close = current ? toNullableNumber(quote.price) : null
     const change = current ? toNullableNumber(quote.change) : null
     const previousClose = close != null && change != null ? close - change : null
-    const changePct =
-      previousClose != null && previousClose > 0 && change != null
-        ? (change / previousClose) * 100
-        : null
+    const changePct = calculateChangePctFromPriceAndChange(close, change)
     const rawTodayPnl = change != null ? calculateHoldingDayPnl(change, qty) : null
     const roundedTodayPnl = rawTodayPnl == null ? null : Math.round(rawTodayPnl)
     const todayPnl = roundedTodayPnl === 0 ? 0 : roundedTodayPnl

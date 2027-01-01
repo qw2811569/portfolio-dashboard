@@ -20,6 +20,7 @@ import {
 } from '../../src/lib/dailyPrintPayload.js'
 import {
   buildQuoteDayReport,
+  calculateChangePctFromPriceAndChange,
   calculateHoldingDayPnl,
   summarizeDayValuation,
   tagDayQuotes,
@@ -498,5 +499,58 @@ describe('PD-98 Rule 6: holding day P&L canonicalization & unrounded-sum consist
     expect(written[0].analysisStage).toBe('t1-confirmed')
     expect(written[0].totalTodayPnl).toBe(1)
     expect(written[0].changes.reduce((s, r) => s + (r.todayPnl ?? 0), 0)).toBe(0)
+  })
+})
+
+describe('PD-98 Rule 7: reverse-previous-close change pct canonicalization', () => {
+  it('routes buildQuoteDayReport, fixedClosingReport, fixedMarketNote, and todayPriorityRanking through calculateChangePctFromPriceAndChange', () => {
+    expect(calculateChangePctFromPriceAndChange(10.4, 0.4)).toBeCloseTo(4, 10)
+    expect(calculateChangePctFromPriceAndChange('1,080', '80')).toBeCloseTo(8, 10)
+    expect(calculateChangePctFromPriceAndChange(0.5, 0.05)).toBeCloseTo(11.1111111, 5)
+    expect(calculateChangePctFromPriceAndChange(10, 10)).toBeNull() // prevClose = 0
+    expect(calculateChangePctFromPriceAndChange(10, 15)).toBeNull() // prevClose < 0
+    expect(calculateChangePctFromPriceAndChange(null, 0.4)).toBeNull()
+    expect(calculateChangePctFromPriceAndChange(10, null)).toBeNull()
+
+    const holdings = [{ code: '2330', name: '台積電', qty: 1, cost: 10, type: '股票' }]
+    const tagged = tagDayQuotes(holdings, {
+      marketDate: '2026-12-23',
+      prices: { 2330: { price: 10.4, change: 0.4, asOf: '2026-12-23' } },
+    })
+    expect(buildQuoteDayReport(tagged)?.changes[0]?.changePct).toBeCloseTo(4, 10)
+
+    const fixed = buildFixedClosingChanges(
+      holdings,
+      { 2330: { close: 10.4, change: 0.4, asOf: '2026-12-23' } },
+      '2026-12-23'
+    )
+    expect(fixed.changes[0]?.changePct).toBeCloseTo(4, 10)
+
+    const note = buildFixedMarketNote({
+      kind: 'closing',
+      dataDate: '2026-12-23',
+      holdings,
+      closePrices: { 2330: { close: 10.4, change: 0.4, asOf: '2026-12-23' } },
+    })
+    const topMovers = note.blocks.find((b) => b.id === 'top-movers')
+    expect(topMovers?.rows?.[0]?.[2]).toBe('+4.0%')
+
+    // todayPriorityRanking derives dailyPct via calculateChangePctFromPriceAndChange when changePct is omitted
+    const ranked = rankTodayPriorities({
+      holdings: [
+        {
+          code: '2330',
+          name: '台積電',
+          qty: 1000,
+          cost: 100,
+          price: 106,
+          dayQuote: { day: '2026-12-23', current: true, price: 106, change: 6 },
+        },
+      ],
+      totalVal: 106000,
+      todayDay: '2026-12-23',
+    })
+    expect(ranked.items[0]?.kind).toBe('daily-move')
+    expect(ranked.items[0]?.evidence).toContain('6.00%')
   })
 })

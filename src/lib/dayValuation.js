@@ -381,6 +381,25 @@ export function calculateHoldingDayPnl(change, qty) {
 }
 
 /**
+ * Derive daily change % from current price and daily change by reversing previous close
+ * (`previousClose = price - change`). Returns `null` when either input is missing/non-numeric
+ * or the implied previous close is not positive. Does not round.
+ *
+ * @param {unknown} price
+ * @param {unknown} change
+ * @returns {number | null}
+ */
+export function calculateChangePctFromPriceAndChange(price, change) {
+  const parsedPrice = parseFormattedNumber(price)
+  const parsedChange = parseFormattedNumber(change)
+  if (parsedPrice == null || parsedChange == null) return null
+  const previousClose = parsedPrice - parsedChange
+  if (!(previousClose > 0)) return null
+  const pct = (parsedChange / previousClose) * 100
+  return pct === 0 ? 0 : pct
+}
+
+/**
  * Total up rows tagged by `tagDayQuotes`. Rows without a tag keep the price they carry.
  *
  * `missingPriceCount` / `unpricedHoldings` count every holding left out of the total, so the
@@ -507,13 +526,12 @@ export function buildQuoteDayReport(rows) {
     marketDate: quoted[0].dayQuote.day,
     changes: quoted.map((row) => {
       const { price, change } = row.dayQuote
-      const previousClose = price - change
       return {
         code: row.code,
         name: row.name,
         price,
         change,
-        changePct: previousClose > 0 ? (change / previousClose) * 100 : null,
+        changePct: calculateChangePctFromPriceAndChange(price, change),
         todayPnl: calculateHoldingDayPnl(change, row.qty),
       }
     }),

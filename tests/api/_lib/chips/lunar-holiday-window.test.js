@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createSourceResult } from '../../../../src/lib/dataAdapters/sourceAdapter.js'
 import {
   INSTITUTIONAL_WINDOW_DAYS,
-  collectTrailingTradingDates,
+  resolveInstitutionalTradingWindow,
 } from '../../../../src/lib/institutionalUnits.js'
 import { isTradingDay } from '../../../../src/lib/market.js'
 
@@ -324,13 +324,16 @@ describe('PD-95 L1 · 2026–2027 exhaustive trading-day window parity', () => {
     ])
   })
 
-  it('matches computeTrailingTradingDates and collectTrailingTradingDates on every 2026–2027 trading day', () => {
+  it('matches computeTrailingTradingDates and resolveInstitutionalTradingWindow on every 2026–2027 trading day', () => {
     const tradingDays = enumerateTradingDays('2026-01-01', '2027-12-31')
     const diffs = []
     for (const day of tradingDays) {
       const twseFive = computeTrailingTradingDates(day, INSTITUTIONAL_WINDOW_DAYS)
-      const sharedFive = collectTrailingTradingDates(day, INSTITUTIONAL_WINDOW_DAYS)
-        .slice()
+      const sharedFive = resolveInstitutionalTradingWindow(
+        [{ date: day }],
+        INSTITUTIONAL_WINDOW_DAYS
+      )
+        .expectedDates.slice()
         .reverse()
       if (JSON.stringify(twseFive) !== JSON.stringify(sharedFive)) {
         diffs.push({ day, twseFive, sharedFive })

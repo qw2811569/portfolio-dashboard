@@ -37,7 +37,7 @@ import {
 } from '../../../src/lib/chipsCoreWinner.js'
 import {
   INSTITUTIONAL_WINDOW_DAYS,
-  collectTrailingTradingDates,
+  resolveInstitutionalTradingWindow,
 } from '../../../src/lib/institutionalUnits.js'
 import { hasCalendarCoverage } from '../../../src/lib/twse-holidays.js'
 import { FOCUS_DIVERGENCE_MIN_POINTS } from './divergence.js'
@@ -136,7 +136,11 @@ export function computeStartDateForTrailingTradingWindow(
   }
   if (!hasCalendarCoverage(endIso)) return calendarStart
 
-  const tradingDates = collectTrailingTradingDates(endIso, minTradingDays)
+  // 借用五日窗那一份回推日期的規則，不另寫。天數不夠時回空陣列，退回日曆天。
+  const tradingDates = resolveInstitutionalTradingWindow(
+    [{ date: endIso }],
+    minTradingDays
+  ).expectedDates
   if (tradingDates.length < minTradingDays) return calendarStart
   const tradingStart = tradingDates[tradingDates.length - 1]
   if (!hasCalendarCoverage(tradingStart)) return calendarStart

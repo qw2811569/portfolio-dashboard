@@ -155,7 +155,7 @@ function parseIsoDateUtc(iso) {
  * @param {number} count
  * @returns {string[]}
  */
-// 暫留：只看上市（TWSE）、年表外照數，與 institutionalUnits.collectTrailingTradingDates 語意不同。
+// 暫留：只看上市（TWSE）、年表外照數，與 institutionalUnits.resolveInstitutionalTradingWindow 語意不同。
 export function computeTrailingTradingDates(endIso, count = 5) {
   // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
   const remaining = Math.max(0, Math.floor(Number(count) || 0))

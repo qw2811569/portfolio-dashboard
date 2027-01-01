@@ -1,5 +1,6 @@
 // @ts-check
 import { formatTaipeiDate } from '../../../src/lib/dataAdapters/twseOfficialUtils.js'
+import { chipsCoreApplicable } from '../../../src/lib/chipsCoreWinner.js'
 import { buildHoldingChipDomain, computeChipsWindowStartDate } from './build-record.js'
 
 const memo = new Map()
@@ -56,7 +57,7 @@ export async function readRetargetDay({ code, date, budget, build, isComplete, d
     // or storage effect. Each joined request owns its own wait/admission budget.
     if (budget.isExpired() || generation !== epoch || formatTaipeiDate(new Date()) !== today)
       return null
-    if (isComplete(row, code, date)) {
+    if (isComplete(row, code, date) && chipsCoreApplicable(row, domain)) {
       remember(key, row, today)
       failures.delete(key)
       return { row, terminal: 'retarget-live' }

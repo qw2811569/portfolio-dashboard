@@ -516,7 +516,7 @@ it('handles 2027-02-03 through 2027-02-11 without degrading on missing settlemen
   expect(reopenCalls.finmind).toEqual([])
 })
 
-it('still collects and caches shareholding rows published on settlement-only days', async () => {
+it('原本就對、不能弄壞: still collects and caches shareholding rows published on settlement-only days', async () => {
   const reopenCalls = providers({
     gaps: ['2027-02-04', '2027-02-05', '2027-02-08', '2027-02-09', '2027-02-10'],
   })
@@ -533,7 +533,7 @@ it('still collects and caches shareholding rows published on settlement-only day
   expect(read(dayFile('2027-02-03')).row.foreignShareRatio).toBe(2)
 })
 
-it('keeps a settlement-only row returned inside an already-needed FinMind recovery span', async () => {
+it('原本就對、不能弄壞: keeps a settlement-only row returned inside an already-needed FinMind recovery span', async () => {
   vi.setSystemTime(new Date('2027-02-11T22:00:00+08:00'))
   const calls = providers({
     gaps: ['2027-02-01', '2027-02-02', '2027-02-03', '2027-02-04', '2027-02-05', '2027-02-08', '2027-02-09', '2027-02-10', '2027-02-11'],

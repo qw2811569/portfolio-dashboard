@@ -15,6 +15,7 @@ import { isTradingDay } from '../../../../src/lib/market.js'
 const io = vi.hoisted(() => ({
   clock: 'jcv-runtime-utc-v1:11111111-1111-1111-1111-111111111111',
   stamp: '2026-01-01T00:00:00.000Z',
+  publicationReadiness: { listed: true, otc: true },
   instAllRows: new Map(),
   marginAllRows: new Map(),
   priceAllRows: new Map(),
@@ -42,7 +43,7 @@ vi.mock('../../../../api/_lib/twse-market-data.js', () => ({
 
 vi.mock('../../../../api/_lib/chips/publication-check.js', async (original) => ({
   ...(await original()),
-  readPublicationReadiness: async () => ({ listed: true, otc: true }),
+  readPublicationReadiness: async () => io.publicationReadiness,
 }))
 
 vi.mock('../../../../src/lib/dataAdapters/twseInstitutionalAdapter.js', () => ({
@@ -127,26 +128,27 @@ vi.mock('../../../../api/_lib/chips/focus-series.js', async (original) => {
 })
 
 import {
+  buildHoldingChipDomain,
   buildHoldingChipRecord,
   computeChipsPriceWindowStartDate,
   computeChipsWindowStartDate,
+  computeStartDateForTrailingTradingWindow,
   computeStartDateForTrailingWindow,
   PRICE_SANITY_CALENDAR_DAYS_BACK,
   recordHasUsableCoreSignals,
 } from '../../../../api/_lib/chips/build-record.js'
 import { computeFocusSeriesByPortfolio } from '../../../../api/_lib/chips/focus-cron.js'
 import {
-  createCoreBudget,
   isDayCompleteForRequest,
   resetDayBuildAttemptsForTest,
 } from '../../../../api/_lib/chips/holdings-day-reader.js'
-import { readRetargetDay } from '../../../../api/_lib/chips/retarget-day.js'
 import chipsOverviewHandler, {
   __internal as chipsOverviewInternal,
 } from '../../../../api/chips-overview.js'
 import {
   collectChipsSnapshots,
   computeTrailingTradingDates,
+  runCollectChipsJob,
 } from '../../../../api/cron/collect-chips.js'
 import { buildFinmindReconcileInput } from '../../../../scripts/chips-correctness-cron.mjs'
 
@@ -234,6 +236,7 @@ let tmpDir
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   resetDayBuildAttemptsForTest()
+  io.publicationReadiness = { listed: true, otc: true }
   io.instAllRows.clear()
   io.marginAllRows.clear()
   io.priceAllRows.clear()
@@ -336,7 +339,12 @@ describe('PD-95 L1 · 2026–2027 exhaustive trading-day window parity', () => {
     expect(diffs).toEqual([])
   })
 
-  it('falls back to 9 calendar days and normal incomplete-data path when the calendar lacks that year', async () => {
+  it('guards uncovered calendar years so missing holiday tables keep the pure calendar window', async () => {
+    // Removing hasCalendarCoverage(endIso) walks 5 weekdays back in uncovered 2028 to 2028-02-04.
+    expect(computeStartDateForTrailingTradingWindow('2028-02-10', 3, 5)).toBe('2028-02-07')
+    // Removing hasCalendarCoverage(tradingStart) walks out of 2021 into uncovered 2020-12-28.
+    expect(computeStartDateForTrailingTradingWindow('2021-01-04', 5, 5)).toBe('2020-12-30')
+
     const day = '2028-02-10'
     expect(computeChipsWindowStartDate(day)).toBe('2028-02-01')
     expect(computeChipsPriceWindowStartDate(day)).toBe('2028-01-27')
@@ -384,6 +392,7 @@ describe('PD-95 L1 · end-to-end collect-chips + chips-overview + reconcile on 2
       expect(summary.date).toBe(day)
       expect(summary.succeeded).toBe(1)
       expect(summary.failed).toBe(0)
+      expect(io.priceCalls.at(-1)?.startDate).toBe(computeChipsPriceWindowStartDate(day))
 
       const res = await callOverview({ portfolioId: 'me', codes: ['2330'], date: day })
       expect(res.statusCode).toBe(200)
@@ -458,44 +467,87 @@ describe('PD-95 L1 · end-to-end collect-chips + chips-overview + reconcile on 2
     }
   )
 
-  it('gives focus-cron 6 aligned trading days on 2027-02-11 using the shared price window', async () => {
+  it('wires runCollectChipsJob focus phase to the 6-trading-day price window on 2027-02-11 without precomputed priceStartDate', async () => {
+    const day = '2027-02-11'
+    const now = new Date(`${day}T22:00:00+08:00`)
+    vi.setSystemTime(now)
+    seedSeries('2330', '2027-01-15', '2027-02-11')
+
+    let capturedFocusStart = null
+    let patchedFocus = null
+    const jobResult = await runCollectChipsJob({
+      now,
+      date: day,
+      pauseMs: 0,
+      withCronLock: (_name, _opts, work) => work(),
+      markCronSuccessImpl: async () => {},
+      markCronFailureImpl: async () => {},
+      pruneSnapshots: async () => ({ deleted: [] }),
+      buildSectorFlow: async () => ({ rows: [] }),
+      logger: { info() {}, warn() {}, error() {} },
+      loadTrackedStocks: async () => ({
+        trackedStocks: [{ code: '2330', name: '台積電', type: '股票' }],
+        records: [
+          {
+            portfolioId: 'me',
+            trackedStocks: [{ code: '2330', name: '台積電', type: '股票' }],
+          },
+        ],
+        activePortfolioIds: ['me'],
+      }),
+      computeFocus: async (input) => {
+        capturedFocusStart = input.startDate
+        return computeFocusSeriesByPortfolio(input)
+      },
+      patchSnapshot: async (_date, fields) => {
+        if (fields.focusSeriesByPortfolio) patchedFocus = fields.focusSeriesByPortfolio
+      },
+    })
+
+    expect(jobResult.status).toBe(200)
+    expect(capturedFocusStart).toBe('2027-01-26')
+    expect(patchedFocus?.me).not.toBeNull()
+    expect(patchedFocus?.me.provenance.coverage.judged).toBe(1)
+  })
+
+  it('wires both buildHoldingChipDomain and buildHoldingChipRecord default priceStartDate on 2027-02-11', async () => {
     const day = '2027-02-11'
     vi.setSystemTime(new Date(`${day}T22:00:00+08:00`))
     seedSeries('2330', '2027-01-15', '2027-02-11')
 
-    const focusStart = computeChipsPriceWindowStartDate(day)
-    expect(focusStart).toBe('2027-01-26')
-
-    const instAll = io.instAllRows.get('2330')
-    const priceAll = io.priceAllRows.get('2330')
-    const result = await computeFocusSeriesByPortfolio({
-      portfolios: [{ portfolioId: 'me', stocks: [{ code: '2330', name: '台積電' }] }],
-      primaryPortfolioId: 'me',
-      snapshotDate: day,
-      startDate: focusStart,
-      generatedAt: `${day}T14:00:00.000Z`,
-      deps: {
-        fetchPriceSeries: async (_code, range) => ({
-          rows: priceAll.filter((r) => r.date >= range.startDate && r.date <= range.endDate),
-          error: null,
-        }),
-        fetchInstRows: async (_code, range) => ({
-          data: instAll.filter((r) => r.date >= range.startDate && r.date <= range.endDate),
-          provenance: { source: 'twse', freshness: 'live', fallbackReason: null },
-        }),
-        logger: { info() {}, warn() {} },
-      },
+    const domain = buildHoldingChipDomain('2330', {
+      date: day,
+      startDate: '2027-01-27',
+      endDate: day,
+      includePriceSanity: true,
     })
+    expect(domain.priceStartDate).toBe('2027-01-26')
 
-    expect(result.me).not.toBeNull()
-    expect(result.me.provenance.coverage.judged).toBe(1)
+    io.priceCalls.length = 0
+    const record = await buildHoldingChipRecord('2330', {
+      date: day,
+      startDate: '2027-01-27',
+      endDate: day,
+      includePriceSanity: true,
+    })
+    expect(io.priceCalls.at(-1)).toEqual({
+      code: '2330',
+      startDate: '2027-01-26',
+      endDate: day,
+    })
+    expect(record.coreBuild.domain.priceStartDate).toBe('2027-01-26')
+    expect(Number.isFinite(record.priceWindowDeltaPct)).toBe(true)
   })
 })
 
 describe('PD-95 L1 · four paths + reconcile agree on startDate', () => {
-  it.each(['2026-06-15', '2027-02-11', '2027-04-12'])(
-    'collect-chips, chips-overview, holdings-day-reader, retarget-day and reconcile agree on %s',
-    async (day) => {
+  it.each([
+    { day: '2026-06-15', nextDay: '2026-06-16' },
+    { day: '2027-02-11', nextDay: '2027-02-12' },
+    { day: '2027-04-12', nextDay: '2027-04-13' },
+  ])(
+    'collect-chips, chips-overview, holdings-day-reader, retarget-day and reconcile agree on $day',
+    async ({ day, nextDay }) => {
       const expected = computeChipsWindowStartDate(day)
       const now = new Date(`${day}T22:00:00+08:00`)
       vi.setSystemTime(now)
@@ -532,25 +584,36 @@ describe('PD-95 L1 · four paths + reconcile agree on startDate', () => {
       }
       expect(isDayCompleteForRequest(wrongStartRow, '2330', day)).toBe(false)
 
-      // 4) retarget-day path
-      let retargetRow = null
-      const retargeted = await readRetargetDay({
-        code: '2330',
-        date: day,
-        budget: createCoreBudget(Date.now()),
-        dispatch: (run) => run(),
-        build: async (code, targetDate) => {
-          retargetRow = await buildHoldingChipRecord(code, {
-            date: targetDate,
-            startDate: computeChipsWindowStartDate(targetDate),
-            endDate: targetDate,
-            includePriceSanity: true,
-          })
-          return retargetRow
-        },
-        isComplete: isDayCompleteForRequest,
-      })
-      expect(retargeted?.terminal).toBe('retarget-live')
+      // 4) retarget-day path exercised through the real chips-overview handler
+      //    when nextDay is unpublished and Phase E retargets back to `day`.
+      //    Remove any opportunistic snapshot written by step 2 first so Phase E
+      //    actually runs readRetargetDay instead of hitting disk.
+      resetDayBuildAttemptsForTest()
+      const retargetDir = await mkdtemp(path.join(os.tmpdir(), 'pd-lunar-retarget-'))
+      vi.stubEnv('STORAGE_LOCAL_DATA_DIR', retargetDir)
+      vi.setSystemTime(new Date(`${nextDay}T10:00:00+08:00`))
+      io.publicationReadiness = { listed: false, otc: false }
+      io.instCalls.length = 0
+      try {
+        const retarget1 = await callOverview({ portfolioId: 'me', codes: ['2330'], date: nextDay })
+        expect(retarget1.statusCode).toBe(200)
+        expect(retarget1.body.meta.sections.holdings.dayCompleteness.codes['2330'].terminal).toBe(
+          'retarget-live'
+        )
+        expect(retarget1.body.meta.sections.holdings.dayCompleteness.rowDays['2330']).toBe(day)
+        expect(retarget1.body.holdings[0].inst).toBe(1500)
+        const retargetStart = io.instCalls.find((c) => c.endDate === day)?.startDate
+
+        const retarget2 = await callOverview({ portfolioId: 'me', codes: ['2330'], date: nextDay })
+        expect(retarget2.statusCode).toBe(200)
+        expect(retarget2.body.meta.sections.holdings.dayCompleteness.codes['2330'].terminal).toBe(
+          'retarget-memo'
+        )
+        expect(retargetStart).toBe(expected)
+      } finally {
+        vi.stubEnv('STORAGE_LOCAL_DATA_DIR', tmpDir)
+        await rm(retargetDir, { recursive: true, force: true })
+      }
 
       // 5) chips-correctness-cron reconcile path
       const reconciled = await buildFinmindReconcileInput(
@@ -566,7 +629,6 @@ describe('PD-95 L1 · four paths + reconcile agree on startDate', () => {
       expect(collectStart).toBe(expected)
       expect(overviewStart).toBe(expected)
       expect(cronRow.coreBuild.domain.requestedStartDate).toBe(expected)
-      expect(retargetRow.coreBuild.domain.requestedStartDate).toBe(expected)
       expect(reconciled.stats.windowStart).toBe(expected)
     }
   )

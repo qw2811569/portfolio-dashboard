@@ -5,6 +5,7 @@ import {
   fetchMarginFromOfficial,
   fetchMarginWithFallback,
 } from '../../../src/lib/dataAdapters/twseMarginAdapter.js'
+import { aggregateMarginChangePct } from '../../../api/_lib/chips/aggregate.js'
 import { _resetMarginCacheForTest } from '../../../api/_lib/twse-market-data.js'
 import { _resetRetrySpacingForTest } from '../../../api/_lib/retry-with-backoff.js'
 
@@ -282,5 +283,104 @@ describe('twseMarginAdapter', () => {
     const rows = await pending
     expect(rows).toHaveLength(4)
     expect(rows.provenance).toMatchObject({ source: 'twse', freshness: 'live' })
+  })
+
+  it('G1: TWSE and TPEx margin adapters preserve null for missing/blank/dash fields, parse "1,080" as 1080, and keep genuine 0', async () => {
+    // TWSE listed: blank/'--' in buy/sell/repayment/offset stay null instead of turning into 0
+    const twseRow = [
+      '2330',
+      '台積電',
+      '--',
+      '',
+      '0',
+      '1,000',
+      '1,080',
+      '--',
+      '--',
+      '0',
+      '',
+      '0',
+      '0',
+      '--',
+      '--',
+      '',
+    ]
+    global.fetch = vi.fn().mockResolvedValue(mockJsonResponse(marginPayload('20260612', [twseRow])))
+    const listedRows = await fetchMarginFromOfficial('2330', {
+      startDate: '2026-06-12',
+      endDate: '2026-06-12',
+      market: 'listed',
+    })
+    expect(listedRows[0]).toMatchObject({
+      marginBuy: null,
+      marginSell: null,
+      marginCashRepayment: 0,
+      marginPrevBalance: 1000,
+      marginBalance: 1080,
+      marginLimit: null,
+      shortBuy: null,
+      shortSell: 0,
+      shortStockRepayment: null,
+      shortBalance: 0,
+      shortLimit: null,
+      offset: null,
+    })
+
+    // TPEx OTC: undefined, null, '', '—', '--' all become null; '1,080' -> 1080; '0' -> 0
+    for (const token of [undefined, null, '', '—', '--']) {
+      const tpexRow = [
+        '6488',
+        '環球晶',
+        '1,000',
+        token,
+        '0',
+        token,
+        token,
+        token,
+        token,
+        '1,080',
+        '0',
+        token,
+        '1,080',
+        token,
+        '0',
+        token,
+        token,
+        token,
+        token,
+        '',
+      ]
+      global.fetch = vi.fn().mockResolvedValue(
+        mockJsonResponse({
+          stat: 'ok',
+          tables: [{ date: '115/06/12', data: [tpexRow] }],
+        })
+      )
+      const otcRows = await fetchMarginFromOfficial('6488', {
+        startDate: '2026-06-12',
+        endDate: '2026-06-12',
+        market: 'otc',
+      })
+      expect(otcRows[0], `token=${String(token)}`).toMatchObject({
+        marginPrevBalance: 1000,
+        marginBuy: null,
+        marginSell: 0,
+        marginCashRepayment: null,
+        marginBalance: null,
+        marginLimit: 1080,
+        shortPrevBalance: 0,
+        shortSell: null,
+        shortBuy: 1080,
+        shortBalance: 0,
+        offset: null,
+      })
+      expect(
+        aggregateMarginChangePct(
+          [otcRows[0], { date: '2026-06-11', marginBalance: 1000 }],
+          2
+        ),
+        `token=${String(token)}`
+      ).toBeNull()
+    }
   })
 })

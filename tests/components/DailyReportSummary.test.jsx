@@ -3,6 +3,10 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DailyReportSummary } from '../../src/components/reports/DailyReportSummary.jsx'
+import { redactReportForAggregateOnly } from '../../src/lib/aggregateOnlyView.js'
+import { composeDailyReportRitual } from '../../src/lib/dailyReportComposer.js'
+import { normalizeDailyPrintPayload } from '../../src/lib/dailyPrintPayload.js'
+import { sanitizeDailyReportForHoldings } from '../../src/lib/dailyReportVisibility.js'
 import { C } from '../../src/theme.js'
 
 function buildReport(overrides = {}) {
@@ -403,6 +407,120 @@ describe('components/DailyReportSummary', () => {
       render(<DailyReportSummary report={report} expanded={false} onToggle={vi.fn()} />)
       expect(screen.getByText('無法計算（20 檔今日無報價，未計入）')).toBeInTheDocument()
       expect(screen.queryByText('+0')).not.toBeInTheDocument()
+    })
+
+    describe('PD-93 fix-1 M1 · composeDailyReportRitual → DailyReportSummary matches PDF', () => {
+      function makePricedChanges(count, { flat = false } = {}) {
+        return Array.from({ length: count }, (_, i) => ({
+          code: String(2300 + i),
+          name: `股${i}`,
+          change: flat ? 0 : 1,
+          changePct: flat ? 0 : 0.5,
+          todayPnl: flat ? 0 : 100,
+        }))
+      }
+      function makeUnquotedZeroChanges(count, start = 2400) {
+        return Array.from({ length: count }, (_, i) => ({
+          code: String(start + i),
+          name: `缺${i}`,
+          change: null,
+          changePct: null,
+          todayPnl: 0,
+        }))
+      }
+
+      function makeUsableReport(overrides = {}) {
+        return buildReport({
+          analysisStatus: 'succeeded',
+          aiInsight: '收盤分析完成。',
+          ...overrides,
+        })
+      }
+
+      it.each([
+        [
+          '20 all-missing legacy rows (change/changePct null, todayPnl: 0), filtered to unrelated holdings',
+          makeUsableReport({
+            totalTodayPnl: 0,
+            changes: makeUnquotedZeroChanges(20, 2300),
+          }),
+          [{ code: '9999', name: '其他' }],
+          '無法計算（20 檔今日無報價，未計入）',
+          null,
+          '20 檔今日無報價，未計入',
+        ],
+        [
+          '15 priced + 5 missing, current holdings only hold the 15 priced stocks',
+          makeUsableReport({
+            totalTodayPnl: 1700,
+            changes: [...makePricedChanges(15), ...makeUnquotedZeroChanges(5)],
+          }),
+          makePricedChanges(15).map((r) => ({ code: r.code, name: r.name })),
+          '+1,700（5 檔今日無報價，未計入）',
+          1700,
+          '5 檔今日無報價，未計入',
+        ],
+        [
+          '15 priced + 5 missing, current holdings only hold the 5 missing stocks',
+          makeUsableReport({
+            totalTodayPnl: 1700,
+            changes: [...makePricedChanges(15), ...makeUnquotedZeroChanges(5)],
+          }),
+          makeUnquotedZeroChanges(5).map((r) => ({ code: r.code, name: r.name })),
+          '+1,700（5 檔今日無報價，未計入）',
+          1700,
+          '5 檔今日無報價，未計入',
+        ],
+        [
+          '20 all-priced (genuine flats), filtered to subset',
+          makeUsableReport({
+            totalTodayPnl: 1700,
+            changes: [...makePricedChanges(15), ...makePricedChanges(5, { flat: true })],
+          }),
+          [{ code: '2300', name: '股0' }],
+          '+1,700',
+          1700,
+          '',
+        ],
+        [
+          'no counts and no changes',
+          makeUsableReport({
+            totalTodayPnl: 1700,
+            changes: undefined,
+          }),
+          [{ code: '2330', name: '台積電' }],
+          '+1,700（沒存幾檔沒報價）',
+          1700,
+          '沒存幾檔沒報價',
+        ],
+      ])('%s', (_label, rawReport, holdings, expectedSummary, expectedPdfPnl, expectedPdfNote) => {
+        const snapshot = structuredClone(rawReport)
+        const ritual = composeDailyReportRitual({
+          dailyReport: rawReport,
+          holdings,
+          selectedDate: rawReport.date,
+        })
+        const pdfPayload = normalizeDailyPrintPayload({ dailyReport: rawReport, holdings })
+        render(<DailyReportSummary report={ritual.report} expanded={false} onToggle={vi.fn()} />)
+        expect(screen.getByText(expectedSummary)).toBeInTheDocument()
+        expect(pdfPayload.totalTodayPnl).toBe(expectedPdfPnl)
+        expect(pdfPayload.todayPnlCoverageNote).toBe(expectedPdfNote)
+        expect(rawReport).toEqual(snapshot)
+      })
+
+      it('preserves coverage counts after redactReportForAggregateOnly without leaking stock codes', () => {
+        const rawReport = buildReport({
+          totalTodayPnl: 1700,
+          changes: [...makePricedChanges(15), ...makeUnquotedZeroChanges(5)],
+        })
+        const holdings = [{ code: '2400', name: '缺0' }]
+        const sanitized = sanitizeDailyReportForHoldings(rawReport, holdings)
+        const redacted = redactReportForAggregateOnly(sanitized)
+        render(<DailyReportSummary report={redacted} expanded={false} onToggle={vi.fn()} />)
+        expect(screen.getByText('+1,700（5 檔今日無報價，未計入）')).toBeInTheDocument()
+        expect(document.body.textContent || '').not.toContain('2300')
+        expect(document.body.textContent || '').not.toContain('2400')
+      })
     })
   })
 })

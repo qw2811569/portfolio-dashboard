@@ -847,7 +847,8 @@ function buildRetailPortfolioContext({
 
     weightsByHolding.set(holding, weight)
     if (weight != null) {
-      weightsByCode.set(code, (weightsByCode.get(code) || 0) + weight)
+      const prevCodeWeight = weightsByCode.get(code)
+      weightsByCode.set(code, prevCodeWeight != null ? prevCodeWeight + weight : weight)
       sectorWeights.set(sectorLabel, (sectorWeights.get(sectorLabel) || 0) + weight)
     } else if (!weightsByCode.has(code)) {
       weightsByCode.set(code, null)

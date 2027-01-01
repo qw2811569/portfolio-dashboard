@@ -919,7 +919,8 @@ function quotedHoldingMarketValue(holding) {
     if (dayPrice == null || !(dayPrice > 0)) return null
     const confirmedQty = resolveConfirmedHoldingQty(holding)
     if (confirmedQty == null) return null
-    return confirmedQty <= 0 ? 0 : calculateHoldingMarketValue(dayPrice, confirmedQty)
+    if (confirmedQty <= 0) return 0
+    return calculateHoldingMarketValue(dayPrice, confirmedQty)
   }
   return holdingMarketValue(holding)
 }

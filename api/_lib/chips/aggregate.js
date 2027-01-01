@@ -12,8 +12,13 @@
  */
 
 import { toNullableNumber } from '../../../src/lib/numericUtils.js'
+import {
+  INSTITUTIONAL_WINDOW_DAYS,
+  resolveInstitutionalTradingWindow,
+  sumInstitutionalWindowEntries,
+} from '../../../src/lib/institutionalUnits.js'
 
-const TRAILING_INST_DAYS = 5
+const TRAILING_INST_DAYS = INSTITUTIONAL_WINDOW_DAYS
 const TRAILING_MARGIN_DAYS = 5
 const TRAILING_BIG_WEEKS = 3
 
@@ -35,6 +40,16 @@ function readInvestmentNet(row) {
 
 function readDealerNet(row) {
   return toNullableNumber(row?.dealer ?? row?.Dealer_self ?? row?.Dealer_Hedging ?? row?.dealerNet)
+}
+
+function readInstitutionalTotalNet(row) {
+  const explicitTotal = toNullableNumber(row?.total)
+  if (explicitTotal != null) return explicitTotal
+  const foreign = readForeignNet(row)
+  const investment = readInvestmentNet(row)
+  const dealer = readDealerNet(row)
+  if (foreign == null || investment == null || dealer == null) return null
+  return foreign + investment + dealer
 }
 
 function sortDatedRowsDesc(rows) {
@@ -107,29 +122,17 @@ export function aggregateInstitutionalNet(rows, days = TRAILING_INST_DAYS) {
  * @returns {{ foreign: number | null, investment: number | null, dealer: number | null, total: number | null } | null}
  */
 export function aggregateInstitutionalBreakdown(rows, days = TRAILING_INST_DAYS) {
-  if (!Array.isArray(rows) || rows.length === 0) return null
-  const sorted = sortDatedRowsDesc(rows)
-  if (sorted.length === 0) return null
-  const recent = sorted.slice(0, days)
-  /** @type {{ foreign: number | null, investment: number | null, dealer: number | null }} */
-  const sums = { foreign: 0, investment: 0, dealer: 0 }
-  // An actor's window sum survives only while that actor is known on every row.
-  const addKnown = (/** @type {number | null} */ sum, /** @type {number | null} */ value) =>
-    sum == null || value == null ? null : sum + value
-  for (const row of recent) {
-    sums.foreign = addKnown(sums.foreign, readForeignNet(row))
-    sums.investment = addKnown(sums.investment, readInvestmentNet(row))
-    sums.dealer = addKnown(sums.dealer, readDealerNet(row))
-  }
-  const total =
-    sums.foreign == null || sums.investment == null || sums.dealer == null
-      ? null
-      : sums.foreign + sums.investment + sums.dealer
-  if (sums.foreign == null && sums.investment == null && sums.dealer == null) return null
+  const window = resolveInstitutionalTradingWindow(rows, days)
+  if (window.expectedDates.length === 0 || window.missingDates.length > 0) return null
+  const foreign = sumInstitutionalWindowEntries(window, readForeignNet)
+  const investment = sumInstitutionalWindowEntries(window, readInvestmentNet)
+  const dealer = sumInstitutionalWindowEntries(window, readDealerNet)
+  const total = sumInstitutionalWindowEntries(window, readInstitutionalTotalNet)
+  if (foreign == null && investment == null && dealer == null && total == null) return null
   return {
-    foreign: sums.foreign == null ? null : sums.foreign / 1000,
-    investment: sums.investment == null ? null : sums.investment / 1000,
-    dealer: sums.dealer == null ? null : sums.dealer / 1000,
+    foreign: foreign == null ? null : foreign / 1000,
+    investment: investment == null ? null : investment / 1000,
+    dealer: dealer == null ? null : dealer / 1000,
     total: total == null ? null : total / 1000,
   }
 }
@@ -199,10 +202,8 @@ export function aggregateMarginChangePct(rows, days = TRAILING_MARGIN_DAYS) {
  * @returns {string[]} newest→oldest ISO dates (≤ days)
  */
 export function institutionalWindowDates(rows, days = TRAILING_INST_DAYS) {
-  if (!Array.isArray(rows) || rows.length === 0) return []
-  return sortDatedRowsDesc(rows)
-    .slice(0, days)
-    .map((r) => String(r.date || r.Date))
+  const window = resolveInstitutionalTradingWindow(rows, days)
+  return window.entries.filter((entry) => entry.row != null).map((entry) => entry.date)
 }
 
 /**

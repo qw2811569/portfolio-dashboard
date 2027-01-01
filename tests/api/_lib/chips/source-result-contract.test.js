@@ -23,7 +23,17 @@ import {
 } from '../../../../api/_lib/chips/build-record.js'
 import { collectChipsSnapshots } from '../../../../api/cron/collect-chips.js'
 
-const dates = ['2026-06-01', '2026-06-02', '2026-06-03', '2026-06-04', '2026-06-05', '2026-06-06']
+const dates = ['2026-06-01', '2026-06-02', '2026-06-03', '2026-06-04', '2026-06-05', '2026-06-08']
+const calendarDates = [
+  '2026-06-01',
+  '2026-06-02',
+  '2026-06-03',
+  '2026-06-04',
+  '2026-06-05',
+  '2026-06-06',
+  '2026-06-07',
+  '2026-06-08',
+]
 const options = {
   date: dates[5],
   startDate: dates[0],
@@ -156,7 +166,7 @@ describe('F2 real wrapper → builder → persisted snapshot', () => {
       errors: [{ date: dates[0], reason: 'shape-mismatch' }],
       rangeCoverage: {
         source: 'twse',
-        requestedDays: dates,
+        requestedDays: calendarDates,
         failed: [dates[0]],
         stopReason: 'failfast',
       },
@@ -290,7 +300,9 @@ describe('F2 real wrapper → builder → persisted snapshot', () => {
           const url = new URL(String(input))
           return `${url.pathname} ${url.searchParams.get('date')}`
         })
-      ).toEqual(dates.map((date) => `/www/zh-tw/insti/dailyTrade ${date.replaceAll('-', '/')}`))
+      ).toEqual(
+        calendarDates.map((date) => `/www/zh-tw/insti/dailyTrade ${date.replaceAll('-', '/')}`)
+      )
       expect(record.sources.institutional).toMatchObject({
         status: 'failed',
         fallbackReason: 'twse-partial',

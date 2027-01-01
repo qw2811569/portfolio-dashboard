@@ -13,21 +13,21 @@ import {
 } from '../../../../api/_lib/chips/aggregate.js'
 
 describe('window-date helpers (cross-source reconcile window membership)', () => {
-  it('institutionalWindowDates: the dates of the most-recent ≤5 rows, newest→oldest', () => {
+  it('institutionalWindowDates: the dates of the most-recent ≤5 trading days, newest→oldest', () => {
     const rows = [
       '2026-06-12',
       '2026-06-18',
-      '2026-06-13',
+      '2026-06-15',
       '2026-06-16',
       '2026-06-17',
       '2026-06-11',
     ].map((date) => ({ date, foreign: 1 }))
-    // 6 rows → slice top 5 by date desc; oldest (06-11) excluded.
+    // 6 rows → 5 trading days ending 06-18; oldest (06-11) excluded.
     expect(institutionalWindowDates(rows)).toEqual([
       '2026-06-18',
       '2026-06-17',
       '2026-06-16',
-      '2026-06-13',
+      '2026-06-15',
       '2026-06-12',
     ])
     expect(institutionalWindowDates([])).toEqual([])
@@ -63,8 +63,8 @@ describe('aggregateInstitutionalNet · returns 張 (lots)', () => {
       { date: '2026-06-10', foreign: 1_000_000, investment: 200_000, dealer: 50_000 },
       { date: '2026-06-09', foreign: 800_000, investment: 100_000, dealer: 30_000 },
       { date: '2026-06-08', foreign: -200_000, investment: 50_000, dealer: 10_000 },
-      { date: '2026-06-07', foreign: 500_000, investment: 0, dealer: 0 },
-      { date: '2026-06-06', foreign: 300_000, investment: 100_000, dealer: 20_000 },
+      { date: '2026-06-05', foreign: 500_000, investment: 0, dealer: 0 },
+      { date: '2026-06-04', foreign: 300_000, investment: 100_000, dealer: 20_000 },
     ]
     // Sum of 股: 2,960,000 → 張: 2960
     expect(aggregateInstitutionalNet(rows)).toBe(2960)
@@ -83,6 +83,24 @@ describe('aggregateInstitutionalNet · returns 張 (lots)', () => {
         Foreign_Investor: 200_000,
         Investment_Trust: 50_000,
         Dealer_self: 10_000,
+      },
+      {
+        date: '2026-06-08',
+        Foreign_Investor: 0,
+        Investment_Trust: 0,
+        Dealer_self: 0,
+      },
+      {
+        date: '2026-06-05',
+        Foreign_Investor: 0,
+        Investment_Trust: 0,
+        Dealer_self: 0,
+      },
+      {
+        date: '2026-06-04',
+        Foreign_Investor: 0,
+        Investment_Trust: 0,
+        Dealer_self: 0,
       },
     ]
     // 1,410,000 股 → 1410 張
@@ -118,8 +136,8 @@ describe('aggregateInstitutionalNet · returns 張 (lots)', () => {
       { date: '2025-01-01', foreign: 99_999_000, investment: 0, dealer: 0 }, // way older
       { date: '2026-06-09', foreign: 200_000, investment: 0, dealer: 0 },
       { date: '2026-06-08', foreign: 300_000, investment: 0, dealer: 0 },
-      { date: '2026-06-07', foreign: 400_000, investment: 0, dealer: 0 },
-      { date: '2026-06-06', foreign: 500_000, investment: 0, dealer: 0 },
+      { date: '2026-06-05', foreign: 400_000, investment: 0, dealer: 0 },
+      { date: '2026-06-04', foreign: 500_000, investment: 0, dealer: 0 },
     ]
     // 5 latest: 1,500,000 股 → 1500 張 (excludes the 99,999,000 from 2025)
     expect(aggregateInstitutionalNet(rows)).toBe(1500)
@@ -173,8 +191,8 @@ describe('aggregateInstitutionalBreakdown · actor split in 張', () => {
       { date: '2026-06-10', foreign: 1_000_000, investment: 200_000, dealer: 50_000 },
       { date: '2026-06-09', foreign: 800_000, investment: 100_000, dealer: 30_000 },
       { date: '2026-06-08', foreign: -200_000, investment: 50_000, dealer: 10_000 },
-      { date: '2026-06-07', foreign: 500_000, investment: 0, dealer: 0 },
-      { date: '2026-06-06', foreign: 300_000, investment: 100_000, dealer: 20_000 },
+      { date: '2026-06-05', foreign: 500_000, investment: 0, dealer: 0 },
+      { date: '2026-06-04', foreign: 300_000, investment: 100_000, dealer: 20_000 },
       { date: '2025-01-01', foreign: 99_999_000, investment: 99_999_000, dealer: 99_999_000 },
     ]
     const breakdown = aggregateInstitutionalBreakdown(rows)
@@ -191,6 +209,9 @@ describe('aggregateInstitutionalBreakdown · actor split in 張', () => {
     const rows = [
       { date: '2026-06-10', investment: 1_000_000 },
       { date: '2026-06-09', investment: 500_000 },
+      { date: '2026-06-08', investment: 0 },
+      { date: '2026-06-05', investment: 0 },
+      { date: '2026-06-04', investment: 0 },
     ]
     const breakdown = aggregateInstitutionalBreakdown(rows)
     expect(breakdown).toEqual({
@@ -215,6 +236,24 @@ describe('aggregateInstitutionalBreakdown · actor split in 張', () => {
         Foreign_Investor: 2_000_000,
         Investment_Trust: 100_000,
         Dealer_Hedging: 20_000,
+      },
+      {
+        Date: '2026-06-10',
+        Foreign_Investor: 0,
+        Investment_Trust: 0,
+        Dealer_Hedging: 0,
+      },
+      {
+        Date: '2026-06-09',
+        Foreign_Investor: 0,
+        Investment_Trust: 0,
+        Dealer_Hedging: 0,
+      },
+      {
+        Date: '2026-06-08',
+        Foreign_Investor: 0,
+        Investment_Trust: 0,
+        Dealer_Hedging: 0,
       },
     ]
     const breakdown = aggregateInstitutionalBreakdown(rows)
@@ -444,5 +483,104 @@ describe('latestRowDate · per-metric asOf', () => {
     expect(
       latestRowDate([{ date: '2026-01-01' }, { date: '2025-12-31' }, { date: '2025-06-30' }])
     ).toBe('2026-01-01')
+  })
+})
+
+describe('PD-92 chips aggregate 5 trading-day window contract', () => {
+  const COMPLETE_5D_ROWS = [
+    { date: '2026-11-12', foreign: 1_000_000, investment: 200_000, dealer: -50_000 },
+    { date: '2026-11-11', foreign: -300_000, investment: 100_000, dealer: 20_000 },
+    { date: '2026-11-10', foreign: 500_000, investment: 0, dealer: 0 },
+    { date: '2026-11-09', foreign: 200_000, investment: 50_000, dealer: 10_000 },
+    { date: '2026-11-06', foreign: -100_000, investment: 150_000, dealer: -30_000 },
+  ]
+
+  it('test 1: complete 5 trading days match exact pre-fix outputs', () => {
+    expect(institutionalWindowDates(COMPLETE_5D_ROWS)).toEqual([
+      '2026-11-12',
+      '2026-11-11',
+      '2026-11-10',
+      '2026-11-09',
+      '2026-11-06',
+    ])
+    expect(aggregateInstitutionalBreakdown(COMPLETE_5D_ROWS)).toEqual({
+      foreign: 1300,
+      investment: 500,
+      dealer: -50,
+      total: 1750,
+    })
+    expect(aggregateInstitutionalNet(COMPLETE_5D_ROWS)).toBe(1750)
+  })
+
+  it('test 2: missing interior 11/06 (with 11/05 present) returns null and omits 11/05 from windowDates', () => {
+    const rows = [
+      ...COMPLETE_5D_ROWS.slice(0, 4),
+      { date: '2026-11-05', foreign: 9_000_000, investment: 9_000_000, dealer: 9_000_000 },
+    ]
+    expect(institutionalWindowDates(rows)).toEqual([
+      '2026-11-12',
+      '2026-11-11',
+      '2026-11-10',
+      '2026-11-09',
+    ])
+    expect(aggregateInstitutionalNet(rows)).toBeNull()
+    expect(aggregateInstitutionalBreakdown(rows)).toBeNull()
+  })
+
+  it('test 3 & 4: official total is honored when one actor is blank; without total it is null', () => {
+    const withTotal = COMPLETE_5D_ROWS.map((row) =>
+      row.date === '2026-11-06'
+        ? { date: '2026-11-06', foreign: null, investment: 150_000, dealer: -30_000, total: 20_000 }
+        : row
+    )
+    expect(aggregateInstitutionalBreakdown(withTotal)).toEqual({
+      foreign: null,
+      investment: 500,
+      dealer: -50,
+      total: 1750,
+    })
+    expect(aggregateInstitutionalNet(withTotal)).toBe(1750)
+
+    const withoutTotal = COMPLETE_5D_ROWS.map((row) =>
+      row.date === '2026-11-06' ? { ...row, foreign: '' } : row
+    )
+    expect(aggregateInstitutionalBreakdown(withoutTotal)).toEqual({
+      foreign: null,
+      investment: 500,
+      dealer: -50,
+      total: null,
+    })
+    expect(aggregateInstitutionalNet(withoutTotal)).toBeNull()
+  })
+
+  it('test 5 & 7: cross-year skips 2027-01-01, shuffled input and duplicate day handled properly', () => {
+    const nyRows = [
+      { date: '2026-12-29', foreign: 400_000, investment: 0, dealer: 0 },
+      { date: '2027-01-04', foreign: 100_000, investment: 0, dealer: 0 },
+      { date: '2026-12-28', foreign: 500_000, investment: 0, dealer: 0 },
+      { date: '2026-12-31', foreign: 200_000, investment: 0, dealer: 0 },
+      { date: '2026-12-30', foreign: 300_000, investment: 0, dealer: 0 },
+    ]
+    expect(institutionalWindowDates(nyRows)).toEqual([
+      '2027-01-04',
+      '2026-12-31',
+      '2026-12-30',
+      '2026-12-29',
+      '2026-12-28',
+    ])
+    expect(aggregateInstitutionalNet(nyRows)).toBe(1500)
+
+    const withDup = [
+      ...COMPLETE_5D_ROWS,
+      { date: '2026-11-10', foreign: 1, investment: 2, dealer: 3 },
+    ]
+    expect(institutionalWindowDates(withDup)).toEqual([
+      '2026-11-12',
+      '2026-11-11',
+      '2026-11-09',
+      '2026-11-06',
+    ])
+    expect(aggregateInstitutionalNet(withDup)).toBeNull()
+    expect(aggregateInstitutionalBreakdown(withDup)).toBeNull()
   })
 })

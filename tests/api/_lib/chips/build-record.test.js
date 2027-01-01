@@ -643,8 +643,8 @@ describe('buildHoldingChipRecord · status classification + verdict pipeline', (
         { date: '2026-06-10', foreign: 1_000_000, investment: 100_000, dealer: 20_000 },
         { date: '2026-06-09', foreign: 800_000, investment: 100_000, dealer: 30_000 },
         { date: '2026-06-08', foreign: 500_000, investment: 0, dealer: 0 },
-        { date: '2026-06-07', foreign: 400_000, investment: 50_000, dealer: 10_000 },
-        { date: '2026-06-06', foreign: 300_000, investment: 100_000, dealer: 20_000 },
+        { date: '2026-06-05', foreign: 400_000, investment: 50_000, dealer: 10_000 },
+        { date: '2026-06-04', foreign: 300_000, investment: 100_000, dealer: 20_000 },
       ],
     })
     marginAdapterMock.fetchMarginFromOfficialSourceResult.mockResolvedValue({
@@ -652,8 +652,8 @@ describe('buildHoldingChipRecord · status classification + verdict pipeline', (
         { date: '2026-06-10', marginBalance: 9700 },
         { date: '2026-06-09', marginBalance: 9750 },
         { date: '2026-06-08', marginBalance: 9800 },
-        { date: '2026-06-07', marginBalance: 9900 },
-        { date: '2026-06-06', marginBalance: 10000 },
+        { date: '2026-06-05', marginBalance: 9900 },
+        { date: '2026-06-04', marginBalance: 10000 },
       ],
     })
     tdccAdapterMock.getTdccHoldingRowsForStock.mockResolvedValue(
@@ -746,6 +746,8 @@ describe('buildHoldingChipRecord · status classification + verdict pipeline', (
         { date: '2026-06-10', foreign: null, investment: 1_000_000, dealer: null },
         { date: '2026-06-09', foreign: null, investment: 800_000, dealer: null },
         { date: '2026-06-08', foreign: null, investment: 700_000, dealer: null },
+        { date: '2026-06-05', foreign: null, investment: 0, dealer: null },
+        { date: '2026-06-04', foreign: null, investment: 0, dealer: null },
       ],
     })
     marginAdapterMock.fetchMarginFromOfficialSourceResult.mockResolvedValue({
@@ -786,6 +788,8 @@ describe('buildHoldingChipRecord · status classification + verdict pipeline', (
         { date: '2026-06-10', foreign: 0, investment: 1_000_000, dealer: 0 },
         { date: '2026-06-09', foreign: 0, investment: 800_000, dealer: 0 },
         { date: '2026-06-08', foreign: 0, investment: 700_000, dealer: 0 },
+        { date: '2026-06-05', foreign: 0, investment: 0, dealer: 0 },
+        { date: '2026-06-04', foreign: 0, investment: 0, dealer: 0 },
       ],
       provenance: { source: 'twse', freshness: 'live', fetchedAt: '2026-06-10T10:00:00Z' },
     })
@@ -841,7 +845,13 @@ describe('buildHoldingChipRecord · status classification + verdict pipeline', (
 
   it('status="partial" when TDCC adapter throws (not returns null) but others work', async () => {
     instAdapterMock.fetchInstitutionalFromOfficialSourceResult.mockResolvedValue({
-      data: [{ date: '2026-06-10', foreign: 1000, investment: 0, dealer: 0 }],
+      data: [
+        { date: '2026-06-10', foreign: 1000, investment: 0, dealer: 0 },
+        { date: '2026-06-09', foreign: 0, investment: 0, dealer: 0 },
+        { date: '2026-06-08', foreign: 0, investment: 0, dealer: 0 },
+        { date: '2026-06-05', foreign: 0, investment: 0, dealer: 0 },
+        { date: '2026-06-04', foreign: 0, investment: 0, dealer: 0 },
+      ],
     })
     marginAdapterMock.fetchMarginFromOfficialSourceResult.mockResolvedValue({
       data: [
@@ -938,8 +948,8 @@ describe('buildHoldingChipRecord · status classification + verdict pipeline', (
         { date: '2026-06-10', foreign: -400_000, investment: 0, dealer: 0 },
         { date: '2026-06-09', foreign: -400_000, investment: 0, dealer: 0 },
         { date: '2026-06-08', foreign: -400_000, investment: 0, dealer: 0 },
-        { date: '2026-06-07', foreign: -400_000, investment: 0, dealer: 0 },
-        { date: '2026-06-06', foreign: -400_000, investment: 0, dealer: 0 },
+        { date: '2026-06-05', foreign: -400_000, investment: 0, dealer: 0 },
+        { date: '2026-06-04', foreign: -400_000, investment: 0, dealer: 0 },
       ],
     })
     marginAdapterMock.fetchMarginFromOfficialSourceResult.mockResolvedValue({

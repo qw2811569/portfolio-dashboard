@@ -465,8 +465,15 @@ it('exits after writing a fixed calendar even with the API cache loaded', () => 
         })
       }
       if (href.includes('exDailyQ')) {
+        const parsed = new URL(href)
+        const toCompact = (raw) => {
+          const [y, m, d] = String(raw || '').split('/')
+          return `${parseInt(y, 10) + 1911}${m}${d}`
+        }
+        const dateRange = `${toCompact(parsed.searchParams.get('startDate'))}~${toCompact(parsed.searchParams.get('endDate'))}`
         return new Response(
           JSON.stringify({
+            date: dateRange,
             stat: 'ok',
             tables: [
               {

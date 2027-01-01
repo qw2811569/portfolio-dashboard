@@ -110,7 +110,14 @@ describe('E7 daily 16:10 meeting event persistence', () => {
         return { ok: true, status: 200, text: async () => body, json: async () => JSON.parse(body) }
       }
       if (url.includes('exDailyQ')) {
+        const parsed = new URL(url)
+        const toCompact = (raw) => {
+          const [y, m, d] = String(raw || '').split('/')
+          return `${parseInt(y, 10) + 1911}${m}${d}`
+        }
+        const dateRange = `${toCompact(parsed.searchParams.get('startDate'))}~${toCompact(parsed.searchParams.get('endDate'))}`
         const body = JSON.stringify({
+          date: dateRange,
           stat: 'ok',
           tables: [
             {

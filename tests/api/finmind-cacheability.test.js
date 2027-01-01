@@ -580,6 +580,7 @@ it('PD-102 T5: writes server cache payload atomically via writeJsonFile without 
   installHttp('price')
   const writeJsonCalls = []
   let failNextWrite = false
+  let injectedFailureConsumed = false
   vi.doMock('../../api/_lib/local-json-store.js', async (importOriginal) => {
     const actual = await importOriginal()
     return {
@@ -588,6 +589,7 @@ it('PD-102 T5: writes server cache payload atomically via writeJsonFile without 
         writeJsonCalls.push(args)
         if (failNextWrite) {
           failNextWrite = false
+          injectedFailureConsumed = true
           throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' })
         }
         return actual.writeJsonFile(...args)
@@ -616,11 +618,17 @@ it('PD-102 T5: writes server cache payload atomically via writeJsonFile without 
     const validContent = await readFile(filename, 'utf8')
     expect(JSON.parse(validContent).payload.code).toBe('2330')
 
-    // Simulated interrupted write fails without truncating the previously persisted valid file
+    // Expire the server cache TTL (8 days > stale window) so the second request really
+    // re-fetches from upstream and invokes writeJsonFile on the same file, then fails mid-write.
     failNextWrite = true
+    vi.setSystemTime(new Date(Date.parse(NOW) + 8 * 24 * 60 * 60 * 1000))
     await rm(path.join(cacheDir, 'day'), { recursive: true })
+    const callsBefore = calls.length
     await reloadHandler()
-    await request('price', END)
+    const second = await request('price', END)
+    expect(second.cacheHit).not.toBe(true)
+    expect(calls.length).toBeGreaterThan(callsBefore)
+    expect(injectedFailureConsumed).toBe(true)
     expect(await readFile(filename, 'utf8')).toBe(validContent)
   } finally {
     vi.doUnmock('../../api/_lib/local-json-store.js')

@@ -263,7 +263,7 @@ describe('PD-102 T1: collect-daily-events ex-rights & cursor honesty', () => {
     }
   })
 
-  it('succeeds when both TWSE and TPEX honestly report empty ex-rights (no data that day)', async () => {
+  it('succeeds when both TWSE and TPEX honestly report empty ex-rights (no data that day)（原本就對、不能弄壞）', async () => {
     installFetch({ twseExMode: 'empty', tpexExMode: 'empty' })
     const exitCode = await runCron(['collect-daily-events'], { now, execute: executeJob })
     expect(exitCode).toBe(0)
@@ -287,7 +287,7 @@ describe('PD-102 T1: collect-daily-events ex-rights & cursor honesty', () => {
     )
   })
 
-  it('skips cleanly (exit 0) on 2027-01-01 market holiday', async () => {
+  it('skips cleanly (exit 0) on 2027-01-01 market holiday（原本就對、不能弄壞）', async () => {
     vi.setSystemTime(holidayNow)
     installFetch({ twseExMode: 'fail', tpexExMode: 'fail' })
     const reports = []
@@ -462,7 +462,7 @@ describe('PD-102 T2: benchmark-lane-verify raw fetch & alert-state honesty', () 
     }
   })
 
-  it('succeeds (exit 0) on 2027-01-01 market holiday when raw prices are reachable', async () => {
+  it('succeeds (exit 0) on 2027-01-01 market holiday when raw prices are reachable（原本就對、不能弄壞）', async () => {
     vi.setSystemTime(holidayNow)
     installFinmindPriceFetch({ fail: false })
     const exitCode = await runCron(['benchmark-lane-verify'], {
@@ -719,7 +719,7 @@ describe('PD-102 T3: chips-correctness-gate missing snapshot & reconcile honesty
     }
   })
 
-  it('does not fail on 2027-01-01 market holiday (run-cron skip and direct cron closed-day success)', async () => {
+  it('does not fail on 2027-01-01 market holiday (run-cron skip and direct cron closed-day success)（原本就對、不能弄壞）', async () => {
     vi.setSystemTime(holidayNow)
     const reports = []
     expect(
@@ -843,7 +843,7 @@ describe('PD-102 T6: finmind-health failure marker replaces stale healthy and re
     }
   })
 
-  it('succeeds (exit 0) on 2027-01-01 market holiday', async () => {
+  it('succeeds (exit 0) on 2027-01-01 market holiday（原本就對、不能弄壞）', async () => {
     vi.setSystemTime(holidayNow)
     installUserInfoFetch({ fail: false })
     expect(await runCron(['finmind-health'], { now: holidayNow, execute: executeJob })).toBe(0)

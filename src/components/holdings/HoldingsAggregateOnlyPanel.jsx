@@ -11,6 +11,7 @@ import {
 } from '../../lib/dayValuation.js'
 import { resolveHoldingGlanceMetric } from '../../lib/holdingsGlanceMetrics.js'
 import {
+  calculateHoldingCostBasis,
   calculateHoldingMarketValue,
   calculateHoldingUnrealizedPnl,
 } from '../../lib/holdingMath.js'
@@ -99,7 +100,7 @@ export function computeHoldingsAggregate(holdings, options = {}) {
     // Explicit zero `value` is preserved; only null (missing) falls
     // through to the canonical market-value derivation.
     const resolvedValue = value != null ? value : calculateHoldingMarketValue(price, qty)
-    const resolvedCost = qty * cost
+    const resolvedCost = calculateHoldingCostBasis(cost, qty)
     const metric = useTodayMetrics
       ? resolveHoldingGlanceMetric(h0, dailyReport, 'today')
       : resolveHoldingGlanceMetric(h0, dailyReport, 'cumulative')

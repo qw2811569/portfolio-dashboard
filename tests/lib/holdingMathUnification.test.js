@@ -1,6 +1,7 @@
 // @ts-check
 import { describe, expect, it } from 'vitest'
 import {
+  calculateHoldingCostBasis,
   calculateHoldingMarketValue,
   calculateHoldingReturnPct,
   calculateHoldingUnrealizedPnl,
@@ -284,5 +285,25 @@ describe('PD-98 Rule 3: single-holding return pct canonicalization', () => {
     })
     expect(commaSummary.gainPct).toBeCloseTo(8, 10)
     expect(computePricePositionSummary({ cost: 0, currentPrice: 4, targetPrice: null }).gainPct).toBeNull()
+  })
+})
+
+describe('PD-98 Rule 4: holding cost basis canonicalization', () => {
+  it('routes HoldingsAggregateOnlyPanel cost basis through calculateHoldingCostBasis across boundaries', () => {
+    expect(calculateHoldingCostBasis(10.4, 1)).toBeCloseTo(10.4, 10)
+    expect(calculateHoldingCostBasis(0, 1000)).toBe(0)
+    expect(calculateHoldingCostBasis(null, 1000)).toBe(0)
+    expect(calculateHoldingCostBasis(100, null)).toBe(0)
+    expect(calculateHoldingCostBasis('1,080', '1,000')).toBe(1080000)
+    expect(calculateHoldingCostBasis(0.4, 500)).toBeCloseTo(200, 10)
+
+    const agg = computeHoldingsAggregate([
+      { code: '2330', qty: 1, cost: 10.4, price: 11 },
+      { code: '2317', qty: '1,080', cost: '1,000', price: 1050 },
+      { code: '2454', qty: 100, cost: 0, price: 10 }, // zero-cost excluded from return denominator
+      { code: '2308', qty: 100, cost: null, price: 10 }, // missing-cost excluded
+      { code: '030001', type: '權證', qty: 500, cost: 0.4, price: 0.5 },
+    ])
+    expect(agg.totalCost).toBeCloseTo(10.4 + 1080000 + 200, 10)
   })
 })

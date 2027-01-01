@@ -57,10 +57,14 @@ export function buildResearchHistoryPromptSummary(history = [], { limit = 5 } = 
     .map((report) => {
       const date = String(report?.date || '').trim() || '日期未知'
       const todayPnl = readReportTodayPnl(report, { fallbackTotal: report?.pnl })
-      const pnl =
+      const pnlBase = formatResearchHistoryPnl(todayPnl.totalTodayPnl)
+      const pnlSuffix =
         todayPnl.totalTodayPnl == null
-          ? `損益未知${todayPnl.isUnavailable ? todayPnl.coverageSuffix : ''}`
-          : `損益${todayPnl.totalTodayPnl >= 0 ? '+' : ''}${todayPnl.totalTodayPnl}${todayPnl.coverageSuffix}`
+          ? todayPnl.isUnavailable
+            ? todayPnl.coverageSuffix
+            : ''
+          : todayPnl.coverageSuffix
+      const pnl = `${pnlBase}${pnlSuffix}`
       if (isFixedFormatDailyReport(report)) {
         const fixedSummary =
           String(report?.summary || '').trim() ||

@@ -1,5 +1,7 @@
-import { renderHook, act, waitFor } from '@testing-library/react'
+import { createElement as h } from 'react'
+import { render, renderHook, act, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { DuplicateHoldings } from '../../src/components/overview/OverviewPanel.jsx'
 import {
   needsFinmindEnrichment,
   missingRequiredFinmindDatasets,
@@ -3444,5 +3446,108 @@ describe('wave-1 wiring: runtimeTaipeiClock threads valuationClock into totals, 
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  describe('PD-96 B1: overviewDuplicateHoldings qty boundary', () => {
+    function buildTwoPortfolioOverview(rawQty, { hasQtyField = true } = {}) {
+      const meHolding = {
+        code: '2330',
+        name: '台積電',
+        cost: 900,
+        price: 1000,
+        ...(hasQtyField ? { qty: rawQty } : {}),
+      }
+      const otherHolding = {
+        code: '2330',
+        name: '台積電',
+        qty: 500,
+        cost: 920,
+        price: 1000,
+      }
+      const helpers = stubHelpers()
+      helpers.readStorageValue = vi.fn((key) => {
+        if (key === 'pf-second-holdings-v1') return [otherHolding]
+        return null
+      })
+      helpers.getTaipeiClock = vi.fn(() => ({
+        marketDate: '2026-12-24',
+        minutes: 900,
+        isWeekend: false,
+      }))
+      return renderHook(() =>
+        usePortfolioDerivedData(
+          defaultProps({
+            holdings: [meHolding],
+            activePortfolioId: 'me',
+            viewMode: 'overview',
+            portfolioSummaries: [
+              { id: 'me', name: '甲組合' },
+              { id: 'second', name: '乙組合' },
+            ],
+            helpers,
+          })
+        )
+      )
+    }
+
+    it.each([
+      ['missing qty field', undefined, false],
+      ['null qty', null, true],
+      ['empty string qty', '', true],
+      ['em-dash qty', '—', true],
+    ])(
+      'passes null qty to DuplicateHoldings and renders 股數讀不到 for %s instead of 0 股',
+      (_label, rawQty, hasQtyField) => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(new Date('2026-12-24T07:00:00Z'))
+        try {
+          const { result } = buildTwoPortfolioOverview(rawQty, { hasQtyField })
+          const dup = result.current.overviewDuplicateHoldings.find((item) => item.code === '2330')
+          expect(dup).toBeDefined()
+          const meLeg = dup.portfolios.find((p) => p.id === 'me')
+          expect(meLeg.qty).toBeNull()
+
+          const { container, unmount } = render(
+            h(DuplicateHoldings, { holdings: result.current.overviewDuplicateHoldings })
+          )
+          expect(container.textContent).toContain('甲組合 · 股數讀不到')
+          expect(container.textContent).not.toContain('甲組合 · 0 股')
+          unmount()
+        } finally {
+          vi.useRealTimers()
+        }
+      }
+    )
+
+    it('parses formatted qty "1,080" as 1080 and preserves genuine 0 as 0 股', () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2026-12-24T07:00:00Z'))
+      try {
+        const formattedHook = buildTwoPortfolioOverview('1,080')
+        const formattedDup = formattedHook.result.current.overviewDuplicateHoldings.find(
+          (item) => item.code === '2330'
+        )
+        expect(formattedDup.portfolios.find((p) => p.id === 'me').qty).toBe(1080)
+        const formattedView = render(
+          h(DuplicateHoldings, { holdings: formattedHook.result.current.overviewDuplicateHoldings })
+        )
+        expect(formattedView.container.textContent).toContain('甲組合 · 1,080 股')
+        expect(formattedView.container.textContent).toContain('乙組合 · 500 股')
+        formattedView.unmount()
+
+        const zeroHook = buildTwoPortfolioOverview(0)
+        const zeroDup = zeroHook.result.current.overviewDuplicateHoldings.find(
+          (item) => item.code === '2330'
+        )
+        expect(zeroDup.portfolios.find((p) => p.id === 'me').qty).toBe(0)
+        const zeroView = render(
+          h(DuplicateHoldings, { holdings: zeroHook.result.current.overviewDuplicateHoldings })
+        )
+        expect(zeroView.container.textContent).toContain('甲組合 · 0 股')
+        zeroView.unmount()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
   })
 })

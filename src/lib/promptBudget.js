@@ -1,4 +1,57 @@
-import { toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber } from './numericUtils.js'
+
+/**
+ * Resolve a holding's prompt-priority sort weight using the canonical fallback chain:
+ *   1. Market value (`value`)
+ *   2. Price × qty (`price * qty`)
+ *   3. Cost × qty (`cost * qty`) — FOR SORTING ONLY; never display cost as market value.
+ * Preserves genuine `0` when inputs cleanly evaluate to 0, and returns `null` when all three
+ * sources are unavailable so callers sort those holdings strictly last.
+ *
+ * @param {{ value?: unknown, price?: unknown, cost?: unknown, qty?: unknown }} [input]
+ * @returns {number | null}
+ */
+export function resolveHoldingPromptWeight({ value, price, cost, qty } = {}) {
+  const parsedValue = parseFormattedNumber(value)
+  if (parsedValue != null && parsedValue > 0) return parsedValue
+
+  const parsedQty = parseFormattedNumber(qty)
+  const parsedPrice = parseFormattedNumber(price)
+  if (parsedPrice != null && parsedPrice > 0 && parsedQty != null && parsedQty > 0) {
+    return parsedPrice * parsedQty
+  }
+
+  const parsedCost = parseFormattedNumber(cost)
+  if (parsedCost != null && parsedCost > 0 && parsedQty != null && parsedQty > 0) {
+    return parsedCost * parsedQty
+  }
+
+  if (
+    parsedValue === 0 ||
+    (parsedQty === 0 && (parsedPrice != null || parsedCost != null || parsedValue != null)) ||
+    (parsedQty != null && parsedQty >= 0 && (parsedPrice === 0 || parsedCost === 0))
+  ) {
+    return 0
+  }
+
+  return null
+}
+
+/**
+ * Descending weight comparator that places `null`/unreadable weights strictly last (even after `0`).
+ *
+ * @param {unknown} leftWeight
+ * @param {unknown} rightWeight
+ * @returns {number}
+ */
+export function comparePromptWeightDesc(leftWeight, rightWeight) {
+  const left = parseFormattedNumber(leftWeight)
+  const right = parseFormattedNumber(rightWeight)
+  if (left == null && right == null) return 0
+  if (left == null) return 1
+  if (right == null) return -1
+  return right - left
+}
 
 function normalizePromptText(value) {
   return String(value ?? '').trim()
@@ -6,7 +59,11 @@ function normalizePromptText(value) {
 
 const DEFAULT_TRUNCATION_ELLIPSIS = '\n...(已截斷)'
 
-export function truncatePromptText(text, maxChars, { ellipsis = DEFAULT_TRUNCATION_ELLIPSIS } = {}) {
+export function truncatePromptText(
+  text,
+  maxChars,
+  { ellipsis = DEFAULT_TRUNCATION_ELLIPSIS } = {}
+) {
   const source = normalizePromptText(text)
   const budget = Number(maxChars)
   if (!Number.isFinite(budget) || budget <= 0) return ''
@@ -77,7 +134,7 @@ export function buildBudgetedHoldingSummary(
         key: String(entry?.key || entry?.code || entry?.name || index),
         code: String(entry?.code || '').trim(),
         name: String(entry?.name || '').trim(),
-        weight: toNullableNumber(entry?.weight) ?? 0,
+        weight: parseFormattedNumber(entry?.weight),
         index,
         text,
       }
@@ -98,7 +155,7 @@ export function buildBudgetedHoldingSummary(
   }
 
   const retained = [...normalizedEntries]
-    .sort((a, b) => b.weight - a.weight || a.index - b.index)
+    .sort((a, b) => comparePromptWeightDesc(a.weight, b.weight) || a.index - b.index)
     .slice(0, Math.max(1, maxEntries))
   const retainedKeySet = new Set(retained.map((entry) => entry.key))
   const omitted = normalizedEntries.filter((entry) => !retainedKeySet.has(entry.key))
@@ -115,7 +172,9 @@ export function buildBudgetedHoldingSummary(
     .filter(Boolean)
     .join('')
 
-  const orderedRetained = retained.sort((a, b) => b.weight - a.weight || a.index - b.index)
+  const orderedRetained = retained.sort(
+    (a, b) => comparePromptWeightDesc(a.weight, b.weight) || a.index - b.index
+  )
 
   // retainedKeys must reflect what ACTUALLY reached the prompt. The final truncatePromptText can cut a
   // retained entry mid-text, so survivors are decided by position (see assembleBudgetedText), not by the
@@ -149,7 +208,7 @@ export function buildBudgetedCoverageContext(
         key: String(entry?.key || entry?.code || entry?.name || index),
         code: String(entry?.code || '').trim(),
         name: String(entry?.name || '').trim(),
-        weight: toNullableNumber(entry?.weight) ?? 0,
+        weight: parseFormattedNumber(entry?.weight),
         index,
         text,
       }
@@ -170,7 +229,7 @@ export function buildBudgetedCoverageContext(
   }
 
   const retained = [...normalizedEntries]
-    .sort((a, b) => b.weight - a.weight || a.index - b.index)
+    .sort((a, b) => comparePromptWeightDesc(a.weight, b.weight) || a.index - b.index)
     .slice(0, Math.max(1, maxEntries))
   const retainedKeySet = new Set(retained.map((entry) => entry.key))
   const omitted = normalizedEntries.filter((entry) => !retainedKeySet.has(entry.key))

@@ -3,7 +3,9 @@ import {
   buildBudgetedBrainContext,
   buildBudgetedCoverageContext,
   buildBudgetedHoldingSummary,
+  comparePromptWeightDesc,
   formatRecentLessons,
+  resolveHoldingPromptWeight,
 } from '../../src/lib/promptBudget.js'
 
 describe('lib/promptBudget', () => {
@@ -112,7 +114,13 @@ describe('lib/promptBudget', () => {
 
   it('#46 · an entry whose text only appears inside a cut parent is NOT counted as retained', () => {
     const entries = [
-      { key: 'parent', code: 'P', name: 'P', weight: 100, text: `LONG-PARENT ${'x'.repeat(120)} CHILD-TEXT ${'y'.repeat(80)}` },
+      {
+        key: 'parent',
+        code: 'P',
+        name: 'P',
+        weight: 100,
+        text: `LONG-PARENT ${'x'.repeat(120)} CHILD-TEXT ${'y'.repeat(80)}`,
+      },
       { key: 'child', code: 'C', name: 'C', weight: 90, text: 'CHILD-TEXT' },
       { key: 'omitted', code: 'O', name: 'O', weight: 1, text: 'z'.repeat(1000) },
     ]
@@ -218,5 +226,53 @@ describe('lib/promptBudget', () => {
     expect([...budgeted.retainedKeys, ...budgeted.omittedKeys].sort()).toEqual(
       entries.map((entry) => entry.key).sort()
     )
+  })
+
+  describe('PD-96 B7: resolveHoldingPromptWeight fallback order and null-last ranking', () => {
+    it('follows value -> price*qty -> cost*qty -> genuine 0 -> null (three missing)', () => {
+      // 1. value wins when positive (including formatted string "1,080")
+      expect(resolveHoldingPromptWeight({ value: '1,080', price: 10, cost: 5, qty: 10 })).toBe(1080)
+      // 2. price * qty when value is missing/null/empty/dash
+      for (const blank of [undefined, null, '', '—']) {
+        expect(resolveHoldingPromptWeight({ value: blank, price: '1,080', cost: 5, qty: 2 })).toBe(
+          2160
+        )
+      }
+      // 3. cost * qty when both value and price are missing/null/empty/dash/zero
+      for (const blank of [undefined, null, '', '—', 0]) {
+        expect(
+          resolveHoldingPromptWeight({ value: blank, price: blank, cost: '1,080', qty: 2 })
+        ).toBe(2160)
+      }
+      // 4. genuine 0 stays 0
+      expect(resolveHoldingPromptWeight({ value: 0, price: 0, cost: 0, qty: 10 })).toBe(0)
+      expect(resolveHoldingPromptWeight({ value: 0, price: 100, cost: 90, qty: 0 })).toBe(0)
+      // 5. all three missing -> null
+      for (const blank of [undefined, null, '', '—']) {
+        expect(
+          resolveHoldingPromptWeight({ value: blank, price: blank, cost: blank, qty: 10 })
+        ).toBeNull()
+      }
+      expect(resolveHoldingPromptWeight({ value: null, price: 100, cost: 90, qty: '—' })).toBeNull()
+    })
+
+    it('sorts genuine 0 before null/missing weight in buildBudgetedHoldingSummary', () => {
+      const entries = [
+        { key: 'missing', code: '2454', name: '缺值', weight: null, text: '缺值'.repeat(60) },
+        { key: 'zero', code: '2317', name: '零部位', weight: 0, text: '零部位' },
+        {
+          key: 'cost-only',
+          code: '2330',
+          name: '成本排序',
+          weight: resolveHoldingPromptWeight({ value: null, price: null, cost: '1,080', qty: 10 }),
+          text: '成本排序',
+        },
+      ]
+      const budgeted = buildBudgetedHoldingSummary(entries, { maxChars: 120, maxEntries: 2 })
+      expect(budgeted.truncated).toBe(true)
+      expect(budgeted.retainedKeys).toEqual(['cost-only', 'zero'])
+      expect(budgeted.omittedKeys).toEqual(['missing'])
+      expect(comparePromptWeightDesc(0, null)).toBeLessThan(0)
+    })
   })
 })

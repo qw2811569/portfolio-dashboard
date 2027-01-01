@@ -25,13 +25,10 @@ function normalizeResearchStock(stock) {
     cost: invalidQty ? cost : qty > 0 ? cost : (cost ?? 0),
     qty,
     value: invalidQty || missing ? null : pricedValue,
-    pnl: invalidQty || missing || missingCost ? null : (parseFormattedNumber(stock.pnl) ?? 0),
+    pnl: invalidQty || missing || missingCost ? null : parseFormattedNumber(stock.pnl),
     // SWEEP-44: a zero-cost holding arrives with pct=null (undefined return). Preserve an explicit
     // null; a genuine numeric pct still normalizes.
-    pct:
-      invalidQty || missing || missingCost || stock.pct == null
-        ? null
-        : (parseFormattedNumber(stock.pct) ?? 0),
+    pct: invalidQty || missing || missingCost ? null : parseFormattedNumber(stock.pct),
     type: String(stock.type || '股票').trim() || '股票',
   }
 }

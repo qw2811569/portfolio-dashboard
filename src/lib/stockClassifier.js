@@ -18,6 +18,7 @@
 import companyProfiles from '../data/companyProfiles.json'
 import themeClassification from '../data/themeClassification.json'
 import themes from '../data/themes.json'
+import { sanitizeFinancialStatementRow } from './finmindPeriodUtils.js'
 import { toNullableNumber } from './numericUtils.js'
 
 // ── Industry classification ─────────────────────────────────────
@@ -418,11 +419,12 @@ function computeOperatingMargin({ fundamentals, latestFinancials }) {
   )
   if (explicit != null) return explicit
 
+  const safeFinancials = latestFinancials ? sanitizeFinancialStatementRow(latestFinancials) : null
   const operatingIncome = firstFiniteNumber([
-    latestFinancials?.OperatingIncome,
-    latestFinancials?.OperatingProfit,
+    safeFinancials?.OperatingIncome,
+    safeFinancials?.OperatingProfit,
   ])
-  const revenue = toNullableNumber(latestFinancials?.Revenue)
+  const revenue = toNullableNumber(safeFinancials?.Revenue)
   if (operatingIncome == null || revenue == null || revenue <= 0) return null
   return (operatingIncome / revenue) * 100
 }

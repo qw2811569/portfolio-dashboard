@@ -44,7 +44,7 @@ import { formatStaleBadgeRelativeLabel } from '../lib/staleBadge.js'
 import { resolveViewMode, isViewModeEnabled } from '../lib/viewModeContract.js'
 import { normalizeWatchlist, projectWatchlistQuote } from '../lib/watchlistUtils.js'
 import { getHoldingDisplayMetric } from '../lib/holdingDisplayMetrics.js'
-import { toNullableNumber } from '../lib/numericUtils.js'
+import { parseFormattedNumber, toNullableNumber } from '../lib/numericUtils.js'
 import {
   hydrateLegacyPriceCache,
   isLiveIntradayForDay,
@@ -1638,8 +1638,7 @@ export function usePortfolioDerivedData({
         existing.portfolios.push({
           id: portfolio.id,
           name: portfolio.name,
-          // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-          qty: Number(item.qty) || 0,
+          qty: parseFormattedNumber(item.qty),
           value: holdingValue,
           pnl: holdingPnl,
           hasMissingPrice: metric.hasMissingPrice,

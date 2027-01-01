@@ -1,9 +1,93 @@
 // @ts-check
-import { isCashHolding } from './dayValuation.js'
-import { parseFormattedNumber, parseNonNegativeCount } from './numericUtils.js'
+import { calculateHoldingDayPnl, isCashHolding } from './dayValuation.js'
+import { parseFormattedNumber, parseNonNegativeCount, roundDecimal } from './numericUtils.js'
 
 const MISSING_QUOTE_NOTE_SUFFIX = '檔今日無報價，未計入'
 const UNKNOWN_COVERAGE_NOTE = '沒存幾檔沒報價'
+
+/**
+ * Canonical holding code normalization (`trim().toUpperCase()`).
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function normalizeHoldingCode(value) {
+  return String(value || '')
+    .trim()
+    .toUpperCase()
+}
+
+/**
+ * Pair every holding row 1-to-1 with its daily-change row in two passes per code:
+ *   1. Match every holding whose `(code, qty)` exactly matches an unused change row.
+ *   2. Match remaining holdings for that code in order against remaining unused change rows.
+ *
+ * Resolving all exact-qty matches before FIFO fallback guarantees an earlier holding never steals
+ * a later holding's exact-qty change row. Order-independence is guaranteed ONLY for holdings that
+ * match by exact `(code, qty)`; remaining holdings without an exact qty match are paired in
+ * holding order (FIFO).
+ *
+ * @param {Array<Record<string, any>> | null | undefined} holdings
+ * @param {Array<Record<string, any>> | null | undefined} changes
+ * @returns {{
+ *   paired: Array<{ holding: Record<string, any>, change: Record<string, any> | null }>,
+ *   unmatchedChanges: Array<Record<string, any>>,
+ * }}
+ */
+export function pairDailyChanges(holdings, changes) {
+  const safeHoldings = Array.isArray(holdings) ? holdings : []
+  const safeChanges = Array.isArray(changes) ? changes : []
+  /** @type {Array<Record<string, any> | null>} */
+  const matched = new Array(safeHoldings.length).fill(null)
+  const usedChangeIdx = new Set()
+
+  /** @type {Map<string, number[]>} */
+  const changeIndicesByCode = new Map()
+  for (let ci = 0; ci < safeChanges.length; ci += 1) {
+    const code = normalizeHoldingCode(safeChanges[ci]?.code)
+    if (!code) continue
+    const list = changeIndicesByCode.get(code) || []
+    list.push(ci)
+    changeIndicesByCode.set(code, list)
+  }
+
+  // Pass 1: match all exact (code, qty) pairs first across every holding
+  for (let hi = 0; hi < safeHoldings.length; hi += 1) {
+    const holding = safeHoldings[hi]
+    const code = normalizeHoldingCode(holding?.code)
+    if (!code) continue
+    const holdingQty = parseFormattedNumber(holding?.qty)
+    if (holdingQty == null) continue
+    const candidates = changeIndicesByCode.get(code)
+    if (!candidates) continue
+    const matchCi = candidates.find(
+      (ci) => !usedChangeIdx.has(ci) && parseFormattedNumber(safeChanges[ci]?.qty) === holdingQty
+    )
+    if (matchCi !== undefined) {
+      matched[hi] = safeChanges[matchCi]
+      usedChangeIdx.add(matchCi)
+    }
+  }
+
+  // Pass 2: pair remaining holdings in order against unused change rows of the same code
+  for (let hi = 0; hi < safeHoldings.length; hi += 1) {
+    if (matched[hi] != null) continue
+    const code = normalizeHoldingCode(safeHoldings[hi]?.code)
+    if (!code) continue
+    const candidates = changeIndicesByCode.get(code)
+    if (!candidates) continue
+    const matchCi = candidates.find((ci) => !usedChangeIdx.has(ci))
+    if (matchCi !== undefined) {
+      matched[hi] = safeChanges[matchCi]
+      usedChangeIdx.add(matchCi)
+    }
+  }
+
+  return {
+    paired: safeHoldings.map((holding, hi) => ({ holding, change: matched[hi] })),
+    unmatchedChanges: safeChanges.filter((_, ci) => !usedChangeIdx.has(ci)),
+  }
+}
 
 /**
  * Return true when a legacy daily-report change row stores `todayPnl: 0` while both
@@ -25,6 +109,68 @@ function isLegacyUnquotedZeroChangeRow(change) {
     parseFormattedNumber(rec.changePct) == null &&
     parseFormattedNumber(rec.todayPnl) === 0
   )
+}
+/**
+ * Resolve one daily-change row's unrounded daily P&L for intermediate aggregation.
+ *
+ * - First confirms the stored `todayPnl` (or caller-supplied `storedTodayPnl`) is readable so
+ *   missing/unquoted rows stay `null` and never fabricate 0.
+ * - When readable AND the row itself carries finite `change` and `qty`, restores the unrounded
+ *   `calculateHoldingDayPnl(change, qty)` so subtotals never accumulate per-row integer rounding
+ *   drift.
+ * - Falls back to the stored `todayPnl` when raw `change` or `qty` is absent on the row (never
+ *   backfills a historical report from current holdings' qty).
+ *
+ * @param {unknown} row
+ * @param {{
+ *   treatLegacyUnquotedZeroAsMissing?: boolean,
+ *   storedTodayPnl?: unknown,
+ * }} [options]
+ * @returns {number | null}
+ */
+export function resolveRowExactTodayPnl(
+  row,
+  { treatLegacyUnquotedZeroAsMissing = false, storedTodayPnl } = {}
+) {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) {
+    return storedTodayPnl !== undefined ? parseFormattedNumber(storedTodayPnl) : null
+  }
+  const rec = /** @type {Record<string, unknown>} */ (row)
+  let stored =
+    storedTodayPnl !== undefined
+      ? parseFormattedNumber(storedTodayPnl)
+      : parseFormattedNumber(rec.todayPnl)
+  if (treatLegacyUnquotedZeroAsMissing && isLegacyUnquotedZeroChangeRow(rec)) {
+    stored = null
+  }
+  if (stored == null) return null
+  const rawChange = parseFormattedNumber(rec.change)
+  const rawQty = parseFormattedNumber(rec.qty)
+  if (rawChange != null && rawQty != null) {
+    return calculateHoldingDayPnl(rawChange, rawQty)
+  }
+  return stored
+}
+
+/**
+ * Single shared aggregation helper for unrounded today P&L values.
+ * Sums every finite value without intermediate rounding and rounds once at the end.
+ *
+ * @param {Iterable<number | null | undefined>} values
+ * @returns {{ total: number | null, count: number }}
+ */
+export function sumExactTodayPnl(values) {
+  let subtotal = 0
+  let count = 0
+  for (const value of values) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) continue
+    subtotal += value
+    count += 1
+  }
+  return {
+    total: count > 0 ? roundDecimal(subtotal, 0) : null,
+    count,
+  }
 }
 
 /**
@@ -49,26 +195,25 @@ export function summarizeTodayPnlCoverage(
   { treatLegacyUnquotedZeroAsMissing = false } = {}
 ) {
   const rows = Array.isArray(changes) ? changes : []
-  let subtotal = 0
-  let pricedTodayPnlCount = 0
+  /** @type {number[]} */
+  const exactValues = []
   let missingTodayPnlCount = 0
 
   for (const change of rows) {
     if (isCashHolding(change)) continue
-    let todayPnl = parseFormattedNumber(change?.todayPnl)
-    if (treatLegacyUnquotedZeroAsMissing && isLegacyUnquotedZeroChangeRow(change)) {
-      todayPnl = null
-    }
-    if (todayPnl == null) {
+    const exactTodayPnl = resolveRowExactTodayPnl(change, {
+      treatLegacyUnquotedZeroAsMissing,
+    })
+    if (exactTodayPnl == null) {
       missingTodayPnlCount += 1
       continue
     }
-    subtotal += todayPnl
-    pricedTodayPnlCount += 1
+    exactValues.push(exactTodayPnl)
   }
 
+  const { total, count: pricedTodayPnlCount } = sumExactTodayPnl(exactValues)
   return {
-    totalTodayPnl: pricedTodayPnlCount > 0 ? subtotal : missingTodayPnlCount > 0 ? null : 0,
+    totalTodayPnl: pricedTodayPnlCount > 0 ? total : missingTodayPnlCount > 0 ? null : 0,
     pricedTodayPnlCount,
     missingTodayPnlCount,
   }

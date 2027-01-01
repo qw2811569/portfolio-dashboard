@@ -14,7 +14,12 @@ import { sanitizeTargetFinancialEvidence } from './targetConsensus.js'
 // @arch-decisions: 2026-04-11-staged-daily-analysis · 2026-05-13-daily-analysis-state-contract · 2026-05-29-row-kind-required · 2026-05-20-conviction-tier-three-state-contract
 // HIGH-RISK SURFACE: this file builds blind/main/fallback prompts (L1838, L1874, L2018), parses STOCK_SIGNALS, and assigns rowKind. Changing prompt shape, structured block order, or fallback row generation directly toggles READY vs PARTIAL state and which rows users see as "AI 結論" vs "補資料中". Read decisions before any prompt/parser change.
 import { applyAccuracyGatePrompt } from './accuracyGate.js'
-import { parseFormattedNumber, roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
+import {
+  parseFormattedNumber,
+  roundDecimal,
+  roundForSignedDisplay,
+  toNullableNumber,
+} from './numericUtils.js'
 import { formatCompactNumber, formatFinancialMagnitude } from './financialMagnitude.js'
 import { calendarDaysBetween, formatTaipeiClockHHMM } from './datetime.js'
 import {
@@ -32,8 +37,15 @@ import { inferAnalysisStatus, normalizeAnalysisStatus } from './analysisStatus.j
 import { LEADER_DIMENSION_KEYS, summarizeLeaderDimensions } from './analysisFramework.js'
 import { getDailyPromptNewsKey } from './dailyPromptEventSelector.js'
 import { inferRowKind } from './dailyReportContract.js'
+import { calculateHoldingDayPnl } from './dayValuation.js'
 import { normalizeEventType } from './eventTypeMeta.js'
 import { buildValuationSlice } from './holdingDetailDossier.js'
+import {
+  calculateHoldingCostBasis,
+  calculateHoldingMarketValue,
+  calculateHoldingUnrealizedPnl,
+  roundReturnPct,
+} from './holdingMath.js'
 import { isInvalidQtyLike, isMissingCostLike, isMissingPriceLike } from './holdingDisplayMetrics.js'
 import { computeTargetConsensus } from './targetConsensus.js'
 import { computeInstitutionalStreak } from './institutionalStreak.js'
@@ -450,6 +462,21 @@ export function buildDailyChanges({
       const qty = invalidQty ? null : (parseFormattedNumber(holding.qty) ?? 0)
       const cost = parseFormattedNumber(holding.cost)
       const hasMissingCost = !invalidQty && qty > 0 && cost == null
+      const rawTodayPnl = invalidQty || change == null ? null : calculateHoldingDayPnl(change, qty)
+      const rawLiveTotalPnl =
+        invalidQty || hasMissingCost || usableMarketPrice == null
+          ? null
+          : calculateHoldingUnrealizedPnl(usableMarketPrice, qty, cost)
+      const liveCostBasis =
+        invalidQty || hasMissingCost || usableMarketPrice == null
+          ? null
+          : calculateHoldingCostBasis(cost, qty)
+      const liveTotalPct =
+        invalidQty || usableMarketPrice == null
+          ? null
+          : !(qty > 0)
+            ? 0
+            : roundReturnPct(rawLiveTotalPnl, liveCostBasis)
       return {
         code: holding.code,
         name: holding.name,
@@ -465,26 +492,26 @@ export function buildDailyChanges({
         cost: holding.cost,
         qty: holding.qty,
         ...(invalidQty ? { integrityIssue: 'invalid-qty' } : {}),
-        todayPnl: invalidQty || change == null ? null : Math.round(change * qty),
+        todayPnl: rawTodayPnl == null ? null : roundDecimal(rawTodayPnl, 0),
         totalPnl:
           invalidQty || hasMissingCost
             ? null
             : usableMarketPrice != null
-              ? Math.round((usableMarketPrice - (cost ?? 0)) * qty)
+              ? rawLiveTotalPnl == null
+                ? null
+                : roundDecimal(rawLiveTotalPnl, 0)
               : getHoldingUnrealizedPnl(holding),
-        // SWEEP-44 (zero/missing cost-basis): mirror calculateHoldingReturnPct's contract exactly.
+        // SWEEP-44 (zero/missing cost-basis): delegate to canonical exact BigInt roundReturnPct.
         // An EMPTY position (qty<=0, fully sold) has a legitimate 0 return. A HELD position (qty>0)
-        // with cost<=0 (gifted/配股, missing, or corrupt) has an UNDEFINED return → null: the
-        // marketPrice branch's `price / cost` would divide by 0 → Infinity (bonus P0), and the
-        // getter branch is already null. Only a held, costed position gets a real %.
+        // with cost<=0 (gifted/配股, missing, or corrupt) has an UNDEFINED return → null.
         totalPct: invalidQty
           ? null
-          : !(qty > 0)
-            ? 0
-            : !(cost != null && cost > 0)
-              ? null
-              : usableMarketPrice != null
-                ? Math.round((usableMarketPrice / cost - 1) * 10000) / 100
+          : usableMarketPrice != null
+            ? liveTotalPct
+            : !(qty > 0)
+              ? 0
+              : !(cost != null && cost > 0)
+                ? null
                 : getHoldingReturnPct(holding),
       }
     })
@@ -605,7 +632,10 @@ export function buildAnalysisDossiers({ changes = [], dossierByCode = new Map() 
         position: {
           ...position,
           ...(invalidQty ? { integrityIssue: 'invalid-qty' } : {}),
-          value: invalidQty || missingPrice ? null : Math.round(positionPrice * positionQty),
+          value:
+            invalidQty || missingPrice
+              ? null
+              : roundDecimal(calculateHoldingMarketValue(positionPrice, positionQty), 0),
           pnl: invalidQty || missingPrice || missingCost ? null : change.totalPnl,
           pct: invalidQty || missingPrice || missingCost ? null : change.totalPct,
         },
@@ -1487,16 +1517,16 @@ export function buildConcentrationRiskContext({
   let missingPriceCount = 0
 
   for (const h of items) {
-    const price = h.price ?? resolveHoldingPrice(h)
+    const price = parseFormattedNumber(h.price ?? resolveHoldingPrice(h))
+    const qty = parseFormattedNumber(h.qty) ?? 0
     // ROOT (missing-price boundary): an unpriced held position has unknown market value —
-    // qty*1000*0 would silently weight it as a 0% group and feed the AI a fake concentration.
-    // Exclude it from the weighting and disclose the count instead.
-    if ((toNullableNumber(h.qty) ?? 0) > 0 && !(Number(price) > 0)) {
+    // exclude it from the weighting and disclose the count instead.
+    if (qty > 0 && !(price != null && price > 0)) {
       missingPriceCount += 1
       continue
     }
     const industry = String(h.industry || '').trim() || '其他'
-    const value = (toNullableNumber(h.qty) ?? 0) * 1000 * Number(price) // qty is in 張 (1000 shares)
+    const value = calculateHoldingMarketValue(price, qty)
     totalValue += value
 
     if (!industryGroups.has(industry)) {
@@ -1884,7 +1914,11 @@ export function formatTaiwanMarketSignals(signals = [], { now = new Date() } = {
       hasFlowValue && signal.institutionalFlow5dAsOf
         ? formatDailyAsOfTag(signal.institutionalFlow5dAsOf, asOfOptions)
         : null
-    const flowText = `三大法人5日(張): 外資 ${flow.foreign ?? 'NA'} / 投信 ${flow.investmentTrust ?? 'NA'} / 自營商 ${flow.dealer ?? 'NA'}${flowAsOf ? `（${flowAsOf.text}）` : ''}`
+    const formatFlowLots = (value) => {
+      const rounded = roundForSignedDisplay(value, 0)
+      return rounded == null ? 'NA' : String(rounded)
+    }
+    const flowText = `三大法人5日(張): 外資 ${formatFlowLots(flow.foreign)} / 投信 ${formatFlowLots(flow.investmentTrust)} / 自營商 ${formatFlowLots(flow.dealer)}${flowAsOf ? `（${flowAsOf.text}）` : ''}`
     const valuationText = formatValuationEvidenceSignal(signal.valuationPercentiles)
     const valuationAsOf =
       valuationText && signal.valuationPercentiles?.asOf

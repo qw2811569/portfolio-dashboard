@@ -635,4 +635,28 @@ describe('PD-92 · 5 trading-day completeness across AI prompt surfaces', () => 
     expect(shuffled.signals.institutionalFlow5d).toEqual(ordered.signals.institutionalFlow5d)
     expect(shuffled.formattedSignals).toBe(ordered.formattedSignals)
   })
+
+  it('rounds sub-lot 5-day sums at print time across all prompt surfaces without decimals or -0', () => {
+    const subLotRows = [
+      { date: '2026-11-12', foreign: 1_234_600, investment: -200, dealer: 600 },
+      { date: '2026-11-11', foreign: 0, investment: 0, dealer: 0 },
+      { date: '2026-11-10', foreign: 0, investment: 0, dealer: 0 },
+      { date: '2026-11-09', foreign: 0, investment: 0, dealer: 0 },
+      { date: '2026-11-06', foreign: 0, investment: 0, dealer: 0 },
+    ]
+    const out = renderAll(subLotRows)
+    expect(out.compact).toContain('finmind=法人5日 外資+1235 投信+0(截至 11/12)')
+    expect(out.chipContext).toContain(
+      '  三大法人近 5 日：外資+1235張、投信+0張、自營商+1張（截至 11/12）'
+    )
+    expect(out.batch).toContain('法人5日 外資+1,235 投信+0 自營+1(截至 11/12)')
+    expect(out.signals.institutionalFlow5d).toEqual({
+      foreign: 1234.6,
+      investmentTrust: -0.2,
+      dealer: 0.6,
+    })
+    expect(out.formattedSignals).toContain(
+      '三大法人5日(張): 外資 1235 / 投信 0 / 自營商 1（截至 11/12）'
+    )
+  })
 })

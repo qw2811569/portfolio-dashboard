@@ -1,5 +1,10 @@
 // @ts-check
-import { hasDayQuote, quoteDayWord } from './dayValuation.js'
+import {
+  calculateChangePctFromPriceAndChange,
+  calculateHoldingDayPnl,
+  hasDayQuote,
+  quoteDayWord,
+} from './dayValuation.js'
 import { resolveOperationalTarget } from './targetConsensus.js'
 import { readTargetEligibility, targetCompositionLabel } from './targetEligibility.js'
 /**
@@ -120,8 +125,9 @@ import { readTargetEligibility, targetCompositionLabel } from './targetEligibili
 // raw newsEvents this ranker sees. `classifyNewsPriority` + `inferImpact` are the canonical classifiers.
 import { calendarDaysBetween, formatTaipeiDate, normalizeTradingDayKey } from './datetime.js'
 import { getEventStockCodes } from './eventUtils.js'
+import { calculateHoldingMarketValue, calculateHoldingUnrealizedPnl } from './holdingMath.js'
 import { classifyNewsPriority, inferImpact } from './newsPanelHelpers.js'
-import { roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber, roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
 import { resolveStopLossState, STOP_LOSS_LEVELS, STOP_LOSS_RULE_LABEL } from './stopLossState.js'
 
 /** Base score per signal kind. */
@@ -157,11 +163,11 @@ function normalizeCode(value) {
 }
 
 function positionWeight(holding, totalVal) {
-  const qty = toNullableNumber(holding?.qty)
-  const price = toNullableNumber(holding?.price)
-  const denom = toNullableNumber(totalVal)
+  const qty = parseFormattedNumber(holding?.qty)
+  const price = parseFormattedNumber(holding?.price)
+  const denom = parseFormattedNumber(totalVal)
   if (qty == null || price == null || denom == null || denom <= 0) return 0
-  const raw = (qty * price) / denom
+  const raw = calculateHoldingMarketValue(price, qty) / denom
   if (!Number.isFinite(raw) || raw <= 0) return 0
   return Math.min(1, raw)
 }
@@ -173,29 +179,31 @@ function weightMultiplier(weight) {
 }
 
 function computeStopLossAmount(holding) {
-  const qty = toNullableNumber(holding?.qty)
-  const price = toNullableNumber(holding?.dayQuote?.price ?? holding?.price)
-  const cost = toNullableNumber(holding?.cost)
+  const qty = parseFormattedNumber(holding?.qty)
+  const price = parseFormattedNumber(holding?.dayQuote?.price ?? holding?.price)
+  const cost = parseFormattedNumber(holding?.cost)
   if (qty != null && qty > 0 && price != null && cost != null) {
-    return Math.max(0, (cost - price) * qty)
+    const pnl = calculateHoldingUnrealizedPnl(price, qty, cost)
+    return pnl != null ? Math.max(0, -pnl) : 0
   }
   const pnl = toNullableNumber(holding?.pnl)
   return pnl != null ? Math.max(0, -pnl) : 0
 }
 
 function computeDailyImpactAmount(holding, dailyPct) {
-  const qty = toNullableNumber(holding?.qty)
-  const change = toNullableNumber(holding?.dayQuote?.change ?? holding?.change)
+  const qty = parseFormattedNumber(holding?.qty)
+  const change = parseFormattedNumber(holding?.dayQuote?.change ?? holding?.change)
   if (qty != null && qty > 0 && change != null) {
-    return Math.abs(change * qty)
+    const dayPnl = calculateHoldingDayPnl(change, qty)
+    if (dayPnl != null) return Math.abs(dayPnl)
   }
   const todayPnl = toNullableNumber(holding?.todayPnl)
   if (todayPnl != null) {
     return Math.abs(todayPnl)
   }
-  const price = toNullableNumber(holding?.dayQuote?.price ?? holding?.price)
+  const price = parseFormattedNumber(holding?.dayQuote?.price ?? holding?.price)
   if (qty != null && qty > 0 && price != null && dailyPct != null && 100 + dailyPct !== 0) {
-    return Math.abs(qty * price * (dailyPct / (100 + dailyPct)))
+    return Math.abs(calculateHoldingMarketValue(price, qty) * (dailyPct / (100 + dailyPct)))
   }
   return Math.abs(dailyPct ?? 0)
 }
@@ -221,12 +229,10 @@ function resolveDailyMoveInfo(holding, { allQuotesStale = false, todayDay = null
     holding?.dayQuote?.changePct ?? holding?.changePct ?? holding?.todayPct
   )
   if (dailyPct == null) {
-    const price = toNullableNumber(holding?.dayQuote?.price)
-    const change = toNullableNumber(holding?.dayQuote?.change)
-    if (price != null && change != null) {
-      const prevClose = price - change
-      if (prevClose > 0) dailyPct = (change / prevClose) * 100
-    }
+    dailyPct = calculateChangePctFromPriceAndChange(
+      holding?.dayQuote?.price,
+      holding?.dayQuote?.change
+    )
   }
   if (dailyPct == null || Math.abs(dailyPct) < DAILY_MOVE_THRESHOLD_PCT) return null
   const resolvedToday = todayDay || formatTaipeiDate(new Date())

@@ -1,9 +1,21 @@
 // @ts-check
 import { getHoldingMarketValue, getHoldingReturnPct, getHoldingUnrealizedPnl } from './holdings.js'
+import {
+  normalizeHoldingCode,
+  pairDailyChanges,
+  resolveRowExactTodayPnl,
+} from './dailyPnlAggregate.js'
 import { hasDayQuote, summarizeDayValuation } from './dayValuation.js'
 import { isMissingPriceLike } from './holdingDisplayMetrics.js'
-import { toNullableNumber, roundForSignedDisplay } from './numericUtils.js'
+import {
+  parseFormattedNumber,
+  roundDecimal,
+  roundForSignedDisplay,
+  toNullableNumber,
+} from './numericUtils.js'
 import { collectStopLossTriggered, isStopLossTriggered } from './stopLossState.js'
+
+export { normalizeHoldingCode }
 
 export const HOLDINGS_GLANCE_METRIC_MODES = Object.freeze({
   TODAY: 'today',
@@ -24,27 +36,8 @@ const EMPTY_COUNTS = Object.freeze({
   當沖: 0,
 })
 
-export function normalizeHoldingCode(value) {
-  return String(value || '')
-    .trim()
-    .toUpperCase()
-}
-
 function isDailyMode(metricMode) {
   return metricMode === HOLDINGS_GLANCE_METRIC_MODES.TODAY || metricMode === 'daily'
-}
-
-function buildDailyChangeMap(dailyReport = null) {
-  const changes = Array.isArray(dailyReport?.changes) ? dailyReport.changes : []
-  const byCode = new Map()
-
-  for (const change of changes) {
-    const code = normalizeHoldingCode(change?.code)
-    if (!code || byCode.has(code)) continue
-    byCode.set(code, change)
-  }
-
-  return byCode
 }
 
 function hasDailyChangeRows(dailyReport = null) {
@@ -95,7 +88,7 @@ function expectsTodayPnl(holding = {}, dailyChange = null) {
 
 function pickNullableNumber(row, keys = []) {
   for (const key of keys) {
-    const candidate = toNullableNumber(row?.[key])
+    const candidate = parseFormattedNumber(row?.[key])
     if (candidate != null) return candidate
   }
   return null
@@ -155,7 +148,8 @@ function compareMetricDesc(left, right) {
 export function resolveHoldingGlanceMetric(
   holding = {},
   dailyReport = null,
-  metricMode = 'cumulative'
+  metricMode = 'cumulative',
+  options = null
 ) {
   const mode = isDailyMode(metricMode)
     ? HOLDINGS_GLANCE_METRIC_MODES.TODAY
@@ -184,13 +178,28 @@ export function resolveHoldingGlanceMetric(
   const marketValue = resolveHoldingMarketValue(holding)
 
   if (mode === HOLDINGS_GLANCE_METRIC_MODES.TODAY) {
-    const dailyChange = buildDailyChangeMap(dailyReport).get(code) || null
+    const hasPreMatched = Boolean(
+      options && Object.prototype.hasOwnProperty.call(options, 'dailyChange')
+    )
+    const dailyChange = hasPreMatched
+      ? options.dailyChange
+      : (pairDailyChanges([holding], dailyReport?.changes).paired[0]?.change ?? null)
     const canUseHoldingFallback = !hasDailyChangeRows(dailyReport)
-    const pnl =
+    const storedPnl =
       pickNullableNumber(dailyChange, ['todayPnl', 'dayPnl', 'dailyPnl', 'pnlToday']) ??
       (canUseHoldingFallback
         ? pickNullableNumber(holding, ['todayPnl', 'dayPnl', 'dailyPnl', 'pnlToday'])
         : null)
+    const pnl =
+      dailyChange != null
+        ? resolveRowExactTodayPnl(dailyChange, {
+            storedTodayPnl: storedPnl,
+          })
+        : canUseHoldingFallback
+          ? resolveRowExactTodayPnl(holding, {
+              storedTodayPnl: storedPnl,
+            })
+          : null
     const pct =
       pickNullableNumber(dailyChange, ['changePct', 'todayPct', 'dailyPct']) ??
       (canUseHoldingFallback
@@ -266,15 +275,25 @@ export function countWinsLosses(
   dailyReport = null
 ) {
   const counts = { wins: 0, losses: 0 }
-  for (const holding of Array.isArray(holdings) ? holdings : []) {
-    const metric = resolveHoldingGlanceMetric(holding, dailyReport, metricMode)
+  const safeHoldings = Array.isArray(holdings) ? holdings : []
+  const dailyMode = isDailyMode(metricMode)
+  const pairedChanges = dailyMode
+    ? pairDailyChanges(safeHoldings, dailyReport?.changes).paired
+    : null
+  for (let i = 0; i < safeHoldings.length; i += 1) {
+    const metric = resolveHoldingGlanceMetric(
+      safeHoldings[i],
+      dailyReport,
+      metricMode,
+      pairedChanges ? { dailyChange: pairedChanges[i]?.change ?? null } : null
+    )
     if (Number(metric.pnl) > 0) counts.wins += 1
     else if (Number(metric.pnl) < 0) counts.losses += 1
   }
   return counts
 }
 
-export function buildHoldingGlanceRows({
+function buildHoldingGlanceEntries({
   holdings = [],
   dailyReport = null,
   metricMode = HOLDINGS_GLANCE_METRIC_MODES.CUMULATIVE,
@@ -287,35 +306,53 @@ export function buildHoldingGlanceRows({
     rawTotal != null && rawTotal > 0
       ? rawTotal
       : safeHoldings.reduce((sum, holding) => sum + getHoldingMarketValue(holding), 0)
+  const dailyMode = isDailyMode(metricMode)
+  const pairedChanges = dailyMode
+    ? pairDailyChanges(safeHoldings, dailyReport?.changes).paired
+    : null
 
   return safeHoldings
-    .map((holding) => {
+    .map((holding, index) => {
       const code = normalizeHoldingCode(holding?.code)
       const dossier = dossierByCode instanceof Map ? dossierByCode.get(code) || null : null
-      const metric = resolveHoldingGlanceMetric(holding, dailyReport, metricMode)
+      const dailyChange = pairedChanges ? (pairedChanges[index]?.change ?? null) : null
+      const metric = resolveHoldingGlanceMetric(
+        holding,
+        dailyReport,
+        metricMode,
+        pairedChanges ? { dailyChange } : null
+      )
       const marketValue = metric.marketValue
       const weightPct = totalValue > 0 && marketValue > 0 ? (marketValue / totalValue) * 100 : 0
 
       return {
-        holding,
-        dossier,
-        code,
-        name: String(holding?.name || dossier?.name || dossier?.displayName || code).trim() || code,
-        market: String(holding?.market || dossier?.market || holding?.exchange || 'TW').trim(),
-        industry:
-          holding?.industry ||
-          holding?.sector ||
-          dossier?.industry ||
-          dossier?.sector ||
-          dossier?.stockMeta?.industry ||
-          '未分類',
-        metric,
-        marketValue,
-        weightPct,
-        intraday: isIntradayHolding(holding),
+        dailyChange,
+        row: {
+          holding,
+          dossier,
+          code,
+          name:
+            String(holding?.name || dossier?.name || dossier?.displayName || code).trim() || code,
+          market: String(holding?.market || dossier?.market || holding?.exchange || 'TW').trim(),
+          industry:
+            holding?.industry ||
+            holding?.sector ||
+            dossier?.industry ||
+            dossier?.sector ||
+            dossier?.stockMeta?.industry ||
+            '未分類',
+          metric,
+          marketValue,
+          weightPct,
+          intraday: isIntradayHolding(holding),
+        },
       }
     })
-    .sort(compareMetricDesc)
+    .sort((left, right) => compareMetricDesc(left.row, right.row))
+}
+
+export function buildHoldingGlanceRows(options = {}) {
+  return buildHoldingGlanceEntries(options).map((entry) => entry.row)
 }
 
 export function summarizeHoldingsGlance(
@@ -323,9 +360,9 @@ export function summarizeHoldingsGlance(
   dailyReport = null,
   metricMode = HOLDINGS_GLANCE_METRIC_MODES.CUMULATIVE
 ) {
-  const rows = buildHoldingGlanceRows({ holdings, dailyReport, metricMode })
+  const entries = buildHoldingGlanceEntries({ holdings, dailyReport, metricMode })
+  const rows = entries.map((entry) => entry.row)
   const dailyMode = isDailyMode(metricMode)
-  const dailyChangeByCode = dailyMode ? buildDailyChangeMap(dailyReport) : null
   const counts = { ...EMPTY_COUNTS }
   let netPnl = 0
   let hasAnyPnl = false
@@ -349,10 +386,9 @@ export function summarizeHoldingsGlance(
     }
   }
 
-  for (const row of rows) {
-    const expectsPnl = dailyMode
-      ? expectsTodayPnl(row.holding, dailyChangeByCode?.get(row.code) || null)
-      : true
+  for (const entry of entries) {
+    const { row, dailyChange } = entry
+    const expectsPnl = dailyMode ? expectsTodayPnl(row.holding, dailyChange) : true
     if (expectsPnl) {
       expectedCount += 1
       if (row.metric.hasPnl && Number.isFinite(row.metric.pnl)) coveredCount += 1
@@ -405,17 +441,22 @@ export function formatSignedMoney(value) {
   // 2026-06-02 W1-D-sign: 0 should display as `+$0`, matching canonical
   // formatSignedPct semantic in dailyReportHelpers.js (zero is
   // non-negative; bare `$0` without sign read as "unknown" to users).
-  // Sign from the display-rounded value so a fractionally-negative amount that rounds to $0 renders "+$0",
-  // never a misleading "-$0" (SCAN-R4 signed-zero root cause). 2dp is the finest money precision used below,
-  // so it flags zero exactly when the shown magnitude would be zero; abs>=1 never rounds to 0.
-  const rounded = roundForSignedDisplay(number, 2) ?? 0
-  const sign = rounded >= 0 ? '+' : '-'
+  // Sub-1-yuan amounts keep 2dp display with sign from roundForSignedDisplay(number, 2);
+  // whole-yuan amounts (>= 1 or 0) round WITH sign via roundDecimal(number, 0) first so
+  // negative half-yuan totals (-1.5 -> -$1) match PDF and aggregate-only surfaces.
   const abs = Math.abs(number)
-  const formatted =
-    abs > 0 && abs < 1
-      ? abs.toLocaleString('zh-TW', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-      : Math.round(abs).toLocaleString('zh-TW')
-  return `${sign}$${formatted}`
+  if (abs > 0 && abs < 1) {
+    const rounded = roundForSignedDisplay(number, 2) ?? 0
+    const sign = rounded >= 0 ? '+' : '-'
+    const formatted = abs.toLocaleString('zh-TW', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })
+    return `${sign}$${formatted}`
+  }
+  const roundedWhole = roundDecimal(number, 0) ?? 0
+  const sign = roundedWhole >= 0 ? '+' : '-'
+  return `${sign}$${Math.abs(roundedWhole).toLocaleString('zh-TW')}`
 }
 
 export function formatSignedPct(value) {

@@ -7,6 +7,7 @@ import {
   writeDailyPrintPayload,
 } from '../../lib/dailyPrintPayload.js'
 import { buildDailyEventCollections } from '../../lib/dailyAnalysisRuntime.js'
+import { readReportTodayPnl } from '../../lib/dailyPnlAggregate.js'
 import { isClosedEvent, toSlashDate } from '../../lib/eventUtils.js'
 import { pfKey, readStorageValue } from '../../lib/portfolioUtils.js'
 import {
@@ -307,6 +308,7 @@ export function getInitialSelectedArchiveDate() {
 
 function resolvePortfolioFloatPct(dailyReport) {
   const report = dailyReport && typeof dailyReport === 'object' ? dailyReport : {}
+  if (readReportTodayPnl(report).isUnavailable) return null
   return toNullableNumber(report.totalTodayPnlPct ?? report.todayTotalPnlPct)
 }
 
@@ -1066,11 +1068,17 @@ export function DailyReportPanel({
     resolvedAnalysisHistory,
     effectiveYesterdayReport,
   ])
-  // B6b-followup: when this falls back to report.totalTodayPnl, the "持倉浮動" KPI does not surface
-  // report.missingTodayPnlCount, so a partial-coverage total shows without a "（N 檔未計入）" note.
-  // Deferred from B6a (different metric label; fallback-only path). See B6b batch in fix-roadmap.
-  const resolvedPortfolioFloat = portfolioFloat ?? panelDailyReport?.totalTodayPnl ?? null
-  const resolvedPortfolioFloatPct = portfolioFloatPct ?? resolvePortfolioFloatPct(panelDailyReport)
+  const panelReportTodayPnl = readReportTodayPnl(panelDailyReport)
+  const usesPanelReportFloat = portfolioFloat == null && panelDailyReport != null
+  const resolvedPortfolioFloat = portfolioFloat ?? panelReportTodayPnl.totalTodayPnl
+  const resolvedPortfolioFloatPct =
+    portfolioFloatPct ??
+    (usesPanelReportFloat && panelReportTodayPnl.isUnavailable
+      ? null
+      : resolvePortfolioFloatPct(panelDailyReport))
+  const resolvedPortfolioFloatCoverageNote = usesPanelReportFloat
+    ? panelReportTodayPnl.coverageNote
+    : ''
   const resolvedPortfolioFloatIsIntraday = Boolean(
     portfolioFloat != null && portfolioFloatIsIntraday
   )
@@ -1440,6 +1448,7 @@ export function DailyReportPanel({
       previewEvents,
       portfolioFloat: resolvedPortfolioFloat,
       portfolioFloatPct: resolvedPortfolioFloatPct,
+      portfolioFloatCoverageNote: resolvedPortfolioFloatCoverageNote,
       portfolioFloatIsIntraday: resolvedPortfolioFloatIsIntraday,
       countdownToOpenMs,
     },

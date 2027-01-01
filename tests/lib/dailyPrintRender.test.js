@@ -2053,6 +2053,41 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
     )
   })
 
+  it('PD-93 A1: renders todayPnlCoverageNote in kpi-today-pnl-sub for all-missing, partial, unknown, and complete', () => {
+    seedDom()
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      totalTodayPnl: null,
+      portfolioReturnPct: null,
+      todayPnlCoverageNote: '20 檔今日無報價，未計入',
+    })
+    expect(document.querySelector('[data-print-bind="kpi-today-pnl"]').textContent).toBe('--')
+    expect(document.querySelector('[data-print-bind="kpi-today-pnl-sub"]').textContent).toBe(
+      '20 檔今日無報價，未計入'
+    )
+
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      totalTodayPnl: 1700,
+      portfolioReturnPct: 0.42,
+      todayPnlCoverageNote: '5 檔今日無報價，未計入',
+    })
+    expect(document.querySelector('[data-print-bind="kpi-today-pnl"]').textContent).toBe('+1,700')
+    expect(document.querySelector('[data-print-bind="kpi-today-pnl-sub"]').textContent).toBe(
+      '+0.42% · 5 檔今日無報價，未計入'
+    )
+
+    renderDailyPrint({
+      ...SAMPLE_PAYLOAD,
+      totalTodayPnl: 1700,
+      portfolioReturnPct: 0.42,
+      todayPnlCoverageNote: '',
+    })
+    expect(document.querySelector('[data-print-bind="kpi-today-pnl-sub"]').textContent).toBe(
+      '+0.42%'
+    )
+  })
+
   it('fix-5: uses 大盤 instead of 0050 across entire print page in insider-compressed mode while keeping normal mode verbatim', () => {
     const rawHtml = readFileSync(resolve('public/daily-report-print.html'), 'utf8')
     const parsedBody = new DOMParser().parseFromString(rawHtml, 'text/html').body.innerHTML

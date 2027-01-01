@@ -430,6 +430,77 @@ describe('components/DailyWaitingState', () => {
     expect(screen.getByTestId('daily-waiting-portfolio-float-pct')).toHaveTextContent('+0.61%')
   })
 
+  it('PD-93 A1: surfaces missing coverage on report-backed 持倉浮動 (all-missing, partial, complete)', () => {
+    const allMissingChanges = Array.from({ length: 20 }, (_, i) => ({
+      code: String(2300 + i),
+      name: `股${i}`,
+      todayPnl: null,
+    }))
+    render(
+      <DailyWaitingState
+        dailyReport={{
+          ...dailyReport,
+          totalTodayPnl: 0,
+          totalTodayPnlPct: 0,
+          changes: allMissingChanges,
+        }}
+        yesterdayReport={null}
+        holdings={[{ code: '2330' }]}
+      />
+    )
+    const card1 = screen.getByTestId('daily-waiting-countdown-card')
+    expect(within(card1).getByText('持倉浮動').nextSibling?.textContent).toBe('—')
+    expect(screen.getByTestId('daily-waiting-portfolio-float-pct')).toHaveTextContent(
+      '20 檔今日無報價，未計入'
+    )
+
+    cleanup()
+    const partialChanges = Array.from({ length: 20 }, (_, i) => ({
+      code: String(2300 + i),
+      name: `股${i}`,
+      todayPnl: i < 5 ? null : 100,
+    }))
+    render(
+      <DailyWaitingState
+        dailyReport={{
+          ...dailyReport,
+          totalTodayPnl: 1700,
+          totalTodayPnlPct: 0.42,
+          changes: partialChanges,
+        }}
+        yesterdayReport={null}
+        holdings={[{ code: '2330' }]}
+      />
+    )
+    const card2 = screen.getByTestId('daily-waiting-countdown-card')
+    expect(within(card2).getByText('持倉浮動').nextSibling?.textContent).toBe('+1,700')
+    expect(screen.getByTestId('daily-waiting-portfolio-float-pct')).toHaveTextContent(
+      '+0.42% · 5 檔今日無報價，未計入'
+    )
+
+    cleanup()
+    render(
+      <DailyWaitingState
+        dailyReport={{
+          ...dailyReport,
+          totalTodayPnl: 1700,
+          totalTodayPnlPct: 0.42,
+          pricedTodayPnlCount: 20,
+          missingTodayPnlCount: 0,
+        }}
+        yesterdayReport={null}
+        holdings={[{ code: '2330' }]}
+      />
+    )
+    expect(screen.getByTestId('daily-waiting-portfolio-float-pct')).toHaveTextContent('+0.42%')
+    expect(screen.getByTestId('daily-waiting-portfolio-float-pct').textContent).not.toContain(
+      '未計入'
+    )
+    expect(screen.getByTestId('daily-waiting-portfolio-float-pct').textContent).not.toContain(
+      '沒存幾檔沒報價'
+    )
+  })
+
   // Charter P3 batch 2 fix #2/#3 (2026-05-24): the disabled "看之前的分析"
   // button used to be the only UI signal when no archive existed. Now:
   //   - When archive has prior dates → archive recovery block above the action

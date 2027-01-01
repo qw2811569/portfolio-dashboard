@@ -105,7 +105,7 @@ describe('components/DailyReportSummary', () => {
       />
     )
 
-    expect(screen.getByText('+0')).toBeInTheDocument()
+    expect(screen.getByText('+0（沒存幾檔沒報價）')).toBeInTheDocument()
     expect(document.body.textContent || '').not.toContain('-0')
   })
 
@@ -151,7 +151,7 @@ describe('components/DailyReportSummary', () => {
       />
     )
 
-    expect(screen.getByText('+2,000')).toBeInTheDocument()
+    expect(screen.getByText('+2,000（沒存幾檔沒報價）')).toBeInTheDocument()
     expect(document.body.textContent || '').not.toContain('未計入')
   })
 
@@ -262,5 +262,131 @@ describe('components/DailyReportSummary', () => {
       />
     )
     expect(screen.getByText('3 筆 FinMind 數據')).toBeInTheDocument()
+  })
+
+  describe('PD-93 A1 · legacy missing todayPnl coverage', () => {
+    it.each([
+      ['missing', undefined],
+      ['null', null],
+      ['empty string', ''],
+      ['em-dash', '—'],
+    ])('renders — when totalTodayPnl is %s and coverage fields are absent', (_label, badTotal) => {
+      const report = buildReport()
+      if (badTotal === undefined) delete report.totalTodayPnl
+      else report.totalTodayPnl = badTotal
+      render(<DailyReportSummary report={report} expanded={false} onToggle={vi.fn()} />)
+      expect(screen.getByText('—')).toBeInTheDocument()
+    })
+
+    it('parses formatted "1,080" totalTodayPnl with complete counts as +1,080', () => {
+      render(
+        <DailyReportSummary
+          report={buildReport({
+            totalTodayPnl: '1,080',
+            pricedTodayPnlCount: 2,
+            missingTodayPnlCount: 0,
+          })}
+          expanded={false}
+          onToggle={vi.fn()}
+        />
+      )
+      expect(screen.getByText('+1,080')).toBeInTheDocument()
+      expect(document.body.textContent || '').not.toContain('未計入')
+    })
+
+    it('keeps genuine 0 with complete counts as +0', () => {
+      render(
+        <DailyReportSummary
+          report={buildReport({
+            totalTodayPnl: 0,
+            pricedTodayPnlCount: 5,
+            missingTodayPnlCount: 0,
+          })}
+          expanded={false}
+          onToggle={vi.fn()}
+        />
+      )
+      expect(screen.getByText('+0')).toBeInTheDocument()
+      expect(document.body.textContent || '').not.toContain('未計入')
+      expect(document.body.textContent || '').not.toContain('沒存幾檔沒報價')
+    })
+
+    it('renders 無法計算 for legacy 20-holding all-missing report with stored 0 without mutating report', () => {
+      const report = buildReport({
+        totalTodayPnl: 0,
+        changes: Array.from({ length: 20 }, (_, i) => ({
+          code: String(2300 + i),
+          name: `股${i}`,
+          todayPnl: null,
+        })),
+      })
+      const snapshot = structuredClone(report)
+      render(<DailyReportSummary report={report} expanded={false} onToggle={vi.fn()} />)
+      expect(screen.getByText('無法計算（20 檔今日無報價，未計入）')).toBeInTheDocument()
+      expect(screen.queryByText('+0')).not.toBeInTheDocument()
+      expect(report).toEqual(snapshot)
+    })
+
+    it('keeps stored total and flags 5 missing on legacy partial-missing report (non-zero and zero)', () => {
+      const changes5Missing = Array.from({ length: 20 }, (_, i) => ({
+        code: String(2300 + i),
+        name: `股${i}`,
+        todayPnl: i < 5 ? null : 110,
+      }))
+      const { rerender } = render(
+        <DailyReportSummary
+          report={buildReport({ totalTodayPnl: 1700, changes: changes5Missing })}
+          expanded={false}
+          onToggle={vi.fn()}
+        />
+      )
+      expect(screen.getByText('+1,700（5 檔今日無報價，未計入）')).toBeInTheDocument()
+
+      rerender(
+        <DailyReportSummary
+          report={buildReport({
+            totalTodayPnl: 0,
+            changes: Array.from({ length: 20 }, (_, i) => ({
+              code: String(2300 + i),
+              name: `股${i}`,
+              todayPnl: i < 5 ? null : 0,
+            })),
+          })}
+          expanded={false}
+          onToggle={vi.fn()}
+        />
+      )
+      expect(screen.getByText('+0（5 檔今日無報價，未計入）')).toBeInTheDocument()
+    })
+
+    it('recounts from changes when only one count field is missing', () => {
+      render(
+        <DailyReportSummary
+          report={buildReport({
+            totalTodayPnl: 1700,
+            pricedTodayPnlCount: 5,
+            changes: Array.from({ length: 8 }, (_, i) => ({
+              code: String(2300 + i),
+              name: `股${i}`,
+              todayPnl: i < 3 ? null : 100,
+            })),
+          })}
+          expanded={false}
+          onToggle={vi.fn()}
+        />
+      )
+      expect(screen.getByText('+1,700（3 檔今日無報價，未計入）')).toBeInTheDocument()
+    })
+
+    it('notes missing coverage counts when both counts and changes are absent', () => {
+      render(
+        <DailyReportSummary
+          report={buildReport({ totalTodayPnl: 1700 })}
+          expanded={false}
+          onToggle={vi.fn()}
+        />
+      )
+      expect(screen.getByText('+1,700（沒存幾檔沒報價）')).toBeInTheDocument()
+    })
   })
 })

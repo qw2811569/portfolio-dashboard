@@ -290,6 +290,85 @@ describe('dailyPrintPayload · v2 handoff §3.7 bridge', () => {
       })
     })
 
+    it('PD-93 A1: reads legacy missing todayPnl coverage without mutating report', () => {
+      const allMissingReport = {
+        id: 'legacy-20-missing',
+        date: '2026/05/07',
+        totalTodayPnl: 0,
+        changes: Array.from({ length: 20 }, (_, i) => ({
+          code: String(2300 + i),
+          name: `股${i}`,
+          todayPnl: null,
+        })),
+      }
+      const beforeAllMissing = structuredClone(allMissingReport)
+      const allMissingPayload = normalizeDailyPrintPayload({ dailyReport: allMissingReport })
+      expect(allMissingPayload.totalTodayPnl).toBeNull()
+      expect(allMissingPayload.portfolioReturnPct).toBeNull()
+      expect(allMissingPayload.todayPnlCoverageNote).toBe('20 檔今日無報價，未計入')
+      expect(allMissingReport).toEqual(beforeAllMissing)
+
+      const partialReport = {
+        id: 'legacy-5-missing',
+        date: '2026/05/07',
+        totalTodayPnl: 1700,
+        changes: Array.from({ length: 20 }, (_, i) => ({
+          code: String(2300 + i),
+          name: `股${i}`,
+          todayPnl: i < 5 ? null : 110,
+        })),
+      }
+      const partialPayload = normalizeDailyPrintPayload({ dailyReport: partialReport })
+      expect(partialPayload.totalTodayPnl).toBe(1700)
+      expect(partialPayload.todayPnlCoverageNote).toBe('5 檔今日無報價，未計入')
+
+      const partialZeroPayload = normalizeDailyPrintPayload({
+        dailyReport: {
+          ...partialReport,
+          totalTodayPnl: 0,
+        },
+      })
+      expect(partialZeroPayload.totalTodayPnl).toBe(0)
+      expect(partialZeroPayload.todayPnlCoverageNote).toBe('5 檔今日無報價，未計入')
+
+      const oneCountMissingPayload = normalizeDailyPrintPayload({
+        dailyReport: {
+          id: 'one-count-missing',
+          date: '2026/05/07',
+          totalTodayPnl: 1700,
+          pricedTodayPnlCount: 5,
+          changes: Array.from({ length: 8 }, (_, i) => ({
+            code: String(2300 + i),
+            todayPnl: i < 3 ? null : 100,
+          })),
+        },
+      })
+      expect(oneCountMissingPayload.totalTodayPnl).toBe(1700)
+      expect(oneCountMissingPayload.todayPnlCoverageNote).toBe('3 檔今日無報價，未計入')
+
+      const noChangesPayload = normalizeDailyPrintPayload({
+        dailyReport: {
+          id: 'no-changes',
+          date: '2026/05/07',
+          totalTodayPnl: 1700,
+        },
+      })
+      expect(noChangesPayload.totalTodayPnl).toBe(1700)
+      expect(noChangesPayload.todayPnlCoverageNote).toBe('沒存幾檔沒報價')
+
+      const formattedPayload = normalizeDailyPrintPayload({
+        dailyReport: {
+          id: 'formatted-pnl',
+          date: '2026/05/07',
+          totalTodayPnl: '1,080',
+          pricedTodayPnlCount: 2,
+          missingTodayPnlCount: 0,
+        },
+      })
+      expect(formattedPayload.totalTodayPnl).toBe(1080)
+      expect(formattedPayload.todayPnlCoverageNote).toBe('')
+    })
+
     it('sets `expiresAtMs = createdAtMs + 15min` so the print page can drop stale entries', () => {
       const payload = normalizeDailyPrintPayload({ dailyReport: SAMPLE_REPORT })
       expect(payload.expiresAtMs - payload.createdAtMs).toBe(PRINT_PAYLOAD_TTL_MS)

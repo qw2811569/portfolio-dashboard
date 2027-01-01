@@ -17,6 +17,7 @@ import {
 import { hasDayQuote, summarizeDayValuation } from './dayValuation.js'
 import { getHoldingUnrealizedPnl } from './holdings.js'
 import { STOCK_META } from '../seedData.js'
+import { readReportTodayPnl } from './dailyPnlAggregate.js'
 import { toNullableNumber } from './numericUtils.js'
 
 /**
@@ -111,6 +112,8 @@ const AI_INSIGHT_MAX_CHARS = 20_000
  * @property {string} reportDate
  * @property {string} reportTime
  * @property {number | null} totalTodayPnl
+ * @property {string} [todayPnlCoverageNote]
+ * @property {number | null} [todayPnlMissingCount]
  * @property {number | null} totalVal
  * @property {number} holdingsCount
  * @property {number} [missingPriceCount]
@@ -1241,12 +1244,13 @@ export function normalizeDailyPrintPayload(ctx) {
       (isFiniteNumber(r.dataCoverage?.quotedCount) &&
         isFiniteNumber(r.dataCoverage?.quotableCount) &&
         r.dataCoverage.quotedCount < r.dataCoverage.quotableCount))
-  const allTodayPnlMissing =
-    r.pricedTodayPnlCount === 0 &&
-    isFiniteNumber(r.missingTodayPnlCount) &&
-    r.missingTodayPnlCount > 0
-  const reportTodayPnl =
+  const todayPnlRead = readReportTodayPnl(r)
+  const allTodayPnlMissing = todayPnlRead.isUnavailable
+  const legacyRawTotalTodayPnl =
     !allTodayPnlMissing && isFiniteNumber(r.totalTodayPnl) ? Number(r.totalTodayPnl) : null
+  const reportTodayPnl = allTodayPnlMissing
+    ? null
+    : (todayPnlRead.totalTodayPnl ?? legacyRawTotalTodayPnl)
   const totalTodayPnl = isFixedReport
     ? (toNullableNumber(fixedDayPnlItem?.rawValue) ?? reportTodayPnl)
     : reportTodayPnl
@@ -1345,6 +1349,8 @@ export function normalizeDailyPrintPayload(ctx) {
     reportDate: String(r.date || ''),
     reportTime: String(r.time || ''),
     totalTodayPnl,
+    todayPnlCoverageNote: todayPnlRead.coverageNote,
+    todayPnlMissingCount: todayPnlRead.missingTodayPnlCount,
     totalVal,
     holdingsCount: safeArray(effectiveHoldings).length,
     missingPriceCount,

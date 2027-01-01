@@ -252,5 +252,54 @@ describe('PD-107 Group F · honest missing-data disclosures instead of false all
       expect(screen.queryByTestId('today-priority-missing-change-note')).toBeNull()
       expect(screen.getByTestId('today-priority-empty').textContent).not.toContain('缺漲跌資料')
     })
+
+    it('counts held stocks without daily change regardless of quote day, and skips when allQuotesStale is true', () => {
+      const holdings = [
+        {
+          code: '2330',
+          name: '台積電',
+          qty: 100,
+          cost: 8,
+          price: 10,
+          dayQuote: { day: null, current: true, price: 10, change: null },
+        },
+        {
+          code: '2317',
+          name: '鴻海',
+          qty: 100,
+          cost: 150,
+          price: 160,
+        },
+      ]
+      const dossiers = [
+        { code: '2330', name: '台積電', freshness: { targets: 'fresh' } },
+        { code: '2317', name: '鴻海', freshness: { targets: 'fresh' } },
+      ]
+      const snapshot = rankTodayPriority({
+        holdings,
+        holdingDossiers: dossiers,
+        totalVal: 17000,
+        now: new Date('2026-12-30T08:00:00Z'),
+      })
+      expect(snapshot.items).toHaveLength(0)
+      expect(snapshot.missingDailyMoveCount).toBe(2)
+
+      const { unmount } = render(
+        <TodayPriorityList holdings={holdings} holdingDossiers={dossiers} totalVal={17000} />
+      )
+      expect(screen.getByTestId('today-priority-empty').textContent).toContain(
+        '另有 2 檔缺漲跌資料，沒有列入'
+      )
+      unmount()
+
+      const staleSnapshot = rankTodayPriority({
+        holdings,
+        holdingDossiers: dossiers,
+        totalVal: 17000,
+        allQuotesStale: true,
+        now: new Date('2026-12-30T08:00:00Z'),
+      })
+      expect(staleSnapshot.missingDailyMoveCount).toBe(0)
+    })
   })
 })

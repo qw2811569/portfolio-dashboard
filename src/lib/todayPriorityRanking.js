@@ -232,16 +232,7 @@ function hasMissingDailyMoveData(holding, { allQuotesStale = false } = {}) {
   if (isCashHolding(holding) || isInvalidQtyLike(holding)) return false
   const qty = parseFormattedNumber(holding.qty)
   if (!(qty != null && qty > 0)) return false
-  if (holding.dayQuote) {
-    if (!hasDayQuote(holding)) return true
-    if (!normalizeTradingDayKey(holding.dayQuote.day)) return false
-    return resolveDailyMovePct(holding) == null
-  }
-  const hasExplicitChangeField =
-    Object.prototype.hasOwnProperty.call(holding, 'changePct') ||
-    Object.prototype.hasOwnProperty.call(holding, 'todayPct') ||
-    Object.prototype.hasOwnProperty.call(holding, 'change')
-  if (!hasExplicitChangeField) return false
+  if (holding.dayQuote && !hasDayQuote(holding)) return true
   return resolveDailyMovePct(holding) == null
 }
 

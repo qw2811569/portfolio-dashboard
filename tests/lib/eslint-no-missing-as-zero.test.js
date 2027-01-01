@@ -28,6 +28,7 @@ const KNOWN_LIST_PATH = path.join(REPO_ROOT, 'config', 'missing-as-zero-known.js
 
 const ALLOWED_REASON_PREFIXES = [
   '會印錯',
+  '沒印假數字，但也沒講缺什麼',
   '畫面已經會講',
   '只影響排序或長條',
   '沒有頁面在用',
@@ -36,6 +37,9 @@ const ALLOWED_REASON_PREFIXES = [
   '第二批在修',
   '不確定',
 ]
+
+const UI_QUOTE_RE = /〔([^｜〕]+)｜([^〕]+)〕/u
+const INTERNAL_DOC_RE = /report-F-\d|list-564|table-564|fix-\d/iu
 
 async function lintSource({ filePath, source, overrideConfig }) {
   const eslint = new ESLint({
@@ -85,10 +89,10 @@ describe('ROOT-A gate · codebase-rules/no-missing-as-zero', () => {
     expect(hits(result).length).toBe(3)
   }, 20000)
 
-  it('allows the canonical toNullableNumber and non-zero / non-coercer fallbacks', async () => {
+  it('allows the canonical toNullableNumber and non-zero / non-coercer / optional-call forms (origin/main parity)', async () => {
     const result = await lintSource({
       filePath: path.join(REPO_ROOT, 'src', 'components', 'gateProbe.js'),
-      source: `import { toNullableNumber } from '../lib/numericUtils.js'\nexport function probe(x, y) {\n  const a = toNullableNumber(x)\n  const b = y || 0\n  const c = Number(x) || 1\n  return [a, b, c]\n}\n`,
+      source: `import { toNullableNumber } from '../lib/numericUtils.js'\nexport function probe(x, y) {\n  const a = toNullableNumber(x)\n  const b = y || 0\n  const c = Number(x) || 1\n  const d = Number?.(x) || 0\n  return [a, b, c, d]\n}\n`,
     })
     expect(hits(result).length).toBe(0)
   }, 20000)
@@ -337,7 +341,51 @@ describe('PD-100 F1 · codebase-rules/no-missing-financial-zero', () => {
     expect(financialHits(result)).toHaveLength(11)
   }, 20000)
 
-  it('m1 · covers src/stores, src/contexts, src root, src/**/*.mjs, api/**/*.js, and api/**/*.mjs', async () => {
+  it('M1 + R2 Major 1 · blocks weight ternary after Math.max/Math.min accumulation (holdingsFilters.js:835 pattern)', async () => {
+    const result = await lintSource({
+      filePath: probeFile('src/lib/f1ProbeMathMaxWeight.js'),
+      source: [
+        'export function computeWeights(rows) {',
+        '  let totalValue = 0',
+        '  for (const row of rows) {',
+        '    if (row.value != null) totalValue += Math.max(0, row.value)',
+        '  }',
+        '  return rows.map((row) => {',
+        '    const value = row.value',
+        '    const weight = totalValue > 0 && value != null ? value / totalValue : 0',
+        '    return weight',
+        '  })',
+        '}',
+      ].join('\n'),
+    })
+    expect(financialHits(result)).toHaveLength(1)
+    expect(financialHits(result)[0].line).toBe(8)
+  }, 20000)
+
+  it('R2 Major 2 · allows layout geometry assignments (width/height/left/top/x/y) while failing financial peer in same file', async () => {
+    const result = await lintSource({
+      filePath: probeFile('src/components/chips/f1ProbeLayoutGeometry.jsx'),
+      source: [
+        'export function renderBar(amt, max) {',
+        '  const isMeasured = amt != null && Number.isFinite(amt)',
+        '  const width = isMeasured ? Math.max(7, (Math.abs(amt) / max) * 80) : 0',
+        '  const height = isMeasured ? Math.max(4, (Math.abs(amt) / max) * 40) : 0',
+        '  const left = isMeasured ? amt : 0',
+        '  const top = isMeasured ? amt : 0',
+        '  const x = isMeasured ? amt : 0',
+        '  const y = isMeasured ? amt : 0',
+        '  // Paired positive control in the same file that MUST fail:',
+        '  const displayAmt = isMeasured ? Math.max(7, (Math.abs(amt) / max) * 80) : 0',
+        '  return { width, height, left, top, x, y, displayAmt }',
+        '}',
+      ].join('\n'),
+    })
+    const reported = financialHits(result)
+    expect(reported).toHaveLength(1)
+    expect(reported[0].line).toBe(10)
+  }, 20000)
+
+  it('m1 + R2 Minor 4 · covers src/stores, src/contexts, src root, src/**/*.mjs, api/**/*.js, and api/**/*.mjs without expanding unrelated api rules', async () => {
     const targets = [
       'src/stores/f1ScopeProbe.js',
       'src/contexts/f1ScopeProbe.js',
@@ -355,6 +403,14 @@ describe('PD-100 F1 · codebase-rules/no-missing-financial-zero', () => {
       expect(financialHits(result)[0].severity).toBe(2)
       expect(hits(result), `expected coercer error in ${rel}`).toHaveLength(1)
     }
+
+    const apiMjsDatetime = await lintSource({
+      filePath: probeFile('api/f1DatetimeScopeProbe.mjs'),
+      source: `export const f = () => new Date().toLocaleString()\n`,
+    })
+    expect(
+      apiMjsDatetime.messages.filter((m) => m.ruleId === 'codebase-rules/no-browser-local-datetime')
+    ).toHaveLength(0)
   }, 20000)
 
   it('M2 + M4 · allows counts/time/indices/layout/date-parse/indicator-ternary/?? null while failing paired positive controls', async () => {
@@ -477,11 +533,18 @@ describe('PD-100 F1 · real eslint.config.js + config/missing-as-zero-known.json
     expect(financialHits(staleResult)[0].messageId).toBe('staleKnownEntry')
   }, 20000)
 
-  it('validates config/missing-as-zero-known.json schema, uniqueness, file existence, and reason taxonomy', () => {
+  it('validates config/missing-as-zero-known.json schema, uniqueness, file existence, taxonomy, public-only refs, and verbatim UI quotes', () => {
     expect(existsSync(KNOWN_LIST_PATH)).toBe(true)
     const entries = JSON.parse(readFileSync(KNOWN_LIST_PATH, 'utf8'))
     expect(Array.isArray(entries)).toBe(true)
     const seen = new Set()
+    const fileContentCache = new Map()
+    const getFileText = (relPath) => {
+      if (!fileContentCache.has(relPath)) {
+        fileContentCache.set(relPath, readFileSync(path.join(REPO_ROOT, relPath), 'utf8'))
+      }
+      return fileContentCache.get(relPath)
+    }
     for (const entry of entries) {
       expect(Object.keys(entry).sort()).toEqual(['count', 'expression', 'file', 'reason'])
       expect(typeof entry.file).toBe('string')
@@ -494,6 +557,26 @@ describe('PD-100 F1 · real eslint.config.js + config/missing-as-zero-known.json
         ALLOWED_REASON_PREFIXES.some((prefix) => entry.reason.startsWith(prefix)),
         `invalid reason prefix for ${entry.file} :: ${entry.expression}: ${entry.reason}`
       ).toBe(true)
+      expect(
+        INTERNAL_DOC_RE.test(entry.reason),
+        `internal non-repo doc ref in ${entry.file} :: ${entry.expression}: ${entry.reason}`
+      ).toBe(false)
+      if (entry.reason.startsWith('畫面已經會講')) {
+        const quoteMatch = entry.reason.match(UI_QUOTE_RE)
+        expect(
+          quoteMatch,
+          `missing 〔file｜quote〕 in 畫面已經會講 entry ${entry.file} :: ${entry.expression}`
+        ).not.toBeNull()
+        const [, quoteFile, quoteText] = quoteMatch
+        expect(
+          existsSync(path.join(REPO_ROOT, quoteFile)),
+          `quote file missing: ${quoteFile} (for ${entry.file} :: ${entry.expression})`
+        ).toBe(true)
+        expect(
+          getFileText(quoteFile).includes(quoteText),
+          `quote text not found verbatim in ${quoteFile}: ${quoteText}`
+        ).toBe(true)
+      }
       const key = `${entry.file}\0${entry.expression}`
       expect(seen.has(key), `duplicate known entry ${key}`).toBe(false)
       seen.add(key)

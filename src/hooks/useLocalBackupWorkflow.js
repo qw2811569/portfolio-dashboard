@@ -237,8 +237,14 @@ export function validateBackupImportPayload(payload, options = {}) {
     : []
   const holdingsSuffix = `-${PORTFOLIO_ALIAS_TO_SUFFIX.holdings}`
   const holdingsEntries = Object.entries(normalizedStorage)
-    .filter(([key, value]) => key.endsWith(holdingsSuffix) && Array.isArray(value))
+    .filter(([key]) => key.endsWith(holdingsSuffix))
     .map(([key, value]) => {
+      if (
+        !Array.isArray(value) ||
+        value.some((row) => !row || typeof row !== 'object' || Array.isArray(row))
+      ) {
+        throw createTrustedPublicError(APP_ERROR_MESSAGES.backupInvalidShape)
+      }
       const pid = key.startsWith('pf-') ? key.slice(3, -holdingsSuffix.length) : ''
       const portfolioMeta =
         importedPortfolioMeta.find((item) => String(item?.id || '').trim() === pid) ||

@@ -1,0 +1,734 @@
+{
+  "schema": "raw-number-vitest-mutation/v1",
+  "note": "這不是檢查程式自己產的 consumer receipt。每一筆：把那一處改回 Number()，只跑 tests 列的測試檔，記下哪幾條變紅。這 47 筆裡，11 筆是這次新退場的（收盤 PDF 的市值、股價、股數、今日損益 9 筆，壓力測試的股價、股數 2 筆），其他都是以前已經退場、這次（第三批）因為引用的檔案有改而重跑一次。另外有幾筆的那段程式早就刪掉了，沒有可以改回去的地方，不在這份裡。red 是空的，代表新舊寫法在那裡看不出差別；理由寫在 dispositions 的 override 和複審文件。",
+  "sourceCommit": "2a76f705e8d11b190a6064b1de26c86b6e94e9ae",
+  "sourceManifest": [],
+  "sourceManifestHash": null,
+  "consumerManifest": null,
+  "command": "vitest run <tests>",
+  "mutations": [
+    {
+      "file": "src/components/trade/TradePanel.jsx",
+      "from": "parseFormattedNumber(fundamentalDraft.revenueYoY)",
+      "to": "Number(fundamentalDraft.revenueYoY)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": [
+        "fundamentals form revenueYoY: reads 1,080, keeps 0, and leaves a blank or a word empty"
+      ]
+    },
+    {
+      "file": "src/components/trade/TradePanel.jsx",
+      "from": "parseFormattedNumber(fundamentalDraft.revenueMoM)",
+      "to": "Number(fundamentalDraft.revenueMoM)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": [
+        "fundamentals form revenueMoM: reads 1,080, keeps 0, and leaves a blank or a word empty"
+      ]
+    },
+    {
+      "file": "src/components/trade/TradePanel.jsx",
+      "from": "parseFormattedNumber(fundamentalDraft.eps)",
+      "to": "Number(fundamentalDraft.eps)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": ["fundamentals form eps: reads 1,080, keeps 0, and leaves a blank or a word empty"]
+    },
+    {
+      "file": "src/components/trade/TradePanel.jsx",
+      "from": "parseFormattedNumber(fundamentalDraft.grossMargin)",
+      "to": "Number(fundamentalDraft.grossMargin)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": [
+        "fundamentals form grossMargin: reads 1,080, keeps 0, and leaves a blank or a word empty"
+      ]
+    },
+    {
+      "file": "src/components/trade/TradePanel.jsx",
+      "from": "parseFormattedNumber(fundamentalDraft.roe)",
+      "to": "Number(fundamentalDraft.roe)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": ["fundamentals form roe: reads 1,080, keeps 0, and leaves a blank or a word empty"]
+    },
+    {
+      "file": "src/components/trade/TradePanel.jsx",
+      "from": "parseFormattedNumber(t.qty)",
+      "to": "Number(t.qty)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": ["parsed trade list qty: reads 1,080 shares and never prints a missing count as 0"]
+    },
+    {
+      "file": "src/components/trade/TradeWizardStep1Upload.jsx",
+      "from": "parseManualTradeNumericInputs({ qty: manual.qty, price: manual.price })",
+      "to": "{ ...parseManualTradeNumericInputs({ qty: manual.qty, price: manual.price }), qty: Number(manual.qty) }",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": ["manual trade qty: reads 1,080 and never sends a blank as 0"]
+    },
+    {
+      "file": "src/components/trade/TradeWizardStep1Upload.jsx",
+      "from": "parseManualTradeNumericInputs({ qty: manual.qty, price: manual.price })",
+      "to": "{ ...parseManualTradeNumericInputs({ qty: manual.qty, price: manual.price }), price: Number(manual.price) }",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": ["manual trade price: reads 1,080 and never sends a blank as 0"]
+    },
+    {
+      "file": "src/hooks/useWatchlistActions.js",
+      "from": "parseFormattedNumber(comparisonItem.currentPrice)",
+      "to": "Number(comparisonItem.currentPrice)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": []
+    },
+    {
+      "file": "src/lib/market.js",
+      "from": "parseFormattedNumber(quote.price)",
+      "to": "Number(quote.price)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": ["stored quotes price: reads 1,080"]
+    },
+    {
+      "file": "src/lib/market.js",
+      "from": "parseFormattedNumber(quote.yesterday)",
+      "to": "Number(quote.yesterday)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": ["stored quotes yesterday: reads 1,080 and leaves a blank empty"]
+    },
+    {
+      "file": "src/lib/market.js",
+      "from": "parseFormattedNumber(quote.change)",
+      "to": "Number(quote.change)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": ["stored quotes change: a blank is missing, a real 0 stays 0"]
+    },
+    {
+      "file": "src/lib/market.js",
+      "from": "parseFormattedNumber(quote.changePct)",
+      "to": "Number(quote.changePct)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": ["stored quotes changePct: a blank is missing, a real 0 stays 0"]
+    },
+    {
+      "file": "src/lib/market.js",
+      "from": "parseFormattedNumber(quote.change) ?? 0",
+      "to": "Number(quote.change) || 0",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": ["stored quotes up or down: reads a change of 1,080"]
+    },
+    {
+      "file": "src/lib/researchRequestRuntime.js",
+      "from": "parseFormattedNumber(stock.price)",
+      "to": "Number(stock.price)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx",
+        "tests/lib/researchRequestRuntime.test.js"
+      ],
+      "ran": 43,
+      "red": [
+        "stock sent to research price: reads 1,080",
+        "lib/researchRequestRuntime PD-96 M4: preserves null price/cost/qty/value instead of coercing to 0 when fields are missing or unheld"
+      ]
+    },
+    {
+      "file": "src/lib/researchRequestRuntime.js",
+      "from": "parseFormattedNumber(stock.qty)",
+      "to": "Number(stock.qty)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx",
+        "tests/lib/researchRequestRuntime.test.js"
+      ],
+      "ran": 43,
+      "red": [
+        "stock sent to research qty: reads 1,080",
+        "lib/researchRequestRuntime parses formatted qty and keeps normal stock summary verbatim (C-fix-5 #3)",
+        "lib/researchRequestRuntime PD-96 M4: preserves null price/cost/qty/value instead of coercing to 0 when fields are missing or unheld"
+      ]
+    },
+    {
+      "file": "src/lib/researchRequestRuntime.js",
+      "from": "parseFormattedNumber(stock.value)",
+      "to": "Number(stock.value)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx",
+        "tests/lib/researchRequestRuntime.test.js"
+      ],
+      "ran": 43,
+      "red": [
+        "stock sent to research value: reads 1,080",
+        "lib/researchRequestRuntime PD-96 M4: preserves null price/cost/qty/value instead of coercing to 0 when fields are missing or unheld",
+        "lib/researchRequestRuntime PD-105 D3: delegates unrounded market value to holdingMath while keeping explicit value precedence",
+        "lib/researchRequestRuntime PD-105 M3: follows calculateHoldingMarketValue output when value is omitted while keeping explicit value unchanged"
+      ]
+    },
+    {
+      "file": "src/lib/researchRequestRuntime.js",
+      "from": "parseFormattedNumber(stock.pnl)",
+      "to": "Number(stock.pnl)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx",
+        "tests/lib/researchRequestRuntime.test.js"
+      ],
+      "ran": 43,
+      "red": [
+        "stock sent to research pnl: reads 1,080",
+        "lib/researchRequestRuntime PD-96 B4: keeps blank missing pnl/pct fields as null and formats 損益未知 instead of +0",
+        "lib/researchRequestRuntime PD-96 B4: keeps blank null pnl/pct as null and formats 損益未知 instead of +0",
+        "lib/researchRequestRuntime PD-96 B4: keeps blank empty string pnl/pct as null and formats 損益未知 instead of +0",
+        "lib/researchRequestRuntime PD-96 B4: keeps blank em-dash pnl/pct as null and formats 損益未知 instead of +0",
+        "lib/researchRequestRuntime PD-96 B4: parses formatted pnl \"1,080\" and preserves genuine 0 pnl/pct（原本就對、不能弄壞）",
+        "lib/researchRequestRuntime PD-96 M4: preserves null price/cost/qty/value instead of coercing to 0 when fields are missing or unheld"
+      ]
+    },
+    {
+      "file": "src/lib/researchRequestRuntime.js",
+      "from": "parseFormattedNumber(stock.pct)",
+      "to": "Number(stock.pct)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx",
+        "tests/lib/researchRequestRuntime.test.js"
+      ],
+      "ran": 43,
+      "red": [
+        "stock sent to research pct: reads 1,080",
+        "lib/researchRequestRuntime PD-96 B4: keeps blank missing pnl/pct fields as null and formats 損益未知 instead of +0",
+        "lib/researchRequestRuntime PD-96 B4: keeps blank null pnl/pct as null and formats 損益未知 instead of +0",
+        "lib/researchRequestRuntime PD-96 B4: keeps blank empty string pnl/pct as null and formats 損益未知 instead of +0",
+        "lib/researchRequestRuntime PD-96 B4: keeps blank em-dash pnl/pct as null and formats 損益未知 instead of +0",
+        "lib/researchRequestRuntime PD-96 B4: parses formatted pnl \"1,080\" and preserves genuine 0 pnl/pct（原本就對、不能弄壞）",
+        "lib/researchRequestRuntime PD-96 M4: preserves null price/cost/qty/value instead of coercing to 0 when fields are missing or unheld"
+      ]
+    },
+    {
+      "file": "src/hooks/usePortfolioDerivedData.js",
+      "from": "parseFormattedNumber(item.qty)",
+      "to": "Number(item.qty)",
+      "tests": ["tests/hooks/usePortfolioDerivedData.test.jsx"],
+      "ran": 109,
+      "red": []
+    },
+    {
+      "file": "src/components/overview/OverviewPanel.jsx",
+      "from": "parseFormattedNumber(portfolio.qty)",
+      "to": "Number(portfolio.qty)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": [
+        "holding owned by two portfolios qty: reads 1,080 shares and says so when a count cannot be read"
+      ]
+    },
+    {
+      "file": "src/components/reports/DailyReadyState.jsx",
+      "from": "parseNonNegativeCount(steps.finmindHydration?.requestedCodes)",
+      "to": "Number(steps.finmindHydration?.requestedCodes)",
+      "tests": ["tests/components/DailyReadyState.test.jsx"],
+      "ran": 56,
+      "red": [
+        "components/DailyReadyState PD-85 #19: renders FinMind 檔數不明 (not /0 or -3 ratio) when requestedCodes is null and missingCodes is 3",
+        "components/DailyReadyState PD-85 #19: renders FinMind 檔數不明 (not /0 or -3 ratio) when requestedCodes is undefined and missingCodes is 3",
+        "components/DailyReadyState PD-85 #19: renders FinMind 檔數不明 (not /0 or -3 ratio) when requestedCodes is empty string and missingCodes is 3",
+        "components/DailyReadyState PD-85 #19: formats 1,234 and preserves genuine 3/5 and 5/5 FinMind trace counts"
+      ]
+    },
+    {
+      "file": "src/components/reports/DailyReadyState.jsx",
+      "from": "parseNonNegativeCount(steps.finmindHydration?.missingCodes)",
+      "to": "Number(steps.finmindHydration?.missingCodes)",
+      "tests": ["tests/components/DailyReadyState.test.jsx"],
+      "ran": 56,
+      "red": [
+        "components/DailyReadyState PD-85 #19: renders FinMind 檔數不明 (not FinMind 5/5) when missingCodes is missing",
+        "components/DailyReadyState PD-85 #19: renders FinMind 檔數不明 (not FinMind 5/5) when missingCodes is null",
+        "components/DailyReadyState PD-85 #19: renders FinMind 檔數不明 (not FinMind 5/5) when missingCodes is empty string",
+        "components/DailyReadyState PD-85 #19: renders FinMind 檔數不明 (not FinMind 5/5) when missingCodes is em-dash",
+        "components/DailyReadyState PD-85 #19: formats 1,234 and preserves genuine 3/5 and 5/5 FinMind trace counts"
+      ]
+    },
+    {
+      "file": "src/components/reports/DailyReportEvidenceSections.jsx",
+      "from": "parseNonNegativeCount(report.finmindDataCount)",
+      "to": "Number(report.finmindDataCount)",
+      "tests": ["tests/components/DailyReportEvidenceSections.test.jsx"],
+      "ran": 15,
+      "red": [
+        "components/DailyReportEvidenceSections PD-85 #12: renders 筆數不明 (not 0 筆資料 / 報告內沒有資料 / 基本面缺) when finmindDataCount is decimal string 0.0001",
+        "components/DailyReportEvidenceSections PD-85 #12: renders 筆數不明 (not 0 筆資料 / 報告內沒有資料 / 基本面缺) when finmindDataCount is decimal 3.5",
+        "components/DailyReportEvidenceSections PD-85 #12: parses formatted finmindDataCount=\"1,234\" and preserves genuine 0 and normal 3"
+      ]
+    },
+    {
+      "file": "src/components/reports/DailyReportEvidenceSections.jsx",
+      "from": "parseNonNegativeCount(report?.finmindDataCount)",
+      "to": "Number(report?.finmindDataCount)",
+      "tests": ["tests/components/DailyReportEvidenceSections.test.jsx"],
+      "ran": 15,
+      "red": [
+        "components/DailyReportEvidenceSections PD-85 #12: renders 筆數不明 (not 0 筆資料 / 報告內沒有資料 / 基本面缺) when finmindDataCount is missing",
+        "components/DailyReportEvidenceSections PD-85 #12: renders 筆數不明 (not 0 筆資料 / 報告內沒有資料 / 基本面缺) when finmindDataCount is null",
+        "components/DailyReportEvidenceSections PD-85 #12: renders 筆數不明 (not 0 筆資料 / 報告內沒有資料 / 基本面缺) when finmindDataCount is empty string",
+        "components/DailyReportEvidenceSections PD-85 #12: renders 筆數不明 (not 0 筆資料 / 報告內沒有資料 / 基本面缺) when finmindDataCount is em-dash",
+        "components/DailyReportEvidenceSections PD-85 #12: renders 筆數不明 (not 0 筆資料 / 報告內沒有資料 / 基本面缺) when finmindDataCount is decimal string 0.0001",
+        "components/DailyReportEvidenceSections PD-85 #12: renders 筆數不明 (not 0 筆資料 / 報告內沒有資料 / 基本面缺) when finmindDataCount is fullwidth decimal ０．０００１",
+        "components/DailyReportEvidenceSections PD-85 #12: renders 筆數不明 (not 0 筆資料 / 報告內沒有資料 / 基本面缺) when finmindDataCount is decimal 3.5",
+        "components/DailyReportEvidenceSections PD-85 #12: parses formatted finmindDataCount=\"1,234\" and preserves genuine 0 and normal 3"
+      ]
+    },
+    {
+      "file": "src/components/reports/DailyReportPanel.jsx",
+      "from": "parseNonNegativeCount(report.finmindDataCount)",
+      "to": "Number(report.finmindDataCount)",
+      "tests": ["tests/components/DailyReportPanel.test.jsx"],
+      "ran": 16,
+      "red": []
+    },
+    {
+      "file": "src/components/reports/DailyReportPanel.jsx",
+      "from": "parseNonNegativeCount(signalMeta?.targetCount)",
+      "to": "Number(signalMeta?.targetCount)",
+      "tests": ["tests/components/DailyReportPanel.test.jsx"],
+      "ran": 16,
+      "red": []
+    },
+    {
+      "file": "src/components/reports/DailyReportPanel.jsx",
+      "from": "parseNonNegativeCount(signalMeta?.validCount)",
+      "to": "Number(signalMeta?.validCount)",
+      "tests": ["tests/components/DailyReportPanel.test.jsx"],
+      "ran": 16,
+      "red": [
+        "components/DailyReportPanel PD-85 #12/#13: treats formatted finmindDataCount=\"1,234\" as fundamentals evidence and renders 檔數不明 for unreadable legacy validCount"
+      ]
+    },
+    {
+      "file": "src/components/reports/DailyV3RitualSurface.jsx",
+      "from": "parseNonNegativeCount(meta?.targetCount)",
+      "to": "Number(meta?.targetCount)",
+      "tests": ["tests/components/dailyV3RitualSurface.test.jsx"],
+      "ran": 13,
+      "red": []
+    },
+    {
+      "file": "src/components/reports/DailyV3RitualSurface.jsx",
+      "from": "parseNonNegativeCount(meta?.validCount)",
+      "to": "Number(meta?.validCount)",
+      "tests": ["tests/components/dailyV3RitualSurface.test.jsx"],
+      "ran": 13,
+      "red": [
+        "components/DailyV3RitualSurface · v2 handoff §3.2 ritual stepper PD-85 #13: renders 檔數不明 (not 0 / 5 檔) after normalizeDailyReportEntry when validCount is missing",
+        "components/DailyV3RitualSurface · v2 handoff §3.2 ritual stepper PD-85 #13: renders 檔數不明 (not 0 / 5 檔) after normalizeDailyReportEntry when validCount is null",
+        "components/DailyV3RitualSurface · v2 handoff §3.2 ritual stepper PD-85 #13: renders 檔數不明 (not 0 / 5 檔) after normalizeDailyReportEntry when validCount is empty string",
+        "components/DailyV3RitualSurface · v2 handoff §3.2 ritual stepper PD-85 #13: renders 檔數不明 (not 0 / 5 檔) after normalizeDailyReportEntry when validCount is em-dash"
+      ]
+    },
+    {
+      "file": "src/lib/dailyReportDiff.js",
+      "from": "parseNonNegativeCount(resolvedCurrentReport?.finmindDataCount)",
+      "to": "Number(resolvedCurrentReport?.finmindDataCount)",
+      "tests": ["tests/lib/dailyReportDiff.test.js", "tests/components/SameDayDiffCard.test.jsx"],
+      "ran": 31,
+      "red": [
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is empty string",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is whitespace string",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is em-dash",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is null",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is undefined",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is boolean false",
+        "lib/dailyReportDiff.js pairs the same market day across mixed separators and marketDate-only history",
+        "lib/dailyReportDiff.js returns zero-diff metadata when only the stage label changed",
+        "lib/dailyReportDiff.js uses the latest same-day staged pair even when the mounted report is still t0",
+        "lib/dailyReportDiff.js PD-85 #12 · finmindDataCount diff honesty reports 筆數不明 (not 0) when current finmindDataCount is missing",
+        "lib/dailyReportDiff.js PD-85 #12 · finmindDataCount diff honesty reports 筆數不明 (not 0) when current finmindDataCount is null",
+        "lib/dailyReportDiff.js PD-85 #12 · finmindDataCount diff honesty reports 筆數不明 (not 0) when current finmindDataCount is empty string",
+        "lib/dailyReportDiff.js PD-85 #12 · finmindDataCount diff honesty reports 筆數不明 (not 0) when current finmindDataCount is em-dash"
+      ]
+    },
+    {
+      "file": "src/lib/dailyReportDiff.js",
+      "from": "parseNonNegativeCount(previousReport?.finmindDataCount)",
+      "to": "Number(previousReport?.finmindDataCount)",
+      "tests": ["tests/lib/dailyReportDiff.test.js", "tests/components/SameDayDiffCard.test.jsx"],
+      "ran": 31,
+      "red": [
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is empty string",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is whitespace string",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is em-dash",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is null",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is undefined",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is boolean false",
+        "lib/dailyReportDiff.js pairs the same market day across mixed separators and marketDate-only history",
+        "lib/dailyReportDiff.js returns zero-diff metadata when only the stage label changed",
+        "lib/dailyReportDiff.js uses the latest same-day staged pair even when the mounted report is still t0"
+      ]
+    },
+    {
+      "file": "src/lib/reportUtils.js",
+      "from": "parseNonNegativeCount(value.finmindDataCount)",
+      "to": "Number(value.finmindDataCount)",
+      "tests": ["tests/lib/reportUtils.test.js"],
+      "ran": 38,
+      "red": [
+        "lib/reportUtils.js PD-85 #12/#13: preserves null for unreadable finmindDataCount and parses formatted 1,234"
+      ]
+    },
+    {
+      "file": "src/hooks/useLocalBackupWorkflow.js",
+      "from": "parseFormattedNumber(payload.version)",
+      "to": "Number(payload.version)",
+      "tests": ["tests/hooks/useLocalBackupWorkflow.schemaVersion.test.jsx"],
+      "ran": 23,
+      "red": [
+        "PD-85 item #20 · backup import schemaVersion validation rejects backup payload.version=boolean true with backupUnsupportedVersion"
+      ]
+    },
+    {
+      "file": "src/hooks/useLocalBackupWorkflow.js",
+      "from": "parseFormattedNumber(parsedStorage.data[SCHEMA_VERSION_KEY])",
+      "to": "Number(parsedStorage.data[SCHEMA_VERSION_KEY])",
+      "tests": ["tests/hooks/useLocalBackupWorkflow.schemaVersion.test.jsx"],
+      "ran": 23,
+      "red": [
+        "PD-85 item #20 · backup import schemaVersion validation rejects backup import when pf-schema-version is null without showing schemaVersion：0",
+        "PD-85 item #20 · backup import schemaVersion validation rejects backup import when pf-schema-version is empty string without showing schemaVersion：0",
+        "PD-85 item #20 · backup import schemaVersion validation rejects backup import when pf-schema-version is whitespace string without showing schemaVersion：0",
+        "PD-85 item #20 · backup import schemaVersion validation rejects backup import when pf-schema-version is boolean false without showing schemaVersion：0",
+        "PD-85 item #20 · backup import schemaVersion validation rejects backup import when pf-schema-version is boolean true without showing schemaVersion：0",
+        "PD-85 item #20 · backup import schemaVersion validation rejects backup import when pf-schema-version is array without showing schemaVersion：0",
+        "PD-85 item #20 · backup import schemaVersion validation accepts valid pf-schema-version fullwidth ３ and displays it in the review dialog"
+      ]
+    },
+    {
+      "file": "src/lib/dailyPrintPayload.js",
+      "from": "toNullableNumber(c?.changePct)",
+      "to": "Number(c.changePct)",
+      "tests": ["tests/lib/dailyPrintPayload.test.js"],
+      "ran": 104,
+      "red": [
+        "dailyPrintPayload · v2 handoff §3.7 bridge §3.6.B derived schema (Codex §3.6.B R0 corrections) SWEEP-45: buckets +/-/real-0; an UNKNOWN delta (null/garbage) is skipped, NOT counted as 持平",
+        "PD-80 TDD · payload honesty (P-T3, P-T4, STOCK_META, laggard, popup-blocked) O6: summarizeChangeCounts treats blank/missing/-- changePct as unknown, not flat, while keeping real 0 and numeric strings"
+      ]
+    },
+    {
+      "file": "src/lib/dailyPrintPayload.js",
+      "from": "parseFormattedNumber(holding?.value)",
+      "to": "Number(holding?.value)",
+      "tests": [
+        "tests/lib/dailyPrintPayload.test.js",
+        "tests/lib/dailyPrintRender.test.js",
+        "tests/lib/holdingMathWiring.test.js",
+        "tests/lib/holdingMathUnification.test.js",
+        "tests/lib/formattedNumberReads.test.js",
+        "tests/lib/dailyPnlAggregate.test.js"
+      ],
+      "ran": 234,
+      "red": [
+        "formatted-number read guards across public entry points (Fix-10 Part C) dailyPrintPayload.sumHoldingsMarketValue reads comma-formatted holding.value"
+      ]
+    },
+    {
+      "file": "src/lib/dailyPrintPayload.js",
+      "from": "parseFormattedNumber(holding?.price)",
+      "to": "Number(holding?.price)",
+      "tests": [
+        "tests/lib/dailyPrintPayload.test.js",
+        "tests/lib/dailyPrintRender.test.js",
+        "tests/lib/holdingMathWiring.test.js",
+        "tests/lib/holdingMathUnification.test.js",
+        "tests/lib/formattedNumberReads.test.js",
+        "tests/lib/dailyPnlAggregate.test.js"
+      ],
+      "ran": 234,
+      "red": [
+        "formatted-number read guards across public entry points (Fix-10 Part C) dailyPrintPayload.sumHoldingsMarketValue reads comma-formatted holding.price"
+      ]
+    },
+    {
+      "file": "src/lib/dailyPrintPayload.js",
+      "from": "parseFormattedNumber(holding?.qty)",
+      "to": "Number(holding?.qty)",
+      "tests": [
+        "tests/lib/dailyPrintPayload.test.js",
+        "tests/lib/dailyPrintRender.test.js",
+        "tests/lib/holdingMathWiring.test.js",
+        "tests/lib/holdingMathUnification.test.js",
+        "tests/lib/formattedNumberReads.test.js",
+        "tests/lib/dailyPnlAggregate.test.js"
+      ],
+      "ran": 234,
+      "red": [
+        "formatted-number read guards across public entry points (Fix-10 Part C) dailyPrintPayload.sumHoldingsMarketValue reads comma-formatted holding.qty",
+        "PD-98 Rule 1: holding market value canonicalization handles boundaries: 1 share, 0.4 price, cost 0, missing qty/cost, \"1,080\", warrant across callers"
+      ]
+    },
+    {
+      "file": "src/lib/dailyPrintPayload.js",
+      "from": "parseFormattedNumber(holding?.value)",
+      "to": "Number(holding?.value)",
+      "tests": [
+        "tests/lib/dailyPrintPayload.test.js",
+        "tests/lib/dailyPrintRender.test.js",
+        "tests/lib/holdingMathWiring.test.js",
+        "tests/lib/holdingMathUnification.test.js",
+        "tests/lib/formattedNumberReads.test.js",
+        "tests/lib/dailyPnlAggregate.test.js"
+      ],
+      "ran": 234,
+      "red": [
+        "formatted-number read guards across public entry points (Fix-10 Part C) dailyPrintPayload.holdingMarketValue reads comma-formatted holding.value via buildIndustryAllocation and normalizeDailyPrintPayload"
+      ]
+    },
+    {
+      "file": "src/lib/dailyPrintPayload.js",
+      "from": "parseFormattedNumber(holding?.price)",
+      "to": "Number(holding?.price)",
+      "tests": [
+        "tests/lib/dailyPrintPayload.test.js",
+        "tests/lib/dailyPrintRender.test.js",
+        "tests/lib/holdingMathWiring.test.js",
+        "tests/lib/holdingMathUnification.test.js",
+        "tests/lib/formattedNumberReads.test.js",
+        "tests/lib/dailyPnlAggregate.test.js"
+      ],
+      "ran": 234,
+      "red": [
+        "formatted-number read guards across public entry points (Fix-10 Part C) dailyPrintPayload.holdingMarketValue reads comma-formatted holding.price via buildIndustryAllocation and normalizeDailyPrintPayload"
+      ]
+    },
+    {
+      "file": "src/lib/dailyPrintPayload.js",
+      "from": "parseFormattedNumber(holding?.qty)",
+      "to": "Number(holding?.qty)",
+      "tests": [
+        "tests/lib/dailyPrintPayload.test.js",
+        "tests/lib/dailyPrintRender.test.js",
+        "tests/lib/holdingMathWiring.test.js",
+        "tests/lib/holdingMathUnification.test.js",
+        "tests/lib/formattedNumberReads.test.js",
+        "tests/lib/dailyPnlAggregate.test.js"
+      ],
+      "ran": 234,
+      "red": [
+        "formatted-number read guards across public entry points (Fix-10 Part C) dailyPrintPayload.holdingMarketValue reads comma-formatted holding.qty via buildIndustryAllocation and normalizeDailyPrintPayload"
+      ]
+    },
+    {
+      "file": "src/lib/dailyPnlAggregate.js",
+      "from": "return parseFormattedNumber(value)",
+      "to": "return Number(value)",
+      "tests": [
+        "tests/lib/dailyPrintPayload.test.js",
+        "tests/lib/dailyPrintRender.test.js",
+        "tests/lib/holdingMathWiring.test.js",
+        "tests/lib/holdingMathUnification.test.js",
+        "tests/lib/formattedNumberReads.test.js",
+        "tests/lib/dailyPnlAggregate.test.js"
+      ],
+      "ran": 234,
+      "red": [
+        "lib/dailyPnlAggregate 對照：summarizeTodayPnlCoverage 遇 missing 仍視為缺報價（不變）",
+        "lib/dailyPnlAggregate 對照：summarizeTodayPnlCoverage 遇 null 仍視為缺報價（不變）",
+        "lib/dailyPnlAggregate 對照：summarizeTodayPnlCoverage 遇 empty string 仍視為缺報價（不變）",
+        "lib/dailyPnlAggregate 對照：summarizeTodayPnlCoverage 遇 em-dash 仍視為缺報價（不變）",
+        "lib/dailyPnlAggregate summarizeTodayPnlCoverage parses comma-formatted \"1,080\" as 1080",
+        "lib/dailyPnlAggregate readReportTodayPnl treats missing stored totalTodayPnl as null",
+        "lib/dailyPnlAggregate readReportTodayPnl treats null stored totalTodayPnl as null",
+        "lib/dailyPnlAggregate readReportTodayPnl treats empty string stored totalTodayPnl as null",
+        "lib/dailyPnlAggregate readReportTodayPnl treats em-dash stored totalTodayPnl as null",
+        "lib/dailyPnlAggregate readReportTodayPnl parses formatted \"1,080\" stored totalTodayPnl as 1080",
+        "lib/dailyPnlAggregate marks legacy 20-holding all-missing report with stored 0 as unavailable without mutating report",
+        "lib/dailyPnlAggregate keeps stored total (without re-summing) and flags missing count on legacy 5-of-20 missing report",
+        "lib/dailyPnlAggregate keeps genuine 0 with missing count suffix on legacy partial-missing report",
+        "lib/dailyPnlAggregate recounts from changes when only one count field is missing",
+        "lib/dailyPnlAggregate PD-93 fix-1 · legacy unquoted zero rows and total fallback chain chains parseFormattedNumber across totalTodayPnl -> todayTotalPnl -> fallbackTotal (m3)",
+        "lib/dailyPnlAggregate Fix-10 Major 2 · formatted todayPnl consistency across every surface reads comma-formatted todayPnl \"1,080\" consistently with plain 1080 across glance, print, AI history, and dossier",
+        "lib/dailyPnlAggregate Fix-10 Major 2 · formatted todayPnl consistency across every surface treats invalid todayPnl (boolean true) as null everywhere, never 0 or 1",
+        "lib/dailyPnlAggregate Fix-10 Major 2 · formatted todayPnl consistency across every surface treats invalid todayPnl (em-dash) as null everywhere, never 0 or 1",
+        "lib/dailyPnlAggregate Fix-10 Major 2 · formatted todayPnl consistency across every surface treats invalid todayPnl (empty string) as null everywhere, never 0 or 1",
+        "dailyPrintPayload · v2 handoff §3.7 bridge normalizeDailyPrintPayload falls back to safe defaults when fields are missing or wrong type",
+        "dailyPrintPayload · v2 handoff §3.7 bridge normalizeDailyPrintPayload PD-93 A1: reads legacy missing todayPnl coverage without mutating report",
+        "dailyPrintPayload · v2 handoff §3.7 bridge §3.6.B derived schema (Codex §3.6.B R0 corrections) builds P7 rollCallRows from holdings, including holdings absent from changes",
+        "dailyPrintPayload · v2 handoff §3.7 bridge PD-70 item #8 · unquoted group contribution is null, not 0 sets groupContribution to null and renders — for an all-unquoted theme group",
+        "dailyPrintPayload · v2 handoff §3.7 bridge PD-70 item #8 · unquoted group contribution is null, not 0 tracks missingTodayPnlCount on partially-quoted theme groups",
+        "dailyPrintPayload · v2 handoff §3.7 bridge PD-70 item #8 · unquoted group contribution is null, not 0 separates invalid-qty and missing-price omission reasons in theme narratives (C-fix-5 #5)",
+        "PD-80 TDD · payload honesty (P-T3, P-T4, STOCK_META, laggard, popup-blocked) M3: classifies each rollCallRow missingReason consistently across payload counts, themes, and ignores quotedCount-todayCoveredCount subtraction",
+        "PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, legacy missing stats) PD-93 fix-2 · full render pipeline strips legacy fake-zero rows renders zero \"+0\" across KPI, contributors, P8 checks, theme cards, and roll-call for a 20-row legacy fake-zero report",
+        "PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, legacy missing stats) PD-93 fix-2 · full render pipeline strips legacy fake-zero rows keeps 15 genuine flat rows as 0 while excluding 5 all-null rows from contribution and tailwind/headwind",
+        "PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, legacy missing stats) PD-93 fix-2 · full render pipeline strips legacy fake-zero rows excludes 5 legacy fake-zero rows (null/null/0) while keeping 15 genuine flat rows (0/0/0)",
+        "PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, legacy missing stats) PD-93 fix-3 · theme leader omitted when all rows lack todayPnl omits 領頭/拖累 for an all-missing theme while keeping them for a priced theme",
+        "PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, legacy missing stats) PD-93 fix-3 · theme leader omitted when all rows lack todayPnl keeps 單一持股: 名字 --。 for a single-stock theme with no todayPnl data",
+        "formatted-number read guards across public entry points (Fix-10 Part C) dailyPnlAggregate.resolveRowExactTodayPnl reads comma-formatted rec.todayPnl via summarizeTodayPnlCoverage",
+        "PD-98 Rule 6: holding day P&L canonicalization & unrounded-sum consistency Major 2: three 1-share +0.4 rows produce +1 consistently across cover, theme group, industry, print renderer, and holdings page",
+        "PD-98 Rule 6: holding day P&L canonicalization & unrounded-sum consistency Fix-4/Fix-5 Major 3 & Minor 2: pairDailyChanges resolves exact-qty matches order-independently and pairs non-matching rows FIFO in holding order",
+        "PD-98 Rule 6: holding day P&L canonicalization & unrounded-sum consistency Fix-4 Major 2: legacy reports with row-rounded stored totalTodayPnl reconcile PDF inner pages with cover while new reports keep unrounded sums",
+        "PD-98 wiring canary: Rule 1 calculateHoldingMarketValue routes all 14 market-value call sites through calculateHoldingMarketValue"
+      ]
+    },
+    {
+      "file": "src/lib/dailyPrintPayload.js",
+      "from": "todayPnl: parseTodayPnl(c?.todayPnl) }",
+      "to": "todayPnl: Number(c?.todayPnl) }",
+      "tests": [
+        "tests/lib/dailyPrintPayload.test.js",
+        "tests/lib/dailyPrintRender.test.js",
+        "tests/lib/holdingMathWiring.test.js",
+        "tests/lib/holdingMathUnification.test.js",
+        "tests/lib/formattedNumberReads.test.js",
+        "tests/lib/dailyPnlAggregate.test.js"
+      ],
+      "ran": 234,
+      "red": [
+        "lib/dailyPnlAggregate Fix-10 Major 2 · formatted todayPnl consistency across every surface reads comma-formatted todayPnl \"1,080\" consistently with plain 1080 across glance, print, AI history, and dossier",
+        "PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, legacy missing stats) PD-93 fix-2 · full render pipeline strips legacy fake-zero rows renders zero \"+0\" across KPI, contributors, P8 checks, theme cards, and roll-call for a 20-row legacy fake-zero report"
+      ]
+    },
+    {
+      "file": "src/lib/dailyPrintPayload.js",
+      "from": "todayPnl: parseTodayPnl(c?.todayPnl),",
+      "to": "todayPnl: Number(c?.todayPnl),",
+      "tests": [
+        "tests/lib/dailyPrintPayload.test.js",
+        "tests/lib/dailyPrintRender.test.js",
+        "tests/lib/holdingMathWiring.test.js",
+        "tests/lib/holdingMathUnification.test.js",
+        "tests/lib/formattedNumberReads.test.js",
+        "tests/lib/dailyPnlAggregate.test.js"
+      ],
+      "ran": 234,
+      "red": [
+        "lib/dailyPnlAggregate Fix-10 Major 2 · formatted todayPnl consistency across every surface reads comma-formatted todayPnl \"1,080\" consistently with plain 1080 across glance, print, AI history, and dossier",
+        "lib/dailyPnlAggregate Fix-10 Major 2 · formatted todayPnl consistency across every surface treats invalid todayPnl (boolean true) as null everywhere, never 0 or 1",
+        "lib/dailyPnlAggregate Fix-10 Major 2 · formatted todayPnl consistency across every surface treats invalid todayPnl (em-dash) as null everywhere, never 0 or 1",
+        "lib/dailyPnlAggregate Fix-10 Major 2 · formatted todayPnl consistency across every surface treats invalid todayPnl (empty string) as null everywhere, never 0 or 1",
+        "PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, legacy missing stats) PD-93 fix-2 · full render pipeline strips legacy fake-zero rows renders zero \"+0\" across KPI, contributors, P8 checks, theme cards, and roll-call for a 20-row legacy fake-zero report"
+      ]
+    },
+    {
+      "file": "src/lib/stressTestRuntime.js",
+      "from": "parseFormattedNumber(change.price)",
+      "to": "Number(change.price)",
+      "tests": [
+        "tests/lib/stressTestRuntime.test.js",
+        "tests/lib/holdingMathWiring.test.js",
+        "tests/lib/holdingMathUnification.test.js",
+        "tests/lib/formattedNumberReads.test.js",
+        "tests/lib/dailyPnlAggregate.test.js"
+      ],
+      "ran": 73,
+      "red": []
+    },
+    {
+      "file": "src/lib/stressTestRuntime.js",
+      "from": "parseFormattedNumber(change.qty)",
+      "to": "Number(change.qty)",
+      "tests": [
+        "tests/lib/stressTestRuntime.test.js",
+        "tests/lib/holdingMathWiring.test.js",
+        "tests/lib/holdingMathUnification.test.js",
+        "tests/lib/formattedNumberReads.test.js",
+        "tests/lib/dailyPnlAggregate.test.js"
+      ],
+      "ran": 73,
+      "red": [
+        "formatted-number read guards across public entry points (Fix-10 Part C) stressTestRuntime.buildStressTestSnapshot reads comma-formatted change.qty"
+      ]
+    }
+  ]
+}

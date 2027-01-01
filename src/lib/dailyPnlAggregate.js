@@ -28,6 +28,48 @@ function isLegacyUnquotedZeroChangeRow(change) {
 }
 
 /**
+ * Resolve one daily-change row's unrounded daily P&L for intermediate aggregation.
+ *
+ * - First confirms the stored `todayPnl` (or caller-supplied `storedTodayPnl`) is readable so
+ *   missing/unquoted rows stay `null` and never fabricate 0.
+ * - When readable AND both `change` and `qty` (or `fallbackQty`) are finite numbers, restores
+ *   the unrounded `calculateHoldingDayPnl(change, qty)` so subtotals never accumulate per-row
+ *   integer rounding drift.
+ * - Falls back to the stored `todayPnl` when raw `change` or `qty` is absent.
+ *
+ * @param {unknown} row
+ * @param {{
+ *   treatLegacyUnquotedZeroAsMissing?: boolean,
+ *   storedTodayPnl?: unknown,
+ *   fallbackQty?: unknown,
+ * }} [options]
+ * @returns {number | null}
+ */
+export function resolveRowExactTodayPnl(
+  row,
+  { treatLegacyUnquotedZeroAsMissing = false, storedTodayPnl, fallbackQty = null } = {}
+) {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) {
+    return storedTodayPnl !== undefined ? parseFormattedNumber(storedTodayPnl) : null
+  }
+  const rec = /** @type {Record<string, unknown>} */ (row)
+  let stored =
+    storedTodayPnl !== undefined
+      ? parseFormattedNumber(storedTodayPnl)
+      : parseFormattedNumber(rec.todayPnl)
+  if (treatLegacyUnquotedZeroAsMissing && isLegacyUnquotedZeroChangeRow(rec)) {
+    stored = null
+  }
+  if (stored == null) return null
+  const rawChange = parseFormattedNumber(rec.change)
+  const rawQty = parseFormattedNumber(rec.qty) ?? parseFormattedNumber(fallbackQty)
+  if (rawChange != null && rawQty != null) {
+    return calculateHoldingDayPnl(rawChange, rawQty)
+  }
+  return stored
+}
+
+/**
  * Tri-state aggregate for today's holding P&L rows.
  *
  * - priced rows, including a genuine 0, are summed (supports comma-formatted numbers like "1,080");
@@ -55,19 +97,14 @@ export function summarizeTodayPnlCoverage(
 
   for (const change of rows) {
     if (isCashHolding(change)) continue
-    let todayPnl = parseFormattedNumber(change?.todayPnl)
-    if (treatLegacyUnquotedZeroAsMissing && isLegacyUnquotedZeroChangeRow(change)) {
-      todayPnl = null
-    }
-    if (todayPnl == null) {
+    const exactTodayPnl = resolveRowExactTodayPnl(change, {
+      treatLegacyUnquotedZeroAsMissing,
+    })
+    if (exactTodayPnl == null) {
       missingTodayPnlCount += 1
       continue
     }
-    const rawChange = parseFormattedNumber(change?.change)
-    const rawQty = parseFormattedNumber(change?.qty)
-    const exactTodayPnl =
-      rawChange != null && rawQty != null ? calculateHoldingDayPnl(rawChange, rawQty) : todayPnl
-    subtotal += exactTodayPnl ?? todayPnl
+    subtotal += exactTodayPnl
     pricedTodayPnlCount += 1
   }
 

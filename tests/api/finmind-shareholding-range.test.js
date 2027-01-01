@@ -439,10 +439,9 @@ describe('#1327 actual handler range measurement', () => {
     expect(probe.calls).toHaveLength(5)
     expect(queryFinMindDataset).not.toHaveBeenCalled()
   })
-  it.each([
-    ['scheduled-open', '2026-01-05', '2026-01-06'],
-    ['settlement-only', '2026-02-11', '2026-02-12'],
-  ])('unknown %s error still recovers through FinMind', async (_label, cachedDate, failedDate) => {
+  it('unknown scheduled-open error still recovers through FinMind', async () => {
+    const cachedDate = '2026-01-05'
+    const failedDate = '2026-01-06'
     await fixture.seedDayCache('shareholding', '2330', {
       [cachedDate]: { date: cachedDate, foreignShareRatio: 1 },
     })
@@ -457,25 +456,41 @@ describe('#1327 actual handler range measurement', () => {
     expect(result.source).toBe('finmind')
     expect(result.data.map((row) => row.date).sort()).toEqual([cachedDate, failedDate])
   })
+  it('keeps cached rows stitched without full FinMind fallback when official only errors on settlement-only day', async () => {
+    const cachedDate = '2026-02-11'
+    const settlementOnlyDate = '2026-02-12'
+    await fixture.seedDayCache('shareholding', '2330', {
+      [cachedDate]: { date: cachedDate, foreignShareRatio: 1 },
+    })
+    const probe = officialProbe({ status: 'fixture unavailable' })
+    const result = await request(handler, { start_date: cachedDate, end_date: settlementOnlyDate })
+    expect(probe.calls).toHaveLength(1)
+    expect(queryFinMindDataset).not.toHaveBeenCalled()
+    expect(result.source).toBe('shareholding-cache-stitched')
+    expect(result.data.map((row) => row.date)).toEqual([cachedDate])
+    expect(result.rangeCoverage.missingDays).toEqual([settlementOnlyDate])
+  })
   it.each([
-    ['scheduled-open', '2026-01-01', '2026-01-06', ['2026-01-02', '2026-01-05']],
-    ['settlement-only', '2026-02-16', '2026-02-12', ['2026-02-11', '2026-02-13']],
+    ['scheduled-open', '2026-01-01', '2026-01-06', ['2026-01-02', '2026-01-05'], true],
+    ['settlement-only', '2026-02-16', '2026-02-12', ['2026-02-11', '2026-02-13'], false],
   ])(
-    'auto carries OTC %s errors past listed closed-day errors to recovery',
-    async (_label, closedDate, failedDate, cachedDates) => {
+    'auto carries OTC %s errors past listed closed-day errors',
+    async (_label, closedDate, failedDate, cachedDates, expectFinMindFallback) => {
       const days = [closedDate, failedDate, ...cachedDates].sort()
       await fixture.seedDayCache(
         'shareholding',
         '6488',
         Object.fromEntries(cachedDates.map((date) => [date, { date, foreignShareRatio: 1 }]))
       )
-      queryFinMindDataset.mockResolvedValueOnce(
-        [...cachedDates, failedDate].map((date) => ({
-          date,
-          stock_id: '6488',
-          ForeignInvestmentSharesRatio: 2,
-        }))
-      )
+      if (expectFinMindFallback) {
+        queryFinMindDataset.mockResolvedValueOnce(
+          [...cachedDates, failedDate].map((date) => ({
+            date,
+            stock_id: '6488',
+            ForeignInvestmentSharesRatio: 2,
+          }))
+        )
+      }
       global.fetch = vi.fn(async (url) => {
         const parsed = new URL(String(url))
         const listed = parsed.hostname === 'www.twse.com.tw'
@@ -518,9 +533,15 @@ describe('#1327 actual handler range measurement', () => {
         start_date: days[0],
         end_date: days.at(-1),
       })
-      expect(queryFinMindDataset).toHaveBeenCalledTimes(1)
-      expect(result.source).toBe('finmind')
-      expect(result.data.some((row) => row.date === failedDate)).toBe(true)
+      if (expectFinMindFallback) {
+        expect(queryFinMindDataset).toHaveBeenCalledTimes(1)
+        expect(result.source).toBe('finmind')
+        expect(result.data.some((row) => row.date === failedDate)).toBe(true)
+      } else {
+        expect(queryFinMindDataset).not.toHaveBeenCalled()
+        expect(result.source).toBe('shareholding-cache-stitched')
+        expect(result.data.map((row) => row.date).sort()).toEqual([...cachedDates].sort())
+      }
     }
   )
   it('write measurement receipt', async () => {

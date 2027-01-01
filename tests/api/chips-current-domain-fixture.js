@@ -3,7 +3,7 @@
 // requests for that snapshot date. Rows that already carry coreBuild are left as written.
 import {
   buildHoldingChipDomain,
-  computeStartDateForTrailingWindow,
+  computeChipsWindowStartDate,
 } from '../../api/_lib/chips/build-record.js'
 
 export function withCurrentDomain(payload) {
@@ -17,7 +17,7 @@ export function withCurrentDomain(payload) {
             coreBuild: {
               domain: buildHoldingChipDomain(code, {
                 date: payload.date,
-                startDate: computeStartDateForTrailingWindow(payload.date, 9),
+                startDate: computeChipsWindowStartDate(payload.date),
                 endDate: payload.date,
                 includePriceSanity: true,
               }),

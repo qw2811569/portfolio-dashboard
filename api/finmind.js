@@ -45,7 +45,7 @@ import path from 'node:path'
 
 import { normalizeClockHour, storageDateDaysAgo } from '../src/lib/datetime.js'
 import { isTradingDay, resolveLastTradingDayKey } from '../src/lib/market.js'
-import { classifyMarketDate } from '../src/lib/twse-holidays.js'
+import { provenClosedMarketStatus } from './_lib/chips/market-closed-day.js'
 import {
   normalizeFinancialStatementRows,
   sanitizeFinancialStatementRow,
@@ -1428,7 +1428,7 @@ async function fetchOfficialFirstDataset(
 }
 
 function needsShareholdingRecovery(date, todayTpe) {
-  return date <= todayTpe && classifyMarketDate(date).status !== 'closed'
+  return date <= todayTpe && !provenClosedMarketStatus(date)
 }
 
 // Fresh requests (including the nightly warmer) never stitch day-cache rows.
@@ -1449,8 +1449,9 @@ async function resolveFreshShareholdingRange(
 ) {
   const byDate = new Map(officialRows.map((row) => [row.date, row]))
   const gaps = [...dates].filter((date) => !byDate.has(date))
-  // Keep closed weekday gaps observable (settlement data can appear later),
-  // but don't spend quota or fail the nightly job on confirmed closures.
+  // Keep closed and settlement-only weekday gaps observable (settlement data
+  // can still be published on official endpoints), but don't spend FinMind
+  // quota or fail the nightly job when those non-trading days have no data.
   const needed = gaps.filter((date) => needsShareholdingRecovery(date, publishedThrough))
   if (officialRows.length && !gaps.length) return null
   if (
@@ -1469,8 +1470,11 @@ async function resolveFreshShareholdingRange(
     for (const row of fullData) byDate.set(row.date, row)
   } else if (needed.length) {
     // One bounded query per stock, including when holes are non-contiguous.
-    // An intervening official row must never be overwritten.
-    const pending = new Set(needed)
+    // An intervening official row must never be overwritten. Keep a published
+    // settlement-only row returned inside that span, but continue dropping closed days.
+    const pending = new Set(
+      gaps.filter((date) => date <= publishedThrough && provenClosedMarketStatus(date) !== 'closed')
+    )
     try {
       const rows = await fetchShareholdingFromFinMind(stockCode, {
         startDate: needed[0],
@@ -1609,7 +1613,7 @@ async function fetchShareholding(
         isRange &&
         cachedRows.length > 0 &&
         (officialRows.length > 0 ||
-          !officialRows.errors?.some((error) => classifyMarketDate(error.date).status !== 'closed'))
+          !officialRows.errors?.some((error) => !provenClosedMarketStatus(error.date)))
       ) {
         const byDate = new Map(cachedRows.map((row) => [row.date, row]))
         for (const row of officialRows) byDate.set(row.date, row)

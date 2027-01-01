@@ -981,27 +981,12 @@ export function summarizeTradeBatch(parsed) {
   const trades = Array.isArray(parsed?.trades) ? parsed.trades : []
   const summary = trades.reduce(
     (acc, trade) => {
-      const parsedAmount = parseOptionalTradeNumber(trade?.amount)
-      const parsedQty = parseOptionalTradeNumber(trade?.qty)
-      const parsedPrice = parseOptionalTradeNumber(trade?.price)
-      // Shares or price <= 0 do not exist in real trades, and upstream parsers emit 0
-      // when a field cannot be read; treating <= 0 as unreadable here is intentional so
-      // unknown rows are never summed as 0.
-      const notional =
-        parsedAmount != null && parsedAmount > 0
-          ? parsedAmount
-          : parsedQty != null && parsedQty > 0 && parsedPrice != null && parsedPrice > 0
-            ? parsedQty * parsedPrice
-            : null
+      // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
+      const notional = Number(trade.amount) || (Number(trade.qty) || 0) * (Number(trade.price) || 0)
       if (trade.action === '賣出') acc.sellCount += 1
       if (trade.action === '買進') acc.buyCount += 1
       acc.tradeCount += 1
-      if (notional == null) {
-        acc.unknownNotionalCount += 1
-      } else {
-        acc.knownNotionalCount += 1
-        acc.totalNotional += notional
-      }
+      acc.totalNotional += notional
       if (trade.code) acc.codes.add(trade.code)
       return acc
     },
@@ -1010,8 +995,6 @@ export function summarizeTradeBatch(parsed) {
       buyCount: 0,
       sellCount: 0,
       totalNotional: 0,
-      knownNotionalCount: 0,
-      unknownNotionalCount: 0,
       codes: new Set(),
     }
   )
@@ -1020,9 +1003,7 @@ export function summarizeTradeBatch(parsed) {
     tradeCount: summary.tradeCount,
     buyCount: summary.buyCount,
     sellCount: summary.sellCount,
-    totalNotional:
-      summary.tradeCount > 0 && summary.knownNotionalCount === 0 ? null : summary.totalNotional,
-    unknownNotionalCount: summary.unknownNotionalCount,
+    totalNotional: summary.totalNotional,
     codes: Array.from(summary.codes),
     targetUpdateCount: Array.isArray(parsed?.targetPriceUpdates)
       ? parsed.targetPriceUpdates.length

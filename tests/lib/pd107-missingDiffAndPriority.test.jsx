@@ -301,5 +301,111 @@ describe('PD-107 Group F · honest missing-data disclosures instead of false all
       })
       expect(staleSnapshot.missingDailyMoveCount).toBe(0)
     })
+
+    it('deduplicates missingDailyMoveCount by normalized code across split rows while keeping distinct codes separate', () => {
+      const bothMissingSameCode = rankTodayPriority({
+        holdings: [
+          {
+            code: '2330',
+            name: '台積電',
+            qty: 100,
+            cost: 8,
+            price: 10,
+            dayQuote: { day: null, current: true, price: 10, change: null },
+          },
+          {
+            code: ' 2330 ',
+            name: '台積電',
+            qty: 50,
+            cost: 8,
+            price: 10,
+            dayQuote: { day: null, current: true, price: 10, change: null },
+          },
+        ],
+        holdingDossiers: [{ code: '2330', name: '台積電', freshness: { targets: 'fresh' } }],
+        totalVal: 1500,
+        now: new Date('2026-12-30T08:00:00Z'),
+      })
+      expect(bothMissingSameCode.missingDailyMoveCount).toBe(1)
+
+      const mixedGoodAndBadSameCode = rankTodayPriority({
+        holdings: [
+          {
+            code: '2330',
+            name: '台積電',
+            qty: 100,
+            cost: 8,
+            price: 10,
+            dayQuote: { day: '2026-12-30', current: true, price: 10, change: 0.1, changePct: 1.0 },
+          },
+          {
+            code: '2330',
+            name: '台積電',
+            qty: 50,
+            cost: 8,
+            price: 10,
+            dayQuote: { day: null, current: true, price: 10, change: null },
+          },
+        ],
+        holdingDossiers: [{ code: '2330', name: '台積電', freshness: { targets: 'fresh' } }],
+        totalVal: 1500,
+        now: new Date('2026-12-30T08:00:00Z'),
+      })
+      expect(mixedGoodAndBadSameCode.missingDailyMoveCount).toBe(1)
+
+      const twoDistinctCodes = rankTodayPriority({
+        holdings: [
+          {
+            code: '2330',
+            name: '台積電',
+            qty: 100,
+            cost: 8,
+            price: 10,
+            dayQuote: { day: null, current: true, price: 10, change: null },
+          },
+          {
+            code: '2317',
+            name: '鴻海',
+            qty: 50,
+            cost: 8,
+            price: 10,
+            dayQuote: { day: null, current: true, price: 10, change: null },
+          },
+        ],
+        holdingDossiers: [
+          { code: '2330', name: '台積電', freshness: { targets: 'fresh' } },
+          { code: '2317', name: '鴻海', freshness: { targets: 'fresh' } },
+        ],
+        totalVal: 1500,
+        now: new Date('2026-12-30T08:00:00Z'),
+      })
+      expect(twoDistinctCodes.missingDailyMoveCount).toBe(2)
+
+      const staleDuplicate = rankTodayPriority({
+        holdings: [
+          {
+            code: '2330',
+            name: '台積電',
+            qty: 100,
+            cost: 8,
+            price: 10,
+            dayQuote: { day: null, current: true, price: 10, change: null },
+          },
+          {
+            code: '2330',
+            name: '台積電',
+            qty: 50,
+            cost: 8,
+            price: 10,
+            dayQuote: { day: null, current: true, price: 10, change: null },
+          },
+        ],
+        holdingDossiers: [{ code: '2330', name: '台積電', freshness: { targets: 'fresh' } }],
+        totalVal: 1500,
+        allQuotesStale: true,
+        now: new Date('2026-12-30T08:00:00Z'),
+      })
+      expect(staleDuplicate.missingDailyMoveCount).toBe(0)
+    })
   })
 })

@@ -89,4 +89,15 @@ describe('PD-107 Group E · trade preview reads comma-formatted prev.qty without
     const normalPreview = previewTradeApply({ ...input, aggregateOnly: false })
     expect(normalPreview.changes.map((c) => c.code)).toEqual(['2317', '2330'])
   })
+
+  it('merges additional buys of an existing holding into one row even with whitespace or case differences', () => {
+    const preview = previewTradeApply({
+      holdings: [{ code: '0050L', name: '正二測試', qty: 100, cost: 50, price: 55 }],
+      trades: [
+        { code: ' 0050l ', name: '正二測試', action: '買進', qty: 50, price: 60, fee: 0, tax: 0 },
+      ],
+    })
+    expect(preview.after).toHaveLength(1)
+    expect(preview.after[0]).toMatchObject({ code: '0050L', qty: 150 })
+  })
 })

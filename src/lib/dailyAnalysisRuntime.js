@@ -50,7 +50,12 @@ import {
   calculateHoldingUnrealizedPnl,
   roundReturnPct,
 } from './holdingMath.js'
-import { isInvalidQtyLike, isMissingCostLike, isMissingPriceLike } from './holdingDisplayMetrics.js'
+import {
+  countDistinctHoldingCodes,
+  isInvalidQtyLike,
+  isMissingCostLike,
+  isMissingPriceLike,
+} from './holdingDisplayMetrics.js'
 import { computeTargetConsensus } from './targetConsensus.js'
 import { computeInstitutionalStreak } from './institutionalStreak.js'
 import {
@@ -1519,12 +1524,12 @@ export function buildConcentrationRiskContext({
   // Build market-value-weighted industry groups
   const industryGroups = new Map()
   let totalValue = 0
-  let missingPriceCount = 0
-  let invalidQtyCount = 0
+  const missingPriceRows = []
+  const invalidQtyRows = []
 
   for (const h of items) {
     if (isInvalidQtyLike(h)) {
-      invalidQtyCount += 1
+      invalidQtyRows.push(h)
       continue
     }
     const price = parseFormattedNumber(h.price ?? resolveHoldingPrice(h))
@@ -1532,7 +1537,7 @@ export function buildConcentrationRiskContext({
     // ROOT (missing-price boundary): an unpriced held position has unknown market value —
     // exclude it from the weighting and disclose the count instead.
     if (qty != null && qty > 0 && !(price != null && price > 0)) {
-      missingPriceCount += 1
+      missingPriceRows.push(h)
       continue
     }
     const industry = String(h.industry || '').trim() || '其他'
@@ -1548,6 +1553,9 @@ export function buildConcentrationRiskContext({
     group.count += 1
     group.value += value
   }
+
+  const missingPriceCount = countDistinctHoldingCodes(missingPriceRows)
+  const invalidQtyCount = countDistinctHoldingCodes(invalidQtyRows)
 
   const omittedParts = []
   if (missingPriceCount > 0) omittedParts.push(`${missingPriceCount} 檔缺收盤價未納入`)

@@ -817,7 +817,7 @@ export function buildFixedMarketNote(input) {
     downCount,
     flatCount,
     missingCount: missingChangeCount,
-  } = countChangeDirections(quotedRows, (row) => row.dayQuote?.change)
+  } = countChangeDirections(quotedRows, (row) => row.dayQuote?.change, { dedupeByCode: true })
 
   const hasChips = Boolean(
     input?.chips &&

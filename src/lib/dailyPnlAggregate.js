@@ -340,21 +340,41 @@ export function readReportTodayPnl(report, { fallbackTotal } = {}) {
  * Count positive / negative / flat / missing change directions from finite numeric deltas.
  * Unreadable values (null, undefined, blank, '—', booleans, NaN) are never coerced to 0
  * and are counted in `missingCount` instead.
+ * When `dedupeByCode` is true, rows sharing the same normalized `code` are collapsed to one
+ * stock (preferring a row with a finite delta) so split rows are not double-counted.
  *
  * @template T
  * @param {readonly T[] | null | undefined} items
  * @param {(item: T) => unknown} [readDelta]
- * @returns {{ upCount: number, downCount: number, flatCount: number, missingCount: number }}
+ * @param {{ dedupeByCode?: boolean }} [options]
+ * @returns {{ upCount: number, downCount: number, flatCount: number, missingCount: number, totalCount: number }}
  */
 export function countChangeDirections(
   items,
-  readDelta = (item) => /** @type {any} */ (item)?.changePct
+  readDelta = (item) => /** @type {any} */ (item)?.changePct,
+  { dedupeByCode = false } = {}
 ) {
+  const safeItems = Array.isArray(items) ? items : []
+  let sourceItems = safeItems
+  if (dedupeByCode) {
+    /** @type {Map<string, T>} */
+    const byKey = new Map()
+    let anonIndex = 0
+    for (const item of safeItems) {
+      const code = normalizeHoldingCode(/** @type {any} */ (item)?.code)
+      const key = code || `__anon_${anonIndex++}`
+      const existing = byKey.get(key)
+      if (!existing || parseFormattedNumber(readDelta(existing)) == null) {
+        byKey.set(key, item)
+      }
+    }
+    sourceItems = Array.from(byKey.values())
+  }
   let upCount = 0
   let downCount = 0
   let flatCount = 0
   let missingCount = 0
-  for (const item of Array.isArray(items) ? items : []) {
+  for (const item of sourceItems) {
     const delta = parseFormattedNumber(readDelta(item))
     if (delta == null) {
       missingCount += 1
@@ -366,5 +386,5 @@ export function countChangeDirections(
       flatCount += 1
     }
   }
-  return { upCount, downCount, flatCount, missingCount }
+  return { upCount, downCount, flatCount, missingCount, totalCount: sourceItems.length }
 }

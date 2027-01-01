@@ -132,6 +132,22 @@ describe('PD-107 Group A · unreadable qty & snapshot cost basis', () => {
       )
     })
 
+    it('dailyAnalysisRuntime.buildConcentrationRiskContext deduplicates omitted stock counts by normalized code', () => {
+      const result = buildConcentrationRiskContext({
+        holdings: [
+          { code: '2330', name: '台積電', industry: '半導體', qty: 100, cost: 8, price: 0 },
+          { code: ' 2330 ', name: '台積電', industry: '半導體', qty: 50, cost: 8, price: 0 },
+          { code: '2454', name: '聯發科', industry: 'IC設計', qty: '—', cost: 8, price: 10 },
+          { code: '2454', name: '聯發科', industry: 'IC設計', qty: '—', cost: 8, price: 10 },
+          { code: '2317', name: '鴻海', industry: '電子代工', qty: 100, cost: 8, price: 10 },
+        ],
+      })
+      expect(result).toContain('1 檔缺收盤價未納入')
+      expect(result).toContain('1 檔股數讀不到未納入')
+      expect(result).not.toContain('2 檔缺收盤價')
+      expect(result).not.toContain('2 檔股數讀不到')
+    })
+
     it.each(INVALID_QTY_CASES)(
       'dailyPrintPayload returns null value and pricedCount=0 for $label',
       ({ row }) => {
@@ -182,6 +198,35 @@ describe('PD-107 Group A · unreadable qty & snapshot cost basis', () => {
       }
       const normal = payload.industryAllocation.find((item) => item.industry === '電子代工')
       expect(normal).toMatchObject({ value: 20000, pricedCount: 1, weightPct: 100 })
+    })
+
+    it('dailyPrintPayload falls back to price * qty when explicit value is unreadable but price and qty are valid', () => {
+      const payload = normalizeDailyPrintPayload({
+        dailyReport: { id: 'pd107-min2', date: '2026/12/30', changes: [] },
+        holdings: [
+          {
+            code: '2330',
+            name: '台積電',
+            industry: '半導體',
+            qty: 100,
+            price: 10,
+            cost: 8,
+            value: '—',
+          },
+          {
+            code: '2317',
+            name: '鴻海',
+            industry: '電子代工',
+            qty: 100,
+            price: 10,
+            cost: 8,
+            value: 1000,
+          },
+        ],
+        totalVal: 2000,
+      })
+      const semi = payload.industryAllocation.find((item) => item.industry === '半導體')
+      expect(semi).toMatchObject({ value: 1000, pricedCount: 1, weightPct: 50 })
     })
 
     it.each(INVALID_QTY_CASES)(
@@ -282,6 +327,92 @@ describe('PD-107 Group A · unreadable qty & snapshot cost basis', () => {
         coveredCount: 1,
         excludedCount: 1,
         invalidQtyCount: 1,
+      })
+    })
+
+    it('holdingsFilters counts concentrationCoverage exclusions by distinct normalized code', () => {
+      const twoMissingSameCode = buildHoldingsFilterModel({
+        holdings: [
+          {
+            code: '2330',
+            name: '台積電',
+            industry: '半導體',
+            qty: 100,
+            price: 0,
+            cost: 8,
+            integrityIssue: 'missing-price',
+          },
+          {
+            code: ' 2330 ',
+            name: '台積電',
+            industry: '半導體',
+            qty: 50,
+            price: 0,
+            cost: 8,
+            integrityIssue: 'missing-price',
+          },
+          { code: '2317', name: '鴻海', industry: '電子代工', qty: 100, price: 10, cost: 8 },
+        ],
+      })
+      expect(twoMissingSameCode.concentrationCoverage).toEqual({
+        coveredCount: 1,
+        excludedCount: 1,
+        invalidQtyCount: 0,
+        missingPriceCount: 1,
+        note: '集中度少算 1 檔（1 檔缺收盤價）',
+      })
+
+      const oneGoodOneBadSameCode = buildHoldingsFilterModel({
+        holdings: [
+          { code: '2330', name: '台積電', industry: '半導體', qty: 100, price: 10, cost: 8 },
+          {
+            code: '2330',
+            name: '台積電',
+            industry: '半導體',
+            qty: 50,
+            price: 0,
+            cost: 8,
+            integrityIssue: 'missing-price',
+          },
+        ],
+      })
+      expect(oneGoodOneBadSameCode.concentrationCoverage).toEqual({
+        coveredCount: 1,
+        excludedCount: 1,
+        invalidQtyCount: 0,
+        missingPriceCount: 1,
+        note: '集中度少算 1 檔（1 檔缺收盤價）',
+      })
+
+      const twoDistinctMissingCodes = buildHoldingsFilterModel({
+        holdings: [
+          {
+            code: '2330',
+            name: '台積電',
+            industry: '半導體',
+            qty: 100,
+            price: 0,
+            cost: 8,
+            integrityIssue: 'missing-price',
+          },
+          {
+            code: '2454',
+            name: '聯發科',
+            industry: 'IC設計',
+            qty: 50,
+            price: 0,
+            cost: 8,
+            integrityIssue: 'missing-price',
+          },
+          { code: '2317', name: '鴻海', industry: '電子代工', qty: 100, price: 10, cost: 8 },
+        ],
+      })
+      expect(twoDistinctMissingCodes.concentrationCoverage).toEqual({
+        coveredCount: 1,
+        excludedCount: 2,
+        invalidQtyCount: 0,
+        missingPriceCount: 2,
+        note: '集中度少算 2 檔（2 檔缺收盤價）',
       })
     })
 

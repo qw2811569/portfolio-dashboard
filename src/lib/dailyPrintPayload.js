@@ -325,14 +325,15 @@ function holdingMarketValue(holding) {
     holding.value !== null
   const explicit = parseFormattedNumber(holding?.value)
   if (explicit != null && explicit > 0) return explicit
-  if (hasExplicitValue && explicit == null) return null
   const confirmedQty = resolveConfirmedHoldingQty(holding)
   if (confirmedQty == null) return null
-  if (confirmedQty <= 0) return 0
   const price = parseFormattedNumber(holding?.price)
   if (price != null && price > 0) {
+    if (confirmedQty <= 0) return 0
     return calculateHoldingMarketValue(price, confirmedQty)
   }
+  if (hasExplicitValue && explicit == null) return null
+  if (confirmedQty <= 0) return 0
   return null
 }
 

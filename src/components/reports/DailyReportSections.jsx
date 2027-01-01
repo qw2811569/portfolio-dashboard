@@ -4,11 +4,7 @@ import { C, alpha } from '../../theme.js'
 import { Card } from '../common'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
 import { pc, formatSignedPct, summarizeDailyChanges } from '../../lib/dailyReportHelpers.js'
-import {
-  parseFormattedNumber,
-  roundForSignedDisplay,
-  toNullableNumber,
-} from '../../lib/numericUtils.js'
+import { roundForSignedDisplay, toNullableNumber } from '../../lib/numericUtils.js'
 import {
   countChangeDirections,
   parseTodayPnl,
@@ -396,11 +392,13 @@ export function HoldingsChanges({ changes, viewMode = 'retail', report = null })
 export function AnomaliesSection({ anomalies, viewMode = 'retail' }) {
   if (!anomalies || anomalies.length === 0) return null
   if (!isViewModeEnabled('showPerStockDiff', viewMode)) {
-    const counts = countChangeDirections(anomalies, (item) => item?.changePct)
+    const counts = countChangeDirections(anomalies, (item) => item?.changePct, {
+      dedupeByCode: true,
+    })
     return h(AggregateDailySummary, {
       title: '異常波動',
       subtitle: '個股異常已壓縮為組合層級統計。',
-      totalStocks: anomalies.length,
+      totalStocks: counts.totalCount,
       positiveCount: counts.upCount,
       negativeCount: counts.downCount,
       flatCount: counts.flatCount,
@@ -443,27 +441,22 @@ export function AnomaliesSection({ anomalies, viewMode = 'retail' }) {
 export function EventCorrelations({ correlations, viewMode = 'retail' }) {
   if (!correlations || correlations.length === 0) return null
   if (!isViewModeEnabled('showPerStockDiff', viewMode)) {
-    const relatedStockMap = new Map()
-    let anonIndex = 0
-    for (const item of correlations) {
-      for (const stock of Array.isArray(item?.relatedStocks) ? item.relatedStocks : []) {
-        const key = stock?.code ? String(stock.code) : `__anon_${anonIndex++}`
-        const existing = relatedStockMap.get(key)
-        if (!existing || parseFormattedNumber(existing?.changePct) == null) {
-          relatedStockMap.set(key, stock)
-        }
-      }
-    }
+    const allRelatedStocks = correlations.flatMap((item) =>
+      Array.isArray(item?.relatedStocks) ? item.relatedStocks : []
+    )
     const {
       upCount: positiveCount,
       downCount: negativeCount,
       flatCount,
       missingCount: missingChangeCount,
-    } = countChangeDirections(Array.from(relatedStockMap.values()), (stock) => stock?.changePct)
+      totalCount: totalStocks,
+    } = countChangeDirections(allRelatedStocks, (stock) => stock?.changePct, {
+      dedupeByCode: true,
+    })
     return h(AggregateDailySummary, {
       title: '事件連動分析',
       subtitle: '事件關聯已壓縮為組合層級摘要。',
-      totalStocks: relatedStockMap.size,
+      totalStocks,
       positiveCount,
       negativeCount,
       flatCount,

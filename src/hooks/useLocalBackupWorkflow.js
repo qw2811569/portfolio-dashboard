@@ -48,6 +48,7 @@ import { PORTFOLIO_READING_FIELDS } from './usePortfolioReadingsRuntime.js'
 import { isInvalidQtyLike } from '../lib/holdingDisplayMetrics.js'
 import { normalizeHoldings } from '../lib/holdings.js'
 import { parseFormattedNumber } from '../lib/numericUtils.js'
+import { resolveViewMode } from '../lib/viewModeContract.js'
 import {
   HOLDINGS_SYNC_SCHEMA_VERSION,
   readHoldingsSyncMeta,
@@ -191,7 +192,7 @@ function extractRawBackupStorage(payload) {
   return payload
 }
 
-export function validateBackupImportPayload(payload) {
+export function validateBackupImportPayload(payload, options = {}) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     throw createTrustedPublicError(APP_ERROR_MESSAGES.backupUnrecognizedData)
   }
@@ -231,12 +232,28 @@ export function validateBackupImportPayload(payload) {
     throw createTrustedPublicError(APP_ERROR_MESSAGES.backupUnrecognizedData)
   }
 
+  const importedPortfolioMeta = Array.isArray(normalizedStorage[PORTFOLIOS_KEY])
+    ? normalizedStorage[PORTFOLIOS_KEY]
+    : []
+  const holdingsSuffix = `-${PORTFOLIO_ALIAS_TO_SUFFIX.holdings}`
+  const holdingsEntries = Object.entries(normalizedStorage)
+    .filter(([key, value]) => key.endsWith(holdingsSuffix) && Array.isArray(value))
+    .map(([key, value]) => {
+      const pid = key.startsWith('pf-') ? key.slice(3, -holdingsSuffix.length) : ''
+      const portfolioMeta =
+        importedPortfolioMeta.find((item) => String(item?.id || '').trim() === pid) ||
+        (pid ? { id: pid } : null)
+      const isInsiderKey = resolveViewMode({ portfolio: portfolioMeta }) === 'insider-compressed'
+      return { rows: value, isInsiderKey }
+    })
+
   const invalidQtyLabels = []
-  for (const [key, value] of Object.entries(normalizedStorage)) {
-    if (!key.endsWith(`-${PORTFOLIO_ALIAS_TO_SUFFIX.holdings}`) || !Array.isArray(value)) continue
-    for (const row of value) {
+  let hideInvalidQtyCodes = Boolean(options?.aggregateOnly)
+  for (const { rows, isInsiderKey } of holdingsEntries) {
+    for (const row of rows) {
       if (!row || typeof row !== 'object' || Array.isArray(row)) continue
       if (isInvalidQtyLike(row) || typeof row.qty === 'boolean') {
+        if (isInsiderKey) hideInvalidQtyCodes = true
         const code = String(row.code || '').trim()
         const name = String(row.name || code).trim() || code
         invalidQtyLabels.push(code ? `${name}(${code})` : name || '未知標的')
@@ -244,7 +261,42 @@ export function validateBackupImportPayload(payload) {
     }
   }
   if (invalidQtyLabels.length > 0) {
-    throw createTrustedPublicError(APP_ERROR_MESSAGES.backupInvalidHoldingQty(invalidQtyLabels))
+    throw createTrustedPublicError(
+      APP_ERROR_MESSAGES.backupInvalidHoldingQty(invalidQtyLabels, {
+        aggregateOnly: hideInvalidQtyCodes,
+      })
+    )
+  }
+
+  const duplicateLabels = []
+  let hideDuplicateCodes = Boolean(options?.aggregateOnly)
+  for (const { rows, isInsiderKey } of holdingsEntries) {
+    const seenCodes = new Set()
+    const reportedCodes = new Set()
+    for (const row of rows) {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) continue
+      const code = String(row.code || '')
+        .trim()
+        .toUpperCase()
+      if (!code) continue
+      if (seenCodes.has(code)) {
+        if (isInsiderKey) hideDuplicateCodes = true
+        if (!reportedCodes.has(code)) {
+          reportedCodes.add(code)
+          const name = String(row.name || code).trim() || code
+          duplicateLabels.push(name !== code ? `${name}(${code})` : code)
+        }
+      } else {
+        seenCodes.add(code)
+      }
+    }
+  }
+  if (duplicateLabels.length > 0) {
+    throw createTrustedPublicError(
+      APP_ERROR_MESSAGES.backupDuplicateHoldingCodes(duplicateLabels, {
+        aggregateOnly: hideDuplicateCodes,
+      })
+    )
   }
 
   const parsedTheses =
@@ -455,7 +507,13 @@ export function useLocalBackupWorkflow({
           preparePromise = (async () => {
             const text = await file.text()
             const parsed = JSON.parse(text)
-            const validated = validateBackupImportPayload(parsed)
+            const activePortfolio =
+              (Array.isArray(portfolios)
+                ? portfolios.find((item) => String(item?.id || '').trim() === activePortfolioId)
+                : null) || (activePortfolioId ? { id: activePortfolioId } : null)
+            const aggregateOnly =
+              resolveViewMode({ portfolio: activePortfolio }) === 'insider-compressed'
+            const validated = validateBackupImportPayload(parsed, { aggregateOnly })
             const plan = { ...validated.normalizedStorage }
             const importedPortfolios = buildPortfoliosFromStorage(plan)
             // Final normalization runs before review so the equality check sees the written value.
@@ -694,6 +752,7 @@ export function useLocalBackupWorkflow({
       importPause,
       marketQuotes,
       portfolioTransitionRef,
+      portfolios,
       readPortfolioSnapshot,
       readingsOwner,
       requestConfirmation,

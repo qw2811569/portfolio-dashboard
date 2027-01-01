@@ -183,24 +183,35 @@ describe('PD-108 Group B (M4): HTML weekly report event hit rate and sections', 
     expect(weeklyText).toContain('事件預測命中率：50%（1/2）')
   })
 
-  async function weeklyReports(qty, cost, close) {
+  async function weeklyReports(qty, cost, close, count = 1) {
     const { valueHoldingsFromCloseSnapshot } =
       await import('../../src/lib/closeSnapshotValuation.js')
-    const { buildWeeklyPdfDataFromViewModel } =
+    const { buildWeeklyPdfDataFromViewModel, renderWeeklyReportText } =
       await import('../../src/lib/weeklyExportAdapters.js')
-    const holdings = [{ code: '2330', name: '台積電', type: 'stock', qty, cost }]
+    const holdings = ['2330', '2317'].slice(0, count).map((code) => ({
+      code,
+      name: code,
+      type: 'stock',
+      qty,
+      cost,
+    }))
     const snapshot = {
       date: '2026-12-23',
       asOf: '2026-12-23T13:30:00+08:00',
       basis: 'shioaji-raw',
-      prices: { 2330: { close, ts: '2026-12-23T13:30:00+08:00', exchange: 'TSE' } },
+      prices: Object.fromEntries(
+        holdings.map(({ code }) => [
+          code,
+          { close, ts: '2026-12-23T13:30:00+08:00', exchange: 'TSE' },
+        ])
+      ),
       meta: {
         source: 'shioaji',
         sourceUniverse: 'tracked-stocks',
         collector: 'shioaji_close.py',
         collectedAt: '2026-12-23T14:00:00.000Z',
-        universeCount: 1,
-        priceCount: 1,
+        universeCount: count,
+        priceCount: count,
         errorCount: 0,
         readOnly: { SHIOAJI_READONLY: 'true', SHIOAJI_ALLOW_ORDER: 'false' },
       },
@@ -217,31 +228,46 @@ describe('PD-108 Group B (M4): HTML weekly report event hit rate and sections', 
     await handler({ method: 'GET', query: {}, headers: {} }, res)
     expect(res.statusCode).toBe(200)
     expect(res.payload).not.toContain('Infinity')
-    const pdf = buildWeeklyPdfDataFromViewModel({
+    const model = {
+      today: '2026/12/23',
       closePrice: { state: 'certified', snapshot },
       holdingValuationNeed: 'needed',
       valuation: valueHoldingsFromCloseSnapshot(holdings, snapshot),
       watchlistRows: [],
       newsEvents: [],
-    })
-    const text = JSON.stringify(pdf.content)
+    }
+    const text = JSON.stringify(buildWeeklyPdfDataFromViewModel(model).content)
     expect(text).not.toContain('Infinity')
-    return { html: res.payload, doc: new JSDOM(res.payload).window.document, text }
+    return {
+      html: res.payload,
+      doc: new JSDOM(res.payload).window.document,
+      text,
+      exported: renderWeeklyReportText(model),
+    }
   }
 
   it.each([
-    [1, 10.4, '10.4'],
-    [90, 10.45, '940.5'],
-  ])('preserves weekly market value precision for %i shares', async (qty, price, value) => {
-    const { html, doc, text } = await weeklyReports(qty, price, price)
-    expect(text).toContain('持股市值：' + value + '｜')
-    expect(text).toContain('市值' + value + ' | 未實現損益')
-    expect(text).toContain('"持股市值 ' + value + '"')
-    if (qty === 90) {
-      expect(html).toContain('總成本：940 | 總市值：940 |')
-      expect(doc.querySelector('table td:nth-child(6)')?.textContent).toBe('940')
+    // qty, cost, close, rows, total cost, total value, total P&L, row value
+    [3, 11, 10.5, 1, 33, 32, -1, 32],
+    [90, 10, 10.45, 1, 900, 941, 41, 941],
+    [11, 10, 10.4, 2, 220, 229, 9, 114],
+    [1, 10, 10.4, 1, 10, 10, 0, 10],
+    [90, 10.45, 10.45, 1, 941, 941, 0, 941],
+  ])(
+    'prints whole yuan for %i shares at cost %s and close %s',
+    async (qty, cost, price, count, basis, value, pnl, rowValue) => {
+      const { html, doc, text, exported } = await weeklyReports(qty, cost, price, count)
+      const signed = pnl >= 0 ? '+' + pnl : String(pnl)
+      expect(html).toContain('總成本：' + basis + ' | 總市值：' + value + ' | 損益：' + signed + '（')
+      expect(doc.querySelector('table td:nth-child(6)')?.textContent).toBe(String(rowValue))
+      for (const output of [text, exported]) {
+        expect(output).toContain('持股市值：' + value + '｜未實現損益：' + pnl + '｜')
+        expect(output).toContain('市值' + rowValue + ' | 未實現損益')
+      }
+      expect(text).toContain('"持股市值 ' + value + '"')
+      expect(text).toContain('"未實現損益 ' + pnl + '"')
     }
-  })
+  )
 
   it.each([
     [100, 1e307, '—', '—'],

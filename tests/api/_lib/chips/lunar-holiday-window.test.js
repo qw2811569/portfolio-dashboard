@@ -339,6 +339,17 @@ describe('PD-95 L1 · 2026–2027 exhaustive trading-day window parity', () => {
     expect(diffs).toEqual([])
   })
 
+  it('matches legacy 9-day and 14-day formulas identically on every trading day from 2026-11-09 through 2027-02-10', () => {
+    const existingSnapshotRange = enumerateTradingDays('2026-11-09', '2027-02-10')
+    expect(existingSnapshotRange.length).toBeGreaterThan(50)
+    for (const day of existingSnapshotRange) {
+      expect(computeChipsWindowStartDate(day)).toBe(computeStartDateForTrailingWindow(day, 9))
+      expect(computeChipsPriceWindowStartDate(day)).toBe(
+        computeStartDateForTrailingWindow(day, PRICE_SANITY_CALENDAR_DAYS_BACK)
+      )
+    }
+  })
+
   it('guards uncovered calendar years so missing holiday tables keep the pure calendar window', async () => {
     // Removing hasCalendarCoverage(endIso) walks 5 weekdays back in uncovered 2028 to 2028-02-04.
     expect(computeStartDateForTrailingTradingWindow('2028-02-10', 3, 5)).toBe('2028-02-07')

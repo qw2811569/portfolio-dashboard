@@ -391,9 +391,12 @@ export async function runPortfolio(input) {
     const chainNodes = []
     const chainSet = new Set([G])
     let current = ctx.plan
-    for (let depth = 1; predecessorOf(current) !== null; depth += 1) {
-      if (depth > CHAIN_BOUND) throw new RunnerBug('predecessor chain exceeds the bound')
+    for (let depth = 1; ; depth += 1) {
       const planHash = predecessorOf(current)
+      if (planHash === null) break
+      if (chainSet.has(planHash))
+        throw new RunnerBug(`predecessor chain cycle: ${planHash} appears more than once`)
+      if (depth > CHAIN_BOUND) break
       const read = await readPlan(planHash)
       if (!read.payload)
         throw new RunnerBug(`dangling lineage: ${planHash} named as a predecessor does not resolve`)

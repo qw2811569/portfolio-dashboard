@@ -575,3 +575,65 @@ for (const [dataset, cases] of [
     expect(JSON.stringify(warm)).not.toMatch(/PRIVATE|DO_NOT_SPREAD/)
   })
 }
+
+it('PD-102 T5: writes server cache payload atomically via writeJsonFile without leaving temp files or corrupting prior cache on failure', async () => {
+  installHttp('price')
+  const writeJsonCalls = []
+  let failNextWrite = false
+  let injectedFailureConsumed = false
+  vi.doMock('../../api/_lib/local-json-store.js', async (importOriginal) => {
+    const actual = await importOriginal()
+    return {
+      ...actual,
+      writeJsonFile: async (...args) => {
+        writeJsonCalls.push(args)
+        if (failNextWrite && args[0] === filename) {
+          failNextWrite = false
+          injectedFailureConsumed = true
+          throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' })
+        }
+        return actual.writeJsonFile(...args)
+      },
+    }
+  })
+  const filename = path.join(cacheDir, `api-price-2330-${START}-${END}.json`)
+  try {
+    await reloadHandler()
+    const first = await request('price', END)
+    expect(first.success).toBe(true)
+
+    expect(writeJsonCalls).toEqual(
+      expect.arrayContaining([
+        [
+          filename,
+          expect.objectContaining({
+            payload: expect.objectContaining({ dataset: 'price', code: '2330' }),
+          }),
+          expect.any(Object),
+        ],
+      ])
+    )
+    const files = await readdir(cacheDir)
+    expect(files.some((name) => name.endsWith('.tmp'))).toBe(false)
+    const validContent = await readFile(filename, 'utf8')
+    expect(JSON.parse(validContent).payload.code).toBe('2330')
+
+    // Expire the server cache TTL (8 days > stale window) and re-sign the auth cookie
+    // for the new clock so the second request clears auth, re-fetches from upstream,
+    // reaches writeJsonFile for the same cache file, and fails mid-write.
+    failNextWrite = true
+    vi.setSystemTime(new Date(Date.parse(NOW) + 8 * 24 * 60 * 60 * 1000))
+    cookie = `pf_auth_claim=${encodeURIComponent(signAuthClaim({ userId: 'retail-900', role: 'user' }))}`
+    await rm(path.join(cacheDir, 'day'), { recursive: true })
+    const callsBefore = calls.length
+    await reloadHandler()
+    const second = await request('price', END)
+    expect(second.success).toBe(true)
+    expect(second.cacheHit).not.toBe(true)
+    expect(calls.length).toBeGreaterThan(callsBefore)
+    expect(injectedFailureConsumed).toBe(true)
+    expect(await readFile(filename, 'utf8')).toBe(validContent)
+  } finally {
+    vi.doUnmock('../../api/_lib/local-json-store.js')
+  }
+})

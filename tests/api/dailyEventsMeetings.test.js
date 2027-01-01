@@ -4,6 +4,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { buildEmptyTpexExRightsPayload } from '../fixtures/tpex-ex-rights-empty.js'
 
 const { queryFinMindDataset } = vi.hoisted(() => ({
   queryFinMindDataset: vi.fn(),
@@ -104,6 +105,14 @@ describe('E7 daily 16:10 meeting event persistence', () => {
           text: async () => twt48uBody,
           json: async () => JSON.parse(twt48uBody),
         }
+      }
+      if (url.includes('TWT49U')) {
+        const body = JSON.stringify({ stat: '很抱歉，沒有符合條件的資料!' })
+        return { ok: true, status: 200, text: async () => body, json: async () => JSON.parse(body) }
+      }
+      if (url.includes('exDailyQ')) {
+        const body = JSON.stringify(buildEmptyTpexExRightsPayload(url))
+        return { ok: true, status: 200, text: async () => body, json: async () => JSON.parse(body) }
       }
       return { ok: false, status: 503, text: async () => '', json: async () => ({}) }
     })

@@ -70,6 +70,28 @@ const NOTHING_TO_CHECK_REASONS = new Set([
   'no_evaluated_deltas',
 ])
 
+/**
+ * Single completion predicate shared by `runChipsCorrectnessCron` (success/failure
+ * marker) and `scripts/cron/jobs.mjs` (`executeJob` exit code). Closed-market skips
+ * are handled separately before this check.
+ *
+ * @param {{ ran?: boolean, status?: string } | null | undefined} report
+ */
+export function isChipsCorrectnessGateComplete(report) {
+  return Boolean(report?.ran && report?.status !== 'degraded')
+}
+
+/**
+ * CLI exit code for direct execution of `scripts/chips-correctness-cron.mjs`:
+ * closed-market skips exit 0; all other runs follow `isChipsCorrectnessGateComplete`.
+ *
+ * @param {{ ran?: boolean, status?: string, skipReason?: string | null } | null | undefined} report
+ */
+export function resolveChipsCorrectnessCliExitCode(report) {
+  if (report?.skipReason === MARKET_CLOSED_DAY_REASON) return 0
+  return isChipsCorrectnessGateComplete(report) ? 0 : 1
+}
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 async function atomicWriteFile(file, content) {
@@ -457,9 +479,10 @@ export async function runChipsCorrectnessCron(options = {}) {
   const readRecent =
     deps.readRecentSnapshots ||
     ((d) => readRecentChipsSnapshots(d, CHIPS_BASELINE_CALENDAR_DAYS))
-  const writeArtifact = deps.writeArtifact || ((report) => defaultWriteArtifact(report, options.outputDir))
-  const markSuccess = deps.markSuccess || defaultMarkSuccess
-  const markFailure = deps.markFailure || defaultMarkFailure
+  const writeArtifact =
+    deps.writeArtifact || ((report) => defaultWriteArtifact(report, options.outputDir))
+  const markSuccess = deps.markSuccess || (() => defaultMarkSuccess(runNow))
+  const markFailure = deps.markFailure || ((err) => defaultMarkFailure(err, runNow))
 
   try {
     // collect-chips marker freshness (diagnostic; the newest==target invariant
@@ -513,10 +536,19 @@ export async function runChipsCorrectnessCron(options = {}) {
       )
       await writeArtifact(report)
       if (baselineReadUnavailable) {
-        const error = Object.assign(new Error('chips baseline reads unavailable'), { report })
+        const error = Object.assign(new Error('chips baseline reads unavailable'), {
+          reason: 'baseline_read_unavailable',
+          report,
+        })
         await markFailure(error)
+      } else if (report.skipReason === MARKET_CLOSED_DAY_REASON) {
+        await markSuccess() // closed market day: collect-chips writes no file (#1386)
       } else {
-        await markSuccess() // the gate cron itself is healthy; it just had nothing to check
+        const error = Object.assign(new Error(`chips snapshot missing for ${targetDate}`), {
+          reason: 'no_today_snapshot',
+          report,
+        })
+        await markFailure(error)
       }
       return report
     }
@@ -640,6 +672,31 @@ export async function runChipsCorrectnessCron(options = {}) {
       reconcileEnabled,
       reconcileStats,
     }
+    const reconcileUnchecked =
+      reconcileEnabled &&
+      (Boolean(reconcileStats?.error) || (gate.reconcile?.checkedCount ?? 0) === 0)
+    const reconcileFailureReason = reconcileStats?.error
+      ? 'reconcile_failed'
+      : reconcileStats?.candidateCodes === 0
+        ? 'reconcile_no_candidates'
+        : 'reconcile_zero_checked'
+    // Compute the downgrade classification once so the info log, report status
+    // mutation, warning log and failure marker all share the same reason/message.
+    const downgrade = NOTHING_TO_CHECK_REASONS.has(gate.mutation.reason)
+      ? {
+          reason: gate.mutation.reason,
+          message: `chips newest snapshot unusable: ${gate.mutation.reason}`,
+          warn: `[chips-correctness] newest snapshot ${newestSnapshotDate} left nothing to check (${gate.mutation.reason})`,
+        }
+      : reconcileUnchecked
+        ? {
+            reason: reconcileFailureReason,
+            message: reconcileStats?.error
+              ? `chips FinMind reconcile failed: ${reconcileStats.error}`
+              : 'chips FinMind reconcile checked 0 stocks',
+            warn: `[chips-correctness] FinMind cross-source reconcile checked 0 stocks (${reconcileFailureReason})`,
+          }
+        : null
     logger.info?.(
       `[chips-correctness] ran=${report.ran} dryRun=${dryRun} reconcileDryRun=${reconcileDryRun} realMutations=${report.realMutationCount} ` +
         `reconcileChecked=${gate.reconcile?.checkedCount ?? 0} reconcileMismatch=${gate.reconcile?.mismatchCount ?? 0} ` +
@@ -648,28 +705,30 @@ export async function runChipsCorrectnessCron(options = {}) {
         // The baseline read's own status is the INPUT; the run can still be
         // downgraded below. Printing only the input would leave the log saying
         // `live` while the artifact says `degraded`.
-        `${NOTHING_TO_CHECK_REASONS.has(gate.mutation.reason) ? ` reportStatus=degraded(${gate.mutation.reason})` : ''}`
+        `${downgrade ? ` reportStatus=degraded(${downgrade.reason})` : ''}`
     )
-    // A snapshot dated today passes the date invariant but can still leave the
-    // detector with nothing to judge: no stocks at all, none of the tracked ones, or
-    // rows that carry no usable number. All three produce a run with no verdict
-    // about anything, and a green marker would tell server-health the chips signal
-    // was checked today. Report degraded and mark failure so it surfaces — the
-    // names differ because they point at different places (the collector, the
-    // request, the upstream feeds).
-    if (NOTHING_TO_CHECK_REASONS.has(gate.mutation.reason)) {
+    if (downgrade) {
       report.status = 'degraded'
-      logger.warn?.(
-        `[chips-correctness] newest snapshot ${newestSnapshotDate} left nothing to check (${gate.mutation.reason})`
-      )
-      await writeArtifact(report)
-      await markFailure(
-        Object.assign(new Error(`chips newest snapshot unusable: ${gate.mutation.reason}`), { report })
-      )
-      return report
+      logger.warn?.(downgrade.warn)
     }
 
     await writeArtifact(report)
+
+    if (!isChipsCorrectnessGateComplete(report)) {
+      const reason = report.skipReason || 'gate_incomplete'
+      const failure =
+        downgrade ??
+        (report.status === 'degraded'
+          ? { reason: 'baseline_degraded', message: 'chips baseline reads degraded' }
+          : {
+              reason,
+              message: `chips correctness gate incomplete: ${reason}`,
+            })
+      await markFailure(
+        Object.assign(new Error(failure.message), { reason: failure.reason, report })
+      )
+      return report
+    }
 
     await markSuccess()
     return report
@@ -699,22 +758,23 @@ async function defaultWriteArtifact(report, outputDir = ARTIFACT_DIR) {
   )
 }
 
-function defaultMarkerOptions() {
+function defaultMarkerOptions(now = null) {
   return {
     token: getBlobToken(),
     access: 'private',
     readLastSuccessImpl: readLastSuccess,
     writeLastSuccessImpl: writeLastSuccess,
     logger: console,
+    ...(now ? { now } : {}),
   }
 }
 
-async function defaultMarkSuccess() {
-  await markCronSuccess(GATE_JOB, defaultMarkerOptions())
+async function defaultMarkSuccess(now = null) {
+  await markCronSuccess(GATE_JOB, defaultMarkerOptions(now))
 }
 
-async function defaultMarkFailure(err) {
-  await markCronFailure(GATE_JOB, err, defaultMarkerOptions())
+async function defaultMarkFailure(err, now = null) {
+  await markCronFailure(GATE_JOB, err, defaultMarkerOptions(now))
 }
 
 export { renderReportMarkdown }
@@ -727,7 +787,7 @@ if (isMainModule(import.meta.url)) {
   runChipsCorrectnessCron({ reconcileDryRun: false, mutationDryRun: true })
     .then((r) => {
       console.log(`[chips-correctness] done: ran=${r.ran} skip=${r.skipReason ?? '—'}`)
-      process.exit(0)
+      process.exit(resolveChipsCorrectnessCliExitCode(r))
     })
     .catch((err) => {
       console.error('[chips-correctness] fatal:', err)

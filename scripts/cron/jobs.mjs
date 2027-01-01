@@ -325,8 +325,19 @@ export async function executeJob(job, ctx) {
         return result.succeeded > 0 && !result.failed && !result.deferred
       })
     case 'finmind-health': {
-      const { runFinMindHealthCheck } = await import('../../api/cron/finmind-health.js')
-      return (await runFinMindHealthCheck({ now })).markerCount > 0
+      const { recordFinMindHealthFailure, runFinMindHealthCheck } =
+        await import('../../api/cron/finmind-health.js')
+      try {
+        return (await runFinMindHealthCheck({ now, logger })).markerCount > 0
+      } catch (error) {
+        await recordFinMindHealthFailure(error, {
+          now,
+          formatError: (err) => safeDiagnostic(err),
+          markerOptions: { logger, now },
+          onMarkerError: (markerError) => reportError('finmind-health marker', markerError),
+        })
+        throw error
+      }
     }
     case 'generate-daily-analysis': {
       let reason = null
@@ -418,11 +429,12 @@ export async function executeJob(job, ctx) {
         await import('../../agent-bridge-standalone/workers/snapshot-worker.mjs')
       const result = await runSnapshotWorker({
         now,
+        expectedDate: day,
         ...snapshotFiles(root),
         logger,
         fetchImpl: internalFetch,
       })
-      return result.ok && result.snapshotDate === day && result.benchmarkLane?.keyWritten === true
+      return result.outcome.ok
     }
     case 'morning-note': {
       const { runMorningNoteWorker } =
@@ -452,7 +464,8 @@ export async function executeJob(job, ctx) {
       return (await runBenchmarkLaneVerification({ now, scheduled: true, telegramEnv, logger })).ok
     }
     case 'chips-correctness-gate': {
-      const { runChipsCorrectnessCron } = await import('../chips-correctness-cron.mjs')
+      const { isChipsCorrectnessGateComplete, runChipsCorrectnessCron } =
+        await import('../chips-correctness-cron.mjs')
       const result = await runChipsCorrectnessCron({
         now,
         deps: { logger },
@@ -460,7 +473,7 @@ export async function executeJob(job, ctx) {
         mutationDryRun: true,
         outputDir: path.join(root, 'chips-correctness'),
       })
-      return result.ran && result.status !== 'degraded'
+      return isChipsCorrectnessGateComplete(result)
     }
     case 'collect-corporate-action-preannouncements': {
       const { runCollectCorporateActionPreannouncements } =

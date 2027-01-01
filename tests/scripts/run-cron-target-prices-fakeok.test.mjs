@@ -526,6 +526,34 @@ describe('PD-104 U1: collect-target-prices via run-cron.mjs', () => {
         ),
     ],
     [
+      'HTTP 200 coerced boolean feMean (feMean: true)',
+      () =>
+        new Response(
+          JSON.stringify({
+            statusCode: 200,
+            data: { numEst: 4, feMean: true, rateDate: DAY_EVENT },
+          }),
+          {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }
+        ),
+    ],
+    [
+      'HTTP 200 coerced array feMean (feMean: [100])',
+      () =>
+        new Response(
+          JSON.stringify({
+            statusCode: 200,
+            data: { numEst: 4, feMean: [100], rateDate: DAY_EVENT },
+          }),
+          {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }
+        ),
+    ],
+    [
       // R2 rule change (not a relaxation): when all 3 RSS queries fail, even a legitimate Cnyes 404
       // cannot corroborate an empty snapshot, so it fails closed and keeps prior snapshots intact.
       'legitimate HTTP 404 (no_target_data) with all 3 RSS down',
@@ -833,4 +861,60 @@ describe('PD-104 U1: collect-target-prices via run-cron.mjs', () => {
       })
     }
   )
+
+  it.each([
+    ['numeric feMean: 100', 100, 100],
+    ['formatted string feMean: "1,080"', '1,080', 1080],
+  ])(
+    '7c) R3 control: 3/3 RSS down + Cnyes %s -> exit 0, writes aggregate and receipt',
+    async (_label, rawFeMean, expectedMean) => {
+      const root = createRoot()
+      await seedPriorGoodDay(root)
+
+      vi.setSystemTime(NOW_EVENT)
+      installFetchRouter({
+        rss: () => new Response('rss down', { status: 503 }),
+        cnyes: () =>
+          new Response(
+            JSON.stringify({
+              statusCode: 200,
+              data: { numEst: 4, feMean: rawFeMean, rateDate: DAY_EVENT },
+            }),
+            {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            }
+          ),
+      })
+
+      expect(await runCron(['collect-target-prices'], { now: NOW_EVENT })).toBe(0)
+      expect(fs.existsSync(receiptPath(root, DAY_EVENT))).toBe(true)
+
+      const tp2330 = await readTargetPriceSnapshot('2330')
+      expect(tp2330.targets.aggregate.meanTarget).toBe(expectedMean)
+
+      const marker = await readLastSuccess('collect-target-prices', null, {
+        accessOverride: 'private',
+      })
+      expect(marker).toMatchObject({
+        lastAttemptStatus: 'success',
+        lastSuccessAt: NOW_EVENT.toISOString(),
+      })
+    }
+  )
+
+  it('11) R3 Minor 2: missing rssSourceHealth fails closed unless a usable target price exists', async () => {
+    const { assertAnalystSourcesAvailable, ALL_TARGET_SOURCES_FAILED_CODE } =
+      await import('../../api/analyst-reports.js')
+
+    expect(() => assertAnalystSourcesAvailable({ items: [] }, '2330')).toThrow(
+      expect.objectContaining({ code: ALL_TARGET_SOURCES_FAILED_CODE, status: 503 })
+    )
+    expect(
+      assertAnalystSourcesAvailable(
+        { items: [], aggregate: { meanTarget: 1080, firmsCount: 4 } },
+        '2330'
+      )
+    ).toMatchObject({ aggregate: { meanTarget: 1080 } })
+  })
 })

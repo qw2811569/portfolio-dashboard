@@ -61,7 +61,7 @@ export function calculateHoldingMarketValue(price, qty) {
  * @returns {number | null}
  */
 export function calculateUnrealizedPnlFromValueAndCost(marketValue, costBasis) {
-  const read = (value) =>
+  const read = (/** @type {unknown} */ value) =>
     typeof value === 'number' && !Number.isNaN(value) ? value : parseFormattedNumber(value)
   const parsedValue = read(marketValue)
   const parsedCostBasis = read(costBasis)

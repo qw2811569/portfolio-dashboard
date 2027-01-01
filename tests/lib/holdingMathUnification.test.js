@@ -6,6 +6,7 @@ import {
   calculateHoldingReturnPct,
   calculateHoldingUnrealizedPnl,
 } from '../../src/lib/holdingMath.js'
+import { aggregateHoldingMetrics } from '../../src/lib/holdingDisplayMetrics.js'
 import { computePricePositionSummary } from '../../src/components/holdings/PricePositionBar.jsx'
 import { mergeDailyQuoteIntoHolding } from '../../src/hooks/useDailyAnalysisWorkflow.js'
 import { buildDailyChanges } from '../../src/lib/dailyAnalysisRuntime.js'
@@ -305,5 +306,24 @@ describe('PD-98 Rule 4: holding cost basis canonicalization', () => {
       { code: '030001', type: '權證', qty: 500, cost: 0.4, price: 0.5 },
     ])
     expect(agg.totalCost).toBeCloseTo(10.4 + 1080000 + 200, 10)
+  })
+})
+
+describe('PD-98 Rule 5: portfolio return pct canonicalization', () => {
+  it('routes HoldingsAggregateOnlyPanel cumulative return pct through aggregateHoldingMetrics across boundaries', () => {
+    const rows = [
+      { code: '2330', qty: 1, cost: 10, price: 10.4 },
+      { code: '2317', qty: '1,080', cost: '1,000', price: '1,080' },
+      { code: '2454', qty: 100, cost: 0, price: 50 }, // zero-cost excluded from return basis
+      { code: '2308', qty: 100, cost: null, price: 50 }, // missing-cost excluded
+      { code: '030001', type: '權證', qty: 500, cost: 0.4, price: 0.5 },
+    ]
+    const canonical = aggregateHoldingMetrics(rows)
+    const panelAgg = computeHoldingsAggregate(rows)
+    expect(panelAgg.totalReturnPct).toBeCloseTo(canonical.retPct ?? 0, 10)
+
+    // Missing qty / all-zero-cost / empty stay null
+    expect(computeHoldingsAggregate([{ code: '2330', qty: null, cost: 10, price: 12 }]).totalReturnPct).toBeNull()
+    expect(computeHoldingsAggregate([{ code: '2330', qty: 10, cost: 0, price: 12 }]).totalReturnPct).toBeNull()
   })
 })

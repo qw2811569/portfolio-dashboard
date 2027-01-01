@@ -9,6 +9,7 @@ import { inferRowKind, isNewerVersionOfSameReport } from './dailyReportContract.
 import { FIXED_DAILY_REPORT_FORMAT, isFixedFormatDailyReport } from './fixedClosingReport.js'
 import { parseFlexibleDate } from './datetime.js'
 import { parseNonNegativeCount, toNullableNumber } from './numericUtils.js'
+import { rocYmdToIso } from './rocDate.js'
 import {
   STOCK_SIGNAL_CONVICTION_GATE_STATUS,
   STOCK_SIGNAL_PARSER_VERSION,
@@ -55,17 +56,18 @@ export function normalizeReportDateKey(value = '') {
   if (!match) return ''
 
   const inputYear = Number(match[1])
-  const year =
-    match[1].length === 3 && inputYear >= 1 && inputYear <= 300 ? inputYear + 1911 : inputYear
   const month = Number(match[2])
   const day = Number(match[3])
-  if (
-    (match[1].length === 3 && (inputYear < 1 || inputYear > 300)) ||
-    !isValidReportCalendarDate(year, month, day)
-  ) {
+  if (match[1].length === 3) {
+    if (inputYear < 1 || inputYear > 300) return ''
+    const iso = rocYmdToIso(inputYear, month, day)
+    if (!isValidReportCalendarDate(Number.parseInt(iso.slice(0, 4), 10), month, day)) return ''
+    return iso.replace(/-/g, '/')
+  }
+  if (!isValidReportCalendarDate(inputYear, month, day)) {
     return ''
   }
-  return `${String(year).padStart(4, '0')}/${String(month).padStart(2, '0')}/${String(day).padStart(2, '0')}`
+  return `${String(inputYear).padStart(4, '0')}/${String(month).padStart(2, '0')}/${String(day).padStart(2, '0')}`
 }
 
 function normalizeRitualMode(value) {

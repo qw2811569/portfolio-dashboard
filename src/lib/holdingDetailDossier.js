@@ -15,6 +15,7 @@ import {
   computeHistoricalYieldBand,
 } from './valuationEngine.js'
 import { isUsableDailyReport } from './dailyReportContract.js'
+import { withTodayPnlCoverage } from './dailyPnlAggregate.js'
 import { computeTargetConsensus } from './targetConsensus.js'
 import { computeInstitutionalStreak } from './institutionalStreak.js'
 import {
@@ -420,10 +421,11 @@ function buildChangeMention(change = null) {
 function buildDailyMentionFromReport(report = null, code = '', displayName = '') {
   if (!report || typeof report !== 'object') return null
 
+  const normalizedReport = withTodayPnlCoverage(report)
   const parts = []
-  const changeMatch = (Array.isArray(report?.changes) ? report.changes : []).find(
-    (change) => normalizeCode(change?.code) === code
-  )
+  const changeMatch = (
+    Array.isArray(normalizedReport?.changes) ? normalizedReport.changes : []
+  ).find((change) => normalizeCode(change?.code) === code)
   if (changeMatch) {
     parts.push(buildChangeMention(changeMatch))
   }

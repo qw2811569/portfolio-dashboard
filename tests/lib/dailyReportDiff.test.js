@@ -351,7 +351,10 @@ describe('lib/dailyReportDiff.js', () => {
         ],
       })
       const pnlChange = diff?.changes.find((item) => item.key === 'totalTodayPnl')
-      expect(pnlChange).toMatchObject({ previous: '+0', current: '+0' })
+      expect(pnlChange).toMatchObject({
+        previous: '+0（沒存幾檔沒報價）',
+        current: '+0（沒存幾檔沒報價）',
+      })
       expect(`${pnlChange?.previous}${pnlChange?.current}`).not.toContain('-0')
     })
   })
@@ -506,8 +509,8 @@ describe('lib/dailyReportDiff.js', () => {
         ],
       })
       expect(zeroDiff?.changes.find((item) => item.key === 'totalTodayPnl')).toMatchObject({
-        previous: '+0',
-        current: '+1,500',
+        previous: '+0（沒存幾檔沒報價）',
+        current: '+1,500（沒存幾檔沒報價）',
       })
 
       const formattedDiff = buildSameDayDailyReportDiff({
@@ -533,8 +536,106 @@ describe('lib/dailyReportDiff.js', () => {
         ],
       })
       expect(formattedDiff?.changes.find((item) => item.key === 'totalTodayPnl')).toMatchObject({
-        previous: '+1,200',
+        previous: '+1,200（沒存幾檔沒報價）',
+        current: '+1,500（沒存幾檔沒報價）',
+      })
+
+      const completeDiff = buildSameDayDailyReportDiff({
+        currentReport: {
+          id: 202,
+          date: '2026/04/11',
+          time: '18:40',
+          analysisStage: 't1-confirmed',
+          analysisVersion: 2,
+          aiInsight: 'note A',
+          totalTodayPnl: 1500,
+          pricedTodayPnlCount: 5,
+          missingTodayPnlCount: 0,
+        },
+        analysisHistory: [
+          {
+            id: 101,
+            date: '2026/04/11',
+            time: '14:03',
+            analysisStage: 't0-preliminary',
+            analysisVersion: 1,
+            aiInsight: 'note A',
+            totalTodayPnl: 0,
+            pricedTodayPnlCount: 5,
+            missingTodayPnlCount: 0,
+          },
+        ],
+      })
+      expect(completeDiff?.changes.find((item) => item.key === 'totalTodayPnl')).toMatchObject({
+        previous: '+0',
         current: '+1,500',
+      })
+    })
+  })
+
+  describe('PD-93 A1 · legacy missing todayPnl coverage in diff', () => {
+    it('omits diff when current report is all-missing despite stored 0, and appends suffix when partial', () => {
+      const allMissingDiff = buildSameDayDailyReportDiff({
+        currentReport: {
+          id: 202,
+          date: '2026/05/07',
+          time: '18:40',
+          analysisStage: 't1-confirmed',
+          analysisVersion: 2,
+          aiInsight: 'note',
+          totalTodayPnl: 0,
+          changes: Array.from({ length: 20 }, (_, i) => ({
+            code: String(2300 + i),
+            todayPnl: null,
+          })),
+        },
+        analysisHistory: [
+          {
+            id: 101,
+            date: '2026/05/07',
+            time: '14:03',
+            analysisStage: 't0-preliminary',
+            analysisVersion: 1,
+            aiInsight: 'note',
+            totalTodayPnl: 1500,
+            pricedTodayPnlCount: 20,
+            missingTodayPnlCount: 0,
+          },
+        ],
+      })
+      expect(allMissingDiff?.changes.map((item) => item.key)).not.toContain('totalTodayPnl')
+
+      const partialDiff = buildSameDayDailyReportDiff({
+        currentReport: {
+          id: 202,
+          date: '2026/05/07',
+          time: '18:40',
+          analysisStage: 't1-confirmed',
+          analysisVersion: 2,
+          aiInsight: 'note',
+          totalTodayPnl: 1700,
+          changes: Array.from({ length: 20 }, (_, i) => ({
+            code: String(2300 + i),
+            todayPnl: i < 5 ? null : 110,
+          })),
+        },
+        analysisHistory: [
+          {
+            id: 101,
+            date: '2026/05/07',
+            time: '14:03',
+            analysisStage: 't0-preliminary',
+            analysisVersion: 1,
+            aiInsight: 'note',
+            totalTodayPnl: 1500,
+            pricedTodayPnlCount: 20,
+            missingTodayPnlCount: 0,
+          },
+        ],
+      })
+      expect(partialDiff?.changes.find((item) => item.key === 'totalTodayPnl')).toMatchObject({
+        previous: '+1,500',
+        current: '+1,700（5 檔今日無報價，未計入）',
       })
     })
   })

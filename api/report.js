@@ -29,6 +29,7 @@ import { valueHoldingsFromCloseSnapshot } from '../src/lib/closeSnapshotValuatio
 import { isSkippedClosePriceInstrument } from '../src/lib/instrumentTypes.js'
 import { resolveLastTradingDayKey } from '../src/lib/market.js'
 import { parseFormattedNumber, toNullableNumber } from '../src/lib/numericUtils.js'
+import { readReportTodayPnl } from '../src/lib/dailyPnlAggregate.js'
 import { FIXED_NO_AI_COPY, isFixedFormatDailyReport } from '../src/lib/fixedClosingReport.js'
 import { renderFixedMarketNotePlainText } from '../src/lib/fixedMarketNote.js'
 import {
@@ -550,10 +551,12 @@ async function handler(req, res) {
         // `totalTodayPnl: null` when every holding lacks a quote rather than
         // fabricating a complete-looking 0 — the renderer has to say so too.
         // Same guard SWEEP-2 (#22) already put on the AI prompt path.
-        const reportPnl = toNullableNumber(report.totalTodayPnl)
+        const todayPnl = readReportTodayPnl(report)
         const reportPnlText =
-          reportPnl == null ? '—（資料缺失）' : `${reportPnl >= 0 ? '+' : ''}${reportPnl}`
-        html += `<h3>【${esc(report.date)} ${esc(report.time)}】損益${reportPnlText}</h3>`
+          todayPnl.totalTodayPnl == null
+            ? `—（資料缺失${todayPnl.isUnavailable ? `：${todayPnl.coverageNote}` : ''}）`
+            : `${todayPnl.totalTodayPnl >= 0 ? '+' : ''}${todayPnl.totalTodayPnl}${todayPnl.coverageSuffix}`
+        html += `<h3>【${esc(report.date)} ${esc(report.time)}】損益${esc(reportPnlText)}</h3>`
         if (isFixedFormatDailyReport(report)) {
           const fixedText =
             String(report.plainText || '').trim() ||

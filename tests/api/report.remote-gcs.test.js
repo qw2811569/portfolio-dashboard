@@ -426,6 +426,39 @@ describe('api/report remote GCS store reads', () => {
     expect(res.payload).not.toContain('資料缺失')
   })
 
+  it('PD-93 A1: surfaces legacy missing coverage (all-missing and partial) on report HTML', async () => {
+    gcs.setObject(BUCKET, BRAIN_KEY, buildBrain(), { generation: '10' })
+    gcs.setObject(BUCKET, EVENTS_KEY, buildEvents(), { generation: '11' })
+    gcs.setObject(BUCKET, HOLDINGS_KEY, buildHoldings(), { generation: '12' })
+    seedRemoteHistory(
+      buildHistoryReport({
+        date: '2026/05/07',
+        totalTodayPnl: 0,
+        changes: Array.from({ length: 20 }, (_, i) => ({
+          code: String(2300 + i),
+          todayPnl: null,
+        })),
+      })
+    )
+
+    const resAllMissing = await callReport()
+    expect(resAllMissing.payload).toContain('損益—（資料缺失：20 檔今日無報價，未計入）')
+
+    seedRemoteHistory(
+      buildHistoryReport({
+        date: '2026/05/06',
+        totalTodayPnl: 1700,
+        changes: Array.from({ length: 20 }, (_, i) => ({
+          code: String(2300 + i),
+          todayPnl: i < 5 ? null : 110,
+        })),
+      })
+    )
+
+    const resPartial = await callReport()
+    expect(resPartial.payload).toContain('損益+1700（5 檔今日無報價，未計入）')
+  })
+
   it('separates generation time, valuation as-of and storage provenance — three different facts', async () => {
     // `price`/`value`/`pnl`/`pct` are baked into the stored holdings object at an unknown date.
     // On jcv-dev the stored object was last written 2026-07-17 while the page printed only that

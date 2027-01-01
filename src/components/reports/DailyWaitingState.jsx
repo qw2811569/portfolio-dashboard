@@ -19,6 +19,7 @@ import {
 import DailyRitualSectionTitle from './DailyRitualSectionTitle.jsx'
 import DailyRitualStep from './DailyRitualStep.jsx'
 import { formatSignedPct } from '../../lib/dailyReportHelpers.js'
+import { readReportTodayPnl } from '../../lib/dailyPnlAggregate.js'
 import { parseFlexibleDate } from '../../lib/datetime.js'
 import { MorningNoteSection } from './MorningNoteSection.jsx'
 import { summarizeDayValuation } from '../../lib/dayValuation.js'
@@ -298,6 +299,7 @@ function resolveTeasers(dailyReport) {
  *   weeklyHitRateBreakdown?: { hits?: number | null, total?: number | null, hitDays?: number | null, totalDays?: number | null } | null,
  *   portfolioFloat?: number | { value?: number | null } | null,
  *   portfolioFloatPct?: number | null,
+ *   portfolioFloatCoverageNote?: string,
  *   portfolioFloatIsIntraday?: boolean | null,
  *   countdownToOpenMs?: number | null,
  *   onAddTradeClick?: () => void,
@@ -323,6 +325,7 @@ export function DailyWaitingState({
   weeklyHitRateBreakdown = null,
   portfolioFloat = null,
   portfolioFloatPct = null,
+  portfolioFloatCoverageNote = '',
   portfolioFloatIsIntraday = null,
   countdownToOpenMs = null,
   onAddTradeClick,
@@ -385,22 +388,38 @@ export function DailyWaitingState({
   const hasHoldings = Array.isArray(holdings) && holdings.length > 0
   const teaserCards = resolveTeasers(dailyReport)
   const statusStamp = formatStatusStamp(dailyReport?.date, dailyReport?.time, nowMs)
-  // B6b-followup: the report.totalTodayPnl fallbacks below feed the "持倉浮動" KPI without surfacing
-  // report.missingTodayPnlCount, so a partial-coverage total renders without a "（N 檔未計入）" note.
-  // Deferred from B6a (different metric label; fallback-only path). See B6b batch in fix-roadmap.
-  const reportPortfolioFloat =
-    report.portfolioFloat ?? report.totalTodayPnl ?? report.todayTotalPnl ?? null
-  const usesReportPortfolioFloat = isWaitingReport && reportPortfolioFloat != null
-  const resolvedPortfolioFloat = isWaitingReport
-    ? (reportPortfolioFloat ?? portfolioFloat ?? null)
-    : (portfolioFloat ?? reportPortfolioFloat ?? null)
+  const reportTodayPnl = readReportTodayPnl(report)
+  const hasExplicitReportFloat = report.portfolioFloat != null
+  const reportPortfolioFloat = hasExplicitReportFloat
+    ? report.portfolioFloat
+    : reportTodayPnl.totalTodayPnl
+  const hasUsableReportFloat = reportPortfolioFloat != null
+  const usesReportPortfolioFloat = isWaitingReport
+    ? hasUsableReportFloat
+    : portfolioFloat == null && hasUsableReportFloat
+  const resolvedPortfolioFloat = usesReportPortfolioFloat
+    ? reportPortfolioFloat
+    : (portfolioFloat ?? null)
+  const reportFloatPct =
+    report.portfolioFloatPct ??
+    (!hasExplicitReportFloat && reportTodayPnl.isUnavailable
+      ? null
+      : (report.totalTodayPnlPct ?? null))
   const resolvedPortfolioFloatPct = isWaitingReport
     ? usesReportPortfolioFloat
-      ? (report.portfolioFloatPct ?? report.totalTodayPnlPct ?? null)
+      ? reportFloatPct
       : portfolioFloat != null
         ? (portfolioFloatPct ?? null)
-        : (report.portfolioFloatPct ?? report.totalTodayPnlPct ?? portfolioFloatPct ?? null)
-    : (portfolioFloatPct ?? report.portfolioFloatPct ?? report.totalTodayPnlPct ?? null)
+        : (reportFloatPct ?? portfolioFloatPct ?? null)
+    : (portfolioFloatPct ?? reportFloatPct ?? null)
+  const resolvedFloatCoverageNote = usesReportPortfolioFloat
+    ? hasExplicitReportFloat
+      ? ''
+      : reportTodayPnl.coverageNote
+    : portfolioFloat != null
+      ? String(portfolioFloatCoverageNote || '').trim()
+      : (!hasExplicitReportFloat && reportTodayPnl.coverageNote) ||
+        String(portfolioFloatCoverageNote || '').trim()
   const usesReportWeeklyHitRate =
     isWaitingReport && (report.weeklyHitRate != null || report.weeklyHitRateBreakdown != null)
   const resolvedWeeklyHitRate = isWaitingReport
@@ -428,6 +447,10 @@ export function DailyWaitingState({
     (portfolioFloatIsIntraday ?? summarizeDayValuation(holdings).isIntraday)
   )
   const portfolioFloatPctLabel = formatPct(resolvedPortfolioFloatPct)
+  const portfolioFloatSubLabel =
+    hasHoldings && resolvedFloatCoverageNote
+      ? `${portfolioFloatPctLabel} · ${resolvedFloatCoverageNote}`
+      : portfolioFloatPctLabel
   const weeklyHitRateBreakdownLabel = formatHitRateBreakdown(resolvedWeeklyHitRateBreakdown)
 
   return h(
@@ -542,7 +565,7 @@ export function DailyWaitingState({
                 className: 'num daily-waiting-metric-sub',
                 'data-testid': 'daily-waiting-portfolio-float-pct',
               },
-              portfolioFloatPctLabel
+              portfolioFloatSubLabel
             )
           ),
           h(

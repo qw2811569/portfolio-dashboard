@@ -200,12 +200,18 @@ export function normalizeHoldingMetrics(item, overridePrice = null) {
 }
 
 /**
+ * Read and trim a holding row's normalized code key (empty string if not an object or missing code).
+ */
+export function readHoldingRowCode(item) {
+  if (!item || typeof item !== 'object') return ''
+  return String(item.code || '').trim()
+}
+
+/**
  * Normalize a single holding row with integrity checks
  */
 export function normalizeHoldingRow(item, overridePrice = null) {
-  if (!item || typeof item !== 'object') return null
-
-  const code = String(item.code || '').trim()
+  const code = readHoldingRowCode(item)
   if (!code) return null
 
   // Audit Phase 3A — pre-fix `Number(true) === 1` minted a 1-share

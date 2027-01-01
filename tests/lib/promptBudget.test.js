@@ -3,7 +3,9 @@ import {
   buildBudgetedBrainContext,
   buildBudgetedCoverageContext,
   buildBudgetedHoldingSummary,
+  comparePromptWeightDesc,
   formatRecentLessons,
+  resolveHoldingPromptWeight,
 } from '../../src/lib/promptBudget.js'
 
 describe('lib/promptBudget', () => {
@@ -112,7 +114,13 @@ describe('lib/promptBudget', () => {
 
   it('#46 · an entry whose text only appears inside a cut parent is NOT counted as retained', () => {
     const entries = [
-      { key: 'parent', code: 'P', name: 'P', weight: 100, text: `LONG-PARENT ${'x'.repeat(120)} CHILD-TEXT ${'y'.repeat(80)}` },
+      {
+        key: 'parent',
+        code: 'P',
+        name: 'P',
+        weight: 100,
+        text: `LONG-PARENT ${'x'.repeat(120)} CHILD-TEXT ${'y'.repeat(80)}`,
+      },
       { key: 'child', code: 'C', name: 'C', weight: 90, text: 'CHILD-TEXT' },
       { key: 'omitted', code: 'O', name: 'O', weight: 1, text: 'z'.repeat(1000) },
     ]
@@ -218,5 +226,232 @@ describe('lib/promptBudget', () => {
     expect([...budgeted.retainedKeys, ...budgeted.omittedKeys].sort()).toEqual(
       entries.map((entry) => entry.key).sort()
     )
+  })
+
+  describe('PD-96 B7: resolveHoldingPromptWeight fallback order and null-last ranking', () => {
+    it('follows value -> price*qty -> cost*qty -> genuine 0 -> null (three missing)', () => {
+      // 1. value wins when positive (including formatted string "1,080")
+      expect(resolveHoldingPromptWeight({ value: '1,080', price: 10, cost: 5, qty: 10 })).toBe(1080)
+      // 2. price * qty when value is missing/null/empty/dash
+      for (const blank of [undefined, null, '', '—']) {
+        expect(resolveHoldingPromptWeight({ value: blank, price: '1,080', cost: 5, qty: 2 })).toBe(
+          2160
+        )
+      }
+      // 3. cost * qty when both value and price are missing/null/empty/dash/zero
+      for (const blank of [undefined, null, '', '—', 0]) {
+        expect(
+          resolveHoldingPromptWeight({ value: blank, price: blank, cost: '1,080', qty: 2 })
+        ).toBe(2160)
+      }
+      // 4. genuine 0 stays 0; unpriced held position (qty>0, price=0, no cost/value) is null!
+      expect(resolveHoldingPromptWeight({ value: 0, price: 0, cost: 0, qty: 10 })).toBe(0)
+      expect(resolveHoldingPromptWeight({ value: 0, price: 100, cost: 90, qty: 0 })).toBe(0)
+      expect(resolveHoldingPromptWeight({ value: null, price: 0, cost: null, qty: 10 })).toBeNull()
+      expect(resolveHoldingPromptWeight({ value: 0, price: 0, cost: null, qty: 10 })).toBeNull()
+      expect(resolveHoldingPromptWeight({ value: 0, price: 0, cost: 100, qty: 10 })).toBe(1000)
+      // 5. all three missing -> null
+      for (const blank of [undefined, null, '', '—']) {
+        expect(
+          resolveHoldingPromptWeight({ value: blank, price: blank, cost: blank, qty: 10 })
+        ).toBeNull()
+      }
+      expect(resolveHoldingPromptWeight({ value: null, price: 100, cost: 90, qty: '—' })).toBeNull()
+    })
+
+    it('sorts genuine 0 before null/missing weight in buildBudgetedHoldingSummary', () => {
+      const entries = [
+        { key: 'missing', code: '2454', name: '缺值', weight: null, text: '缺值'.repeat(60) },
+        { key: 'zero', code: '2317', name: '零部位', weight: 0, text: '零部位' },
+        {
+          key: 'cost-only',
+          code: '2330',
+          name: '成本排序',
+          weight: resolveHoldingPromptWeight({ value: null, price: null, cost: '1,080', qty: 10 }),
+          text: '成本排序',
+        },
+      ]
+      const budgeted = buildBudgetedHoldingSummary(entries, { maxChars: 120, maxEntries: 2 })
+      expect(budgeted.truncated).toBe(true)
+      expect(budgeted.retainedKeys).toEqual(['cost-only', 'zero'])
+      expect(budgeted.omittedKeys).toEqual(['missing'])
+      expect(comparePromptWeightDesc(0, null)).toBeLessThan(0)
+    })
+
+    it('PD-96 M5: computes final omission count after char truncation and merges outer+inner omissions into one note', () => {
+      // 4 entries with maxEntries=25 (so count cap omits 0), but maxChars=300 cuts entries,
+      // plus extraOmittedCount=2 from an outer cap -> single honest note reports exact omitted & retained!
+      const entries = Array.from({ length: 4 }, (_, index) => ({
+        key: `T00${index + 1}`,
+        code: `T00${index + 1}`,
+        name: `測試股${index + 1}`,
+        weight: 400 - index * 100,
+        text: `測試股${index + 1}：${'基本面重點說明'.repeat(12)}`,
+      }))
+      const budgeted = buildBudgetedHoldingSummary(entries, {
+        maxChars: 300,
+        maxEntries: 25,
+        extraOmittedCount: 2,
+      })
+      expect(budgeted.truncated).toBe(true)
+      expect(budgeted.text.length).toBeLessThanOrEqual(300)
+      const finalOmitted = budgeted.omittedKeys.length + 2
+      expect(budgeted.omittedKeys.length).toBeGreaterThan(0)
+      expect(budgeted.text).toContain(
+        `已省略較小部位${finalOmitted}檔，僅保留最大部位${budgeted.retainedKeys.length}檔`
+      )
+      expect(budgeted.text).not.toContain('已省略較小部位0檔')
+    })
+
+    it('PD-96 M5: keeps all entries intact when outer omission note + full body fits within maxChars', () => {
+      const entries = Array.from({ length: 20 }, (_, index) => ({
+        key: `T${String(index + 1).padStart(3, '0')}`,
+        code: `T${String(index + 1).padStart(3, '0')}`,
+        name: `股${index + 1}`,
+        weight: 2000 - index * 10,
+        text: `T${String(index + 1).padStart(3, '0')}:${'摘'.repeat(94)}`,
+      }))
+      const budgeted = buildBudgetedHoldingSummary(entries, {
+        maxChars: 3000,
+        maxEntries: 5,
+        extraOmittedCount: 1,
+      })
+      expect(budgeted.truncated).toBe(true)
+      expect(budgeted.text.length).toBeLessThanOrEqual(3000)
+      expect(budgeted.retainedKeys).toHaveLength(20)
+      expect(budgeted.omittedKeys).toEqual([])
+      expect(budgeted.text).toContain('已省略較小部位1檔，僅保留最大部位20檔')
+    })
+
+    it('PD-96 M5: never oscillates or overstates on the 3 boundary fixtures, 0-retained boundary (2199..2202), and sweeps', () => {
+      function makeTaggedEntry({ key, name, weight, totalLen, fill }) {
+        const start = `«S:${key}»`
+        const end = `«E:${key}»`
+        const pad = Math.max(0, totalLen - start.length - end.length)
+        return {
+          key,
+          code: key,
+          name,
+          weight,
+          text: `${start}${fill.repeat(pad)}${end}`,
+        }
+      }
+
+      function assertHonestBudget(entries, options) {
+        const extra = Number.isInteger(options.extraOmittedCount)
+          ? Math.max(0, options.extraOmittedCount)
+          : 0
+        const budgeted = buildBudgetedHoldingSummary(entries, options)
+        expect(budgeted.text.length).toBeLessThanOrEqual(options.maxChars)
+
+        // Independently count complete entries from start/end markers in the output text itself —
+        // never treat budgeted.retainedKeys.length as the oracle.
+        const completeWithPos = entries
+          .map((entry) => {
+            const startIdx = budgeted.text.indexOf(`«S:${entry.key}»`)
+            const endIdx = budgeted.text.indexOf(`«E:${entry.key}»`)
+            return startIdx >= 0 && endIdx > startIdx ? { key: entry.key, pos: startIdx } : null
+          })
+          .filter(Boolean)
+          .sort((a, b) => a.pos - b.pos)
+        const actualCompleteKeys = completeWithPos.map((item) => item.key)
+        const actualCompleteSet = new Set(actualCompleteKeys)
+        for (const entry of entries) {
+          if (actualCompleteSet.has(entry.key)) expect(budgeted.text).toContain(entry.text)
+        }
+        const actualOmittedKeys = entries
+          .filter((entry) => !actualCompleteSet.has(entry.key))
+          .map((entry) => entry.key)
+
+        expect(budgeted.retainedKeys).toEqual(actualCompleteKeys)
+        expect(budgeted.omittedKeys).toEqual(actualOmittedKeys)
+
+        const expectedOmitted = actualOmittedKeys.length + extra
+        const expectedRetained = actualCompleteKeys.length
+        if (expectedRetained > 0) {
+          expect(budgeted.text).toContain(
+            `已省略較小部位${expectedOmitted}檔，僅保留最大部位${expectedRetained}檔`
+          )
+          expect(budgeted.text).not.toContain('...(已截斷)')
+        } else {
+          expect(budgeted.text).toContain(`已省略較小部位${expectedOmitted}檔，僅保留0檔完整內容`)
+        }
+        return budgeted
+      }
+
+      // Fixture 1: 2,200 chars / 5 maxEntries / 12 entries (previously oscillated 5 <-> 4)
+      const f1 = Array.from({ length: 12 }, (_, i) =>
+        makeTaggedEntry({
+          key: `T${String(i + 1).padStart(3, '0')}`,
+          name: i === 10 ? '長名甲' : `股${String.fromCharCode(65 + i)}`,
+          weight: 1200 - i * 100,
+          totalLen: i === 4 ? 446 : 420,
+          fill: '甲',
+        })
+      )
+      assertHonestBudget(f1, { maxChars: 2200, maxEntries: 5 })
+
+      // Fixture 2: 3,000 chars / 5 maxEntries / 12 entries
+      const f2 = Array.from({ length: 12 }, (_, i) =>
+        makeTaggedEntry({
+          key: `T${String(i + 1).padStart(3, '0')}`,
+          name: i === 10 ? '長名乙' : `股${String.fromCharCode(65 + i)}`,
+          weight: 1200 - i * 100,
+          totalLen: i === 4 ? 606 : 580,
+          fill: '乙',
+        })
+      )
+      assertHonestBudget(f2, { maxChars: 3000, maxEntries: 5 })
+
+      // Fixture 3: 12,000 chars / 25 maxEntries / 20 entries + outer 1; 10th entry +80 chars so
+      // old multi-pass loop truly hits the 9 <-> 10 digit boundary oscillation.
+      const f3 = Array.from({ length: 20 }, (_, i) =>
+        makeTaggedEntry({
+          key: `T${String(i + 1).padStart(3, '0')}`,
+          name: i >= 9 ? `三字${i}` : `二${i}`,
+          weight: 2000 - i * 50,
+          totalLen: i === 9 ? 1275 : 1180,
+          fill: '丙',
+        })
+      )
+      assertHonestBudget(f3, { maxChars: 12000, maxEntries: 25, extraOmittedCount: 1 })
+
+      // Fixture 4 (PD-96 fix-3 #1): 8 entries, first entry 2,134 chars, first 6 names 2-char,
+      // 7th name 4-char, budgets 2,199..2,202 where 0-retained note is shorter than 1-retained note.
+      const f4 = Array.from({ length: 8 }, (_, i) =>
+        makeTaggedEntry({
+          key: `T${String(i + 1).padStart(3, '0')}`,
+          name: i === 6 ? '四字名七' : `股${String.fromCharCode(65 + i)}`,
+          weight: 800 - i * 100,
+          totalLen: i === 0 ? 2134 : 120,
+          fill: '戊',
+        })
+      )
+      for (const maxChars of [2199, 2200, 2201, 2202]) {
+        const res = assertHonestBudget(f4, { maxChars, maxEntries: 5 })
+        if (maxChars <= 2201) {
+          expect(res.retainedKeys).toEqual([])
+          expect(res.text).toContain('...(已截斷)')
+        } else {
+          expect(res.retainedKeys).toEqual(['T001'])
+        }
+      }
+
+      // Sweep: varying name lengths, crossing 9/10 retained count, +/-1 char steps around exact fit
+      const sweepEntries = Array.from({ length: 14 }, (_, i) =>
+        makeTaggedEntry({
+          key: `T${String(i + 1).padStart(3, '0')}`,
+          name: i % 3 === 0 ? `長公司名${i}` : i % 3 === 1 ? `甲${i}` : `乙丙丁${i}`,
+          weight: 1400 - i * 50,
+          totalLen: 100,
+          fill: '丁',
+        })
+      )
+      for (const extraOmittedCount of [0, 1]) {
+        for (let maxChars = 980; maxChars <= 1120; maxChars += 1) {
+          assertHonestBudget(sweepEntries, { maxChars, maxEntries: 12, extraOmittedCount })
+        }
+      }
+    })
   })
 })

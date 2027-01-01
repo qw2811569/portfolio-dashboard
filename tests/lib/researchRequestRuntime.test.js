@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   formatDossierPositionLine,
   formatPromptHoldingQty,
@@ -313,5 +313,33 @@ describe('lib/researchRequestRuntime', () => {
       stocks: [{ code: '2330', name: '台積電', price: 10.4, qty: 1, cost: 10, value: 99.5 }],
     })
     expect(explicit.stocks[0].value).toBe(99.5)
+  })
+
+  it('PD-105 M3: follows calculateHoldingMarketValue output when value is omitted while keeping explicit value unchanged', async () => {
+    vi.resetModules()
+    const sentinel = vi.fn(() => 777.25)
+    vi.doMock('../../src/lib/holdingMath.js', async (importOriginal) => {
+      const actual = await importOriginal()
+      return { ...actual, calculateHoldingMarketValue: sentinel }
+    })
+    try {
+      const { normalizeResearchRequestInput: normalizeWithMock } =
+        await import('../../src/lib/researchRequestRuntime.js')
+      const derived = normalizeWithMock({
+        stocks: [{ code: '2330', name: '台積電', price: 10.4, qty: 1, cost: 10 }],
+      })
+      expect(sentinel).toHaveBeenCalledWith(10.4, 1)
+      expect(derived.stocks[0].value).toBe(777.25)
+
+      sentinel.mockClear()
+      const explicit = normalizeWithMock({
+        stocks: [{ code: '2330', name: '台積電', price: 10.4, qty: 1, cost: 10, value: 99.5 }],
+      })
+      expect(sentinel).not.toHaveBeenCalled()
+      expect(explicit.stocks[0].value).toBe(99.5)
+    } finally {
+      vi.doUnmock('../../src/lib/holdingMath.js')
+      vi.resetModules()
+    }
   })
 })

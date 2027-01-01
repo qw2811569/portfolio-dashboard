@@ -1,0 +1,459 @@
+// @vitest-environment node
+// PD-104 U1: collect-target-prices must not write an empty snapshot or mark success
+// when every attempted target-price source fails. Driven end-to-end through run-cron.mjs
+// with real local stores, real internalFetch, and real runAnalystReportsPipeline.
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { runCron } from '../../scripts/cron/run-cron.mjs'
+import {
+  buildTrackedStocksSnapshot,
+  writeTrackedStocksSnapshot,
+} from '../../api/_lib/tracked-stocks.js'
+import { readTargetPriceSnapshot } from '../../api/_lib/target-prices-store.js'
+import { readAnalystReportsSnapshot } from '../../api/_lib/analyst-reports-store.js'
+import { readLastSuccess } from '../../api/_lib/last-success-store.js'
+
+const DAY_PRIOR = '2026-12-30'
+const DAY_EVENT = '2026-12-31'
+const DAY_CLOSED = '2026-12-26' // Saturday
+const NOW_PRIOR = new Date(`${DAY_PRIOR}T17:30:00+08:00`)
+const NOW_EVENT = new Date(`${DAY_EVENT}T17:30:00+08:00`)
+const NOW_CLOSED = new Date(`${DAY_CLOSED}T17:30:00+08:00`)
+
+const STOCKS = [
+  { code: '2330', name: '台積電', type: '股票' },
+  { code: '2454', name: '聯發科', type: '股票' },
+]
+
+const GOOGLE_SEARCH_PREFIX = 'https://news.google.com/rss/search?'
+const CNYES_API_PREFIX = 'https://marketinfo.api.cnyes.com/'
+
+const EMPTY_RSS_XML =
+  '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Google News</title></channel></rss>'
+
+function rssWithTargetXml(code, name, target, pubDate = 'Wed, 30 Dec 2026 02:00:00 GMT') {
+  return `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Google News</title><item><title>${code} ${name} 目標價上看 ${target} 元</title><link>https://example.test/news/${code}-${target}</link><pubDate>${pubDate}</pubDate><description>${name}(${code}) 券商維持買進，目標價上看 ${target} 元</description><source>經濟日報</source></item></channel></rss>`
+}
+
+function cnyesAggregateResponse(code, { median, mean, low, high, count, rateDate }) {
+  return new Response(
+    JSON.stringify({
+      statusCode: 200,
+      data: {
+        symbolId: `TWS:${code}:STOCK`,
+        rateDate,
+        feMedian: median,
+        feMean: mean,
+        feLow: low,
+        feHigh: high,
+        numEst: count,
+      },
+    }),
+    { status: 200, headers: { 'content-type': 'application/json' } }
+  )
+}
+
+function xmlResponse(body, status = 200) {
+  return new Response(body, {
+    status,
+    headers: { 'content-type': 'application/rss+xml; charset=utf-8' },
+  })
+}
+
+function detectCodeFromUrl(url) {
+  if (url.includes('2330')) return '2330'
+  if (url.includes('2454')) return '2454'
+  return null
+}
+
+function installFetchRouter(handlers) {
+  const fetchSpy = vi.fn(async (input, init) => {
+    const url = String(input)
+    const code = detectCodeFromUrl(url)
+    if (url.startsWith(GOOGLE_SEARCH_PREFIX)) {
+      return handlers.rss(code, url, init)
+    }
+    if (url.startsWith(CNYES_API_PREFIX)) {
+      return handlers.cnyes(code, url, init)
+    }
+    throw new Error(`unexpected external fetch: ${url}`)
+  })
+  vi.stubGlobal('fetch', fetchSpy)
+  return fetchSpy
+}
+
+async function setupWorkspace(root, now) {
+  vi.stubEnv('PD_STORAGE_LOCAL_ONLY', '1')
+  vi.stubEnv('STORAGE_LOCAL_DATA_DIR', root)
+  vi.stubEnv('WORKSPACE_ROOT', root)
+  vi.stubEnv('USE_GEMINI_GROUNDING', '')
+  vi.stubEnv('USE_CMONEY_NOTES', '')
+  vi.stubEnv('AI_API_KEY', '')
+  vi.stubEnv('ANTHROPIC_API_KEY', '')
+  vi.stubEnv('GEMINI_API_KEY', '')
+  vi.stubEnv('BRIDGE_BASE_URL', '')
+  vi.stubEnv('BRIDGE_INTERNAL_TOKEN', '')
+
+  await writeTrackedStocksSnapshot(
+    'me',
+    buildTrackedStocksSnapshot({
+      portfolioId: 'me',
+      stocks: STOCKS,
+      now,
+    })
+  )
+}
+
+function healthyHandlersForDay(day, targetDelta = 0) {
+  const pubDate =
+    day === DAY_PRIOR ? 'Wed, 30 Dec 2026 02:00:00 GMT' : 'Thu, 31 Dec 2026 02:00:00 GMT'
+  return {
+    rss: (code) => {
+      if (code === '2330')
+        return xmlResponse(rssWithTargetXml('2330', '台積電', 1500 + targetDelta, pubDate))
+      if (code === '2454')
+        return xmlResponse(rssWithTargetXml('2454', '聯發科', 1800 + targetDelta, pubDate))
+      return xmlResponse(EMPTY_RSS_XML)
+    },
+    cnyes: (code) => {
+      if (code === '2330') {
+        return cnyesAggregateResponse('2330', {
+          median: 1520 + targetDelta,
+          mean: 1530 + targetDelta,
+          low: 1300,
+          high: 1800,
+          count: 20,
+          rateDate: day,
+        })
+      }
+      if (code === '2454') {
+        return cnyesAggregateResponse('2454', {
+          median: 1820 + targetDelta,
+          mean: 1830 + targetDelta,
+          low: 1500,
+          high: 2100,
+          count: 15,
+          rateDate: day,
+        })
+      }
+      return new Response('', { status: 404 })
+    },
+  }
+}
+
+async function seedPriorGoodDay(root) {
+  await setupWorkspace(root, NOW_PRIOR)
+  vi.setSystemTime(NOW_PRIOR)
+  installFetchRouter(healthyHandlersForDay(DAY_PRIOR, 0))
+  const exitCode = await runCron(['collect-target-prices'], { now: NOW_PRIOR })
+  expect(exitCode).toBe(0)
+}
+
+function readRawFile(root, rel) {
+  return fs.readFileSync(path.join(root, rel), 'utf8')
+}
+
+function receiptPath(root, day) {
+  return path.join(root, 'cron-runs', 'collect-target-prices', `${day}.json`)
+}
+
+describe('PD-104 U1: collect-target-prices via run-cron.mjs', () => {
+  const roots = []
+  let warnSpy
+  let errorSpy
+
+  function createRoot() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pd-target-fakeok-'))
+    roots.push(dir)
+    return dir
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+    warnSpy.mockRestore()
+    errorSpy.mockRestore()
+    while (roots.length) {
+      fs.rmSync(roots.pop(), { recursive: true, force: true })
+    }
+  })
+
+  it('1) all sources fail (RSS HTTP 503 + Cnyes 503): exit 3, no receipt, failure marker, prior snapshots untouched', async () => {
+    const root = createRoot()
+    await seedPriorGoodDay(root)
+
+    const beforeTp2330 = readRawFile(root, 'target-prices/2330.json')
+    const beforeTp2454 = readRawFile(root, 'target-prices/2454.json')
+    const beforeAr2330 = readRawFile(root, 'analyst-reports/2330.json')
+    const beforeAr2454 = readRawFile(root, 'analyst-reports/2454.json')
+    const beforeMarker = await readLastSuccess('collect-target-prices', null, {
+      accessOverride: 'private',
+    })
+
+    vi.setSystemTime(NOW_EVENT)
+    installFetchRouter({
+      rss: () => new Response('upstream unavailable', { status: 503 }),
+      cnyes: () => new Response('upstream unavailable', { status: 503 }),
+    })
+
+    const exitCode = await runCron(['collect-target-prices'], { now: NOW_EVENT })
+
+    expect(exitCode).toBe(3)
+    expect(fs.existsSync(receiptPath(root, DAY_EVENT))).toBe(false)
+    expect(readRawFile(root, 'target-prices/2330.json')).toBe(beforeTp2330)
+    expect(readRawFile(root, 'target-prices/2454.json')).toBe(beforeTp2454)
+    expect(readRawFile(root, 'analyst-reports/2330.json')).toBe(beforeAr2330)
+    expect(readRawFile(root, 'analyst-reports/2454.json')).toBe(beforeAr2454)
+
+    const marker = await readLastSuccess('collect-target-prices', null, {
+      accessOverride: 'private',
+    })
+    expect(marker).toMatchObject({
+      lastAttemptStatus: 'failed',
+      lastSuccessAt: beforeMarker.lastSuccessAt,
+    })
+  })
+
+  it('1b) all sources time out (RSS 3/3 timeout + Cnyes timeout): exit 3, no receipt, prior snapshots untouched', async () => {
+    const root = createRoot()
+    await seedPriorGoodDay(root)
+
+    const beforeTp2330 = readRawFile(root, 'target-prices/2330.json')
+    const beforeAr2330 = readRawFile(root, 'analyst-reports/2330.json')
+
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    vi.setSystemTime(NOW_EVENT)
+    const hangOnSignal = (_code, _url, init) =>
+      new Promise((_resolve, reject) => {
+        init.signal.addEventListener('abort', () =>
+          reject(new DOMException('The operation was aborted', 'AbortError'))
+        )
+      })
+    installFetchRouter({
+      rss: hangOnSignal,
+      cnyes: hangOnSignal,
+    })
+
+    const pending = runCron(['collect-target-prices'], { now: NOW_EVENT })
+    // Stock 1: 8s RSS timeout + 8s Cnyes timeout + 250ms pause; Stock 2: 8s RSS + 8s Cnyes.
+    await vi.advanceTimersByTimeAsync(40_000)
+    const exitCode = await pending
+
+    expect(exitCode).toBe(3)
+    expect(fs.existsSync(receiptPath(root, DAY_EVENT))).toBe(false)
+    expect(readRawFile(root, 'target-prices/2330.json')).toBe(beforeTp2330)
+    expect(readRawFile(root, 'analyst-reports/2330.json')).toBe(beforeAr2330)
+  })
+
+  it('2) partial failure (2330 ok, 2454 all sources fail): 2330 updates, 2454 prior untouched, exit 3 per jobs.mjs', async () => {
+    const root = createRoot()
+    await seedPriorGoodDay(root)
+
+    const beforeTp2454 = readRawFile(root, 'target-prices/2454.json')
+    const beforeAr2454 = readRawFile(root, 'analyst-reports/2454.json')
+    const beforeMarker = await readLastSuccess('collect-target-prices', null, {
+      accessOverride: 'private',
+    })
+
+    vi.setSystemTime(NOW_EVENT)
+    const healthy = healthyHandlersForDay(DAY_EVENT, 50)
+    installFetchRouter({
+      rss: (code, url, init) =>
+        code === '2330'
+          ? healthy.rss(code, url, init)
+          : new Response('<html>consent</html>', { status: 200 }),
+      cnyes: (code, url, init) =>
+        code === '2330'
+          ? healthy.cnyes(code, url, init)
+          : Promise.reject(new TypeError('fetch failed')),
+    })
+
+    const exitCode = await runCron(['collect-target-prices'], { now: NOW_EVENT })
+
+    expect(exitCode).toBe(3)
+    expect(fs.existsSync(receiptPath(root, DAY_EVENT))).toBe(false)
+
+    // 2330 updated to day 2's fresh target
+    const tp2330 = await readTargetPriceSnapshot('2330')
+    expect(tp2330.targets.reports[0].target).toBe(1550)
+
+    // 2454 kept day 1's snapshot untouched
+    expect(readRawFile(root, 'target-prices/2454.json')).toBe(beforeTp2454)
+    expect(readRawFile(root, 'analyst-reports/2454.json')).toBe(beforeAr2454)
+
+    const marker = await readLastSuccess('collect-target-prices', null, {
+      accessOverride: 'private',
+    })
+    expect(marker).toMatchObject({
+      lastAttemptStatus: 'failed',
+      lastSuccessAt: beforeMarker.lastSuccessAt,
+    })
+  })
+
+  it('3) truly no new reports (RSS valid empty search, Cnyes 503): exit 0, writes receipt and success marker', async () => {
+    const root = createRoot()
+    await seedPriorGoodDay(root)
+
+    vi.setSystemTime(NOW_EVENT)
+    installFetchRouter({
+      rss: () => xmlResponse(EMPTY_RSS_XML),
+      cnyes: () => new Response('down', { status: 503 }),
+    })
+
+    const exitCode = await runCron(['collect-target-prices'], { now: NOW_EVENT })
+
+    expect(exitCode).toBe(0)
+    expect(fs.existsSync(receiptPath(root, DAY_EVENT))).toBe(true)
+
+    const tp2330 = await readTargetPriceSnapshot('2330')
+    expect(tp2330.targets.reports).toEqual([])
+    expect(tp2330.targets.coverageState).toBe('none')
+
+    const ar2330 = await readAnalystReportsSnapshot('2330')
+    expect(ar2330.rssSourceHealth.failed).toEqual([])
+    expect(ar2330.rssSourceHealth.sources.map((s) => s.outcome)).toEqual([
+      'empty',
+      'empty',
+      'empty',
+    ])
+
+    const marker = await readLastSuccess('collect-target-prices', null, {
+      accessOverride: 'private',
+    })
+    expect(marker).toMatchObject({
+      lastAttemptStatus: 'success',
+      lastSuccessAt: NOW_EVENT.toISOString(),
+    })
+  })
+
+  it('3b) RSS all failed but Cnyes responds with aggregate: exit 0 and writes aggregate snapshot', async () => {
+    const root = createRoot()
+    await seedPriorGoodDay(root)
+
+    vi.setSystemTime(NOW_EVENT)
+    const healthy = healthyHandlersForDay(DAY_EVENT, 20)
+    installFetchRouter({
+      rss: () => new Response('rss down', { status: 503 }),
+      cnyes: healthy.cnyes,
+    })
+
+    const exitCode = await runCron(['collect-target-prices'], { now: NOW_EVENT })
+
+    expect(exitCode).toBe(0)
+    expect(fs.existsSync(receiptPath(root, DAY_EVENT))).toBe(true)
+    const tp2330 = await readTargetPriceSnapshot('2330')
+    expect(tp2330.targets.coverageState).toBe('aggregate-only')
+    expect(tp2330.targets.aggregate.medianTarget).toBe(1540)
+  })
+
+  it('4) normal run & closed day: normal trading day succeeds (exit 0); Saturday skips without writes', async () => {
+    const root = createRoot()
+    await setupWorkspace(root, NOW_CLOSED)
+    vi.setSystemTime(NOW_CLOSED)
+    const fetchSpy = installFetchRouter({
+      rss: () => new Response('should not fetch', { status: 500 }),
+      cnyes: () => new Response('should not fetch', { status: 500 }),
+    })
+
+    expect(await runCron(['collect-target-prices'], { now: NOW_CLOSED })).toBe(0)
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(fs.existsSync(receiptPath(root, DAY_CLOSED))).toBe(false)
+
+    // Normal trading day
+    vi.setSystemTime(NOW_EVENT)
+    installFetchRouter(healthyHandlersForDay(DAY_EVENT, 0))
+    expect(await runCron(['collect-target-prices'], { now: NOW_EVENT })).toBe(0)
+    expect(fs.existsSync(receiptPath(root, DAY_EVENT))).toBe(true)
+    const tp2330 = await readTargetPriceSnapshot('2330')
+    expect(tp2330.targets.reports[0].target).toBe(1500)
+    expect(tp2330.targets.aggregate.medianTarget).toBe(1520)
+  })
+
+  it('5) fail once then run normally produces identical state to running normally once from scratch', async () => {
+    const rootFailRecover = createRoot()
+    await seedPriorGoodDay(rootFailRecover)
+
+    vi.setSystemTime(NOW_EVENT)
+    installFetchRouter({
+      rss: () => new Response('rss down', { status: 503 }),
+      cnyes: () => new Response('cnyes down', { status: 503 }),
+    })
+    expect(await runCron(['collect-target-prices'], { now: NOW_EVENT })).toBe(3)
+    expect(fs.existsSync(receiptPath(rootFailRecover, DAY_EVENT))).toBe(false)
+
+    // Now sources recover at the same timestamp
+    installFetchRouter(healthyHandlersForDay(DAY_EVENT, 80))
+    expect(await runCron(['collect-target-prices'], { now: NOW_EVENT })).toBe(0)
+
+    // Control: fresh workspace with same day-1 seed, running day-2 normally once
+    const rootClean = createRoot()
+    await seedPriorGoodDay(rootClean)
+
+    vi.setSystemTime(NOW_EVENT)
+    installFetchRouter(healthyHandlersForDay(DAY_EVENT, 80))
+    expect(await runCron(['collect-target-prices'], { now: NOW_EVENT })).toBe(0)
+
+    for (const rel of [
+      'target-prices/2330.json',
+      'target-prices/2454.json',
+      'analyst-reports/2330.json',
+      'analyst-reports/2454.json',
+      `cron-runs/collect-target-prices/${DAY_EVENT}.json`,
+      'last-success-collect-target-prices.json',
+    ]) {
+      expect(JSON.parse(readRawFile(rootFailRecover, rel))).toEqual(
+        JSON.parse(readRawFile(rootClean, rel))
+      )
+    }
+  })
+
+  it('6) HTTP handler returns 503 without overwriting analyst-reports when all sources fail', async () => {
+    const root = createRoot()
+    await seedPriorGoodDay(root)
+    const beforeAr2330 = readRawFile(root, 'analyst-reports/2330.json')
+
+    vi.setSystemTime(NOW_EVENT)
+    installFetchRouter({
+      rss: () => new Response('rss down', { status: 503 }),
+      cnyes: () => new Response('cnyes down', { status: 503 }),
+    })
+
+    const { default: handler } = await import('../../api/analyst-reports.js')
+    const res = {
+      statusCode: 200,
+      payload: null,
+      headers: {},
+      setHeader(k, v) {
+        this.headers[k] = v
+      },
+      status(code) {
+        this.statusCode = code
+        return this
+      },
+      json(payload) {
+        this.payload = payload
+        return payload
+      },
+      end() {},
+    }
+
+    await handler(
+      { method: 'POST', query: { refresh: '1' }, body: { code: '2330', name: '台積電' } },
+      res
+    )
+
+    expect(res.statusCode).toBe(503)
+    expect(res.payload).toMatchObject({ ok: false, code: 'ALL_TARGET_SOURCES_FAILED' })
+    expect(readRawFile(root, 'analyst-reports/2330.json')).toBe(beforeAr2330)
+  })
+})

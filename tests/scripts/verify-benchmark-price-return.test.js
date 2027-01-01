@@ -260,6 +260,51 @@ describe('runBenchmarkLaneVerification', () => {
     expect(notify).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['empty rows', []],
+    ['missing target day', [{ date: P, close: 100 }]],
+  ])(
+    'HTTP 200 with %s (raw_endpoint_missing) marks ok=false and does not advance alert-state badScheduledRuns',
+    async (_label, rawRows) => {
+      const benchmarkStore = fakeStore()
+      const verifyStore = fakeStore()
+      benchmarkStore.seed(getBenchmarkSnapshotStoreKey(S), benchmarkPayload({ rows: R0 }))
+      verifyStore.seed(BENCHMARK_VERIFY_STATE_KEY, {
+        schemaVersion: 1,
+        entries: {
+          [S]: {
+            lastVerdict: 'missing_lane',
+            badScheduledRuns: 1,
+            lastCountedScheduledSlot: '2026-09-23',
+            alertOpen: false,
+            pendingResolve: false,
+          },
+        },
+      })
+      const notify = okNotify()
+      const result = await run({
+        benchmarkStore,
+        verifyStore,
+        scheduled: true,
+        windowDays: 0,
+        notify,
+        fetchRaw: vi.fn(async () => rawRows),
+      })
+      expect(result.ok).toBe(false)
+      expect(verifyStore.objects.get(getBenchmarkVerdictKey(S)).payload).toMatchObject({
+        verdict: 'source_unverifiable',
+        reason: 'raw_endpoint_missing',
+      })
+      expect(verifyStore.objects.get(BENCHMARK_VERIFY_STATE_KEY).payload.entries[S]).toMatchObject({
+        lastVerdict: 'missing_lane',
+        badScheduledRuns: 1,
+        lastCountedScheduledSlot: '2026-09-23',
+        alertOpen: false,
+      })
+      expect(notify).not.toHaveBeenCalled()
+    }
+  )
+
   it('a non-authoritative benchmark read fails the run and writes no verdict for that date', async () => {
     const localKey = getBenchmarkSnapshotStoreKey(S)
     const benchmarkStore = fakeStore({
@@ -639,32 +684,20 @@ describe('reconcileAlerts · v31 G6 counting', () => {
     expect(r.state.entries[old]).toBeUndefined()
   })
 
-  it('source_unverifiable/fetch_failed does not increment badScheduledRuns or fire P2, while raw_endpoint_missing still counts', async () => {
+  it('fetch_failed and raw_endpoint_missing do not increment badScheduledRuns or fire P2, while raw_duplicate still counts', async () => {
     const notify = okNotify()
-    const fetchFailedOutcome = {
+    const makeOutcome = (reason) => ({
       date: S,
       verdict: {
         storageDate: S,
         verdict: 'source_unverifiable',
-        reason: 'fetch_failed',
+        reason,
         observation: null,
         benchmarkGeneration: null,
         runId: 'r',
         checkedAt: '2026-09-23T20:30:00.000Z',
       },
-    }
-    const missingEndpointOutcome = {
-      date: S,
-      verdict: {
-        storageDate: S,
-        verdict: 'source_unverifiable',
-        reason: 'raw_endpoint_missing',
-        observation: null,
-        benchmarkGeneration: null,
-        runId: 'r',
-        checkedAt: '2026-09-23T20:30:00.000Z',
-      },
-    }
+    })
     const prior = {
       schemaVersion: 1,
       entries: {
@@ -680,7 +713,7 @@ describe('reconcileAlerts · v31 G6 counting', () => {
     const afterFetchFail = await reconcileAlerts({
       ...base,
       state: prior,
-      outcomes: [fetchFailedOutcome],
+      outcomes: [makeOutcome('fetch_failed')],
       slot: S,
       notify,
       resolve: okResolve(),
@@ -688,16 +721,27 @@ describe('reconcileAlerts · v31 G6 counting', () => {
     expect(afterFetchFail.state.entries[S]).toEqual(prior.entries[S])
     expect(notify).not.toHaveBeenCalled()
 
-    // Same-day retry that gets a real raw_endpoint_missing still counts slot S
     const afterEndpointMissing = await reconcileAlerts({
       ...base,
       state: afterFetchFail.state,
-      outcomes: [missingEndpointOutcome],
+      outcomes: [makeOutcome('raw_endpoint_missing')],
       slot: S,
       notify,
       resolve: okResolve(),
     })
-    expect(afterEndpointMissing.state.entries[S]).toMatchObject({
+    expect(afterEndpointMissing.state.entries[S]).toEqual(prior.entries[S])
+    expect(notify).not.toHaveBeenCalled()
+
+    // Same-day retry that gets a real persistent anomaly (raw_duplicate) still counts slot S
+    const afterDuplicate = await reconcileAlerts({
+      ...base,
+      state: afterEndpointMissing.state,
+      outcomes: [makeOutcome('raw_duplicate')],
+      slot: S,
+      notify,
+      resolve: okResolve(),
+    })
+    expect(afterDuplicate.state.entries[S]).toMatchObject({
       lastVerdict: 'source_unverifiable',
       badScheduledRuns: 2,
       lastCountedScheduledSlot: S,

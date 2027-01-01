@@ -356,17 +356,18 @@ describe('PD-102 T2: benchmark-lane-verify raw fetch & alert-state honesty', () 
     )
   }
 
-  function installFinmindPriceFetch({ fail = false } = {}) {
+  function installFinmindPriceFetch({ fail = false, customRows = null } = {}) {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input) => {
         const url = String(input || '')
         if (url.includes('api.finmindtrade.com')) {
           if (fail) return jsonResponse({ status: 503, msg: 'down' }, 503)
+          const selected = customRows ?? rows
           return jsonResponse({
             status: 200,
             msg: 'success',
-            data: rows.map((row) => ({ ...row, stock_id: '0050' })),
+            data: selected.map((row) => ({ ...row, stock_id: '0050' })),
           })
         }
         return jsonResponse({}, 503)
@@ -474,6 +475,55 @@ describe('PD-102 T2: benchmark-lane-verify raw fetch & alert-state honesty', () 
     ).toBe(true)
     expect(getBenchmarkVerdictKey(HOLIDAY)).toContain(HOLIDAY)
   })
+
+  it.each([
+    ['empty data: []', []],
+    ['missing target day', [{ date: '2026-12-28', close: 100 }]],
+  ])(
+    'exits 3 without cron-runs or badScheduledRuns inflation when FinMind returns HTTP 200 with %s, and retry converges',
+    async (_label, customRows) => {
+      const cleanRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pd102-t2-m1-clean-'))
+      try {
+        await seedBenchmarkAndState(cleanRoot)
+        installFinmindPriceFetch({ fail: false })
+        expect(await runCron(['benchmark-lane-verify'], { now, execute: executeJob })).toBe(0)
+        const cleanState = readJson(
+          cleanRoot,
+          'benchmark-verify/snapshot__benchmark-verify__state.json'
+        )
+
+        await seedBenchmarkAndState(root)
+        installFinmindPriceFetch({ customRows })
+        expect(await runCron(['benchmark-lane-verify'], { now, execute: executeJob })).toBe(3)
+        expect(
+          fs.existsSync(path.join(root, 'cron-runs/benchmark-lane-verify', `${DAY}.json`))
+        ).toBe(false)
+        expect(
+          readJson(root, 'benchmark-verify/snapshot__benchmark-verify__state.json').entries[DAY]
+        ).toMatchObject({
+          lastVerdict: 'missing_lane',
+          badScheduledRuns: 1,
+          lastCountedScheduledSlot: '2026-12-29',
+          alertOpen: false,
+        })
+
+        const retryNow = new Date('2026-12-30T23:20:00+08:00')
+        vi.setSystemTime(retryNow)
+        installFinmindPriceFetch({ fail: false })
+        expect(
+          await runCron(['benchmark-lane-verify'], { now: retryNow, execute: executeJob })
+        ).toBe(0)
+        expect(
+          fs.existsSync(path.join(root, 'cron-runs/benchmark-lane-verify', `${DAY}.json`))
+        ).toBe(true)
+        expect(
+          readJson(root, 'benchmark-verify/snapshot__benchmark-verify__state.json')
+        ).toEqual(cleanState)
+      } finally {
+        fs.rmSync(cleanRoot, { recursive: true, force: true })
+      }
+    }
+  )
 })
 
 describe('PD-102 T3: chips-correctness-gate missing snapshot & reconcile honesty', () => {

@@ -31,6 +31,7 @@ import {
   buildDailyPartialMarketSnapshot,
   resolveDailyPartialPreviewEvents,
 } from '../lib/dailyPartialSurfaceData.js'
+import { readReportTodayPnl } from '../lib/dailyPnlAggregate.js'
 import { toNullableNumber, roundForSignedDisplay } from '../lib/numericUtils.js'
 import { getTaipeiClock, normalizeTradingDayKey, todayStorageDate } from '../lib/datetime.js'
 import { isMarketDateFallback } from '../lib/market.js'
@@ -371,26 +372,30 @@ export function usePortfolioPanelsContextComposer({
     marketPriceSync,
     valuationClock,
   ])
+  const dailyReportTodayPnl = useMemo(() => readReportTodayPnl(dailyReport), [dailyReport])
   const portfolioFloatPct = useMemo(() => {
-    const explicit = toNullableNumber(dailyReport?.totalTodayPnlPct)
+    const explicit = dailyReportTodayPnl.isUnavailable
+      ? null
+      : toNullableNumber(dailyReport?.totalTodayPnlPct)
     if (explicit != null) return explicit
     return dashboardMetricRead.status === 'confirmed'
       ? toNullableNumber(dashboardMetricRead.daily?.todayRetPct)
       : toNullableNumber(todayRetPct)
   }, [
     dailyReport?.totalTodayPnlPct,
+    dailyReportTodayPnl.isUnavailable,
     dashboardMetricRead.status,
     dashboardMetricRead.daily?.todayRetPct,
     todayRetPct,
   ])
   const portfolioFloatIsIntraday = useMemo(() => {
-    if (dailyReport?.totalTodayPnl != null) return false
+    if (dailyReportTodayPnl.totalTodayPnl != null) return false
     if (dashboardMetricRead.status === 'confirmed') {
       return Boolean(dashboardMetricRead.valuation?.isIntraday)
     }
     return summarizeDayValuation(dayQuoteHoldings).isIntraday
   }, [
-    dailyReport?.totalTodayPnl,
+    dailyReportTodayPnl.totalTodayPnl,
     dashboardMetricRead.status,
     dashboardMetricRead.valuation?.isIntraday,
     dayQuoteHoldings,

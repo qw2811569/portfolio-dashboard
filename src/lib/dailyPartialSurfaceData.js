@@ -1,5 +1,6 @@
 // @ts-check
 import { toNullableNumber } from './numericUtils.js'
+import { readReportTodayPnl } from './dailyPnlAggregate.js'
 
 const DASH = '—'
 const EMPTY_MARKET_SNAPSHOT = Object.freeze({
@@ -9,6 +10,7 @@ const EMPTY_MARKET_SNAPSHOT = Object.freeze({
   foreignNetBuyChange: '',
   portfolioFloat: DASH,
   portfolioFloatPct: DASH,
+  portfolioFloatCoverageNote: '',
   portfolioFloatIsIntraday: false,
   anomalyCount: DASH,
   anomalySummary: '',
@@ -100,7 +102,7 @@ function resolveAnomalySummary(report, snapshot) {
 /**
  * @param {unknown} dailyReport
  * @param {{ portfolioFloat?: unknown, portfolioFloatPct?: unknown, portfolioFloatIsIntraday?: boolean }} [options]
- * @returns {{ taiexValue: unknown, taiexPct: unknown, foreignNetBuy: unknown, foreignNetBuyChange: unknown, portfolioFloat: unknown, portfolioFloatPct: unknown, portfolioFloatIsIntraday: boolean, anomalyCount: unknown, anomalySummary: string }}
+ * @returns {{ taiexValue: unknown, taiexPct: unknown, foreignNetBuy: unknown, foreignNetBuyChange: unknown, portfolioFloat: unknown, portfolioFloatPct: unknown, portfolioFloatCoverageNote: string, portfolioFloatIsIntraday: boolean, anomalyCount: unknown, anomalySummary: string }}
  */
 export function buildDailyPartialMarketSnapshot(
   dailyReport,
@@ -111,6 +113,30 @@ export function buildDailyPartialMarketSnapshot(
 
   const snapshot = resolveSnapshotSource(report)
   const taiex = resolveTaiexSource(report, snapshot)
+  const directFloat = firstPresent(
+    snapshot.portfolioFloat,
+    snapshot.portfolioTodayPnl,
+    portfolioFloat
+  )
+  const reportTodayPnl = readReportTodayPnl(report)
+  const usesReportFloat = directFloat === DASH
+  const resolvedPortfolioFloat = usesReportFloat
+    ? reportTodayPnl.totalTodayPnl != null
+      ? reportTodayPnl.totalTodayPnl
+      : DASH
+    : directFloat
+  const resolvedPortfolioFloatPct =
+    usesReportFloat && reportTodayPnl.isUnavailable
+      ? firstPresent(snapshot.portfolioFloatPct, snapshot.portfolioTodayPnlPct, portfolioFloatPct)
+      : firstPresent(
+          snapshot.portfolioFloatPct,
+          snapshot.portfolioTodayPnlPct,
+          portfolioFloatPct,
+          report.totalTodayPnlPct,
+          report.todayTotalPnlPct,
+          report.todayRetPct
+        )
+  const portfolioFloatCoverageNote = usesReportFloat ? reportTodayPnl.coverageNote : ''
 
   return {
     taiexValue: firstPresent(
@@ -146,28 +172,15 @@ export function buildDailyPartialMarketSnapshot(
         snapshot.foreignNetBuyDescription ||
         report.foreignNetBuyChange
     ),
-    portfolioFloat: firstPresent(
-      snapshot.portfolioFloat,
-      snapshot.portfolioTodayPnl,
-      portfolioFloat,
-      report.totalTodayPnl,
-      report.todayTotalPnl
-    ),
-    portfolioFloatPct: firstPresent(
-      snapshot.portfolioFloatPct,
-      snapshot.portfolioTodayPnlPct,
-      portfolioFloatPct,
-      report.totalTodayPnlPct,
-      report.todayTotalPnlPct,
-      report.todayRetPct
-    ),
+    portfolioFloat: resolvedPortfolioFloat,
+    portfolioFloatPct: resolvedPortfolioFloatPct,
+    portfolioFloatCoverageNote,
     portfolioFloatIsIntraday: Boolean(
       portfolioFloatIsIntraday &&
       snapshot.portfolioFloat == null &&
       snapshot.portfolioTodayPnl == null &&
       portfolioFloat != null &&
-      report.totalTodayPnl == null &&
-      report.todayTotalPnl == null
+      reportTodayPnl.totalTodayPnl == null
     ),
     anomalyCount: firstPresent(
       snapshot.anomalyCount,

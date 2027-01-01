@@ -3,6 +3,10 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DailyReportSummary } from '../../src/components/reports/DailyReportSummary.jsx'
+import { redactReportForAggregateOnly } from '../../src/lib/aggregateOnlyView.js'
+import { composeDailyReportRitual } from '../../src/lib/dailyReportComposer.js'
+import { normalizeDailyPrintPayload } from '../../src/lib/dailyPrintPayload.js'
+import { sanitizeDailyReportForHoldings } from '../../src/lib/dailyReportVisibility.js'
 import { C } from '../../src/theme.js'
 
 function buildReport(overrides = {}) {
@@ -105,7 +109,7 @@ describe('components/DailyReportSummary', () => {
       />
     )
 
-    expect(screen.getByText('+0')).toBeInTheDocument()
+    expect(screen.getByText('+0（沒存幾檔沒報價）')).toBeInTheDocument()
     expect(document.body.textContent || '').not.toContain('-0')
   })
 
@@ -151,7 +155,7 @@ describe('components/DailyReportSummary', () => {
       />
     )
 
-    expect(screen.getByText('+2,000')).toBeInTheDocument()
+    expect(screen.getByText('+2,000（沒存幾檔沒報價）')).toBeInTheDocument()
     expect(document.body.textContent || '').not.toContain('未計入')
   })
 
@@ -262,5 +266,261 @@ describe('components/DailyReportSummary', () => {
       />
     )
     expect(screen.getByText('3 筆 FinMind 數據')).toBeInTheDocument()
+  })
+
+  describe('PD-93 A1 · legacy missing todayPnl coverage', () => {
+    it.each([
+      ['missing', undefined],
+      ['null', null],
+      ['empty string', ''],
+      ['em-dash', '—'],
+    ])('對照：totalTodayPnl 為 %s 且缺檔數欄時仍維持 —（不變）', (_label, badTotal) => {
+      const report = buildReport()
+      if (badTotal === undefined) delete report.totalTodayPnl
+      else report.totalTodayPnl = badTotal
+      render(<DailyReportSummary report={report} expanded={false} onToggle={vi.fn()} />)
+      expect(screen.getByText('—')).toBeInTheDocument()
+    })
+
+    it('parses formatted "1,080" totalTodayPnl with complete counts as +1,080', () => {
+      render(
+        <DailyReportSummary
+          report={buildReport({
+            totalTodayPnl: '1,080',
+            pricedTodayPnlCount: 2,
+            missingTodayPnlCount: 0,
+          })}
+          expanded={false}
+          onToggle={vi.fn()}
+        />
+      )
+      expect(screen.getByText('+1,080')).toBeInTheDocument()
+      expect(document.body.textContent || '').not.toContain('未計入')
+    })
+
+    it('對照：檔數齊全且今日損益為真 0 時仍維持 +0（不變）', () => {
+      render(
+        <DailyReportSummary
+          report={buildReport({
+            totalTodayPnl: 0,
+            pricedTodayPnlCount: 5,
+            missingTodayPnlCount: 0,
+          })}
+          expanded={false}
+          onToggle={vi.fn()}
+        />
+      )
+      expect(screen.getByText('+0')).toBeInTheDocument()
+      expect(document.body.textContent || '').not.toContain('未計入')
+      expect(document.body.textContent || '').not.toContain('沒存幾檔沒報價')
+    })
+
+    it('renders 無法計算 for legacy 20-holding all-missing report with stored 0 without mutating report', () => {
+      const report = buildReport({
+        totalTodayPnl: 0,
+        changes: Array.from({ length: 20 }, (_, i) => ({
+          code: String(2300 + i),
+          name: `股${i}`,
+          todayPnl: null,
+        })),
+      })
+      const snapshot = structuredClone(report)
+      render(<DailyReportSummary report={report} expanded={false} onToggle={vi.fn()} />)
+      expect(screen.getByText('無法計算（20 檔今日無報價，未計入）')).toBeInTheDocument()
+      expect(screen.queryByText('+0')).not.toBeInTheDocument()
+      expect(report).toEqual(snapshot)
+    })
+
+    it('keeps stored total and flags 5 missing on legacy partial-missing report (non-zero and zero)', () => {
+      const changes5Missing = Array.from({ length: 20 }, (_, i) => ({
+        code: String(2300 + i),
+        name: `股${i}`,
+        todayPnl: i < 5 ? null : 110,
+      }))
+      const { rerender } = render(
+        <DailyReportSummary
+          report={buildReport({ totalTodayPnl: 1700, changes: changes5Missing })}
+          expanded={false}
+          onToggle={vi.fn()}
+        />
+      )
+      expect(screen.getByText('+1,700（5 檔今日無報價，未計入）')).toBeInTheDocument()
+
+      rerender(
+        <DailyReportSummary
+          report={buildReport({
+            totalTodayPnl: 0,
+            changes: Array.from({ length: 20 }, (_, i) => ({
+              code: String(2300 + i),
+              name: `股${i}`,
+              todayPnl: i < 5 ? null : 0,
+            })),
+          })}
+          expanded={false}
+          onToggle={vi.fn()}
+        />
+      )
+      expect(screen.getByText('+0（5 檔今日無報價，未計入）')).toBeInTheDocument()
+    })
+
+    it('recounts from changes when only one count field is missing', () => {
+      render(
+        <DailyReportSummary
+          report={buildReport({
+            totalTodayPnl: 1700,
+            pricedTodayPnlCount: 5,
+            changes: Array.from({ length: 8 }, (_, i) => ({
+              code: String(2300 + i),
+              name: `股${i}`,
+              todayPnl: i < 3 ? null : 100,
+            })),
+          })}
+          expanded={false}
+          onToggle={vi.fn()}
+        />
+      )
+      expect(screen.getByText('+1,700（3 檔今日無報價，未計入）')).toBeInTheDocument()
+    })
+
+    it('notes missing coverage counts when both counts and changes are absent', () => {
+      render(
+        <DailyReportSummary
+          report={buildReport({ totalTodayPnl: 1700 })}
+          expanded={false}
+          onToggle={vi.fn()}
+        />
+      )
+      expect(screen.getByText('+1,700（沒存幾檔沒報價）')).toBeInTheDocument()
+    })
+
+    it('PD-93 fix-1: renders 無法計算 for real legacy 20-row shape (change/changePct null, todayPnl: 0)', () => {
+      const report = buildReport({
+        totalTodayPnl: 0,
+        changes: Array.from({ length: 20 }, (_, i) => ({
+          code: String(2300 + i),
+          name: `股${i}`,
+          change: null,
+          changePct: null,
+          todayPnl: 0,
+        })),
+      })
+      render(<DailyReportSummary report={report} expanded={false} onToggle={vi.fn()} />)
+      expect(screen.getByText('無法計算（20 檔今日無報價，未計入）')).toBeInTheDocument()
+      expect(screen.queryByText('+0')).not.toBeInTheDocument()
+    })
+
+    describe('PD-93 fix-1 M1 · composeDailyReportRitual → DailyReportSummary matches PDF', () => {
+      function makePricedChanges(count, { flat = false } = {}) {
+        return Array.from({ length: count }, (_, i) => ({
+          code: String(2300 + i),
+          name: `股${i}`,
+          change: flat ? 0 : 1,
+          changePct: flat ? 0 : 0.5,
+          todayPnl: flat ? 0 : 100,
+        }))
+      }
+      function makeUnquotedZeroChanges(count, start = 2400) {
+        return Array.from({ length: count }, (_, i) => ({
+          code: String(start + i),
+          name: `缺${i}`,
+          change: null,
+          changePct: null,
+          todayPnl: 0,
+        }))
+      }
+
+      function makeUsableReport(overrides = {}) {
+        return buildReport({
+          analysisStatus: 'succeeded',
+          aiInsight: '收盤分析完成。',
+          ...overrides,
+        })
+      }
+
+      it.each([
+        [
+          '20 all-missing legacy rows (change/changePct null, todayPnl: 0), filtered to unrelated holdings',
+          makeUsableReport({
+            totalTodayPnl: 0,
+            changes: makeUnquotedZeroChanges(20, 2300),
+          }),
+          [{ code: '9999', name: '其他' }],
+          '無法計算（20 檔今日無報價，未計入）',
+          null,
+          '20 檔今日無報價，未計入',
+        ],
+        [
+          '15 priced + 5 missing, current holdings only hold the 15 priced stocks',
+          makeUsableReport({
+            totalTodayPnl: 1700,
+            changes: [...makePricedChanges(15), ...makeUnquotedZeroChanges(5)],
+          }),
+          makePricedChanges(15).map((r) => ({ code: r.code, name: r.name })),
+          '+1,700（5 檔今日無報價，未計入）',
+          1700,
+          '5 檔今日無報價，未計入',
+        ],
+        [
+          '15 priced + 5 missing, current holdings only hold the 5 missing stocks',
+          makeUsableReport({
+            totalTodayPnl: 1700,
+            changes: [...makePricedChanges(15), ...makeUnquotedZeroChanges(5)],
+          }),
+          makeUnquotedZeroChanges(5).map((r) => ({ code: r.code, name: r.name })),
+          '+1,700（5 檔今日無報價，未計入）',
+          1700,
+          '5 檔今日無報價，未計入',
+        ],
+        [
+          '20 all-priced (genuine flats), filtered to subset',
+          makeUsableReport({
+            totalTodayPnl: 1700,
+            changes: [...makePricedChanges(15), ...makePricedChanges(5, { flat: true })],
+          }),
+          [{ code: '2300', name: '股0' }],
+          '+1,700',
+          1700,
+          '',
+        ],
+        [
+          'no counts and no changes',
+          makeUsableReport({
+            totalTodayPnl: 1700,
+            changes: undefined,
+          }),
+          [{ code: '2330', name: '台積電' }],
+          '+1,700（沒存幾檔沒報價）',
+          1700,
+          '沒存幾檔沒報價',
+        ],
+      ])('%s', (_label, rawReport, holdings, expectedSummary, expectedPdfPnl, expectedPdfNote) => {
+        const snapshot = structuredClone(rawReport)
+        const ritual = composeDailyReportRitual({
+          dailyReport: rawReport,
+          holdings,
+          selectedDate: rawReport.date,
+        })
+        const pdfPayload = normalizeDailyPrintPayload({ dailyReport: rawReport, holdings })
+        render(<DailyReportSummary report={ritual.report} expanded={false} onToggle={vi.fn()} />)
+        expect(screen.getByText(expectedSummary)).toBeInTheDocument()
+        expect(pdfPayload.totalTodayPnl).toBe(expectedPdfPnl)
+        expect(pdfPayload.todayPnlCoverageNote).toBe(expectedPdfNote)
+        expect(rawReport).toEqual(snapshot)
+      })
+
+      it('preserves coverage counts after redactReportForAggregateOnly without leaking stock codes', () => {
+        const rawReport = buildReport({
+          totalTodayPnl: 1700,
+          changes: [...makePricedChanges(15), ...makeUnquotedZeroChanges(5)],
+        })
+        const holdings = [{ code: '2400', name: '缺0' }]
+        const sanitized = sanitizeDailyReportForHoldings(rawReport, holdings)
+        const redacted = redactReportForAggregateOnly(sanitized)
+        render(<DailyReportSummary report={redacted} expanded={false} onToggle={vi.fn()} />)
+        expect(screen.getByText('+1,700（5 檔今日無報價，未計入）')).toBeInTheDocument()
+        expect(document.body.textContent || '').not.toContain('2300')
+        expect(document.body.textContent || '').not.toContain('2400')
+      })
+    })
   })
 })

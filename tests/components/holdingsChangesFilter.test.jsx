@@ -161,4 +161,15 @@ describe('components/HoldingsChanges · v2 handoff §3.3 filter chips', () => {
     expect(card.textContent).toContain('—')
     expect(card.textContent).not.toContain('+0')
   })
+
+  it('PD-93 fix-2: insider-compressed HoldingsChanges without report prop keeps direct summary behavior', () => {
+    const changes = [
+      { code: '2330', name: '台積電', price: 950, changePct: 1, todayPnl: 500, type: '股票' },
+      { code: '2317', name: '鴻海', price: 180, changePct: null, todayPnl: null, type: '股票' },
+    ]
+    const { container } = render(
+      <HoldingsChanges changes={changes} viewMode="insider-compressed" />
+    )
+    expect(container.textContent).toContain('組合今日損益 +500（1 檔今日無報價，未計入）')
+  })
 })

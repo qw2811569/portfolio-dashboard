@@ -17,10 +17,39 @@ const COMPLETE_5D_ROWS = [
 ]
 
 describe('institutionalUnits', () => {
-  it('converts raw institutional shares to integer lots', () => {
+  it('converts raw institutional shares to unrounded lots', () => {
     expect(sharesToLots(6_824_000)).toBe(6824)
-    expect(sharesToLots(-1_234_500)).toBe(-1234)
+    expect(sharesToLots(600)).toBe(0.6)
+    expect(sharesToLots(-1_234_500)).toBe(-1234.5)
+    expect(Object.is(sharesToLots(-0), 0)).toBe(true)
     expect(sharesToLots(null)).toBeNull()
+    expect(sharesToLots(undefined)).toBeNull()
+    expect(sharesToLots(Number.NaN)).toBeNull()
+  })
+
+  it('keeps sub-lot totals unrounded so 5x600 shares sums to 3 lots instead of 5', () => {
+    const subLotRows = [
+      { date: '2026-11-12', foreign: 600, investment: 0, dealer: 0 },
+      { date: '2026-11-11', foreign: 600, investment: 0, dealer: 0 },
+      { date: '2026-11-10', foreign: 600, investment: 0, dealer: 0 },
+      { date: '2026-11-09', foreign: 600, investment: 0, dealer: 0 },
+      { date: '2026-11-06', foreign: 600, investment: 0, dealer: 0 },
+    ]
+    expect(sumInstitutionalLots(subLotRows, 'foreign', 5)).toBe(3)
+    expect(sumInstitutionalLots(subLotRows, 'total', 5)).toBe(3)
+    expect(
+      sumInstitutionalLots(
+        [
+          { date: '2026-11-12', foreign: 600, investment: 0, dealer: 0 },
+          { date: '2026-11-11', foreign: 0, investment: 0, dealer: 0 },
+          { date: '2026-11-10', foreign: 0, investment: 0, dealer: 0 },
+          { date: '2026-11-09', foreign: 0, investment: 0, dealer: 0 },
+          { date: '2026-11-06', foreign: 0, investment: 0, dealer: 0 },
+        ],
+        'foreign',
+        5
+      )
+    ).toBe(0.6)
   })
 
   it('sums FinMind/T86 actor rows in shares before converting to lots', () => {

@@ -74,6 +74,17 @@ describe('buildInstitutionalCumulativeSeries', () => {
       incompleteDates: [],
     })
   })
+
+  it('delegates 股→張 conversion to unrounded sharesToLots (600 shares -> 0.6 lots)', () => {
+    const out = buildInstitutionalCumulativeSeries([
+      { date: '2026-06-01', foreign: 600, investment: 0, dealer: 0 },
+      { date: '2026-06-02', foreign: 600, investment: 0, dealer: 0 },
+    ])
+    expect(out.incompleteDates).toEqual([])
+    expect(out.series[0]).toEqual({ date: '2026-06-01', value: 0.6 })
+    expect(out.series[1].date).toBe('2026-06-02')
+    expect(out.series[1].value).toBeCloseTo(1.2, 10)
+  })
 })
 
 describe('computeFocusSeriesByPortfolio', () => {

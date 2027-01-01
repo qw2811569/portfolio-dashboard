@@ -769,10 +769,10 @@ describe('lib/holdingDetailDossier', () => {
     expect(result.recentDailyMentions[0].mention).not.toContain('-0')
   })
 
-  it('institutionalFlow.total5d equals the sum of displayed series bars (no per-day rounding drift)', () => {
-    // Codex 股張 adversarial R1 #3: with sub-lot daily values, per-day-round series vs
-    // sum-then-round headline disagree (bars add to +5, headline says +3 on the same window).
-    // total5d MUST equal the bars the user can add up. 5×501股 → 5×round(0.501)=5×1=+5 張.
+  it('institutionalFlow.total5d sums shares before converting to unrounded lots and matches series sum', () => {
+    // PD-97 C2: sharesToLots no longer rounds per day, so 5×501 shares → 5 bars of 0.501 lots
+    // and total5d = 2505 / 1000 = 2.505 lots (which rounds to +3 張 at display time in FlowBars,
+    // matching the chips page instead of drifting to 5×round(0.501) = +5 張).
     const result = buildHoldingDetailDossier({
       code: '2330',
       holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950, type: '股票' }],
@@ -795,8 +795,9 @@ describe('lib/holdingDetailDossier', () => {
     })
     const flow = result.institutionalFlow
     const seriesSum = flow.series.reduce((sum, row) => sum + row.value, 0)
-    expect(flow.total5d).toBe(seriesSum) // headline == bars
-    expect(flow.total5d).toBe(5) // not the sum-then-round value of 3
+    expect(flow.series.map((row) => row.value)).toEqual([0.501, 0.501, 0.501, 0.501, 0.501])
+    expect(flow.total5d).toBeCloseTo(seriesSum, 10)
+    expect(flow.total5d).toBe(2.505)
   })
 
   it('builds shareholdingFlow from the latest five existing shareholding rows', () => {

@@ -270,6 +270,24 @@ describe('aggregateInstitutionalBreakdown · actor split in 張', () => {
     expect(aggregateInstitutionalBreakdown([])).toBeNull()
     expect(aggregateInstitutionalBreakdown([{ date: '2026-06-10', foreign: 'x' }])).toBeNull()
   })
+
+  it('preserves sub-lot fractions via canonical sharesToLots (600 shares -> 0.6 lots)', () => {
+    const rows = [
+      { date: '2026-06-10', foreign: 600, investment: 0, dealer: 0 },
+      { date: '2026-06-09', foreign: 0, investment: 0, dealer: 0 },
+      { date: '2026-06-08', foreign: 0, investment: 0, dealer: 0 },
+      { date: '2026-06-05', foreign: 0, investment: 0, dealer: 0 },
+      { date: '2026-06-04', foreign: 0, investment: 0, dealer: 0 },
+    ]
+    expect(aggregateInstitutionalBreakdown(rows)).toEqual({
+      foreign: 0.6,
+      investment: 0,
+      dealer: 0,
+      total: 0.6,
+    })
+    expect(aggregateInstitutionalNet(rows)).toBe(0.6)
+    expect(aggregateLatestForeignNet(rows)).toBe(0.6)
+  })
 })
 
 describe('aggregateMarginChangePct', () => {

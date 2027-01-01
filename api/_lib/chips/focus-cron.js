@@ -24,7 +24,7 @@
 import { fetchInstitutionalFromOfficialSourceResult } from '../../../src/lib/dataAdapters/twseInstitutionalAdapter.js'
 import { assessFocusCards } from './focus-builder.js'
 import { fetchChipPriceSeries, assertFocusSeriesPayload } from './focus-series.js'
-import { institutionalRowNetShares } from '../../../src/lib/institutionalUnits.js'
+import { institutionalRowNetShares, sharesToLots } from '../../../src/lib/institutionalUnits.js'
 import { isCertifiedFocusEmptyScan } from '../../../src/lib/chipsFocusCoverage.js'
 
 /** Stable identity for "which codes produced this focus set" (scope compat checks). */
@@ -59,8 +59,7 @@ export function buildInstitutionalCumulativeSeries(rows) {
     const date = row && (row.date || row.Date)
     if (!date) continue
     const key = String(date)
-    const netShares = institutionalRowNetShares(row)
-    const net = netShares == null ? null : netShares / 1000 // 股 → 張
+    const net = sharesToLots(institutionalRowNetShares(row))
     const prev = daily.has(key) ? daily.get(key) : 0
     daily.set(key, prev == null || net == null ? null : prev + net)
   }

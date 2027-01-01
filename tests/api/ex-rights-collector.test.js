@@ -1877,4 +1877,106 @@ describe('ex-rights collector, store, API, CLI, and daily-events hook', () => {
     expect(explicitReport.exitCode).toBe(0)
     expect(explicitLogs.join('\n')).not.toContain('不知道起算日')
   })
+
+  it('PD-102 M2: marks TWSE ok=false when an issued held-stock detail fetch fails (503/non-JSON), preserves summary rows, and ignores untracked stocks', async () => {
+    const summaryFields = [
+      '資料日期',
+      '股票代號',
+      '除權息前收盤價',
+      '除權息參考價',
+      '權/息',
+      '權值+息值',
+      '詳細資料',
+    ]
+    const tpexEmpty = {
+      date: '20261220~20261230',
+      stat: 'ok',
+      tables: [
+        {
+          totalCount: 0,
+          fields: [
+            '除權息日期',
+            '代號',
+            '名稱',
+            '現金股利',
+            '每仟股無償配股',
+            '現金增資股數',
+            '按持股比例仟股認購',
+            '權/息',
+          ],
+          data: [],
+        },
+      ],
+    }
+    const summaryBody = {
+      stat: 'OK',
+      strDate: '20261220',
+      endDate: '20261230',
+      fields: summaryFields,
+      data: [
+        ['115年12月24日', '2330', '1000', '950', '權息', '50', '2330,20261224'],
+        ['115年12月26日', '2317', '180', '175', '息', '5.0', '2317,20261226'],
+        ['115年12月28日', '2454', '1200', '1150', '權', '50', '2454,20261228'],
+      ],
+    }
+
+    // Held stock 2330 detail returns 503 → twse.ok=false, summary row 2317 still saved
+    const failedOut = await collectExRights({
+      startDate: '2026-12-20',
+      endDate: '2026-12-30',
+      heldCodes: new Set(['2330']),
+      detailDelayMs: 0,
+      fetchImpl: async (url) => {
+        const s = String(url)
+        if (s.includes('TWT49UDetail')) return jsonResponse({ error: '503' }, 503)
+        if (s.includes('TWT49U')) return jsonResponse(summaryBody)
+        return jsonResponse(tpexEmpty)
+      },
+      now: new Date('2026-12-30T16:10:00+08:00'),
+    })
+    expect(failedOut.sources.twse.ok).toBe(false)
+    expect(failedOut.sources.twse.why).toContain('detail_fetch_failed:1')
+    expect(failedOut.sources.tpex.ok).toBe(true)
+    const saved = await readExRightsSnapshot()
+    expect(saved.results.find((r) => r.market === 'twse' && r.code === '2317')).toMatchObject({
+      kind: 'cash',
+      cashPerShare: 5,
+    })
+
+    // Non-JSON detail body also fails twse.ok
+    const nonJsonOut = await collectExRights({
+      startDate: '2026-12-20',
+      endDate: '2026-12-30',
+      heldCodes: new Set(['2330']),
+      detailDelayMs: 0,
+      fetchImpl: async (url) => {
+        const s = String(url)
+        if (s.includes('TWT49UDetail')) {
+          return { ok: true, status: 200, text: async () => '<html>maintenance</html>' }
+        }
+        if (s.includes('TWT49U')) return jsonResponse(summaryBody)
+        return jsonResponse(tpexEmpty)
+      },
+      now: new Date('2026-12-30T16:10:00+08:00'),
+    })
+    expect(nonJsonOut.sources.twse.ok).toBe(false)
+    expect(nonJsonOut.sources.twse.why).toContain('detail_fetch_failed:1')
+
+    // Untracked stocks (2330 & 2454 not in heldCodes) never issue detail requests → twse.ok=true
+    const untrackedOut = await collectExRights({
+      startDate: '2026-12-20',
+      endDate: '2026-12-30',
+      heldCodes: new Set(['2317']),
+      detailDelayMs: 0,
+      fetchImpl: async (url) => {
+        const s = String(url)
+        if (s.includes('TWT49UDetail')) throw new Error('must not fetch untracked detail')
+        if (s.includes('TWT49U')) return jsonResponse(summaryBody)
+        return jsonResponse(tpexEmpty)
+      },
+      now: new Date('2026-12-30T16:10:00+08:00'),
+    })
+    expect(untrackedOut.sources.twse.ok).toBe(true)
+    expect(untrackedOut.sources.tpex.ok).toBe(true)
+  })
 })

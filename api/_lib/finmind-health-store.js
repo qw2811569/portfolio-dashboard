@@ -51,6 +51,36 @@ export async function writeFinMindHealth(payload, options = {}) {
   return finmindHealthStore.write(FINMIND_HEALTH_KEY, payload, options)
 }
 
+const FINMIND_HEALTH_FAILED_KEY = 'finmind-health-check-failed'
+const FINMIND_TIER_HEALTHY_KEY = 'finmind-tier-status'
+const FINMIND_TIER_PROBLEM_KEYS = Object.freeze([
+  'finmind-tier-degraded',
+  'finmind-tier-expiry-warning',
+])
+
+function resolveClearedMarkerKeys(key) {
+  if (key === FINMIND_HEALTH_FAILED_KEY) {
+    return [FINMIND_TIER_HEALTHY_KEY, ...FINMIND_TIER_PROBLEM_KEYS]
+  }
+  if (key === FINMIND_TIER_HEALTHY_KEY) {
+    return [FINMIND_HEALTH_FAILED_KEY, ...FINMIND_TIER_PROBLEM_KEYS]
+  }
+  if (FINMIND_TIER_PROBLEM_KEYS.includes(key)) {
+    return [FINMIND_HEALTH_FAILED_KEY, FINMIND_TIER_HEALTHY_KEY]
+  }
+  return []
+}
+
+function resolveMarkerTimestamp(marker, options) {
+  const candidate =
+    options?.now != null
+      ? new Date(options.now)
+      : marker?.checkedAt
+        ? new Date(marker.checkedAt)
+        : new Date()
+  return Number.isNaN(candidate.getTime()) ? new Date().toISOString() : candidate.toISOString()
+}
+
 export async function writeFinMindHealthMarker(marker, options = {}) {
   const key = String(marker?.key || '').trim()
   if (!key) throw new Error('[finmind-health-store] marker.key is required')
@@ -63,18 +93,20 @@ export async function writeFinMindHealthMarker(marker, options = {}) {
     throw error
   }
 
-  const now = new Date().toISOString()
+  const now = resolveMarkerTimestamp(marker, options)
+  const nextMarkers = { ...(current?.markers || {}) }
+  for (const staleKey of resolveClearedMarkerKeys(key)) {
+    delete nextMarkers[staleKey]
+  }
+  nextMarkers[key] = {
+    ...marker,
+    key,
+    updatedAt: marker.updatedAt || now,
+  }
   const next = {
     schemaVersion: 1,
     updatedAt: now,
-    markers: {
-      ...(current?.markers || {}),
-      [key]: {
-        ...marker,
-        key,
-        updatedAt: marker.updatedAt || now,
-      },
-    },
+    markers: nextMarkers,
   }
   return writeFinMindHealth(next, options)
 }

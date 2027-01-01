@@ -326,7 +326,24 @@ export async function executeJob(job, ctx) {
       })
     case 'finmind-health': {
       const { runFinMindHealthCheck } = await import('../../api/cron/finmind-health.js')
-      return (await runFinMindHealthCheck({ now })).markerCount > 0
+      const { writeFinMindHealthMarker } = await import('../../api/_lib/finmind-health-store.js')
+      const { isFinMindMaintenanceError } = await import('../../api/_lib/finmind-maintenance.js')
+      try {
+        return (await runFinMindHealthCheck({ now, logger })).markerCount > 0
+      } catch (error) {
+        if (!isFinMindMaintenanceError(error)) {
+          await writeFinMindHealthMarker(
+            {
+              key: 'finmind-health-check-failed',
+              severity: 'critical',
+              checkedAt: new Date(now).toISOString(),
+              error: safeDiagnostic(error),
+            },
+            { logger, now }
+          ).catch((markerError) => reportError('finmind-health marker', markerError))
+        }
+        throw error
+      }
     }
     case 'generate-daily-analysis': {
       let reason = null

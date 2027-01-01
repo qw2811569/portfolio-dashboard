@@ -694,3 +694,112 @@ describe('PD-102 T3: chips-correctness-gate missing snapshot & reconcile honesty
     )
   })
 })
+
+describe('PD-102 T6: finmind-health failure marker replaces stale healthy and retry converges', () => {
+  const yesterdayNow = new Date('2026-12-29T07:05:00+08:00')
+  const now = new Date('2026-12-30T07:05:00+08:00')
+  const retryNow = new Date('2026-12-30T07:30:00+08:00')
+  const holidayNow = new Date('2027-01-01T07:05:00+08:00')
+  let root = ''
+
+  function installUserInfoFetch({ fail = false } = {}) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input) => {
+        const url = String(input || '')
+        if (!url.includes('finmindtrade.com/v2/user_info')) return jsonResponse({}, 503)
+        if (fail) return jsonResponse({ error: 'upstream down' }, 503)
+        return jsonResponse({
+          status: 200,
+          level_title: 'Backer',
+          BackerInfo: { subscription_expired_date: '2027-06-01' },
+        })
+      })
+    )
+  }
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'pd102-t6-'))
+    vi.stubEnv('PD_STORAGE_LOCAL_ONLY', '1')
+    vi.stubEnv('STORAGE_LOCAL_DATA_DIR', root)
+    vi.stubEnv('CRON_LOCK_DIR', '')
+    vi.stubEnv('FINMIND_TOKEN', 'fixture-token')
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(now)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+    fs.rmSync(root, { recursive: true, force: true })
+  })
+
+  it('overwrites yesterday healthy with today failed marker on exit 4, and same-day retry matches clean single run', async () => {
+    const cleanRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pd102-t6-clean-'))
+    try {
+      // Clean single run on 2026-12-30 (after a normal 2026-12-29 run)
+      vi.stubEnv('STORAGE_LOCAL_DATA_DIR', cleanRoot)
+      installUserInfoFetch({ fail: false })
+      vi.setSystemTime(yesterdayNow)
+      expect(await runCron(['finmind-health'], { now: yesterdayNow, execute: executeJob })).toBe(0)
+      vi.setSystemTime(retryNow)
+      expect(await runCron(['finmind-health'], { now: retryNow, execute: executeJob })).toBe(0)
+      const cleanHealth = stripTimestamps(
+        readJson(cleanRoot, 'finmind-health/finmind-tier-health.json')
+      )
+
+      // Real root: yesterday 2026-12-29 succeeded (healthy on disk)
+      vi.stubEnv('STORAGE_LOCAL_DATA_DIR', root)
+      installUserInfoFetch({ fail: false })
+      vi.setSystemTime(yesterdayNow)
+      expect(await runCron(['finmind-health'], { now: yesterdayNow, execute: executeJob })).toBe(0)
+      expect(
+        readJson(root, 'finmind-health/finmind-tier-health.json').markers['finmind-tier-status']
+          .status
+      ).toBe('healthy')
+
+      // Attempt 1 on 2026-12-30: FinMind fails → exit 4, no cron-runs, failed marker with today's date, NO yesterday healthy
+      vi.setSystemTime(now)
+      installUserInfoFetch({ fail: true })
+      expect(await runCron(['finmind-health'], { now, execute: executeJob })).toBe(4)
+      expect(fs.existsSync(path.join(root, 'cron-runs/finmind-health', `${DAY}.json`))).toBe(false)
+      const failedHealth = readJson(root, 'finmind-health/finmind-tier-health.json')
+      expect(failedHealth.updatedAt).toBe(now.toISOString())
+      expect(failedHealth.markers['finmind-tier-status']).toBeUndefined()
+      expect(failedHealth.markers['finmind-health-check-failed']).toMatchObject({
+        key: 'finmind-health-check-failed',
+        severity: 'critical',
+        checkedAt: now.toISOString(),
+      })
+
+      // server-health must not treat the failed finmind-tier-health.json as healthy
+      await executeJob('server-health', { now, day: DAY, root })
+      const healthReport = readJson(root, `server-health/${DAY}.json`)
+      expect(healthReport.checks.find((c) => c.id === 'finmind').status).toBe('fail')
+
+      // Attempt 2 on 2026-12-30: FinMind recovers → exit 0, cron-runs written, failed marker cleared, matches clean single run
+      vi.setSystemTime(retryNow)
+      installUserInfoFetch({ fail: false })
+      expect(await runCron(['finmind-health'], { now: retryNow, execute: executeJob })).toBe(0)
+      expect(fs.existsSync(path.join(root, 'cron-runs/finmind-health', `${DAY}.json`))).toBe(true)
+      const recoveredHealth = readJson(root, 'finmind-health/finmind-tier-health.json')
+      expect(recoveredHealth.markers['finmind-health-check-failed']).toBeUndefined()
+      expect(recoveredHealth.markers['finmind-tier-status'].status).toBe('healthy')
+      expect(stripTimestamps(recoveredHealth)).toEqual(cleanHealth)
+    } finally {
+      fs.rmSync(cleanRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('succeeds (exit 0) on 2027-01-01 market holiday', async () => {
+    vi.setSystemTime(holidayNow)
+    installUserInfoFetch({ fail: false })
+    expect(await runCron(['finmind-health'], { now: holidayNow, execute: executeJob })).toBe(0)
+    expect(fs.existsSync(path.join(root, 'cron-runs/finmind-health', `${HOLIDAY}.json`))).toBe(true)
+    expect(
+      readJson(root, 'finmind-health/finmind-tier-health.json').markers['finmind-tier-status']
+        .status
+    ).toBe('healthy')
+  })
+})

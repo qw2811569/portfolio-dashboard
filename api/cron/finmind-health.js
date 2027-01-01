@@ -132,7 +132,7 @@ export async function runFinMindHealthCheck({
   const userInfo = await fetchFinMindUserInfo({ token, fetchImpl, clock })
   const markers = evaluateFinMindTierHealth(userInfo, { now })
   for (const marker of markers) {
-    await writeHealthMarker(marker, { logger })
+    await writeHealthMarker(marker, { logger, now })
   }
   return {
     ok: true,
@@ -189,7 +189,7 @@ export function createFinMindHealthHandler({
       await writeHealthMarker({
         key: 'finmind-health-check-failed',
         severity: 'critical',
-        checkedAt: new Date().toISOString(),
+        checkedAt: new Date(clock()).toISOString(),
         error: String(error?.message || error || 'FinMind health check failed').slice(0, 160),
       }).catch(() => {})
       return res.status(500).json({ ok: false, error: 'FinMind health check failed' })

@@ -1,6 +1,6 @@
-import { getHoldingMarketValue } from './holdings.js'
+import { resolveHoldingMarketValue } from './holdings.js'
 import { isMissingPriceLike } from './holdingDisplayMetrics.js'
-import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
+import { toNullableNumber } from './numericUtils.js'
 import { filterActiveTradeLog } from './portfolioListsMerge.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -34,16 +34,8 @@ function parseMetricDate(value) {
 function getHoldingTotalValue(holding) {
   // ROOT (missing-price boundary): a missing-price holding has value=null; don't let
   // Number(null)===0 mint a finite 0 (which would make annualized return = -100% for an
-  // all-missing portfolio). Preserve null so callers exclude it.
-  const rawPrice = parseFormattedNumber(holding?.price)
-  const rawQty = parseFormattedNumber(holding?.qty)
-  if (rawPrice != null && rawPrice > 0 && rawQty != null) {
-    return getHoldingMarketValue(holding)
-  }
-  if (holding?.value == null) return getHoldingMarketValue(holding)
-  const explicitValue = toNullableNumber(holding.value)
-  if (explicitValue != null) return explicitValue
-  return getHoldingMarketValue(holding)
+  // all-missing portfolio). Delegate to the single canonical market-value resolver.
+  return resolveHoldingMarketValue(holding)
 }
 
 function normalizeCashFlowAction(value) {

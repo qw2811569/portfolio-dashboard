@@ -31,6 +31,7 @@ import { isSkippedClosePriceInstrument } from '../src/lib/instrumentTypes.js'
 import { resolveLastTradingDayKey } from '../src/lib/market.js'
 import {
   parseFormattedNumber,
+  roundDecimal,
   roundForSignedDisplay,
   toNullableNumber,
 } from '../src/lib/numericUtils.js'
@@ -407,10 +408,14 @@ async function handler(req, res) {
     if (rawHoldings.length > 0 && valuationUsable) {
       const rows = priced.rows
       const agg = priced.aggregate
-      const money = (v) => formatHoldingDisplayValue(v, (n) => Math.round(n).toLocaleString())
+      const money = (v) =>
+        formatHoldingDisplayValue(v, (n) => {
+          const rounded = roundDecimal(n, 0)
+          return rounded == null ? '—' : rounded.toLocaleString()
+        })
       const signed = (v, suffix = '') =>
         formatHoldingDisplayValue(v, (n) => {
-          const rounded = roundForSignedDisplay(n, suffix === '%' ? 2 : 0)
+          const rounded = suffix === '%' ? roundForSignedDisplay(n, 2) : roundDecimal(n, 0)
           if (rounded == null) return '—'
           return `${rounded >= 0 ? '+' : ''}${rounded}${suffix}`
         })
@@ -427,12 +432,16 @@ async function handler(req, res) {
       ].filter(Boolean)
       const missingNote = missingParts.length > 0 ? `（另有 ${missingParts.join('；')}）` : ''
 
+      const hasNoValuedHoldings =
+        isUnpricedAggregate(agg) ||
+        (agg.pricedCount === 0 && (agg.missingPriceCount > 0 || agg.invalidQtyCount > 0))
+
       html += '<h2>投資組合總覽</h2>'
-      // SWEEP-41 (missing-price boundary): when every holding is unpriced, 市值／損益／報酬 are
-      // unknown, not zero — don't render `總成本 0 | 總市值 0 | 損益 +0`. Mirror the PDF/weekly copy.
-      html += isUnpricedAggregate(agg)
-        ? `<p>${agg.missingPriceCount} 檔持股皆無收盤價，總市值／損益／報酬無法計算${agg.missingCostCount > 0 ? `；其中 ${agg.missingCostCount} 檔也缺成本` : ''}。</p>`
-        : `<p>總成本：${Math.round(agg.costBasis).toLocaleString()} | 總市值：${money(agg.pricedValue)} | 損益：${signed(agg.pnl)}（${retText}）${missingNote}</p>`
+      // A8 / SWEEP-41: when zero holdings could be valued (all missing-price or all invalid-qty),
+      // cost / market value / P&L / return are unknown — render '—', never a fabricated 0.
+      html += hasNoValuedHoldings
+        ? `<p>總成本：— | 總市值：— | 損益：—（—）${missingNote}</p>`
+        : `<p>總成本：${money(agg.costBasis)} | 總市值：${money(agg.pricedValue)} | 損益：${signed(agg.pnl)}（${retText}）${missingNote}</p>`
       html += `<p>持股數：${rows.length} 檔</p>`
       if (noClose.length > 0) {
         html += `<p>以下 ${noClose.length} 檔在截至日無收盤價，未計入：${noClose.map(describeHoldingIdentity).join('、')}</p>`

@@ -3,6 +3,7 @@ import { POST_CLOSE_SYNC_MINUTES } from '../constants.js'
 import { normalizeTradingDayKey } from './datetime.js'
 import { hasDayQuote, isCashHolding } from './dayValuation.js'
 import { getHoldingDisplayMetric, isMissingPriceLike } from './holdingDisplayMetrics.js'
+import { roundReturnPctForThreshold } from './holdingMath.js'
 import { isTradingDay } from './market.js'
 import { toNullableNumber } from './numericUtils.js'
 
@@ -89,8 +90,11 @@ export function resolveStopLossState(holding = {}, options = {}) {
   }
 
   const signal = normalizeSignal(holding)
-  const rawPct = options?.pct != null ? Number(options.pct) : getHoldingDisplayMetric(holding).pct
+  const displayMetric = options?.pct != null ? null : getHoldingDisplayMetric(holding)
+  const rawPct = options?.pct != null ? Number(options.pct) : displayMetric.pct
   const pct = Number.isFinite(rawPct) ? rawPct : null
+  const thresholdPct =
+    options?.pct != null ? roundReturnPctForThreshold(pct) : displayMetric.thresholdPct
   const reasons = []
   let level = STOP_LOSS_LEVELS.none
   const bump = (next, reason) => {
@@ -99,11 +103,12 @@ export function resolveStopLossState(holding = {}, options = {}) {
   }
 
   if (signal === 'cut' || signal === 'danger') bump(STOP_LOSS_LEVELS.triggered, 'signal')
-  if (pct != null) {
-    if (pct <= TRIGGERED_DRAWDOWN_PCT)
+  if (thresholdPct != null) {
+    if (thresholdPct <= TRIGGERED_DRAWDOWN_PCT)
       bump(STOP_LOSS_LEVELS.triggered, `drawdown<=${TRIGGERED_DRAWDOWN_PCT}`)
-    else if (pct <= NEAR_DRAWDOWN_PCT) bump(STOP_LOSS_LEVELS.near, `drawdown<=${NEAR_DRAWDOWN_PCT}`)
-    else if (pct <= WATCH_DRAWDOWN_PCT)
+    else if (thresholdPct <= NEAR_DRAWDOWN_PCT)
+      bump(STOP_LOSS_LEVELS.near, `drawdown<=${NEAR_DRAWDOWN_PCT}`)
+    else if (thresholdPct <= WATCH_DRAWDOWN_PCT)
       bump(STOP_LOSS_LEVELS.watch, `drawdown<=${WATCH_DRAWDOWN_PCT}`)
   }
 

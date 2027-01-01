@@ -1,18 +1,21 @@
 // @ts-check
 /**
- * PD-108 wiring canaries: mutate each canonical helper in memory and prove every outlet follows.
+ * PD-108 wiring canaries: mutate each canonical helper in memory and prove every external outlet follows.
+ * Same-module internal calls cannot be intercepted by module mocks; their outputs are asserted directly
+ * in `tests/lib/pd108Unification.test.js`.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 afterEach(() => {
   vi.resetModules()
   vi.doUnmock('../../src/lib/holdingMath.js')
+  vi.doUnmock('../../src/lib/holdings.js')
   vi.doUnmock('../../src/lib/eventUtils.js')
   vi.doUnmock('../../src/lib/dayValuation.js')
   vi.doUnmock('../../src/lib/holdingsGlanceMetrics.js')
 })
 
-describe('PD-108 wiring canary: Group A unrounded holding getters', () => {
+describe('PD-108 wiring canary: Group A unrounded holding getters & A9 resolveHoldingMarketValue', () => {
   it('routes normalized rows (with stale rounded stored value/pnl/pct) through canonical holdingMath across all outlets', async () => {
     const MV_SENTINEL = 55555
     const PNL_SENTINEL = 4444
@@ -29,7 +32,12 @@ describe('PD-108 wiring canary: Group A unrounded holding getters', () => {
     })
 
     const [
-      { getHoldingMarketValue, getHoldingUnrealizedPnl, getHoldingReturnPct, groupHoldingsByStrategy },
+      {
+        getHoldingMarketValue,
+        getHoldingUnrealizedPnl,
+        getHoldingReturnPct,
+        groupHoldingsByStrategy,
+      },
       { aggregateHoldingMetrics, getHoldingDisplayMetric },
       { computeHoldingsAggregate },
       { valueHoldingsFromCloseSnapshot },
@@ -46,7 +54,6 @@ describe('PD-108 wiring canary: Group A unrounded holding getters', () => {
       import('../../src/stores/holdingsStore.js'),
     ])
 
-    // Normalized row carrying pre-rounded stored metrics that MUST NOT shadow recomputation
     const row = {
       code: '2330',
       name: '台積電',
@@ -92,6 +99,66 @@ describe('PD-108 wiring canary: Group A unrounded holding getters', () => {
     useHoldingsStore.setState({ holdings: [row] })
     expect(useHoldingsStore.getState().getHoldingsSummary().totalValue).toBe(MV_SENTINEL)
   })
+
+  it('A9 single-point mutation: stubbing resolveHoldingMarketValue moves concentration, portfolioMetrics, aggregateHoldingMetrics, glance rows, and store together', async () => {
+    const SENTINEL_BIG = 99000
+    const SENTINEL_SMALL = 1000
+    vi.resetModules()
+    vi.doMock('../../src/lib/holdings.js', async (importOriginal) => {
+      const actual = /** @type {Record<string, any>} */ (await importOriginal())
+      return {
+        ...actual,
+        resolveHoldingMarketValue: vi.fn((item) =>
+          item?.code === '2330' ? SENTINEL_BIG : SENTINEL_SMALL
+        ),
+      }
+    })
+
+    const [
+      { calculateConcentration },
+      { calculateAnnualizedReturnFromHoldings },
+      { aggregateHoldingMetrics },
+      { buildHoldingGlanceRows },
+      { useHoldingsStore },
+    ] = await Promise.all([
+      import('../../src/lib/concentrationMetrics.js'),
+      import('../../src/lib/portfolioMetrics.js'),
+      import('../../src/lib/holdingDisplayMetrics.js'),
+      import('../../src/lib/holdingsGlanceMetrics.js'),
+      import('../../src/stores/holdingsStore.js'),
+    ])
+
+    const rows = [
+      { code: '2330', name: '台積電', qty: 11, cost: 10, price: 10.4, value: 114 },
+      { code: '2317', name: '鴻海', qty: 11, cost: 10, price: 10.4, value: 114 },
+    ]
+
+    // 1. concentrationMetrics
+    const conc = calculateConcentration(rows)
+    expect(conc.top1Weight).toBeCloseTo(SENTINEL_BIG / (SENTINEL_BIG + SENTINEL_SMALL), 8)
+
+    // 2. portfolioMetrics (terminal value = 99000 over cost 10000 => simpleReturn = 8.9)
+    const ann = calculateAnnualizedReturnFromHoldings([rows[0]], {
+      now: '2026-12-23',
+      tradeLog: [
+        { code: '2330', action: '買進', qty: 11, price: 10, amount: 10000, date: '2026-01-02' },
+      ],
+    })
+    expect(ann.simpleReturn).toBeCloseTo((SENTINEL_BIG - 10000) / 10000, 6)
+
+    // 3. holdingDisplayMetrics.aggregateHoldingMetrics
+    expect(aggregateHoldingMetrics(rows).pricedValue).toBe(SENTINEL_BIG + SENTINEL_SMALL)
+
+    // 4. holdingsGlanceMetrics.buildHoldingGlanceRows
+    const glanceRows = buildHoldingGlanceRows({ holdings: rows, metricMode: 'cumulative' })
+    expect(glanceRows.find((r) => r.code === '2330')?.marketValue).toBe(SENTINEL_BIG)
+
+    // 5. holdingsStore.getHoldingsSummary
+    useHoldingsStore.setState({ holdings: rows })
+    expect(useHoldingsStore.getState().getHoldingsSummary().totalValue).toBe(
+      SENTINEL_BIG + SENTINEL_SMALL
+    )
+  })
 })
 
 describe('PD-108 wiring canary: Group B summarizeClosedEventHitRate', () => {
@@ -116,7 +183,7 @@ describe('PD-108 wiring canary: Group B summarizeClosedEventHitRate', () => {
 })
 
 describe('PD-108 wiring canary: Group C calculateChangePctFromPriceAndPrevClose', () => {
-  it('routes all daily changePct callers through calculateChangePctFromPriceAndPrevClose', async () => {
+  it('routes external daily changePct callers through calculateChangePctFromPriceAndPrevClose', async () => {
     const CHG_SENTINEL = -7.75
     vi.resetModules()
     vi.doMock('../../src/lib/dayValuation.js', async (importOriginal) => {
@@ -129,18 +196,14 @@ describe('PD-108 wiring canary: Group C calculateChangePctFromPriceAndPrevClose'
 
     const [
       { extractQuotesFromTwsePayload, extractPreviousSessionCloseFromTwsePayload },
-      { fetchFinMindFallbackQuotes },
-      { overlayOfficialClose, applyOfficialClosePrimary },
-      { buildFixedClosingChanges },
-      { buildFixedMarketNote },
+      { fetchMarketQuotesWithDegradedFallback },
+      { overlayOfficialClose, buildOfficialCloseQuotes },
       { buildMarketContextFromIndexData },
       { fetchQuotes },
     ] = await Promise.all([
       import('../../src/lib/marketSyncRuntime.js'),
       import('../../src/lib/marketQuoteFallback.js'),
       import('../../src/lib/officialCloseOverlay.js'),
-      import('../../src/lib/fixedClosingReport.js'),
-      import('../../src/lib/fixedMarketNote.js'),
       import('../../src/lib/dailyAnalysisRuntime.js'),
       import('../../src/lib/dataAdapters/twsePublicAdapter.js'),
     ])
@@ -159,22 +222,35 @@ describe('PD-108 wiring canary: Group C calculateChangePctFromPriceAndPrevClose'
       )['2330'].changePct
     ).toBe(CHG_SENTINEL)
 
-    const fb = await fetchFinMindFallbackQuotes({
-      missingCodes: ['2330'],
-      observedMarketDate: '2026-12-23',
-      finmindStartDate: '2026-12-16',
-      finmindEndDate: '2026-12-23',
-      fetchImpl: async () => ({
-        ok: true,
-        json: async () => ({
-          data: [
-            { date: '2026-12-22', close: 40 },
-            { date: '2026-12-23', close: 39.75 },
-          ],
-        }),
-      }),
+    const fb = await fetchMarketQuotesWithDegradedFallback(['2330', '2317'], {
+      now: new Date('2026-12-23T14:00:00+08:00'),
+      extractBestPrice: () => 39.75,
+      extractYesterday: () => 40,
+      fetchImpl: async (input) => {
+        const url = String(input)
+        if (url.includes('/api/twse')) {
+          return {
+            ok: true,
+            json: async () => ({
+              degraded: true,
+              serverToday: '2026-12-23',
+              msgArray: [{ c: '2317', d: '20261223', z: '39.75', y: '40' }],
+            }),
+          }
+        }
+        return {
+          ok: true,
+          json: async () => ({
+            data: [
+              { date: '2026-12-22', close: 40 },
+              { date: '2026-12-23', close: 39.75 },
+            ],
+          }),
+        }
+      },
     })
     expect(fb.quotes['2330'].changePct).toBe(CHG_SENTINEL)
+    expect(fb.quotes['2317'].changePct).toBe(CHG_SENTINEL)
 
     const q1 = { 2330: { price: 39.8, yesterday: 40, change: -0.2, changePct: -0.5 } }
     overlayOfficialClose({
@@ -186,7 +262,7 @@ describe('PD-108 wiring canary: Group C calculateChangePctFromPriceAndPrevClose'
     expect(q1['2330'].changePct).toBe(CHG_SENTINEL)
 
     const q2 = { 2330: { price: 39.8, yesterday: 40, change: -0.2, changePct: -0.5 } }
-    applyOfficialClosePrimary({
+    buildOfficialCloseQuotes({
       quotes: q2,
       official: {
         asOf: '2026-12-23',
@@ -201,22 +277,6 @@ describe('PD-108 wiring canary: Group C calculateChangePctFromPriceAndPrevClose'
     })
     expect(q2['2330'].changePct).toBe(CHG_SENTINEL)
     expect(q2['2317'].changePct).toBe(CHG_SENTINEL)
-
-    expect(
-      buildFixedClosingChanges(
-        [{ code: '2330', name: '台積電', qty: 1000, cost: 35, type: '股票' }],
-        { 2330: { close: 39.75, previousClose: 40, asOf: '2026-12-23' } },
-        '2026-12-23'
-      ).changes[0].changePct
-    ).toBe(CHG_SENTINEL)
-
-    const note = buildFixedMarketNote({
-      kind: 'closing',
-      dataDate: '2026-12-23',
-      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 35, type: '股票' }],
-      closePrices: { 2330: { close: 39.75, previousClose: 40, asOf: '2026-12-23' } },
-    })
-    expect(note.blocks.find((b) => b.id === 'top-movers')?.rows?.[0]?.[2]).toBe('-7.8%')
 
     expect(
       buildMarketContextFromIndexData({

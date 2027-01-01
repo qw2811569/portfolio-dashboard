@@ -23,10 +23,11 @@
 // isMissingPriceLike free of any holdings.js dependency so the cycle stays load-time inert.
 import {
   getHoldingCostBasis,
-  getHoldingMarketValue,
   getHoldingReturnPct,
   getHoldingUnrealizedPnl,
+  resolveHoldingMarketValue,
 } from './holdings.js'
+import { roundReturnPctForThreshold } from './holdingMath.js'
 import { parseFormattedNumber, toNullableNumber, roundForSignedDisplay } from './numericUtils.js'
 
 /** The honest sentinel a UI surface renders when a metric is unknown (never `$0` / `-100%`). */
@@ -180,7 +181,8 @@ export function isZeroCostHolding(obj) {
  * @property {number | null} value      market value, or null when missing-price
  * @property {number | null} marketValue alias of value (some surfaces use this name)
  * @property {number | null} pnl        unrealized P&L, or null when missing-price
- * @property {number | null} pct        return %, or null when missing-price
+ * @property {number | null} pct        unrounded return % (for display/aggregation), or null when missing-price
+ * @property {number | null} thresholdPct 2dp return % via roundReturnPct (for threshold comparisons), or null when unknown
  */
 
 const MISSING_METRIC = Object.freeze({
@@ -192,6 +194,7 @@ const MISSING_METRIC = Object.freeze({
   marketValue: null,
   pnl: null,
   pct: null,
+  thresholdPct: null,
 })
 
 /**
@@ -218,7 +221,7 @@ export function getHoldingDisplayMetric(holding, options = {}) {
   }
 
   const overridePrice = options?.overridePrice ?? null
-  const marketValue = getHoldingMarketValue(holding, overridePrice)
+  const marketValue = resolveHoldingMarketValue(holding, { overridePrice })
   if (isMissingCostLike(holding)) {
     return {
       hasMissingPrice: false,
@@ -229,10 +232,28 @@ export function getHoldingDisplayMetric(holding, options = {}) {
       marketValue,
       pnl: null,
       pct: null,
+      thresholdPct: null,
     }
   }
   const pnl = getHoldingUnrealizedPnl(holding, overridePrice)
   const pct = getHoldingReturnPct(holding, overridePrice)
+  const parsedQty = parseFormattedNumber(/** @type {{ qty?: unknown }} */ (holding).qty)
+  const directPrice =
+    overridePrice != null
+      ? parseFormattedNumber(overridePrice)
+      : parseFormattedNumber(/** @type {{ price?: unknown }} */ (holding).price)
+  const directCost = parseFormattedNumber(/** @type {{ cost?: unknown }} */ (holding).cost)
+  const thresholdPct =
+    pct == null
+      ? null
+      : parsedQty != null &&
+          parsedQty > 0 &&
+          directPrice != null &&
+          directPrice > 0 &&
+          directCost != null &&
+          directCost > 0
+        ? roundReturnPctForThreshold(pct, { price: directPrice, cost: directCost })
+        : roundReturnPctForThreshold(pct)
 
   return {
     hasMissingPrice: false,
@@ -246,6 +267,7 @@ export function getHoldingDisplayMetric(holding, options = {}) {
     marketValue,
     pnl,
     pct,
+    thresholdPct,
   }
 }
 
@@ -310,6 +332,7 @@ export function formatPortfolioReturnPct(portfolio) {
 
 /**
  * @typedef {object} HoldingMetricsAggregate
+ * @property {number} pricedCount        how many holdings were valued into pricedValue
  * @property {number} pricedValue        Σ market value of holdings that HAVE a price
  * @property {number} costBasis          Σ cost basis of the priced holdings
  * @property {number | null} pnl         Σ known unrealized P&L (null when every priced held row is missing-cost)
@@ -340,6 +363,7 @@ export function formatPortfolioReturnPct(portfolio) {
  */
 export function aggregateHoldingMetrics(holdings) {
   const rows = Array.isArray(holdings) ? holdings : []
+  let pricedCount = 0
   let pricedValue = 0
   let costBasis = 0
   let pnl = 0
@@ -377,7 +401,11 @@ export function aggregateHoldingMetrics(holdings) {
       continue
     }
     // Market value remains known for missing-cost rows, but P&L and return basis do not.
-    pricedValue += getHoldingMarketValue(holding)
+    const rowValue = resolveHoldingMarketValue(holding)
+    if (rowValue != null) {
+      pricedValue += rowValue
+      pricedCount += 1
+    }
     if (missingCost) {
       missingCostCount += 1
       missingCostHoldings.push(holding)
@@ -400,6 +428,7 @@ export function aggregateHoldingMetrics(holdings) {
   const retPct = costBasis > 0 ? (costedPnl / costBasis) * 100 : null
 
   return {
+    pricedCount,
     pricedValue,
     costBasis,
     pnl: knownPnlCount > 0 || (missingCostCount === 0 && invalidQtyCount === 0) ? pnl : null,

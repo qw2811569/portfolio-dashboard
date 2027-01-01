@@ -962,7 +962,7 @@ export function deriveRetailIntent(holding, portfolio, dossier = null) {
   const pillarKey = resolveHoldingPillarKey(dossier)
   const pnlPct = getHoldingDisplayMetric(holding, {
     overridePrice: dossier?.position?.price || null,
-  }).pct
+  }).thresholdPct
   const recentVolatilityPct = Math.abs(
     pickFirstFinite([
       holding?.changePct3d,

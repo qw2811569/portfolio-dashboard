@@ -7,6 +7,7 @@ import {
   normalizeBrainEvidenceType,
 } from './brainEvidenceRefs.js'
 import { parseFlexibleDate, daysSince, computeStaleness } from './datetime.js'
+import { roundReturnPctForThreshold } from './holdingMath.js'
 import { toNullableNumber } from './numericUtils.js'
 import { normalizeEventOutcomeLabel } from './events.js'
 import { normalizeEventDirectionLabel } from './eventUtils.js'
@@ -626,7 +627,7 @@ export function grossMarginBand(value) {
 }
 
 export function pnlBand(value) {
-  const num = toNullableNumber(value)
+  const num = roundReturnPctForThreshold(toNullableNumber(value))
   if (num == null) return 'unknown'
   if (num < -15) return '<-15'
   if (num < -5) return '-15~-5'

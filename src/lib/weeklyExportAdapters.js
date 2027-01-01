@@ -15,7 +15,7 @@ import {
 } from './holdingDisplayMetrics.js'
 import { collectPortfolioStockIdentities } from './aggregateOnlyView.js'
 import { filterAggregateOnlyEvents } from './eventUtils.js'
-import { toNullableNumber } from './numericUtils.js'
+import { roundDecimal } from './numericUtils.js'
 import { isViewModeEnabled } from './viewModeContract.js'
 
 const AGGREGATE_ONLY_NOTICE_TEXT = '這個組合只看合計，不列個股明細。'
@@ -27,7 +27,10 @@ function canShowHoldingsRows(model) {
   return isViewModeEnabled('showHoldingsRows', mode)
 }
 
-const money = (value) => toNullableNumber(value)?.toLocaleString('zh-TW') ?? '資料缺失'
+const money = (value) => {
+  const rounded = roundDecimal(value, 0)
+  return rounded == null ? '資料缺失' : rounded.toLocaleString('zh-TW')
+}
 const missing = '無法計算'
 
 function provenance(model) {

@@ -244,9 +244,12 @@ describe('lib/promptBudget', () => {
           resolveHoldingPromptWeight({ value: blank, price: blank, cost: '1,080', qty: 2 })
         ).toBe(2160)
       }
-      // 4. genuine 0 stays 0
+      // 4. genuine 0 stays 0; unpriced held position (qty>0, price=0, no cost/value) is null!
       expect(resolveHoldingPromptWeight({ value: 0, price: 0, cost: 0, qty: 10 })).toBe(0)
       expect(resolveHoldingPromptWeight({ value: 0, price: 100, cost: 90, qty: 0 })).toBe(0)
+      expect(resolveHoldingPromptWeight({ value: null, price: 0, cost: null, qty: 10 })).toBeNull()
+      expect(resolveHoldingPromptWeight({ value: 0, price: 0, cost: null, qty: 10 })).toBeNull()
+      expect(resolveHoldingPromptWeight({ value: 0, price: 0, cost: 100, qty: 10 })).toBe(1000)
       // 5. all three missing -> null
       for (const blank of [undefined, null, '', '—']) {
         expect(

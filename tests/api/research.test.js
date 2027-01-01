@@ -1448,4 +1448,75 @@ describe('api/research', () => {
       vi.useRealTimers()
     }
   })
+
+  it('PD-96 M4: unpriced held stock (qty>0, price=0, no cost/value) ranks after genuine 0 and is omitted at 21 stocks', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-24T07:00:00Z'))
+    try {
+      // index 0: 2454 has qty=10, price=0 (no-quote sentinel), no cost, no value -> weight null -> omitted!
+      // index 1: 2317 has genuine qty=0, price=100, value=0 -> weight 0 -> ranks AHEAD of 2454!
+      // index 2..20: 2330 + T001..T018 with positive market values
+      const holdings = [
+        { code: '2454', name: '聯發科', qty: 10, price: 0 },
+        { code: '2317', name: '鴻海', qty: 0, cost: 100, price: 100, value: 0 },
+        { code: '2330', name: '台積電', qty: 100, cost: 900, price: 1000, value: 100000 },
+        ...Array.from({ length: 18 }, (_, i) => {
+          const id = `T${String(i + 1).padStart(3, '0')}`
+          return {
+            code: id,
+            name: `測試股${i + 1}`,
+            qty: 100,
+            cost: 50,
+            price: 50 + i,
+            value: (50 + i) * 100,
+          }
+        }),
+      ]
+      callAiText
+        .mockResolvedValueOnce(
+          JSON.stringify(
+            holdings.map((h) => ({
+              code: h.code,
+              name: h.name,
+              thesisStatus: 'ok',
+              actionBias: 'hold',
+              validationPoint: 'rev',
+              confidence: 7,
+            }))
+          )
+        )
+        .mockResolvedValueOnce('系統診斷')
+        .mockResolvedValueOnce('規則建議')
+
+      const req = {
+        method: 'POST',
+        body: {
+          mode: 'portfolio',
+          holdings,
+          holdingDossiers: holdings.map((h) => ({
+            code: h.code,
+            name: h.name,
+            position: { type: '股票', qty: h.qty, cost: h.cost, price: h.price, value: h.value },
+          })),
+          persist: false,
+        },
+      }
+      const res = createMockResponse()
+      await handler(req, res)
+
+      expect(res.statusCode).toBe(200)
+      const round1Prompt = String(callAiText.mock.calls[0]?.[0]?.user || '')
+      const startMarker = '持股清單 dossier：'
+      const endMarker = '請依照輸入持股順序'
+      const dossierSection = round1Prompt.slice(
+        round1Prompt.indexOf(startMarker) + startMarker.length,
+        round1Prompt.indexOf(endMarker)
+      )
+      expect(dossierSection).toContain('【鴻海(2317)】')
+      expect(dossierSection).not.toContain('【聯發科(2454)】')
+      expect(dossierSection).toContain('已省略較小部位1檔，僅保留最大部位20檔')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

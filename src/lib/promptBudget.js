@@ -28,10 +28,16 @@ export function resolveHoldingPromptWeight({ value, price, cost, qty } = {}) {
     return parsedCost * parsedQty
   }
 
+  // Genuine zero position:
+  // - qty === 0 (sold / closed position), OR
+  // - explicit zero cost basis (parsedCost === 0) with non-negative qty, OR
+  // - explicit value === 0 when NOT an unpriced held position (price === 0 with qty > 0 means no quote).
+  const isUnpricedHeld =
+    parsedQty != null && parsedQty > 0 && !(parsedPrice != null && parsedPrice > 0)
   if (
-    parsedValue === 0 ||
-    (parsedQty === 0 && (parsedPrice != null || parsedCost != null || parsedValue != null)) ||
-    (parsedQty != null && parsedQty >= 0 && (parsedPrice === 0 || parsedCost === 0))
+    parsedQty === 0 ||
+    (parsedQty != null && parsedQty >= 0 && parsedCost === 0) ||
+    (parsedValue === 0 && !isUnpricedHeld)
   ) {
     return 0
   }

@@ -43,6 +43,7 @@ import { evaluateBrainProposal } from '../src/lib/researchProposalRuntime.js'
 import {
   buildResearchEventPromptSummary,
   buildResearchHistoryPromptSummary,
+  UNKNOWN_RESEARCH_PNL_LABEL,
 } from '../src/lib/researchPromptSummary.js'
 import { buildFinMindChipContext } from '../src/lib/dossierUtils.js'
 import {
@@ -281,15 +282,19 @@ export function formatStockPnlSummary(s) {
   }
   if (missingCost)
     return `現價：${s.price} | 成本：資料缺失 | 損益：資料缺失 | ${MISSING_COST_PROMPT_NOTE} | ${PRICE_BASIS_PROMPT_NOTE}`
+  const pnlNum = parseFormattedNumber(s?.pnl)
+  const pctNum = parseFormattedNumber(s?.pct)
   // SWEEP-44: explicit zero cost basis — 損益 is known, but the return % is undefined; don't
   // emit `(0%)`/`(null%)` which reads as breakeven for a pure-profit gifted holding.
   if (isZeroCostHolding(s))
-    return `現價：${s.price} | 成本：${formatUnitCostForText(s.cost)} | 損益：${s.pnl >= 0 ? '+' : ''}${s.pnl} | ${ZERO_COST_PROMPT_NOTE} | ${PRICE_BASIS_PROMPT_NOTE}`
-  if (s.pnl == null)
-    return `現價：${s.price} | 成本：${formatUnitCostForText(s.cost)} | 損益：無法計算 | ${PRICE_BASIS_PROMPT_NOTE}`
-  if (s.pct == null)
-    return `現價：${s.price} | 成本：${formatUnitCostForText(s.cost)} | 損益：${s.pnl >= 0 ? '+' : ''}${s.pnl} | ${PRICE_BASIS_PROMPT_NOTE}`
-  return `現價：${s.price} | 成本：${formatUnitCostForText(s.cost)} | 損益：${s.pnl >= 0 ? '+' : ''}${s.pnl}(${s.pct}%) | ${PRICE_BASIS_PROMPT_NOTE}`
+    return `現價：${s.price} | 成本：${formatUnitCostForText(s.cost)} | ${
+      pnlNum == null ? UNKNOWN_RESEARCH_PNL_LABEL : `損益：${pnlNum >= 0 ? '+' : ''}${pnlNum}`
+    } | ${ZERO_COST_PROMPT_NOTE} | ${PRICE_BASIS_PROMPT_NOTE}`
+  if (pnlNum == null)
+    return `現價：${s.price} | 成本：${formatUnitCostForText(s.cost)} | ${UNKNOWN_RESEARCH_PNL_LABEL} | ${PRICE_BASIS_PROMPT_NOTE}`
+  if (pctNum == null)
+    return `現價：${s.price} | 成本：${formatUnitCostForText(s.cost)} | 損益：${pnlNum >= 0 ? '+' : ''}${pnlNum} | ${PRICE_BASIS_PROMPT_NOTE}`
+  return `現價：${s.price} | 成本：${formatUnitCostForText(s.cost)} | 損益：${pnlNum >= 0 ? '+' : ''}${pnlNum}(${pctNum}%) | ${PRICE_BASIS_PROMPT_NOTE}`
 }
 
 export function formatFreshnessLabel(status) {

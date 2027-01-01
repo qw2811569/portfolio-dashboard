@@ -201,4 +201,68 @@ describe('lib/researchRequestRuntime', () => {
       })
     ).toBe('現價：55 | 成本：50 | 損益：+5000 | 【部位價格由請求端提供·截至日未知】')
   })
+
+  it.each([
+    ['missing pnl/pct fields', {}],
+    ['null pnl/pct', { pnl: null, pct: null }],
+    ['empty string pnl/pct', { pnl: '', pct: '' }],
+    ['em-dash pnl/pct', { pnl: '—', pct: '—' }],
+  ])(
+    'PD-96 B4: keeps blank %s as null and formats 損益未知 instead of +0',
+    (_label, pnlOverrides) => {
+      const normalized = normalizeResearchRequestInput({
+        target: {
+          code: '2330',
+          name: '台積電',
+          qty: 1000,
+          cost: 900,
+          price: 950,
+          ...pnlOverrides,
+        },
+      })
+      expect(normalized.stocks[0].pnl).toBeNull()
+      expect(normalized.stocks[0].pct).toBeNull()
+      const summary = formatStockPnlSummary(normalized.stocks[0])
+      expect(summary).toBe(
+        '現價：950 | 成本：900 | 損益未知 | 【部位價格由請求端提供·截至日未知】'
+      )
+      expect(summary).not.toContain('+0')
+    }
+  )
+
+  it('PD-96 B4: parses formatted pnl "1,080" and preserves genuine 0 pnl/pct', () => {
+    const formatted = normalizeResearchRequestInput({
+      target: {
+        code: '2330',
+        name: '台積電',
+        qty: 1000,
+        cost: 900,
+        price: 950,
+        pnl: '1,080',
+        pct: '1,080',
+      },
+    })
+    expect(formatted.stocks[0].pnl).toBe(1080)
+    expect(formatted.stocks[0].pct).toBe(1080)
+    expect(formatStockPnlSummary(formatted.stocks[0])).toBe(
+      '現價：950 | 成本：900 | 損益：+1080(1080%) | 【部位價格由請求端提供·截至日未知】'
+    )
+
+    const zero = normalizeResearchRequestInput({
+      target: {
+        code: '2330',
+        name: '台積電',
+        qty: 1000,
+        cost: 950,
+        price: 950,
+        pnl: 0,
+        pct: 0,
+      },
+    })
+    expect(zero.stocks[0].pnl).toBe(0)
+    expect(zero.stocks[0].pct).toBe(0)
+    expect(formatStockPnlSummary(zero.stocks[0])).toBe(
+      '現價：950 | 成本：950 | 損益：+0(0%) | 【部位價格由請求端提供·截至日未知】'
+    )
+  })
 })

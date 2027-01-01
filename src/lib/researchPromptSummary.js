@@ -1,7 +1,9 @@
 // @ts-check
 import { FIXED_NO_AI_COPY, isFixedFormatDailyReport } from './fixedClosingReport.js'
 import { summarizeFixedMarketNote } from './fixedMarketNote.js'
-import { toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber } from './numericUtils.js'
+
+export const UNKNOWN_RESEARCH_PNL_LABEL = '損益未知'
 
 /**
  * @param {unknown} value
@@ -22,8 +24,8 @@ export function formatResearchPredictionDirection(value) {
  * @returns {string}
  */
 export function formatResearchHistoryPnl(value) {
-  const pnl = toNullableNumber(value)
-  if (pnl == null) return '損益未知'
+  const pnl = parseFormattedNumber(value)
+  if (pnl == null) return UNKNOWN_RESEARCH_PNL_LABEL
   return `損益${pnl >= 0 ? '+' : ''}${pnl}`
 }
 

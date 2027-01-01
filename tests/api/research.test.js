@@ -1325,4 +1325,38 @@ describe('api/research', () => {
     expect(round2Prompt).not.toContain('股數 0')
     expect(round2Prompt).not.toContain('+—%')
   })
+
+  it('PD-96 B4: single research prompt sends 損益未知 (not +0) when pnl is blank despite price & cost', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-24T07:00:00Z'))
+    try {
+      for (const rawPnl of [undefined, null, '', '—']) {
+        callAiText.mockResolvedValueOnce('single pass 結論')
+        const target = {
+          code: '2330',
+          name: '台積電',
+          price: 950,
+          cost: 900,
+          qty: 1000,
+          ...(rawPnl !== undefined ? { pnl: rawPnl, pct: rawPnl } : {}),
+        }
+        const req = {
+          method: 'POST',
+          body: {
+            mode: 'single',
+            target,
+            persist: false,
+          },
+        }
+        const res = createMockResponse()
+        await handler(req, res)
+        expect(res.statusCode).toBe(200)
+        const prompt = String(callAiText.mock.calls.at(-1)?.[0]?.user || '')
+        expect(prompt).toContain('股票：台積電(2330) | 現價：950 | 成本：900 | 損益未知')
+        expect(prompt).not.toContain('損益：+0')
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

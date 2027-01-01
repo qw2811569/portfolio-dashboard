@@ -411,3 +411,112 @@ it('PD-102 M4: repairs missing/failed marker on already-collected live rerun wit
     reason: 'storage_or_lock_failed',
   })
 })
+
+it('PD-102 T4: live rerun repairs missing marker file when today snapshot is already complete', async () => {
+  const liveDay = '2026-12-30'
+  const yesterdayNow = new Date('2026-12-29T22:00:00+08:00')
+  const retryNow = new Date('2026-12-30T22:15:00+08:00')
+  await writeTrackedStocksSnapshot(
+    'me',
+    buildTrackedStocksSnapshot({
+      portfolioId: 'me',
+      stocks: [{ code: '2330', name: '台積電' }],
+      now: yesterdayNow,
+    })
+  )
+
+  // Seed a real complete snapshot for 2026-12-30 without writing a marker (historical-date path).
+  expect(
+    await runCollectChips(['--date', liveDay], {
+      now: yesterdayNow,
+      deps: {
+        ...deps,
+        buildRecord: async (code, { date }) =>
+          completeFixture({ code, inst: 100, margin: 3, big: null }, date),
+      },
+      report: () => {},
+    })
+  ).toBe(0)
+  expect(await readdir(root)).not.toContain('last-success-collect-chips.json')
+
+  // Live rerun sees complete today snapshot (must not re-fetch) and repairs missing marker.
+  expect(
+    await runCollectChips([], {
+      now: retryNow,
+      deps: {
+        ...deps,
+        buildRecord: async () => {
+          throw new Error('must not re-fetch when today snapshot is already complete')
+        },
+      },
+      report: () => {},
+    })
+  ).toBe(0)
+  expect(
+    JSON.parse(await readFile(path.join(root, 'last-success-collect-chips.json'), 'utf8'))
+  ).toMatchObject({
+    job: 'collect-chips',
+    lastAttemptStatus: 'success',
+    lastSuccessAt: retryNow.toISOString(),
+  })
+})
+
+it('PD-102 T4: live rerun repairs stale yesterday success marker when today snapshot is already complete', async () => {
+  const liveDay = '2026-12-30'
+  const yesterdayNow = new Date('2026-12-29T22:00:00+08:00')
+  const retryNow = new Date('2026-12-30T22:15:00+08:00')
+  const completeBuild = async (code, { date }) =>
+    completeFixture({ code, inst: 100, margin: 3, big: null }, date)
+  await writeTrackedStocksSnapshot(
+    'me',
+    buildTrackedStocksSnapshot({
+      portfolioId: 'me',
+      stocks: [{ code: '2330', name: '台積電' }],
+      now: yesterdayNow,
+    })
+  )
+
+  // Yesterday's live run wrote yesterday's success marker.
+  expect(
+    await runCollectChips([], {
+      now: yesterdayNow,
+      deps: { ...deps, buildRecord: completeBuild },
+      report: () => {},
+    })
+  ).toBe(0)
+  // Today's complete snapshot is already on disk, while the marker is still yesterday's success.
+  expect(
+    await runCollectChips(['--date', liveDay], {
+      now: yesterdayNow,
+      deps: { ...deps, buildRecord: completeBuild },
+      report: () => {},
+    })
+  ).toBe(0)
+  expect(
+    JSON.parse(await readFile(path.join(root, 'last-success-collect-chips.json'), 'utf8'))
+  ).toMatchObject({
+    lastAttemptStatus: 'success',
+    lastSuccessAt: yesterdayNow.toISOString(),
+  })
+
+  // Today's live rerun takes already-collected path and updates marker to today's success.
+  expect(
+    await runCollectChips([], {
+      now: retryNow,
+      deps: {
+        ...deps,
+        buildRecord: async () => {
+          throw new Error('must not re-fetch when today snapshot is already complete')
+        },
+      },
+      report: () => {},
+    })
+  ).toBe(0)
+  expect(
+    JSON.parse(await readFile(path.join(root, 'last-success-collect-chips.json'), 'utf8'))
+  ).toMatchObject({
+    job: 'collect-chips',
+    lastAttemptStatus: 'success',
+    lastSuccessAt: retryNow.toISOString(),
+  })
+})

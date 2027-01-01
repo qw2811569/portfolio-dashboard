@@ -7,6 +7,7 @@ import path from 'node:path'
 import { isMainModule } from '../lib/is-main-module.mjs'
 import { loadDotEnvLocal } from '../vercel-api-server-runtime.mjs'
 import { localOnly } from '../../api/_lib/local-authority.js'
+import { formatTaipeiDate } from '../../src/lib/datetime.js'
 import { isTradingDay } from '../../src/lib/market.js'
 
 function validDate(day) {
@@ -77,9 +78,7 @@ async function collect(day, now, deps, { historical = false } = {}) {
             logger: { info() {}, warn() {}, error() {} },
           })
           const existingDay = existing?.lastSuccessAt
-            ? new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei' }).format(
-                new Date(existing.lastSuccessAt)
-              )
+            ? formatTaipeiDate(new Date(existing.lastSuccessAt))
             : null
           if (!existing || existing.lastAttemptStatus !== 'success' || existingDay !== day) {
             await recordMarker(true)
@@ -155,7 +154,7 @@ export async function runCollectChips(
   args,
   { now = new Date(), deps = {}, report = (line) => process.stdout.write(line + '\n') } = {}
 ) {
-  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei' }).format(now)
+  const today = formatTaipeiDate(now)
   const bounds = parseDates(args, today)
   if (!bounds) {
     report('Usage: run-collect-chips.mjs [--date YYYY-MM-DD | --from YYYY-MM-DD --to YYYY-MM-DD]')

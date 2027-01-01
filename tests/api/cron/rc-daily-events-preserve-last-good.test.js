@@ -8,6 +8,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { buildEmptyTpexExRightsPayload } from '../../fixtures/tpex-ex-rights-empty.js'
 
 const {
   queryFinMindDataset,
@@ -96,7 +97,16 @@ describe('collect-daily-events preserves last-good on a total FinMind outage (N-
       sources: [],
     })
     lockTempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-daily-events-lock-'))
-    globalThis.fetch = vi.fn(async () => {
+    globalThis.fetch = vi.fn(async (input) => {
+      const url = String(input || '')
+      if (url.includes('TWT49U')) {
+        const body = JSON.stringify({ stat: '很抱歉，沒有符合條件的資料!' })
+        return { ok: true, status: 200, text: async () => body, json: async () => JSON.parse(body) }
+      }
+      if (url.includes('exDailyQ')) {
+        const body = JSON.stringify(buildEmptyTpexExRightsPayload(url))
+        return { ok: true, status: 200, text: async () => body, json: async () => JSON.parse(body) }
+      }
       throw new Error('offline fixture')
     })
     saved = {

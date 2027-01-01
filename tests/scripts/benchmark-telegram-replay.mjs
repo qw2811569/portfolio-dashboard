@@ -74,6 +74,9 @@ export function benchmarkJob(
     }
     globalThis.fetch = async (url, options) => {
       const endpoint = new URL(url)
+      if (endpoint.hostname === 'api.finmindtrade.com') {
+        return Response.json({ status: 200, msg: 'success', data: [] })
+      }
       if (endpoint.origin !== 'http://telegram.invalid') throw new Error('offline')
       if (endpoint.pathname !== '/botfixture/sendMessage' || JSON.parse(options.body).chat_id !== 'fixture')
         throw new Error('unexpected credentials')

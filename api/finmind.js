@@ -19,7 +19,8 @@ import {
 } from './_lib/chips/finmind-cross-source.js'
 import { recordSilentDrop } from './_lib/silentDropLog.js'
 import { resolveStorageDataDir } from './_lib/local-data-root.js'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { writeJsonFile } from './_lib/local-json-store.js'
+import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 // Vercel Serverless Function — FinMind 台股資料 API
 // 來源：https://finmindtrade.com
@@ -651,12 +652,10 @@ async function writeServerCachePayload({
   }
   if (!isMarketCacheEnvelope(cached, { dataset, code, startDate, endDate }, cached.ts)) return
   try {
-    await mkdir(FINMIND_PRICE_CACHE_DIR, { recursive: true })
-    await writeFile(
-      getServerCachePath(dataset, code, { startDate, endDate }),
-      JSON.stringify(cached),
-      'utf8'
-    )
+    await writeJsonFile(getServerCachePath(dataset, code, { startDate, endDate }), cached, {
+      logger: { warn() {} },
+      loggerPrefix: 'finmind-cache',
+    })
   } catch {
     /* best-effort cache */
   }

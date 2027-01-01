@@ -286,14 +286,19 @@ export function computeDailySnapshotHealth(
 export function evaluateDailySnapshotRun({
   snapshotDate = null,
   expectedDate = null,
+  manifestStatus = null,
   artifactFailures = [],
   retentionFailures = [],
   portfolioSnapshotFailureCount = 0,
   benchmarkLane = null,
+  requireBenchmarkLane = true,
 } = {}) {
   const reasons = []
   if (expectedDate && snapshotDate !== expectedDate) {
     reasons.push('snapshot_date_mismatch')
+  }
+  if (manifestStatus && manifestStatus !== 'complete') {
+    reasons.push(`manifest_${manifestStatus}`)
   }
   const artifactFailureCount = Array.isArray(artifactFailures) ? artifactFailures.length : 0
   if (artifactFailureCount > 0) {
@@ -312,7 +317,7 @@ export function evaluateDailySnapshotRun({
   if (portfolioFailures > 0) {
     reasons.push('portfolio_snapshot_failed')
   }
-  if (benchmarkLane?.keyWritten !== true) {
+  if (requireBenchmarkLane && benchmarkLane?.keyWritten !== true) {
     const laneReason = String(benchmarkLane?.reason || '').trim()
     reasons.push(laneReason ? `benchmark_${laneReason}` : 'benchmark_not_written')
   }
@@ -324,6 +329,25 @@ export function evaluateDailySnapshotRun({
     reason: reasons[0] || null,
     reasons,
   }
+}
+
+export function evaluateDailySnapshotManifest(manifest, expectedDate = null) {
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+    return evaluateDailySnapshotRun({ snapshotDate: null, expectedDate })
+  }
+  const hasBenchmarkContract =
+    Object.prototype.hasOwnProperty.call(manifest, 'benchmarkLane') ||
+    manifest.schemaVersion != null
+  return evaluateDailySnapshotRun({
+    snapshotDate: manifest.snapshotDate ?? null,
+    expectedDate,
+    manifestStatus: manifest.status ?? null,
+    artifactFailures: manifest.artifactFailures || [],
+    retentionFailures: manifest.retention?.failedPathnames || [],
+    portfolioSnapshotFailureCount: manifest.canonicalPortfolioSnapshots?.failed ?? 0,
+    benchmarkLane: manifest.benchmarkLane ?? null,
+    requireBenchmarkLane: hasBenchmarkContract,
+  })
 }
 
 export function buildManifestFileRecord({

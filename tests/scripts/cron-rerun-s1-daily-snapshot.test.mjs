@@ -3,6 +3,8 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { runServerHealthReport } from '../../scripts/server-health-report.mjs'
+import { validateManifestCompleteness } from '../../scripts/run-monthly-restore-rehearsal.mjs'
 import {
   FIXED_DAY,
   FIXED_NOW_RUN1,
@@ -265,5 +267,93 @@ describe('PD-101 S1: daily-snapshot real run-cron crash/rerun & source-failure h
     })
     expect(run2.code).toBe(0)
     expect(snapshotDataTree(killed.dataRoot)).toEqual(baselineTree)
+  }, 30_000)
+
+  it('server-health reports unhealthy with reason when benchmark failed (both missing manifest and degraded manifest) and passes with restore-rehearsal-valid manifest after recovery', async () => {
+    const nextMorning = new Date('2026-12-31T08:00:00+08:00')
+
+    // 1. Real benchmark-failed run: no manifest written, marker records benchmark_adjusted_unavailable.
+    const scenario = createSeededRoot()
+    const failRun = await runCronChild({
+      job: 'daily-snapshot',
+      dataRoot: scenario.dataRoot,
+      nowIso: FIXED_NOW_RUN1,
+      env: { TEST_BENCHMARK_MODE: 'fail' },
+    })
+    expect(failRun.code).toBe(3)
+
+    const failedHealth = await runServerHealthReport({
+      localRoot: scenario.dataRoot,
+      now: nextMorning,
+      writeFiles: false,
+    })
+    const failedCheck = failedHealth.report.checks.find((item) => item.id === 'daily-snapshot')
+    expect(failedHealth.report.ok).toBe(false)
+    expect(failedCheck).toMatchObject({
+      id: 'daily-snapshot',
+      status: 'fail',
+      details: expect.objectContaining({ reason: 'benchmark_adjusted_unavailable' }),
+    })
+    expect(failedCheck.label).toContain('benchmark_adjusted_unavailable')
+
+    // 2. Even if an older degraded manifest for that day already sits on disk with matching snapshotDate,
+    // server-health must evaluate it with the shared S1 predicate and report fail + reason.
+    writeJsonInRoot(scenario.dataRoot, `snapshot/daily-manifest/${FIXED_DAY}.json`, {
+      schemaVersion: 1,
+      snapshotDate: FIXED_DAY,
+      status: 'complete',
+      artifactFailures: [],
+      canonicalPortfolioSnapshots: { failed: 0 },
+      benchmarkLane: {
+        storageDate: FIXED_DAY,
+        status: 'degraded',
+        reason: 'adjusted_unavailable',
+        keyWritten: false,
+      },
+    })
+    const degradedManifestHealth = await runServerHealthReport({
+      localRoot: scenario.dataRoot,
+      now: nextMorning,
+      writeFiles: false,
+    })
+    const degradedCheck = degradedManifestHealth.report.checks.find(
+      (item) => item.id === 'daily-snapshot'
+    )
+    expect(degradedCheck).toMatchObject({
+      id: 'daily-snapshot',
+      status: 'fail',
+      details: expect.objectContaining({ reason: 'benchmark_adjusted_unavailable' }),
+    })
+    expect(degradedCheck.label).toContain('benchmark_adjusted_unavailable')
+
+    // 3. After same-day recovery succeeds, manifest is written, passes restore-rehearsal validation,
+    // and server-health reports daily-snapshot pass.
+    const recoverRun = await runCronChild({
+      job: 'daily-snapshot',
+      dataRoot: scenario.dataRoot,
+      nowIso: FIXED_NOW_RUN2,
+      env: { TEST_BENCHMARK_MODE: 'ok' },
+    })
+    expect(recoverRun.code).toBe(0)
+
+    const manifestPath = `snapshot/daily-manifest/${FIXED_DAY}.json`
+    expect(existsSync(path.join(scenario.dataRoot, manifestPath))).toBe(true)
+    const recoveredManifest = readJsonInRoot(scenario.dataRoot, manifestPath)
+    expect(() =>
+      validateManifestCompleteness(recoveredManifest, { now: nextMorning })
+    ).not.toThrow()
+
+    const recoveredHealth = await runServerHealthReport({
+      localRoot: scenario.dataRoot,
+      now: nextMorning,
+      writeFiles: false,
+    })
+    const recoveredCheck = recoveredHealth.report.checks.find(
+      (item) => item.id === 'daily-snapshot'
+    )
+    expect(recoveredCheck).toMatchObject({
+      id: 'daily-snapshot',
+      status: 'pass',
+    })
   }, 30_000)
 })

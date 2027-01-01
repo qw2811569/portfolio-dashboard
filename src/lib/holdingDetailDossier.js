@@ -15,7 +15,7 @@ import {
   computeHistoricalYieldBand,
 } from './valuationEngine.js'
 import { isUsableDailyReport } from './dailyReportContract.js'
-import { withTodayPnlCoverage } from './dailyPnlAggregate.js'
+import { parseTodayPnl, withTodayPnlCoverage } from './dailyPnlAggregate.js'
 import { computeTargetConsensus } from './targetConsensus.js'
 import { computeInstitutionalStreak } from './institutionalStreak.js'
 import {
@@ -404,7 +404,7 @@ function buildChangeMention(change = null) {
   if (!change || typeof change !== 'object') return ''
   const changePct = toNullableNumber(change?.changePct)
   const price = toNullableNumber(change?.price)
-  const todayPnl = toNullableNumber(change?.todayPnl)
+  const todayPnl = parseTodayPnl(change?.todayPnl)
   const parts = []
   if (price != null) parts.push(`收盤 ${price}`)
   if (changePct != null) {

@@ -6,6 +6,7 @@
  * `kind: 'closing'` and explicitly omits AI insights, predictions, confidence
  * scores, and hit rates so no consumer ever invents fake numbers.
  */
+import { parseTodayPnl } from './dailyPnlAggregate.js'
 import { normalizeTradingDayKey } from './datetime.js'
 import {
   calculateChangePctFromPriceAndChange,
@@ -266,7 +267,7 @@ export function buildFixedClosingContentFingerprint(report) {
     dataDate: getFixedDailyReportDataDate(report),
     analysisStage: String(report.analysisStage || ''),
     analysisStatus: String(report.analysisStatus || ''),
-    totalTodayPnl: toNullableNumber(report.totalTodayPnl),
+    totalTodayPnl: parseTodayPnl(report.totalTodayPnl),
     pricedTodayPnlCount: toNullableNumber(report.pricedTodayPnlCount),
     missingTodayPnlCount: toNullableNumber(report.missingTodayPnlCount),
     holdingsSource: String(report.holdingsSource || ''),

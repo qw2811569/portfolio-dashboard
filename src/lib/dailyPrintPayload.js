@@ -20,6 +20,7 @@ import { getHoldingUnrealizedPnl } from './holdings.js'
 import { STOCK_META } from '../seedData.js'
 import {
   pairDailyChanges,
+  parseTodayPnl,
   readReportTodayPnl,
   resolveRowExactTodayPnl,
   sumExactTodayPnl,
@@ -289,14 +290,14 @@ export function sumHoldingsMarketValue(holdings) {
 
 function pickTopContributors(changes, count = 3) {
   return safeArray(changes)
-    .filter((c) => isFiniteNumber(c?.todayPnl))
-    .slice()
+    .map((c) => ({ row: c, todayPnl: parseTodayPnl(c?.todayPnl) }))
+    .filter((entry) => entry.todayPnl != null)
     .sort((a, b) => Math.abs(b.todayPnl) - Math.abs(a.todayPnl))
     .slice(0, count)
-    .map((c) => ({
+    .map(({ row: c, todayPnl }) => ({
       code: String(c.code || ''),
       name: String(c.name || ''),
-      todayPnl: Number(c.todayPnl),
+      todayPnl,
     }))
 }
 
@@ -391,8 +392,8 @@ function holdingCumulativePnl(holding) {
  */
 function rowExactTodayPnl(row) {
   if (!row || typeof row !== 'object') return null
-  if ('exactTodayPnl' in row) return toNullableNumber(row.exactTodayPnl)
-  return toNullableNumber(row.todayPnl)
+  if ('exactTodayPnl' in row) return parseTodayPnl(row.exactTodayPnl)
+  return parseTodayPnl(row.todayPnl)
 }
 
 /**
@@ -466,7 +467,7 @@ function countRollCallMissingReasons(rows) {
         ? row.missingReason
         : row?.invalidQty
           ? 'missing-qty'
-          : toNullableNumber(row?.todayPnl) == null
+          : parseTodayPnl(row?.todayPnl) == null
             ? 'missing-price'
             : null
     if (reason === 'missing-qty') missingQtyCount += 1
@@ -493,7 +494,7 @@ function buildRollCallRowsWithUnmatched(holdings, changes) {
       const industry = rollCallIndustry(holding, change)
       const invalidQty = isInvalidQtyLike(holding) || change?.integrityIssue === 'invalid-qty'
       const changePct = toNullableNumber(change?.changePct)
-      const todayPnl = toNullableNumber(change?.todayPnl)
+      const todayPnl = parseTodayPnl(change?.todayPnl)
       const exactTodayPnl = change
         ? resolveRowExactTodayPnl(change, { storedTodayPnl: todayPnl })
         : null
@@ -604,7 +605,7 @@ export function formatSignedPctForNarrative(value) {
  * @returns {number}
  */
 function themeRowTodayPnl(row) {
-  const pnl = toNullableNumber(row?.todayPnl)
+  const pnl = parseTodayPnl(row?.todayPnl)
   return pnl == null ? 0 : pnl
 }
 
@@ -623,7 +624,7 @@ function themeRowChangePct(row) {
  * @returns {RollCallRow | null}
  */
 function pickThemeEdgeRow(rows, mode) {
-  const withTodayPnl = rows.filter((row) => toNullableNumber(row?.todayPnl) != null)
+  const withTodayPnl = rows.filter((row) => parseTodayPnl(row?.todayPnl) != null)
   if (withTodayPnl.length === 0) return null
   const sorted = withTodayPnl.slice().sort((a, b) => {
     const pnlDiff = themeRowTodayPnl(a) - themeRowTodayPnl(b)
@@ -658,7 +659,7 @@ function composeThemeNarrative(
   }
   const champion = pickThemeEdgeRow(rows, 'champion')
   const laggard = pickThemeEdgeRow(rows, 'laggard')
-  const laggardTodayPnl = toNullableNumber(laggard?.todayPnl)
+  const laggardTodayPnl = parseTodayPnl(laggard?.todayPnl)
   const showLaggard = Boolean(
     laggard &&
     champion &&
@@ -766,7 +767,7 @@ function buildChangeRollCallRowsForTotals(safeChanges, enrichedChanges, totalTod
       const code = String(change?.code || '').trim()
       if (!code) return null
       const industry = firstNonEmptyString([enrichedChanges[idx]?.industry, '其他']) || '其他'
-      const todayPnl = toNullableNumber(change?.todayPnl)
+      const todayPnl = parseTodayPnl(change?.todayPnl)
       const exactTodayPnl = resolveRowExactTodayPnl(change, { storedTodayPnl: todayPnl })
       return {
         code,
@@ -807,10 +808,8 @@ export function buildThemeSections(rollCallRows, dailyReport) {
       industry: firstNonEmptyString([rawRow.industry, '其他']),
       industryGroup,
       changePct: toNullableNumber(rawRow.changePct),
-      todayPnl: toNullableNumber(rawRow.todayPnl),
-      ...('exactTodayPnl' in rawRow
-        ? { exactTodayPnl: toNullableNumber(rawRow.exactTodayPnl) }
-        : {}),
+      todayPnl: parseTodayPnl(rawRow.todayPnl),
+      ...('exactTodayPnl' in rawRow ? { exactTodayPnl: parseTodayPnl(rawRow.exactTodayPnl) } : {}),
       cumulativePnl: toNullableNumber(rawRow.cumulativePnl),
       daysHeld: toNullableNumber(rawRow.daysHeld),
       ...(rawRow.missingReason !== undefined ? { missingReason: rawRow.missingReason } : {}),
@@ -1071,7 +1070,7 @@ function enrichChangeRows(changes, holdings, portfolioTotal, hideWeights = false
       // enter the PDF P8 biggest-movers ranking where pickP8Tag classifies `>= 0` as 貢獻最大/今日順風 —
       // presenting a holding with no today move as a positive contributor. Preserve null; the P8
       // renderer filters null out.
-      todayPnl: isFiniteNumber(c?.todayPnl) ? Number(c.todayPnl) : null,
+      todayPnl: parseTodayPnl(c?.todayPnl),
       type: c?.type ? String(c.type) : '股票',
       industry: meta.industry,
       value: meta.value,
@@ -1361,18 +1360,18 @@ export function normalizeDailyPrintPayload(ctx) {
   const totalTodayPnl = allTodayPnlMissing
     ? null
     : isFixedReport
-      ? (toNullableNumber(fixedDayPnlItem?.rawValue) ?? reportTodayPnl)
+      ? (parseTodayPnl(fixedDayPnlItem?.rawValue) ?? reportTodayPnl)
       : reportTodayPnl
   // Legacy reports saved totalTodayPnl as the sum of per-row rounded integers. Never alter a
   // previously published cover total: whenever the stored cover total equals the sum of stored
   // row integers, use each row's stored integer todayPnl so industry, theme sections, and
   // roll-call group totals reconcile with the cover. Otherwise keep unrounded exactTodayPnl.
   const storedRowsTotal = sumExactTodayPnl(
-    baseRollCallRows.map((row) => toNullableNumber(row.todayPnl))
+    baseRollCallRows.map((row) => parseTodayPnl(row.todayPnl))
   ).total
   const rollCallRows =
     totalTodayPnl != null && storedRowsTotal != null && totalTodayPnl === storedRowsTotal
-      ? baseRollCallRows.map((row) => ({ ...row, exactTodayPnl: toNullableNumber(row.todayPnl) }))
+      ? baseRollCallRows.map((row) => ({ ...row, exactTodayPnl: parseTodayPnl(row.todayPnl) }))
       : baseRollCallRows
   // Fixed reports copy the report's own saved return % directly without touching live holdings.
   // Legacy AI reports call the same `summarizeDayValuation` entry that daily page and home use:

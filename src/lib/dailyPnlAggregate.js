@@ -90,6 +90,18 @@ export function pairDailyChanges(holdings, changes) {
 }
 
 /**
+ * Canonical today P&L value reader shared across glance, print, dossier, and UI surfaces.
+ * Accepts plain numbers and comma/fullwidth-formatted numeric strings (e.g. `"1,080"`),
+ * and rejects booleans, dashes, empty strings, and non-finite inputs as `null`.
+ *
+ * @param {unknown} value
+ * @returns {number | null}
+ */
+export function parseTodayPnl(value) {
+  return parseFormattedNumber(value)
+}
+
+/**
  * Return true when a legacy daily-report change row stores `todayPnl: 0` while both
  * `change` and `changePct` keys exist and are unreadable (unquoted fake-zero).
  *
@@ -107,7 +119,7 @@ function isLegacyUnquotedZeroChangeRow(change) {
   return (
     parseFormattedNumber(rec.change) == null &&
     parseFormattedNumber(rec.changePct) == null &&
-    parseFormattedNumber(rec.todayPnl) === 0
+    parseTodayPnl(rec.todayPnl) === 0
   )
 }
 /**
@@ -133,13 +145,11 @@ export function resolveRowExactTodayPnl(
   { treatLegacyUnquotedZeroAsMissing = false, storedTodayPnl } = {}
 ) {
   if (!row || typeof row !== 'object' || Array.isArray(row)) {
-    return storedTodayPnl !== undefined ? parseFormattedNumber(storedTodayPnl) : null
+    return storedTodayPnl !== undefined ? parseTodayPnl(storedTodayPnl) : null
   }
   const rec = /** @type {Record<string, unknown>} */ (row)
   let stored =
-    storedTodayPnl !== undefined
-      ? parseFormattedNumber(storedTodayPnl)
-      : parseFormattedNumber(rec.todayPnl)
+    storedTodayPnl !== undefined ? parseTodayPnl(storedTodayPnl) : parseTodayPnl(rec.todayPnl)
   if (treatLegacyUnquotedZeroAsMissing && isLegacyUnquotedZeroChangeRow(rec)) {
     stored = null
   }
@@ -294,9 +304,9 @@ export function readReportTodayPnl(report, { fallbackTotal } = {}) {
 
   const rec = /** @type {Record<string, any>} */ (withTodayPnlCoverage(report))
   const storedTotal =
-    parseFormattedNumber(rec.totalTodayPnl) ??
-    parseFormattedNumber(rec.todayTotalPnl) ??
-    parseFormattedNumber(fallbackTotal)
+    parseTodayPnl(rec.totalTodayPnl) ??
+    parseTodayPnl(rec.todayTotalPnl) ??
+    parseTodayPnl(fallbackTotal)
   const storedPriced = parseNonNegativeCount(rec.pricedTodayPnlCount)
   const storedMissing = parseNonNegativeCount(rec.missingTodayPnlCount)
 

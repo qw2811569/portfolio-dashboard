@@ -38,6 +38,7 @@ import {
   roundForSignedDisplay,
   toNullableNumber,
 } from '../../lib/numericUtils.js'
+import { parseTodayPnl } from '../../lib/dailyPnlAggregate.js'
 import { useIsMobile } from '../../hooks/useIsMobile.js'
 
 // B-NEW-004 (Wave 4c-2, full-sweep 2026-05-25): on mobile, default
@@ -606,7 +607,7 @@ function resolveTodayPct(record, change) {
  * @returns {number | null}
  */
 function resolveTodayPnl(record, change) {
-  return parseNullablePercent(
+  return parseTodayPnl(
     record.todayPnl ??
       record.today_pnl ??
       record.dayPnl ??

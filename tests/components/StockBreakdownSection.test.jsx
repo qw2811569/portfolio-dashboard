@@ -1330,4 +1330,37 @@ describe('D7 collapsed-row summary copy describes actual moves truthfully', () =
     expect(getKpiCell('foreignStreak')).toHaveTextContent('資料不足')
     expect(screen.getByTestId('stock-breakdown-evidence-strip')).toHaveTextContent('投信連 2 買')
   })
+
+  it('Fix-10 Major 2: parses comma-formatted todayPnl "1,080" identically to 1080 and keeps true/—/"" null', () => {
+    const formattedRow = normalizeFirstStockRow({
+      code: '2330',
+      name: '台積電',
+      signal: '穩 · 按計畫檢查',
+      todayPct: 2.16,
+      todayPnl: '1,080',
+      rowKind: 'ai',
+    })
+    const numericRow = normalizeFirstStockRow({
+      code: '2330',
+      name: '台積電',
+      signal: '穩 · 按計畫檢查',
+      todayPct: 2.16,
+      todayPnl: 1080,
+      rowKind: 'ai',
+    })
+    expect(formattedRow.todayPnl).toBe(1080)
+    expect(formattedRow.todayPnl).toBe(numericRow.todayPnl)
+
+    for (const badPnl of [true, '—', '']) {
+      const invalidRow = normalizeFirstStockRow({
+        code: '2330',
+        name: '台積電',
+        signal: '穩 · 按計畫檢查',
+        todayPct: 2.16,
+        todayPnl: badPnl,
+        rowKind: 'ai',
+      })
+      expect(invalidRow.todayPnl).toBeNull()
+    }
+  })
 })

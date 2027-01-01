@@ -36,6 +36,7 @@ import { MAX_AUTO_RETRY_COUNT, clampRetryCount } from './analysisRetry.js'
 import { inferAnalysisStatus, normalizeAnalysisStatus } from './analysisStatus.js'
 import { LEADER_DIMENSION_KEYS, summarizeLeaderDimensions } from './analysisFramework.js'
 import { getDailyPromptNewsKey } from './dailyPromptEventSelector.js'
+import { parseTodayPnl } from './dailyPnlAggregate.js'
 import { inferRowKind } from './dailyReportContract.js'
 import { calculateHoldingDayPnl } from './dayValuation.js'
 import { normalizeEventType } from './eventTypeMeta.js'
@@ -3347,7 +3348,7 @@ export function buildDailyReport({
     time: formatTaipeiClockHHMM(),
     // Gap 2: keep the saved report contract scalar. Completeness metadata lives in
     // sibling fields so prompt/report consumers never receive an aggregate object.
-    totalTodayPnl: toNullableNumber(totalTodayPnl),
+    totalTodayPnl: parseTodayPnl(totalTodayPnl),
     missingTodayPnlCount: toNullableNumber(missingTodayPnlCount) ?? 0,
     pricedTodayPnlCount: toNullableNumber(pricedTodayPnlCount),
     changes,

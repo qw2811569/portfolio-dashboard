@@ -1,4 +1,5 @@
 // @ts-check
+import { parseTodayPnl } from './dailyPnlAggregate.js'
 import {
   calculateChangePctFromPriceAndChange,
   calculateHoldingDayPnl,
@@ -197,7 +198,7 @@ function computeDailyImpactAmount(holding, dailyPct) {
     const dayPnl = calculateHoldingDayPnl(change, qty)
     if (dayPnl != null) return Math.abs(dayPnl)
   }
-  const todayPnl = toNullableNumber(holding?.todayPnl)
+  const todayPnl = parseTodayPnl(holding?.todayPnl)
   if (todayPnl != null) {
     return Math.abs(todayPnl)
   }

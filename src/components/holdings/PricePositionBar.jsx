@@ -30,7 +30,12 @@
  * integration PR (where the drawer's actual container width is known).
  */
 import { C, alpha } from '../../theme.js'
-import { toNullableNumber, roundForSignedDisplay } from '../../lib/numericUtils.js'
+import { calculateHoldingReturnPct } from '../../lib/holdingMath.js'
+import {
+  parseFormattedNumber,
+  toNullableNumber,
+  roundForSignedDisplay,
+} from '../../lib/numericUtils.js'
 
 const FULL_52W_MIN_TRADING_DAYS = 200
 
@@ -64,20 +69,26 @@ function formatPercent(value) {
 /**
  * Compute summary-line copy from cost / current / target.
  *
- * @param {{ cost: number | null, currentPrice: number | null, targetPrice: number | null }} input
+ * @param {{ cost: number | string | null, currentPrice: number | string | null, targetPrice: number | string | null }} input
  * @returns {{ text: string, isUp: boolean | null, gainPct: number | null, gapPct: number | null }}
  */
 export function computePricePositionSummary({ cost, currentPrice, targetPrice }) {
-  if (cost == null || currentPrice == null || cost <= 0 || currentPrice <= 0) {
+  const parsedCost = parseFormattedNumber(cost)
+  const parsedCurrent = parseFormattedNumber(currentPrice)
+  const parsedTarget = parseFormattedNumber(targetPrice)
+  if (parsedCost == null || parsedCurrent == null || parsedCost <= 0 || parsedCurrent <= 0) {
     return { text: '', isUp: null, gainPct: null, gapPct: null }
   }
-  const gainPct = ((currentPrice - cost) / cost) * 100
+  const gainPct = calculateHoldingReturnPct(parsedCurrent, 1, parsedCost)
+  if (gainPct == null) {
+    return { text: '', isUp: null, gainPct: null, gapPct: null }
+  }
   // Decide the up/down/flat label from the DISPLAY-rounded gain, so a price fractionally below cost that
   // rounds to 0.0% reads "0.0% 貼近成本" instead of a self-contradictory "−0.0% 低於成本" (SCAN-R4).
   const displayGain = roundForSignedDisplay(gainPct, 1) ?? 0
   const isUp = displayGain > 0 ? true : displayGain < 0 ? false : null
   const overUnder = displayGain === 0 ? '貼近成本' : isUp ? '超過成本' : '低於成本'
-  if (targetPrice == null || targetPrice <= 0) {
+  if (parsedTarget == null || parsedTarget <= 0) {
     return {
       text: `${formatPercent(gainPct)} ${overUnder}`,
       isUp,
@@ -85,7 +96,7 @@ export function computePricePositionSummary({ cost, currentPrice, targetPrice })
       gapPct: null,
     }
   }
-  if (currentPrice >= targetPrice) {
+  if (parsedCurrent >= parsedTarget) {
     return {
       text: `${formatPercent(gainPct)} ${overUnder} · 已達目標`,
       isUp,
@@ -93,7 +104,7 @@ export function computePricePositionSummary({ cost, currentPrice, targetPrice })
       gapPct: 0,
     }
   }
-  const gapPct = ((targetPrice - currentPrice) / currentPrice) * 100
+  const gapPct = ((parsedTarget - parsedCurrent) / parsedCurrent) * 100
   return {
     text: `${formatPercent(gainPct)} ${overUnder} · 距目標 ${gapPct.toFixed(1)}%`,
     isUp,
@@ -145,8 +156,8 @@ export function PricePositionBar({
 }) {
   const lowRaw = toNullableNumber(low52w)
   const highRaw = toNullableNumber(high52w)
-  const costN = toNullableNumber(cost)
-  const current = toNullableNumber(currentPrice)
+  const costN = parseFormattedNumber(cost)
+  const current = parseFormattedNumber(currentPrice)
   const targetRaw = toNullableNumber(targetPrice)
   const normalizedRangeLabel = String(rangeLabel || '').trim()
   const sampleCount = toNullableNumber(rangeSampleCount)

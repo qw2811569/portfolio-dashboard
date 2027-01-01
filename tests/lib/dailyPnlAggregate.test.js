@@ -2,10 +2,18 @@
 import { describe, expect, it } from 'vitest'
 import {
   readReportTodayPnl,
+  resolveRowExactTodayPnl,
   summarizeTodayPnlCoverage,
   withTodayPnlCoverage,
 } from '../../src/lib/dailyPnlAggregate.js'
 import { sanitizeDailyReportForHoldings } from '../../src/lib/dailyReportVisibility.js'
+import { normalizeDailyPrintPayload } from '../../src/lib/dailyPrintPayload.js'
+import { buildHoldingDetailDossier } from '../../src/lib/holdingDetailDossier.js'
+import {
+  HOLDINGS_GLANCE_METRIC_MODES,
+  summarizeHoldingsGlance,
+} from '../../src/lib/holdingsGlanceMetrics.js'
+import { buildResearchHistoryPromptSummary } from '../../src/lib/researchPromptSummary.js'
 
 function makeChanges(count, missingCount, { pricedValue = 100 } = {}) {
   return Array.from({ length: count }, (_, idx) => ({
@@ -414,11 +422,171 @@ describe('lib/dailyPnlAggregate', () => {
       ['missing counts without changes', { totalTodayPnl: 2000 }],
     ])(
       'readReportTodayPnl(report) matches readReportTodayPnl(withTodayPnlCoverage(report)) for %s',
-      (_label, report) => {
+      (/** @type {string} */ _label, /** @type {any} */ report) => {
         const before = structuredClone(report)
         expect(readReportTodayPnl(report)).toEqual(readReportTodayPnl(withTodayPnlCoverage(report)))
         expect(report).toEqual(before)
       }
     )
+  })
+
+  describe('Fix-10 Major 2 · formatted todayPnl consistency across every surface', () => {
+    /**
+     * @param {any} firstTodayPnl
+     */
+    function buildFixture(firstTodayPnl) {
+      const holdings = [
+        {
+          code: '2330',
+          name: '台積電',
+          industry: '半導體',
+          qty: 1000,
+          price: 51.08,
+          cost: 50,
+          type: '股票',
+        },
+        {
+          code: '2317',
+          name: '鴻海',
+          industry: '半導體',
+          qty: 1000,
+          price: 51.3,
+          cost: 50,
+          type: '股票',
+        },
+      ]
+      const changes = [
+        {
+          code: '2330',
+          name: '台積電',
+          qty: 1000,
+          price: 51.08,
+          change: 1.08,
+          changePct: 2.16,
+          todayPnl: firstTodayPnl,
+        },
+        {
+          code: '2317',
+          name: '鴻海',
+          qty: 1000,
+          price: 51.3,
+          change: 0.02,
+          changePct: 0.039,
+          todayPnl: 20,
+        },
+      ]
+      const dailyReport = {
+        id: 'fix10-m2-formatted-pnl',
+        date: '2026/05/08',
+        time: '18:30',
+        analysisStatus: 'succeeded',
+        analysisStage: 't1-confirmed',
+        totalTodayPnl: 1100,
+        pricedTodayPnlCount: 2,
+        missingTodayPnlCount: 0,
+        aiInsight: '台積電收漲。',
+        changes,
+      }
+      return { holdings, changes, dailyReport }
+    }
+
+    it('reads comma-formatted todayPnl "1,080" consistently with plain 1080 across glance, print, AI history, and dossier', () => {
+      const formatted = buildFixture('1,080')
+      const numeric = buildFixture(1080)
+
+      const evaluate = (/** @type {ReturnType<typeof buildFixture>} */ fx) => {
+        const glance = summarizeHoldingsGlance(
+          fx.holdings,
+          fx.dailyReport,
+          HOLDINGS_GLANCE_METRIC_MODES.TODAY
+        )
+        const exactFirst = resolveRowExactTodayPnl(fx.changes[0])
+        const historySummary = buildResearchHistoryPromptSummary([fx.dailyReport])
+        const payload = normalizeDailyPrintPayload({
+          dailyReport: fx.dailyReport,
+          holdings: fx.holdings,
+          isPastArchiveExport: false,
+          viewMode: 'retail',
+        })
+        const dossier = buildHoldingDetailDossier({
+          now: new Date('2026-05-08T12:00:00Z'),
+          code: '2330',
+          holdings: fx.holdings,
+          holdingDossiers: [{ code: '2330', name: '台積電', position: { price: 51.08 } }],
+          dailyReport: fx.dailyReport,
+          researchHistory: [],
+        })
+        const mentionText = dossier.recentDailyMentions?.map((m) => m.mention || '').join(' ') || ''
+        return {
+          glanceNetPnl: glance.netPnl,
+          glanceCovered: glance.coveredCount,
+          glanceMissing: glance.missingCount,
+          exactFirst,
+          historySummary,
+          coverTotal: payload.totalTodayPnl,
+          themeContribution: payload.themeSections[0]?.groupContribution ?? null,
+          themeNarrative: payload.themeSections[0]?.narrative ?? '',
+          industryPnl: payload.industryAllocation[0]?.todayPnl ?? null,
+          industryCount: payload.industryAllocation[0]?.todayPnlCount ?? null,
+          rollCallGroupTotal: payload.rollCallGroupTotals.ai_semi,
+          rollCallFirstPnl: payload.rollCallRows.find((r) => r.code === '2330')?.todayPnl ?? null,
+          rollCallFirstMissing:
+            payload.rollCallRows.find((r) => r.code === '2330')?.missingReason ?? null,
+          enrichedFirstPnl: payload.changes.find((c) => c.code === '2330')?.todayPnl ?? null,
+          topContributorPnl: payload.topContributors[0]?.todayPnl ?? null,
+          mentionText,
+        }
+      }
+
+      const formattedOut = evaluate(formatted)
+      const numericOut = evaluate(numeric)
+
+      expect(formattedOut).toEqual(numericOut)
+      expect(formattedOut.glanceNetPnl).toBe(1100)
+      expect(formattedOut.glanceCovered).toBe(2)
+      expect(formattedOut.glanceMissing).toBe(0)
+      expect(formattedOut.exactFirst).toBe(1080)
+      expect(formattedOut.historySummary).toContain('損益+1100')
+      expect(formattedOut.coverTotal).toBe(1100)
+      expect(formattedOut.themeContribution).toBe(1100)
+      expect(formattedOut.themeNarrative).not.toContain('少算')
+      expect(formattedOut.industryPnl).toBe(1100)
+      expect(formattedOut.industryCount).toBe(2)
+      expect(formattedOut.rollCallGroupTotal).toBe(1100)
+      expect(formattedOut.rollCallFirstPnl).toBe(1080)
+      expect(formattedOut.rollCallFirstMissing).toBeNull()
+      expect(formattedOut.enrichedFirstPnl).toBe(1080)
+      expect(formattedOut.topContributorPnl).toBe(1080)
+      expect(formattedOut.mentionText).toContain('日損益 +1080')
+    })
+
+    it.each([
+      ['boolean true', true],
+      ['em-dash', '—'],
+      ['empty string', ''],
+    ])('treats invalid todayPnl (%s) as null everywhere, never 0 or 1', (_label, badPnl) => {
+      const fx = buildFixture(badPnl)
+      expect(resolveRowExactTodayPnl(fx.changes[0])).toBeNull()
+      const payload = normalizeDailyPrintPayload({
+        dailyReport: fx.dailyReport,
+        holdings: fx.holdings,
+        isPastArchiveExport: false,
+        viewMode: 'retail',
+      })
+      expect(payload.rollCallRows.find((r) => r.code === '2330')?.todayPnl).toBeNull()
+      expect(payload.changes.find((c) => c.code === '2330')?.todayPnl).toBeNull()
+      expect(payload.rollCallGroupTotals.ai_semi).toBe(20)
+
+      const dossier = buildHoldingDetailDossier({
+        now: new Date('2026-05-08T12:00:00Z'),
+        code: '2330',
+        holdings: fx.holdings,
+        holdingDossiers: [{ code: '2330', name: '台積電', position: { price: 51.08 } }],
+        dailyReport: fx.dailyReport,
+        researchHistory: [],
+      })
+      const mentionText = dossier.recentDailyMentions?.map((m) => m.mention || '').join(' ') || ''
+      expect(mentionText).not.toContain('日損益')
+    })
   })
 })

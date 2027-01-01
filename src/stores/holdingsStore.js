@@ -8,8 +8,12 @@ import { create } from 'zustand'
 // B6b-3: single canonical missing-price definition shared with useHoldings — a structurally
 // missing holding ({qty>0, price:null}) with no integrityIssue metadata must count the same on
 // both surfaces, so this selector and the hook can never diverge on "N 檔缺價".
-import { isMissingPriceLike } from '../lib/holdingDisplayMetrics.js'
-import { toNullableNumber } from '../lib/numericUtils.js'
+import { aggregateHoldingMetrics, isMissingPriceLike } from '../lib/holdingDisplayMetrics.js'
+import {
+  calculateHoldingCostBasis,
+  calculateUnrealizedPnlFromValueAndCost,
+} from '../lib/holdingMath.js'
+import { parseFormattedNumber } from '../lib/numericUtils.js'
 
 // Initial state
 const createInitialState = () => ({
@@ -120,28 +124,36 @@ export const useHoldingsStore = create((set, get) => ({
     let totalPnl = 0
     let knownPnlCount = 0
     let missingCostCount = 0
-    // SWEEP-44: the return % is over the COSTED subset only — a zero-cost (gifted) holding's value
-    // would otherwise inflate it (full value over a denominator excluding its 0 cost). null when
-    // there is no costed basis, not a fabricated 0. (This selector currently has no live consumer;
-    // kept honest so a future wiring can't resurrect the inflation.)
-    let costedCost = 0
-    let costedPnl = 0
+    const aggregateRows = []
     for (const h of holdings) {
-      const qty = toNullableNumber(h?.qty) ?? 0
-      const cost = toNullableNumber(h?.cost)
+      const qty = parseFormattedNumber(h?.qty) ?? 0
+      const cost = parseFormattedNumber(h?.cost)
       if (qty > 0 && cost == null) {
         missingCostCount += 1
         continue
       }
-      const basis = (cost ?? 0) * qty
+      const basis = calculateHoldingCostBasis(cost ?? 0, qty)
+      const val = parseFormattedNumber(h?.value) ?? 0
+      const rowPnl = calculateUnrealizedPnlFromValueAndCost(val, basis) ?? 0
       totalCost += basis
-      totalPnl += (toNullableNumber(h?.value) ?? 0) - basis
+      totalPnl += rowPnl
       knownPnlCount += 1
-      if (basis <= 0) continue
-      costedCost += basis
-      costedPnl += (toNullableNumber(h?.value) ?? 0) - basis
+      const explicitPrice = parseFormattedNumber(h?.price)
+      const resolvedPrice =
+        explicitPrice != null && explicitPrice > 0
+          ? explicitPrice
+          : qty > 0 && val > 0
+            ? val / qty
+            : null
+      aggregateRows.push({
+        ...h,
+        qty,
+        cost,
+        ...(resolvedPrice != null ? { price: resolvedPrice } : {}),
+        pnl: rowPnl,
+      })
     }
-    const totalRetPct = costedCost > 0 ? (costedPnl / costedCost) * 100 : null
+    const totalRetPct = aggregateHoldingMetrics(aggregateRows).retPct
 
     return {
       totalValue,

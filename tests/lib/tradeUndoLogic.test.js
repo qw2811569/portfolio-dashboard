@@ -1795,4 +1795,162 @@ describe('client persistTradeUndo (inverse of persistTradeApply)', () => {
       expect(applied.tradeLog).toEqual(logBefore)
     }
   })
+
+  it('G6: refuses undo when audit before.holdings qty is missing/null/empty/dash for both existing holding and sell-all paths, while restoring formatted "1,080" and genuine 0', async () => {
+    const unreadableCases = [
+      [
+        'missing qty key',
+        (row) => {
+          const { qty: _omit, ...rest } = row
+          return rest
+        },
+      ],
+      ['null qty', (row) => ({ ...row, qty: null })],
+      ['empty string qty', (row) => ({ ...row, qty: '' })],
+      ['em-dash qty', (row) => ({ ...row, qty: '—' })],
+    ]
+
+    for (const [scenario, trades] of [
+      [
+        'existing-holding buy',
+        [
+          {
+            code: '2330',
+            name: '台積電',
+            action: '買進',
+            qty: 1000,
+            price: 1000,
+            date: '2026/12/20',
+          },
+        ],
+      ],
+      [
+        'sell-all',
+        [
+          {
+            code: '2330',
+            name: '台積電',
+            action: '賣出',
+            qty: 1000,
+            price: 1000,
+            date: '2026/12/20',
+          },
+        ],
+      ],
+    ]) {
+      mem = installMemoryStorage()
+      __resetTradeAuditCacheForTests()
+      tradeApplyModule.clearLastSessionTradeBatch?.()
+      const { audits, fetchImpl } = makeAuditCaptureFetch()
+      const applied = await applyRealBatch({
+        portfolioId: 'me',
+        holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950 }],
+        tradeLog: [],
+        trades,
+        now: new Date('2026-12-20T01:30:00.000Z'),
+        audits,
+        fetchImpl,
+      })
+
+      for (const [label, mutateBeforeRow] of unreadableCases) {
+        const corruptedAudits = audits.map((record) =>
+          record.action === 'trade.confirm'
+            ? {
+                ...record,
+                before: {
+                  ...record.before,
+                  holdings: record.before.holdings.map((row) =>
+                    row.code === '2330' ? mutateBeforeRow(row) : row
+                  ),
+                },
+              }
+            : record
+        )
+        const setHoldings = vi.fn()
+        const setTradeLog = vi.fn()
+
+        const evaluation = evaluateTradeBatchUndo({
+          portfolioId: 'me',
+          holdings: applied.holdings,
+          holdingsConfirmed: true,
+          tradeLog: applied.tradeLog,
+          auditEntries: corruptedAudits,
+        })
+        expect(evaluation, `${scenario} / ${label}`).toMatchObject({
+          ok: false,
+          code: 'invalid_before_holding_qty',
+          reason: '2330 舊紀錄裡的股數讀不到，不能復原',
+        })
+
+        await expect(
+          persistTradeUndo({
+            portfolioId: 'me',
+            holdings: applied.holdings,
+            holdingsConfirmed: true,
+            tradeLog: applied.tradeLog,
+            auditEntries: corruptedAudits,
+            setHoldings,
+            setTradeLog,
+            fetchImpl,
+          }),
+          `${scenario} / ${label}`
+        ).rejects.toMatchObject({
+          code: 'invalid_before_holding_qty',
+          applied: false,
+        })
+        expect(setHoldings).not.toHaveBeenCalled()
+        expect(setTradeLog).not.toHaveBeenCalled()
+      }
+
+      // Formatted "1,080" in audit before.holdings must restore as 1080
+      const formattedAudits = audits.map((record) =>
+        record.action === 'trade.confirm'
+          ? {
+              ...record,
+              before: {
+                ...record.before,
+                holdings: record.before.holdings.map((row) =>
+                  row.code === '2330' ? { ...row, qty: '1,080' } : row
+                ),
+              },
+            }
+          : record
+      )
+      const formattedEval = evaluateTradeBatchUndo({
+        portfolioId: 'me',
+        holdings: applied.holdings,
+        holdingsConfirmed: true,
+        tradeLog: applied.tradeLog,
+        auditEntries: formattedAudits,
+      })
+      expect(formattedEval.ok, `${scenario} / formatted 1,080`).toBe(true)
+      expect(formattedEval.changes[0].afterQty).toBe(1080)
+      expect(formattedEval.nextHoldings.find((row) => row.code === '2330')?.qty).toBe(1080)
+
+      // Genuine 0 in audit before.holdings stays 0
+      const zeroAudits = audits.map((record) =>
+        record.action === 'trade.confirm'
+          ? {
+              ...record,
+              before: {
+                ...record.before,
+                holdings: record.before.holdings.map((row) =>
+                  row.code === '2330' ? { ...row, qty: 0 } : row
+                ),
+              },
+            }
+          : record
+      )
+      const zeroEval = evaluateTradeBatchUndo({
+        portfolioId: 'me',
+        holdings: applied.holdings,
+        holdingsConfirmed: true,
+        tradeLog: applied.tradeLog,
+        auditEntries: zeroAudits,
+      })
+      expect(zeroEval.ok, `${scenario} / genuine 0`).toBe(true)
+      expect(zeroEval.changes[0].afterQty).toBe(0)
+      expect(zeroEval.nextHoldings.find((row) => row.code === '2330')?.qty).toBe(0)
+    }
+  })
 })

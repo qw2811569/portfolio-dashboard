@@ -1,6 +1,6 @@
 // @vitest-environment node
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   aggregateInstitutionalNet,
   aggregateInstitutionalBreakdown,
@@ -269,6 +269,61 @@ describe('aggregateInstitutionalBreakdown · actor split in 張', () => {
   it('returns null when no dated row has any institutional component', () => {
     expect(aggregateInstitutionalBreakdown([])).toBeNull()
     expect(aggregateInstitutionalBreakdown([{ date: '2026-06-10', foreign: 'x' }])).toBeNull()
+  })
+
+  it('preserves sub-lot fractions (600 shares -> 0.6 lots)（原本就對、不能弄壞）', () => {
+    const rows = [
+      { date: '2026-06-10', foreign: 600, investment: 0, dealer: 0 },
+      { date: '2026-06-09', foreign: 0, investment: 0, dealer: 0 },
+      { date: '2026-06-08', foreign: 0, investment: 0, dealer: 0 },
+      { date: '2026-06-05', foreign: 0, investment: 0, dealer: 0 },
+      { date: '2026-06-04', foreign: 0, investment: 0, dealer: 0 },
+    ]
+    expect(aggregateInstitutionalBreakdown(rows)).toEqual({
+      foreign: 0.6,
+      investment: 0,
+      dealer: 0,
+      total: 0.6,
+    })
+    expect(aggregateInstitutionalNet(rows)).toBe(0.6)
+    expect(aggregateLatestForeignNet(rows)).toBe(0.6)
+  })
+
+  it('delegates 股→張 conversion to canonical sharesToLots (reverting any /1000 fails)', async () => {
+    vi.resetModules()
+    const sentinel = vi.fn((shares) => (shares == null ? null : shares * 77))
+    vi.doMock('../../../../src/lib/institutionalUnits.js', async (importOriginal) => {
+      const actual = await importOriginal()
+      return {
+        ...actual,
+        sharesToLots: sentinel,
+      }
+    })
+    try {
+      const freshAggregate = await import('../../../../api/_lib/chips/aggregate.js')
+      const rows = [
+        { date: '2026-06-10', foreign: 600, investment: 200, dealer: 100 },
+        { date: '2026-06-09', foreign: 0, investment: 0, dealer: 0 },
+        { date: '2026-06-08', foreign: 0, investment: 0, dealer: 0 },
+        { date: '2026-06-05', foreign: 0, investment: 0, dealer: 0 },
+        { date: '2026-06-04', foreign: 0, investment: 0, dealer: 0 },
+      ]
+      expect(freshAggregate.aggregateInstitutionalBreakdown(rows)).toEqual({
+        foreign: 46_200,
+        investment: 15_400,
+        dealer: 7_700,
+        total: 69_300,
+      })
+      expect(freshAggregate.aggregateInstitutionalNet(rows)).toBe(69_300)
+      expect(freshAggregate.aggregateLatestForeignNet(rows)).toBe(46_200)
+      expect(sentinel).toHaveBeenCalledWith(600)
+      expect(sentinel).toHaveBeenCalledWith(200)
+      expect(sentinel).toHaveBeenCalledWith(100)
+      expect(sentinel).toHaveBeenCalledWith(900)
+    } finally {
+      vi.doUnmock('../../../../src/lib/institutionalUnits.js')
+      vi.resetModules()
+    }
   })
 })
 

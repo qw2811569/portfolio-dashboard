@@ -2,6 +2,7 @@ import { createElement as h } from 'react'
 import { displayPortfolioName } from '../../lib/portfolioDisplay.js'
 import { formatPortfolioReturnPct, isUnpricedAggregate } from '../../lib/holdingDisplayMetrics.js'
 import { formatLeftOutNote } from '../../lib/dayValuation.js'
+import { formatDifferentQuoteDatesReason } from '../../lib/portfolioHeadlineEnvelope.js'
 import {
   parseFormattedNumber,
   roundForSignedDisplay,
@@ -147,6 +148,8 @@ export function OverviewHeader({
   portfolioCount,
   totalValue,
   totalPnl,
+  pnlReason = null,
+  quoteDates = [],
   // SWEEP-41: true when no portfolio has any priced value — overview total P&L is unknown, not 0.
   allUnpriced = false,
   missingCostCount = 0,
@@ -387,10 +390,29 @@ export function OverviewHeader({
           }),
           h(MetricCard, {
             label: '總損益',
-            value: allUnpriced || totalPnl == null ? '—' : formatSignedWholeNumber(totalPnl),
-            tone: allUnpriced || totalPnl == null ? 'muted' : totalPnl >= 0 ? 'up' : 'down',
+            value:
+              allUnpriced || totalPnl == null || pnlReason === 'different-dates'
+                ? '—'
+                : formatSignedWholeNumber(totalPnl),
+            tone:
+              allUnpriced || totalPnl == null || pnlReason === 'different-dates'
+                ? 'muted'
+                : totalPnl >= 0
+                  ? 'up'
+                  : 'down',
           })
         ),
+        pnlReason === 'different-dates'
+          ? h(
+              'div',
+              {
+                'data-testid': 'overview-different-dates-note',
+                className: 'text-xs',
+                style: { color: C.textMute, marginTop: 4 },
+              },
+              formatDifferentQuoteDatesReason(quoteDates)
+            )
+          : null,
         missingCostCount > 0
           ? h(
               'div',
@@ -788,6 +810,8 @@ export function OverviewPanel({
   portfolioCount,
   totalValue,
   totalPnl,
+  pnlReason = null,
+  quoteDates = [],
   portfolios,
   tradeLog = [],
   activePortfolioId,
@@ -855,17 +879,23 @@ export function OverviewPanel({
     (sum, portfolio) => sum + (portfolio?.invalidQtyCount || 0),
     0
   )
+  const isDifferentDates = pnlReason === 'different-dates'
+  const rawQuoteCoverage = sumQuoteCoverage(portfolioList)
+  const effectiveQuoteCoverage =
+    isDifferentDates && rawQuoteCoverage ? { ...rawQuoteCoverage, day: null } : rawQuoteCoverage
   return h(
     'div',
     null,
     h(OverviewHeader, {
       portfolioCount,
       totalValue,
-      totalPnl,
+      totalPnl: isDifferentDates ? null : totalPnl,
+      pnlReason: isDifferentDates ? 'different-dates' : null,
+      quoteDates: isDifferentDates ? quoteDates : [],
       allUnpriced: overviewAllUnpriced,
       missingCostCount: totalMissingCostCount,
       invalidQtyCount: totalInvalidQtyCount,
-      quoteCoverage: sumQuoteCoverage(portfolioList),
+      quoteCoverage: effectiveQuoteCoverage,
       watchlistCount,
       staleStatus,
       missingTargetCount,

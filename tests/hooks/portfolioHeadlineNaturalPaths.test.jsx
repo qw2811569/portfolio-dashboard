@@ -291,7 +291,9 @@ describe('QD R2 bootstrap + real QP fetch + derived/header natural path (synthet
       asOf: '2026-10-07',
     })
     expect(result.current.derived).toMatchObject({ totalPnl: -30, missingPriceCount: 1 })
-    expect(result.current.header.displayedTotalPnl).toBe(result.current.derived.displayedTotalPnl)
+    expect(result.current.header.portfolioHeadlineEnvelope.money).toBe(
+      result.current.derived.totalPnl
+    )
   })
   it('real delayed portfolio switch hides old numbers and overview preserves a component read lifecycle', async () => {
     storage.setItem(

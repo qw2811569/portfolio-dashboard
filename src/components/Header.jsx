@@ -9,6 +9,7 @@ import { useIsMobile } from '../hooks/useIsMobile.js'
 import { readCanonicalCaptureModeFromWindow } from '../hooks/useAppShellUiState.js'
 import { displayPortfolioName } from '../lib/portfolioDisplay.js'
 import { formatLeftOutNote, formatQuoteCoverage } from '../lib/dayValuation.js'
+import { formatDifferentQuoteDatesReason } from '../lib/portfolioHeadlineEnvelope.js'
 import { formatPortfolioReturnPct, isUnpricedAggregate } from '../lib/holdingDisplayMetrics.js'
 import { formatSignedMoney, formatSignedPct } from '../lib/holdingsGlanceMetrics.js'
 import { getSoftStateMessage } from '../lib/copyTokens.js'
@@ -363,8 +364,9 @@ export default function Header(props) {
           ? '目前沒有持倉'
           : headline.state === 'failed'
             ? '無法讀取組合損益'
-            : headline.state === 'different-dates'
-              ? '各組合資料日期不一，無法合計'
+            : headline.state === 'different-dates' ||
+                headline.moneyCoverage?.reason === 'different-dates'
+              ? formatDifferentQuoteDatesReason(headline.quoteDates)
               : headline.scope === 'overview' && !headline.priceComplete && !headline.quoteCoverage
                 ? '有組合資料不完整，無法合計'
                 : headline.state === 'incomplete'

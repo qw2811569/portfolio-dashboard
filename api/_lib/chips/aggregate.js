@@ -16,6 +16,7 @@ import {
   institutionalComponentShares,
   institutionalRowNetShares,
   resolveInstitutionalTradingWindow,
+  sharesToLots,
   sumInstitutionalWindowEntries,
 } from '../../../src/lib/institutionalUnits.js'
 
@@ -114,10 +115,10 @@ export function aggregateInstitutionalBreakdown(rows, days = TRAILING_INST_DAYS)
   const total = sumInstitutionalWindowEntries(window, institutionalRowNetShares)
   if (foreign == null && investment == null && dealer == null && total == null) return null
   return {
-    foreign: foreign == null ? null : foreign / 1000,
-    investment: investment == null ? null : investment / 1000,
-    dealer: dealer == null ? null : dealer / 1000,
-    total: total == null ? null : total / 1000,
+    foreign: sharesToLots(foreign),
+    investment: sharesToLots(investment),
+    dealer: sharesToLots(dealer),
+    total: sharesToLots(total),
   }
 }
 
@@ -144,7 +145,7 @@ export function aggregateLatestForeignNet(rows) {
     sum += foreign
     counted += 1
   }
-  return counted === 0 ? null : sum / 1000 // 股 → 張
+  return counted === 0 ? null : sharesToLots(sum) // 股 → 張
 }
 
 /**

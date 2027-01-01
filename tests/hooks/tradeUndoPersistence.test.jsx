@@ -316,4 +316,86 @@ describe('tradeUndo with real usePortfolioPersistence + usePortfolioListsSync', 
     expect(localStorage.getItem(hKey)).toBe(holdingsSnapshot)
     expect(localStorage.getItem(lKey)).toBe(logSnapshot)
   })
+
+  it('G6: LogPanel blocks undo and shows reason without opening confirm dialog when audit before.holdings qty is unreadable', async () => {
+    vi.useRealTimers()
+    const initial = [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950 }]
+    const audits = []
+
+    const fetchMock = vi.fn(async (url, init) => {
+      const target = String(url)
+      if (target.includes('/api/trade-audit')) {
+        if (init?.method === 'POST') {
+          const body = JSON.parse(init.body)
+          // Simulate a corrupted audit snapshot whose before.holdings qty cannot be read
+          const corruptedBefore = {
+            ...body.before,
+            holdings: body.before.holdings.map((row) =>
+              row.code === '2330' ? { ...row, qty: '—' } : row
+            ),
+          }
+          audits.unshift({
+            ...body,
+            before: corruptedBefore,
+            ts: body.ts || body.appliedAt || '2026-12-20T01:30:00.000Z',
+          })
+          return { ok: true, status: 200, json: async () => ({ saved: true }) }
+        }
+        return { ok: true, status: 200, json: async () => ({ entries: audits }) }
+      }
+      return { ok: true, status: 200, json: async () => ({}) }
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    let currentHoldings = initial
+    let currentLog = []
+    await persistTradeApply({
+      portfolioId: 'me',
+      holdings: currentHoldings,
+      tradeLog: currentLog,
+      setHoldings: (h) => (currentHoldings = h),
+      setTradeLog: (l) => (currentLog = l),
+      trades: [
+        {
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 1000,
+          price: 1000,
+          date: '2026/12/20',
+        },
+      ],
+      tradeDate: '2026/12/20',
+      now: new Date('2026-12-20T01:30:00.000Z'),
+      disclaimerAckedAt: '2026-12-20T00:00:00.000Z',
+    })
+
+    const hKey = pfKey('me', PORTFOLIO_ALIAS_TO_SUFFIX.holdings)
+    const lKey = pfKey('me', PORTFOLIO_ALIAS_TO_SUFFIX.tradeLog)
+    const holdingsSnapshot = localStorage.getItem(hKey)
+    const logSnapshot = localStorage.getItem(lKey)
+    const setHoldings = vi.fn()
+    const setTradeLog = vi.fn()
+
+    render(
+      <LogPanel
+        portfolioId="me"
+        holdings={currentHoldings}
+        holdingsConfirmed={true}
+        tradeLog={currentLog}
+        setHoldings={setHoldings}
+        setTradeLog={setTradeLog}
+      />
+    )
+
+    fireEvent.click(screen.getByTestId('trade-log-undo-button'))
+    expect(await screen.findByTestId('trade-log-undo-reason')).toHaveTextContent(
+      '2330 舊紀錄裡的股數讀不到，不能復原'
+    )
+    expect(screen.queryByTestId('trade-log-undo-confirm')).toBeNull()
+    expect(setHoldings).not.toHaveBeenCalled()
+    expect(setTradeLog).not.toHaveBeenCalled()
+    expect(localStorage.getItem(hKey)).toBe(holdingsSnapshot)
+    expect(localStorage.getItem(lKey)).toBe(logSnapshot)
+  })
 })

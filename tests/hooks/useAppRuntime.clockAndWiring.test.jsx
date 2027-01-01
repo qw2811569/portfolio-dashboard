@@ -182,8 +182,6 @@ vi.mock('../../src/hooks/useAppRuntimePortfolioDerivedData.js', () => ({
       overviewTotalValue: 0,
       overviewTotalPnl: 0,
       portfolioHeadlineEnvelope: null,
-      displayedTotalPnl: 4000,
-      displayedRetPct: 4,
       overviewDuplicateHoldings: [],
       overviewPendingItems: [],
       urgentCount: 0,

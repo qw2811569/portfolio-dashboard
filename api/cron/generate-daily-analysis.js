@@ -10,7 +10,11 @@ import { readLastSuccess, writeLastSuccess } from '../_lib/last-success-store.js
 import { loadLocalEnvIfPresent } from '../_lib/local-env.js'
 import { getPortfolioPolicy, signAuthClaim } from '../_lib/portfolio-policy.js'
 import { resolveInternalApiOrigin } from '../_lib/signed-url.js'
-import { readRecentAnalysisHistory, saveAnalysisHistoryReport } from '../_lib/analysis-history.js'
+import {
+  ensureAnalysisHistoryReportIndexed,
+  readRecentAnalysisHistory,
+  saveAnalysisHistoryReport,
+} from '../_lib/analysis-history.js'
 import {
   listSnapshotPortfolioStateObjects,
   readSnapshotPortfolioStateObject,
@@ -2002,6 +2006,9 @@ export async function generateFixedDailyAnalysisForPortfolio(
   if (existing) {
     const comparison = compareFixedClosingReports(existing, candidate)
     if (comparison === 'same') {
+      if (saveReport === saveAnalysisHistoryReport) {
+        await ensureAnalysisHistoryReportIndexed(existing, { now, logger })
+      }
       return {
         portfolioId,
         status: 'skipped',
@@ -2010,6 +2017,9 @@ export async function generateFixedDailyAnalysisForPortfolio(
       }
     }
     if (comparison === 'regressed' || comparison === 'tie') {
+      if (saveReport === saveAnalysisHistoryReport) {
+        await ensureAnalysisHistoryReportIndexed(existing, { now, logger })
+      }
       return {
         portfolioId,
         status: 'skipped',

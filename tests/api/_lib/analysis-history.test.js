@@ -9,6 +9,7 @@ import {
   deleteAnalysisHistoryReportsByDate,
   deleteStoredAnalysisHistoryReport,
   deleteSupersededAnalysisHistoryReports,
+  ensureAnalysisHistoryReportIndexed,
   normalizeHistoryReports,
   readNormalizedAnalysisHistoryIndex,
   readRecentAnalysisHistory,
@@ -201,6 +202,105 @@ describe('api/_lib/analysis-history.js', () => {
       id: 1003,
       analysisStage: 't0-preliminary',
     })
+  })
+
+  it('PD-101 S4: reclaims unindexed same-date same-portfolio same-stage same-format orphan on save without deleting other reports', async () => {
+    const options = buildRemoteSafeOptions()
+    const previousDay = buildReport({
+      id: 4001,
+      date: '2026/06/04',
+      analysisStage: 't0-preliminary',
+      reportFormat: 'fixed-closing',
+      aiInsight: 'previous day report',
+    })
+    const sameDayT1 = buildReport({
+      id: 4002,
+      date: '2026/06/05',
+      analysisStage: 't1-confirmed',
+      reportFormat: 'fixed-closing',
+      aiInsight: 'same day t1 report',
+    })
+    const sameDayOtherPortfolio = buildReport({
+      id: 4003,
+      date: '2026/06/05',
+      portfolioId: 'p2',
+      analysisStage: 't0-preliminary',
+      reportFormat: 'fixed-closing',
+      aiInsight: 'other portfolio report',
+    })
+    const sameDayOtherFormat = buildReport({
+      id: 4004,
+      date: '2026/06/05',
+      analysisStage: 't0-preliminary',
+      aiInsight: 'legacy ai report without fixed format',
+    })
+    const orphanSameScope = buildReport({
+      id: 4005,
+      date: '2026/06/05',
+      analysisStage: 't0-preliminary',
+      reportFormat: 'fixed-closing',
+      aiInsight: 'killed before index update',
+    })
+    const rerunReplacement = buildReport({
+      id: 4006,
+      date: '2026/06/05',
+      analysisStage: 't0-preliminary',
+      reportFormat: 'fixed-closing',
+      aiInsight: 'fresh rerun report',
+    })
+
+    // Seed protected reports + simulate a SIGKILL orphan (written directly without updating index).
+    await saveAnalysisHistoryReport(previousDay, options)
+    await writeAnalysisHistoryRecord(sameDayT1, null, null, options)
+    await writeAnalysisHistoryRecord(sameDayOtherPortfolio, null, null, options)
+    await writeAnalysisHistoryRecord(sameDayOtherFormat, null, null, options)
+    await writeAnalysisHistoryRecord(orphanSameScope, null, null, options)
+
+    await saveAnalysisHistoryReport(rerunReplacement, options)
+
+    // Same-date, same-portfolio, same-stage, same-format orphan is reclaimed.
+    expect(
+      await readAnalysisHistoryRecord(orphanSameScope.date, orphanSameScope.id, options)
+    ).toBeNull()
+    // New report is saved and indexed.
+    expect(
+      await readAnalysisHistoryRecord(rerunReplacement.date, rerunReplacement.id, options)
+    ).toMatchObject({ id: 4006 })
+    expect((await readAnalysisHistoryIndex(options)).map((item) => item.id)).toEqual([4006, 4001])
+
+    // Every other report (other day, other stage, other portfolio, other format) stays intact.
+    expect(
+      await readAnalysisHistoryRecord(previousDay.date, previousDay.id, options)
+    ).toMatchObject({ id: 4001 })
+    expect(
+      await readAnalysisHistoryRecord(sameDayT1.date, sameDayT1.id, options)
+    ).toMatchObject({ id: 4002 })
+    expect(
+      await readAnalysisHistoryRecord(
+        sameDayOtherPortfolio.date,
+        sameDayOtherPortfolio.id,
+        options
+      )
+    ).toMatchObject({ id: 4003 })
+    expect(
+      await readAnalysisHistoryRecord(sameDayOtherFormat.date, sameDayOtherFormat.id, options)
+    ).toMatchObject({ id: 4004 })
+  })
+
+  it('PD-101 S4: ensureAnalysisHistoryReportIndexed heals an unindexed report and no-ops when already indexed', async () => {
+    const options = buildRemoteSafeOptions()
+    const report = buildReport({
+      id: 4101,
+      date: '2026/06/05',
+      analysisStage: 't0-preliminary',
+      reportFormat: 'fixed-closing',
+    })
+    await writeAnalysisHistoryRecord(report, null, null, options)
+
+    expect(await ensureAnalysisHistoryReportIndexed(report, options)).toBe(true)
+    expect((await readAnalysisHistoryIndex(options)).map((item) => item.id)).toEqual([4101])
+
+    expect(await ensureAnalysisHistoryReportIndexed(report, options)).toBe(false)
   })
 
   it('removes deleted same-date reports from the history index', async () => {

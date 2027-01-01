@@ -22,6 +22,15 @@ function normalizeAnalysisHistoryStage(stage) {
   return normalized || 'legacy'
 }
 
+function normalizeAnalysisHistoryPortfolioId(portfolioId) {
+  const normalized = String(portfolioId || '').trim()
+  return normalized || 'me'
+}
+
+function normalizeAnalysisHistoryFormat(reportFormat) {
+  return String(reportFormat || '').trim()
+}
+
 function normalizeAnalysisHistoryId(id) {
   return String(id ?? '').trim()
 }
@@ -794,8 +803,97 @@ export async function deleteStoredAnalysisHistoryReport(report, options = {}) {
   )
 }
 
+async function cleanupOrphanAnalysisHistoryReports(report, indexedReports = [], options = {}) {
+  const date = normalizeAnalysisHistoryDateKey(report?.date || report?.marketDate)
+  const incomingId = normalizeAnalysisHistoryId(report?.id)
+  if (!date || !incomingId) return []
+
+  const incomingKey = getAnalysisHistoryKey(report)
+  const incomingPortfolioId = normalizeAnalysisHistoryPortfolioId(report?.portfolioId)
+  const incomingStage = normalizeAnalysisHistoryStage(report?.analysisStage)
+  const incomingFormat = normalizeAnalysisHistoryFormat(report?.reportFormat)
+  const slashPrefix = `${ANALYSIS_HISTORY_PREFIX}${date}-`
+  const hyphenPrefix = `${ANALYSIS_HISTORY_PREFIX}${date.replace(/\//g, '-')}-`
+
+  const indexedKeys = new Set([incomingKey])
+  for (const item of Array.isArray(indexedReports) ? indexedReports : []) {
+    if (!item?.date || !normalizeAnalysisHistoryId(item?.id)) continue
+    indexedKeys.add(getAnalysisHistoryKey(item))
+  }
+
+  let items
+  try {
+    items = await listAnalysisHistoryObjects(ANALYSIS_HISTORY_PREFIX, options)
+  } catch (error) {
+    options?.logger?.warn?.(
+      '[analysis-history] orphan cleanup skipped: failed to list objects:',
+      error
+    )
+    return []
+  }
+
+  const candidateKeys = (Array.isArray(items) ? items : [])
+    .map((item) => String(item?.key || '').trim())
+    .filter(
+      (key) =>
+        key &&
+        (key.startsWith(slashPrefix) || key.startsWith(hyphenPrefix)) &&
+        !indexedKeys.has(key)
+    )
+
+  if (candidateKeys.length === 0) return []
+
+  const deletedKeys = []
+  for (const key of candidateKeys) {
+    let candidate
+    try {
+      candidate = await readAnalysisHistoryObject(key, options)
+    } catch (error) {
+      options?.logger?.warn?.(
+        `[analysis-history] orphan cleanup skipped unreadable candidate ${key}:`,
+        error
+      )
+      continue
+    }
+    if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) continue
+    const candidateId = normalizeAnalysisHistoryId(candidate.id)
+    if (!candidateId || candidateId === incomingId) continue
+    if (normalizeAnalysisHistoryDateKey(candidate.date || candidate.marketDate) !== date) continue
+    if (normalizeAnalysisHistoryPortfolioId(candidate.portfolioId) !== incomingPortfolioId) continue
+    if (normalizeAnalysisHistoryStage(candidate.analysisStage) !== incomingStage) continue
+    if (normalizeAnalysisHistoryFormat(candidate.reportFormat) !== incomingFormat) continue
+
+    try {
+      const result = await deleteAnalysisHistoryObject(key, options)
+      assertAnalysisHistoryObjectDeleteSucceeded(candidate, result, options)
+      deletedKeys.push(key)
+    } catch (error) {
+      options?.logger?.warn?.(
+        `[analysis-history] orphan cleanup failed to delete ${key}:`,
+        error
+      )
+    }
+  }
+
+  return deletedKeys
+}
+
+export async function ensureAnalysisHistoryReportIndexed(report, options = {}) {
+  if (!report || typeof report !== 'object') return false
+  const targetKey = getAnalysisHistoryRecordKey(report)
+  const current = await readAnalysisHistoryIndexWithVersion(options)
+  const currentReports = Array.isArray(current?.payload) ? current.payload : []
+  if (currentReports.some((item) => getAnalysisHistoryRecordKey(item) === targetKey)) {
+    return false
+  }
+  const indexedReports = await updateAnalysisHistoryIndex(report, options)
+  await cleanupOrphanAnalysisHistoryReports(report, indexedReports, options)
+  return true
+}
+
 export async function saveAnalysisHistoryReport(report, options = {}) {
   await deleteSupersededAnalysisHistoryReports(report, options)
   await writeAnalysisHistoryRecord(report, null, null, options)
-  await updateAnalysisHistoryIndex(report, options)
+  const indexedReports = await updateAnalysisHistoryIndex(report, options)
+  await cleanupOrphanAnalysisHistoryReports(report, indexedReports, options)
 }

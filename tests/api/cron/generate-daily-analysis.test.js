@@ -1207,6 +1207,85 @@ describe('api/cron/generate-daily-analysis', () => {
     expect(writeLastSuccessImpl).not.toHaveBeenCalled()
   })
 
+  it('PD-101 S3: unblocks immediately when running marker belongs to a dead local pid, and writes pid+hostname', async () => {
+    const os = await import('node:os')
+    const { generateDailyAnalyses } = await import('../../../api/cron/generate-daily-analysis.js')
+    const loadActivePortfolioIdsFn = vi.fn(async () => ['me'])
+    const loadHistory = vi.fn(async () => [])
+    const loadFixedData = vi.fn(async () => ({ ok: false, failureCode: 'close_prices_missing' }))
+    const readLastSuccessImpl = vi.fn(async () => ({
+      job: 'generate-daily-analysis',
+      lastSuccessAt: '2026-06-04T06:30:00.000Z',
+      lastAttemptAt: '2026-06-05T06:29:00.000Z',
+      lastAttemptStatus: 'running',
+      attemptedAt: '2026-06-05T06:29:00.000Z',
+      pid: 99999999,
+      hostname: os.hostname(),
+    }))
+    const writeLastSuccessImpl = vi.fn(async () => undefined)
+
+    const summary = await generateDailyAnalyses({
+      now: RUN_AT_1430_TPE,
+      token: 'blob-token',
+      mode: 'fixed',
+      isTradingDay: () => true,
+      loadActivePortfolioIdsFn,
+      loadHistory,
+      loadFixedData,
+      readLastSuccessImpl,
+      writeLastSuccessImpl,
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    })
+
+    expect(summary.reasons).not.toHaveProperty('concurrent_run_detected')
+    expect(loadActivePortfolioIdsFn).toHaveBeenCalled()
+    expect(writeLastSuccessImpl).toHaveBeenCalledWith(
+      'generate-daily-analysis',
+      null,
+      expect.objectContaining({
+        lastAttemptStatus: 'running',
+        pid: process.pid,
+        hostname: os.hostname(),
+      }),
+      expect.any(Object)
+    )
+  })
+
+  it('PD-101 S3: still blocks with concurrent_run_detected when running marker has live local pid or another host within 10m', async () => {
+    const os = await import('node:os')
+    const { generateDailyAnalyses } = await import('../../../api/cron/generate-daily-analysis.js')
+
+    for (const markerIdentity of [
+      { pid: process.pid, hostname: os.hostname() },
+      { pid: 99999999, hostname: 'other-host.invalid' },
+    ]) {
+      const loadActivePortfolioIdsFn = vi.fn()
+      const readLastSuccessImpl = vi.fn(async () => ({
+        job: 'generate-daily-analysis',
+        lastSuccessAt: '2026-06-04T06:30:00.000Z',
+        lastAttemptAt: '2026-06-05T06:29:00.000Z',
+        lastAttemptStatus: 'running',
+        attemptedAt: '2026-06-05T06:29:00.000Z',
+        ...markerIdentity,
+      }))
+      const writeLastSuccessImpl = vi.fn()
+
+      const summary = await generateDailyAnalyses({
+        now: RUN_AT_1430_TPE,
+        token: 'blob-token',
+        isTradingDay: () => true,
+        loadActivePortfolioIdsFn,
+        readLastSuccessImpl,
+        writeLastSuccessImpl,
+        logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      })
+
+      expect(summary.reasons).toMatchObject({ concurrent_run_detected: 1 })
+      expect(loadActivePortfolioIdsFn).not.toHaveBeenCalled()
+      expect(writeLastSuccessImpl).not.toHaveBeenCalled()
+    }
+  })
+
   it('skips with stale_snapshot when snapshot >24h old', async () => {
     const { generateDailyAnalyses } = await import('../../../api/cron/generate-daily-analysis.js')
     const staleUploadedAt = new Date(RUN_AT_1430_TPE.getTime() - 25 * 60 * 60 * 1000).toISOString()

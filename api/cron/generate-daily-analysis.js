@@ -1,7 +1,9 @@
 // @ts-check
+import os from 'node:os'
 import { readTargetEligibility } from '../../src/lib/targetEligibility.js'
 import { buildInternalAuthHeaders } from '../_lib/auth-middleware.js'
 import { getPrivateBlobToken } from '../_lib/blob-tokens.js'
+import { isLockStale } from '../_lib/cron-lock.js'
 import { withUpstreamTimeout } from '../_lib/upstream-timeout.js'
 import { PORTFOLIO_STATE_FIELD_SPECS } from '../_lib/daily-snapshot.js'
 import { readLastSuccess, writeLastSuccess } from '../_lib/last-success-store.js'
@@ -2056,6 +2058,23 @@ function isConcurrentRunActive(marker = null, now = new Date()) {
 
   const nowMs = new Date(now).getTime()
   if (!Number.isFinite(nowMs)) return false
+
+  const hasPid = typeof marker.pid === 'number' && Number.isInteger(marker.pid) && marker.pid > 0
+  const hostname = typeof marker.hostname === 'string' ? marker.hostname.trim() : ''
+  if (hasPid && hostname) {
+    return !isLockStale(
+      {
+        pid: marker.pid,
+        hostname,
+        acquiredAt: attemptMs,
+        expiresAt: attemptMs + CONCURRENT_RUN_WINDOW_MS,
+        token: '',
+        name: CRON_JOB,
+      },
+      nowMs
+    )
+  }
+
   return attemptMs > nowMs - CONCURRENT_RUN_WINDOW_MS
 }
 
@@ -2078,6 +2097,8 @@ async function writeDailyAnalysisAttemptMarker({
   previousMarker = null,
   token,
   now = new Date(),
+  pid = process.pid,
+  hostname = os.hostname(),
   writeLastSuccessImpl = writeLastSuccess,
   logger = console,
 } = {}) {
@@ -2088,6 +2109,8 @@ async function writeDailyAnalysisAttemptMarker({
     lastAttemptAt: attemptedAt,
     lastAttemptStatus: 'running',
     attemptedAt,
+    pid,
+    hostname,
     expectedCadence: 'weekday-daily',
   }
   try {

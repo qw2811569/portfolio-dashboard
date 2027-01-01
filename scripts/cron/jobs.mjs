@@ -469,7 +469,8 @@ export async function executeJob(job, ctx) {
       return (await runBenchmarkLaneVerification({ now, scheduled: true, telegramEnv, logger })).ok
     }
     case 'chips-correctness-gate': {
-      const { runChipsCorrectnessCron } = await import('../chips-correctness-cron.mjs')
+      const { isChipsCorrectnessGateComplete, runChipsCorrectnessCron } =
+        await import('../chips-correctness-cron.mjs')
       const result = await runChipsCorrectnessCron({
         now,
         deps: { logger },
@@ -477,7 +478,7 @@ export async function executeJob(job, ctx) {
         mutationDryRun: true,
         outputDir: path.join(root, 'chips-correctness'),
       })
-      return result.ran && result.status !== 'degraded'
+      return isChipsCorrectnessGateComplete(result)
     }
     case 'collect-corporate-action-preannouncements': {
       const { runCollectCorporateActionPreannouncements } =

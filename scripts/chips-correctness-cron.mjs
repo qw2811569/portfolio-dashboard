@@ -71,6 +71,17 @@ const NOTHING_TO_CHECK_REASONS = new Set([
   'no_evaluated_deltas',
 ])
 
+/**
+ * Single completion predicate shared by `runChipsCorrectnessCron` (success/failure
+ * marker) and `scripts/cron/jobs.mjs` (`executeJob` exit code). Closed-market skips
+ * are handled separately before this check.
+ *
+ * @param {{ ran?: boolean, status?: string } | null | undefined} report
+ */
+export function isChipsCorrectnessGateComplete(report) {
+  return Boolean(report?.ran && report?.status !== 'degraded')
+}
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 async function atomicWriteFile(file, content) {
@@ -651,20 +662,18 @@ export async function runChipsCorrectnessCron(options = {}) {
       reconcileEnabled,
       reconcileStats,
     }
-    const hasReconcileCandidates =
-      reconcileStats && typeof reconcileStats.candidateCodes === 'number'
-        ? reconcileStats.candidateCodes > 0
-        : Object.values(newest?.holdings || {}).some(
-            (rec) => Number.isFinite(rec?.inst) || Number.isFinite(rec?.margin)
-          )
     const reconcileUnchecked =
       reconcileEnabled &&
-      (Boolean(reconcileStats?.error) ||
-        (hasReconcileCandidates && (gate.reconcile?.checkedCount ?? 0) === 0))
+      (Boolean(reconcileStats?.error) || (gate.reconcile?.checkedCount ?? 0) === 0)
+    const reconcileFailureReason = reconcileStats?.error
+      ? 'reconcile_failed'
+      : reconcileStats?.candidateCodes === 0
+        ? 'reconcile_no_candidates'
+        : 'reconcile_zero_checked'
     const degradedTag = NOTHING_TO_CHECK_REASONS.has(gate.mutation.reason)
       ? ` reportStatus=degraded(${gate.mutation.reason})`
       : reconcileUnchecked
-        ? ` reportStatus=degraded(${reconcileStats?.error ? 'reconcile_failed' : 'reconcile_zero_checked'})`
+        ? ` reportStatus=degraded(${reconcileFailureReason})`
         : ''
     logger.info?.(
       `[chips-correctness] ran=${report.ran} dryRun=${dryRun} reconcileDryRun=${reconcileDryRun} realMutations=${report.realMutationCount} ` +
@@ -688,34 +697,33 @@ export async function runChipsCorrectnessCron(options = {}) {
       logger.warn?.(
         `[chips-correctness] newest snapshot ${newestSnapshotDate} left nothing to check (${gate.mutation.reason})`
       )
-      await writeArtifact(report)
-      await markFailure(
-        Object.assign(new Error(`chips newest snapshot unusable: ${gate.mutation.reason}`), { report })
-      )
-      return report
-    }
-
-    if (reconcileUnchecked) {
+    } else if (reconcileUnchecked) {
       report.status = 'degraded'
-      const reason = reconcileStats?.error ? 'reconcile_failed' : 'reconcile_zero_checked'
       logger.warn?.(
-        `[chips-correctness] FinMind cross-source reconcile checked 0 stocks (${reason})`
+        `[chips-correctness] FinMind cross-source reconcile checked 0 stocks (${reconcileFailureReason})`
       )
-      await writeArtifact(report)
-      await markFailure(
-        Object.assign(
-          new Error(
-            reconcileStats?.error
-              ? `chips FinMind reconcile failed: ${reconcileStats.error}`
-              : 'chips FinMind reconcile checked 0 stocks'
-          ),
-          { reason, report }
-        )
-      )
-      return report
     }
 
     await writeArtifact(report)
+
+    if (!isChipsCorrectnessGateComplete(report)) {
+      let reason = report.skipReason || 'gate_incomplete'
+      let message = `chips correctness gate incomplete: ${reason}`
+      if (NOTHING_TO_CHECK_REASONS.has(gate.mutation.reason)) {
+        reason = gate.mutation.reason
+        message = `chips newest snapshot unusable: ${gate.mutation.reason}`
+      } else if (reconcileUnchecked) {
+        reason = reconcileFailureReason
+        message = reconcileStats?.error
+          ? `chips FinMind reconcile failed: ${reconcileStats.error}`
+          : 'chips FinMind reconcile checked 0 stocks'
+      } else if (report.status === 'degraded') {
+        reason = 'baseline_degraded'
+        message = 'chips baseline reads degraded'
+      }
+      await markFailure(Object.assign(new Error(message), { reason, report }))
+      return report
+    }
 
     await markSuccess()
     return report

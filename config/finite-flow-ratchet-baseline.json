@@ -5,8 +5,8 @@
     "directories": ["src", "api"],
     "rule": "codebase-rules/no-isfinite-number-coercion"
   },
-  "total": 218,
-  "fileCount": 91,
+  "total": 213,
+  "fileCount": 89,
   "flows": [
     {
       "file": "api/_lib/ai-provider.js",
@@ -550,12 +550,6 @@
     },
     {
       "file": "api/finmind.js",
-      "sourceAnchor": "const number = Number(normalized)",
-      "guardAnchor": "Number.isFinite(number)",
-      "count": 1
-    },
-    {
-      "file": "api/finmind.js",
       "sourceAnchor": "const publishHour = Number(publishWindow.hour)",
       "guardAnchor": "!Number.isFinite(publishHour) && !Number.isFinite(publishMinute)",
       "count": 1
@@ -720,12 +714,6 @@
       "file": "api/twse-institutional.js",
       "sourceAnchor": "const number = Number(normalized)",
       "guardAnchor": "Number.isFinite(number)",
-      "count": 1
-    },
-    {
-      "file": "src/components/chips/ChipsPanel.jsx",
-      "sourceAnchor": "const n = Number(value)",
-      "guardAnchor": "Number.isFinite(n) && n >= 0",
       "count": 1
     },
     {
@@ -1125,18 +1113,6 @@
       "count": 1
     },
     {
-      "file": "src/lib/holdingsFilters.js",
-      "sourceAnchor": "const cost = Number(holding?.cost ?? dossier?.position?.cost)",
-      "guardAnchor": "Number.isFinite(cost) && cost > 0",
-      "count": 1
-    },
-    {
-      "file": "src/lib/holdingsFilters.js",
-      "sourceAnchor": "const explicitStopLoss = Number(dossier?.thesis?.stopLoss ?? holding?.stopLoss)",
-      "guardAnchor": "Number.isFinite(explicitStopLoss) && explicitStopLoss > 0",
-      "count": 1
-    },
-    {
       "file": "src/lib/marketQuoteFallback.js",
       "sourceAnchor": "const parsed = Number(value)",
       "guardAnchor": "Number.isFinite(parsed) && parsed > 0",
@@ -1194,12 +1170,6 @@
       "file": "src/lib/promptBudget.js",
       "sourceAnchor": "const budget = Number(maxChars)",
       "guardAnchor": "!Number.isFinite(budget) || budget <= 0",
-      "count": 1
-    },
-    {
-      "file": "src/lib/promptBudget.js",
-      "sourceAnchor": "const budget = Number(maxChars)",
-      "guardAnchor": "Number.isFinite(budget) && budget > 0",
       "count": 1
     },
     {

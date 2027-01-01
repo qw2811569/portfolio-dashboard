@@ -27,7 +27,7 @@ describe('PD-98 wiring canary: Rule 1 calculateHoldingMarketValue', () => {
       return {
         ...actual,
         calculateHoldingMarketValue: vi.fn((price, qty) => {
-          if (Number(price) === 200) return 20000
+          if (price === 200) return 20000
           return SENTINEL
         }),
       }

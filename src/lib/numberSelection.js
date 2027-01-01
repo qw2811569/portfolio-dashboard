@@ -12,19 +12,19 @@
  * the NaN/Infinity cases — all centralized once.
  */
 
-import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
+import { toNullableNumber } from './numericUtils.js'
 
 /**
- * Walk a priority array and return the first finite value (including `0`, supporting formatted
- * thousand-separator strings such as `"1,080"`). Use for fields where zero is a legitimate display
- * value (cost, current price, quantity, etc).
+ * Walk a priority array and return the first finite value (including `0`).
+ * Use for fields where zero is a legitimate display value (cost, current
+ * price, quantity, etc).
  *
  * @param {Array<unknown>} values
  * @returns {number | null}
  */
 export function firstFiniteNumber(values) {
   for (const value of values) {
-    const number = parseFormattedNumber(value)
+    const number = toNullableNumber(value)
     if (number != null) return number
   }
   return null

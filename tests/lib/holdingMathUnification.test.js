@@ -62,6 +62,7 @@ import {
   normalizeHoldingMetrics,
 } from '../../src/lib/holdings.js'
 import { formatSignedMoney, summarizeHoldingsGlance } from '../../src/lib/holdingsGlanceMetrics.js'
+import { firstFiniteNumber } from '../../src/lib/numberSelection.js'
 import { roundDecimal } from '../../src/lib/numericUtils.js'
 import { buildResearchDossiers, buildResearchStocks } from '../../src/lib/researchRuntime.js'
 import { previewTradeApply } from '../../src/lib/tradeApply.js'
@@ -203,21 +204,23 @@ describe('PD-98 Rule 1: holding market value canonicalization', () => {
   })
 
   it('Major 1 remaining callers: HoldingDetailPane, buildAnalysisDossiers, buildConcentrationRiskContext, researchRuntime, holdingsStore handle "1,080" and warrants', () => {
-    // HoldingDetailPane parses "1,080" and delegates all 5 calculations
+    // HoldingDetailPane parses "1,080" for position inputs while global firstFiniteNumber stays on toNullableNumber
+    expect(firstFiniteNumber(['1e3', 200])).toBe(1000)
+    expect(firstFiniteNumber(['1,080', 200])).toBe(200)
     const drawer = resolveDrawerPositionMetrics(
       {
         position: {
           code: '2330',
           qty: '1,080',
-          cost: '10',
-          price: '12',
-          dayQuote: { current: true, price: '12' },
+          cost: '1,000',
+          price: '1,200',
+          dayQuote: { current: true, price: '1,200' },
         },
       },
-      25920
+      '2,592,000'
     )
-    expect(drawer.marketValue).toBe(12960)
-    expect(drawer.pnl).toBe(2160)
+    expect(drawer.marketValue).toBe(1296000)
+    expect(drawer.pnl).toBe(216000)
     expect(drawer.pnlPct).toBeCloseTo(20, 6)
     expect(drawer.weightPct).toBeCloseTo(50, 6)
 

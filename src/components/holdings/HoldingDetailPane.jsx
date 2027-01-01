@@ -28,7 +28,11 @@ import {
   buildShareholdingFlow,
 } from '../../lib/holdingDetailDossier.js'
 import { firstFiniteNumber } from '../../lib/numberSelection.js'
-import { roundForSignedDisplay, toNullableNumber } from '../../lib/numericUtils.js'
+import {
+  parseFormattedNumber,
+  roundForSignedDisplay,
+  toNullableNumber,
+} from '../../lib/numericUtils.js'
 import { INSTITUTIONAL_WINDOW_DAYS } from '../../lib/institutionalUnits.js'
 import { sanitizeHref } from '../../lib/safeHref.js'
 import { isMissingPriceLike } from '../../lib/holdingDisplayMetrics.js'
@@ -188,6 +192,22 @@ const ERROR_SHAREHOLDING_COPY = '外資持股沒讀到，關掉再開一次會�
 const EMPTY_SHAREHOLDING_COPY = '這一檔沒有外資持股資料'
 const EMPTY_VALUATION_COPY =
   '估值資料尚待券商更新（衍生性商品或冷門標的常見），目前暫無券商目標 / PER 分位 / 殖利率可呈現。'
+
+/**
+ * Walk a priority array of holding position inputs (qty/cost/price/value) and return the first
+ * finite value, accepting thousand-separator strings such as `"1,080"`. Non-holding financial and
+ * institutional fields stay on `firstFiniteNumber` (`toNullableNumber`).
+ *
+ * @param {Array<unknown>} values
+ * @returns {number | null}
+ */
+function firstFormattedPositionNumber(values) {
+  for (const value of values) {
+    const number = parseFormattedNumber(value)
+    if (number != null) return number
+  }
+  return null
+}
 
 // Phase 6.4 R5: the shared first-value selectors live in numberSelection.js so
 // HoldingsTable and this drawer keep the same zero-sentinel-skip semantics.
@@ -431,7 +451,8 @@ function resolveDrawerEffectivePrice(detail, freshValuation = null) {
         )
       : null
 
-  const dayQuotePrice = dayQuote?.current === true ? firstFiniteNumber([dayQuote.price]) : null
+  const dayQuotePrice =
+    dayQuote?.current === true ? firstFormattedPositionNumber([dayQuote.price]) : null
   const dayQuoteAsOf =
     dayQuotePrice != null && dayQuotePrice > 0
       ? normalizeTradingDayKey(
@@ -439,7 +460,7 @@ function resolveDrawerEffectivePrice(detail, freshValuation = null) {
         )
       : null
 
-  const storedPositionPrice = firstFiniteNumber([
+  const storedPositionPrice = firstFormattedPositionNumber([
     position.price,
     position.currentPrice,
     position.lastPrice,
@@ -483,8 +504,8 @@ function resolveDrawerEffectivePrice(detail, freshValuation = null) {
 
 export function resolveDrawerPositionMetrics(detail, portfolioTotalValue, freshValuation = null) {
   const position = detail?.position || {}
-  const quantity = firstFiniteNumber([position.qty, position.shares, position.quantity])
-  const cost = firstFiniteNumber([position.cost, position.avgCost, position.averageCost])
+  const quantity = firstFormattedPositionNumber([position.qty, position.shares, position.quantity])
+  const cost = firstFormattedPositionNumber([position.cost, position.avgCost, position.averageCost])
   const effectivePrice = resolveDrawerEffectivePrice(detail, freshValuation)
   const { price } = effectivePrice
   // C1 (ROOT-A consumer honesty): a missing-price holding is normalized to
@@ -503,7 +524,7 @@ export function resolveDrawerPositionMetrics(detail, portfolioTotalValue, freshV
       weightPct: null,
     }
   }
-  const rawPositionPrice = firstFiniteNumber([
+  const rawPositionPrice = firstFormattedPositionNumber([
     position.price,
     position.currentPrice,
     position.lastPrice,
@@ -515,17 +536,17 @@ export function resolveDrawerPositionMetrics(detail, portfolioTotalValue, freshV
   const costBasis =
     quantity != null && cost != null
       ? calculateHoldingCostBasis(cost, quantity)
-      : firstFiniteNumber([position.totalCost, position.costBasis, position.bookValue])
+      : firstFormattedPositionNumber([position.totalCost, position.costBasis, position.bookValue])
   const computedMarketValue = quantity != null ? calculateHoldingMarketValue(price, quantity) : null
   const marketValue = priceOverridden
     ? (computedMarketValue ??
-      firstFiniteNumber([
+      firstFormattedPositionNumber([
         position.value,
         position.marketValue,
         position.market,
         position.totalValue,
       ]))
-    : firstFiniteNumber([
+    : firstFormattedPositionNumber([
         position.value,
         position.marketValue,
         position.market,
@@ -550,7 +571,7 @@ export function resolveDrawerPositionMetrics(detail, portfolioTotalValue, freshV
         position.retPct,
         computedPnlPct,
       ])
-  const totalValue = firstFiniteNumber([
+  const totalValue = firstFormattedPositionNumber([
     portfolioTotalValue,
     detail?.portfolioTotalValue,
     position.portfolioTotalValue,

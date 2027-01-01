@@ -617,7 +617,12 @@ export function previewTradeApply({
   const missingBuyTaxCount = normalizedTrades.filter((trade) => isBuyTradeMissingTax(trade)).length
   const beforeByCode = new Map(before.map((holding) => [normalizeCodeKey(holding?.code), holding]))
   const afterByCode = new Map(after.map((holding) => [normalizeCodeKey(holding?.code), holding]))
-  const codes = Array.from(new Set([...beforeByCode.keys(), ...afterByCode.keys()])).sort()
+  const tradedCodes = new Set(
+    normalizedTrades.map((trade) => normalizeCodeKey(trade?.code)).filter(Boolean)
+  )
+  const codes = aggregateOnly
+    ? Array.from(tradedCodes).sort()
+    : Array.from(new Set([...beforeByCode.keys(), ...afterByCode.keys()])).sort()
 
   return {
     before,

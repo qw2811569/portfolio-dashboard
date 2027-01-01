@@ -2512,5 +2512,65 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
       renderDailyPrint(legacyPayload)
       expect(document.querySelector('.industry-header .sum strong')?.textContent).toBe('+12')
     })
+
+    it('Fix-10 Major 1: computes rollCallGroupTotals from changes when holdings is empty, and keeps empty-both state unchanged', () => {
+      seedDomWithThemes()
+      const payload = normalizeDailyPrintPayload({
+        dailyReport: {
+          id: 'fix10-m1-empty-holdings',
+          date: '2026/12/23',
+          time: '18:30',
+          analysisStage: 't1-confirmed',
+          totalTodayPnl: 30,
+          pricedTodayPnlCount: 2,
+          missingTodayPnlCount: 0,
+          aiInsight: '摘要',
+          changes: [
+            { code: '2330', name: '台積電', todayPnl: 20, changePct: 2 },
+            { code: '2317', name: '鴻海', todayPnl: 10, changePct: 1 },
+          ],
+        },
+        holdings: [],
+        isPastArchiveExport: false,
+        viewMode: 'retail',
+      })
+      expect(payload.rollCallGroupTotals.other).toBe(30)
+
+      renderDailyPrint(payload)
+      expect(document.querySelector('[data-print-bind="kpi-today-pnl"]')?.textContent).toBe('+30')
+      const detailPnls = Array.from(document.querySelectorAll('.industry-row .contri')).map((el) =>
+        el.textContent?.trim()
+      )
+      expect(detailPnls).toContain('+20')
+      expect(detailPnls).toContain('+10')
+      expect(document.querySelector('.industry-header .sum strong')?.textContent).toBe('+30')
+
+      // Empty holdings AND empty changes stays unchanged (all-null totals + empty roll-call state)
+      seedDomWithThemes()
+      const emptyBothPayload = normalizeDailyPrintPayload({
+        dailyReport: {
+          id: 'fix10-m1-empty-both',
+          date: '2026/12/23',
+          time: '18:30',
+          analysisStage: 't1-confirmed',
+          totalTodayPnl: null,
+          aiInsight: '摘要',
+          changes: [],
+        },
+        holdings: [],
+        isPastArchiveExport: false,
+        viewMode: 'retail',
+      })
+      expect(emptyBothPayload.rollCallGroupTotals).toEqual({
+        ai_semi: null,
+        semi_downstream: null,
+        finance: null,
+        other: null,
+      })
+      renderDailyPrint(emptyBothPayload)
+      expect(document.querySelector('[data-print-list="roll-call-rows"]')?.textContent).toContain(
+        '今日無持倉異動可列入成績單'
+      )
+    })
   })
 })

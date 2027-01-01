@@ -752,6 +752,38 @@ export function buildRollCallGroupTotals(rollCallRows) {
 }
 
 /**
+ * Mirror the renderer's `payload.changes` fallback when `rollCallRows` is empty so
+ * `rollCallGroupTotals` always sums the exact same row source the P7 detail table renders.
+ *
+ * @param {Array<Record<string, any>>} safeChanges
+ * @param {Array<Record<string, any>>} enrichedChanges
+ * @param {number | null} totalTodayPnl
+ * @returns {Array<Record<string, any>>}
+ */
+function buildChangeRollCallRowsForTotals(safeChanges, enrichedChanges, totalTodayPnl) {
+  const baseRows = safeChanges
+    .map((change, idx) => {
+      const code = String(change?.code || '').trim()
+      if (!code) return null
+      const industry = firstNonEmptyString([enrichedChanges[idx]?.industry, '其他']) || '其他'
+      const todayPnl = toNullableNumber(change?.todayPnl)
+      const exactTodayPnl = resolveRowExactTodayPnl(change, { storedTodayPnl: todayPnl })
+      return {
+        code,
+        industry,
+        industryGroup: rollCallIndustryGroup(industry),
+        todayPnl,
+        exactTodayPnl,
+      }
+    })
+    .filter((row) => row !== null)
+  const storedRowsTotal = sumExactTodayPnl(baseRows.map((row) => row.todayPnl)).total
+  return totalTodayPnl != null && storedRowsTotal != null && totalTodayPnl === storedRowsTotal
+    ? baseRows.map((row) => ({ ...row, exactTodayPnl: row.todayPnl }))
+    : baseRows
+}
+
+/**
  * @param {Array<Record<string, any>> | null | undefined} rollCallRows
  * @param {Record<string, any> | null | undefined} dailyReport
  * @returns {Array<DailyPrintThemeSection>}
@@ -1414,7 +1446,11 @@ export function normalizeDailyPrintPayload(ctx) {
   const industryAllocation = hideWeights
     ? rawIndustryAllocation.map((row) => ({ ...row, weightPct: null }))
     : rawIndustryAllocation
-  const rollCallGroupTotals = isCompressed ? {} : buildRollCallGroupTotals(rollCallRows)
+  const rollCallTotalsSource =
+    rollCallRows.length > 0
+      ? rollCallRows
+      : buildChangeRollCallRowsForTotals(safeChanges, enrichedChanges, totalTodayPnl)
+  const rollCallGroupTotals = isCompressed ? {} : buildRollCallGroupTotals(rollCallTotalsSource)
   const themeSections = isCompressed ? [] : buildThemeSections(rollCallRows, r)
   return {
     schemaVersion: PRINT_PAYLOAD_SCHEMA_VERSION,

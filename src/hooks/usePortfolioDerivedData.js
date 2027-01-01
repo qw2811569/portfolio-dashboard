@@ -1406,6 +1406,19 @@ export function usePortfolioDerivedData({
       )
       const useLiveState = appViewMode === PORTFOLIO_VIEW_MODE && portfolioId === activePortfolioId
       const holdingsValue = useLiveState ? H : projection.holdings
+      const rawHoldingsSource = useLiveState
+        ? Array.isArray(holdings)
+          ? holdings
+          : H
+        : Array.isArray(projection.holdings)
+          ? projection.holdings
+          : []
+      const rawUnreadableQtyCodes = rawHoldingsSource
+        .filter(
+          (item) => item && typeof item === 'object' && parseFormattedNumber(item.qty) == null
+        )
+        .map((item) => item.code)
+        .filter(Boolean)
       const eventsValue = useLiveState ? currentNewsEvents : projection.newsEvents
       const notesValue = useLiveState ? portfolioNotes : projection.notes
 
@@ -1414,6 +1427,7 @@ export function usePortfolioDerivedData({
           Array.isArray(holdingsValue) ? holdingsValue : projection.holdings,
           marketPriceCache?.prices
         ),
+        rawUnreadableQtyCodes,
         newsEvents: normalizeNewsEvents(
           Array.isArray(eventsValue) ? eventsValue : projection.newsEvents
         ),
@@ -1439,6 +1453,7 @@ export function usePortfolioDerivedData({
       return {
         ...portfolio,
         holdings: snapshot.holdings,
+        rawUnreadableQtyCodes: snapshot.rawUnreadableQtyCodes,
         newsEvents: snapshot.newsEvents,
         notes: snapshot.notes,
         pendingEvents,
@@ -1478,6 +1493,7 @@ export function usePortfolioDerivedData({
     appViewMode,
     PORTFOLIO_VIEW_MODE,
     activePortfolioId,
+    holdings,
     H,
     currentNewsEvents,
     portfolioNotes,
@@ -1616,39 +1632,56 @@ export function usePortfolioDerivedData({
     overviewPortfolios.forEach((portfolio) => {
       if (isAggregateOnlyOverviewPortfolio(portfolio)) return
       const leftOut = new Set((portfolio.unpricedHoldings || []).map((item) => item.code))
+      const unreadableQty = new Set(portfolio.rawUnreadableQtyCodes || [])
       ;(portfolio.holdings || []).forEach((item) => {
         const existing = byCode.get(item.code) || {
           code: item.code,
           name: item.name,
-          totalValue: 0,
+          totalValue: null,
           missingPriceCount: 0,
+          invalidQtyCount: 0,
           hasIncompleteMetrics: false,
           portfolios: [],
         }
+        const hasUnreadableQty =
+          unreadableQty.has(item.code) || parseFormattedNumber(item.qty) == null
         const metric = getHoldingDisplayMetric(
           leftOut.has(item.code) ? { ...item, integrityIssue: 'missing-price' } : item
         )
-        const holdingValue = metric.value
-        const holdingPnl = metric.pnl
-        if (metric.hasMissingPrice) {
+        const qtyNum = hasUnreadableQty ? null : parseFormattedNumber(item.qty)
+        const holdingValue = hasUnreadableQty ? null : metric.value
+        const holdingPnl = hasUnreadableQty ? null : metric.pnl
+        if (hasUnreadableQty) {
+          existing.invalidQtyCount += 1
+          existing.hasIncompleteMetrics = true
+        } else if (metric.hasMissingPrice) {
           existing.missingPriceCount += 1
           existing.hasIncompleteMetrics = true
         }
-        existing.totalValue += holdingValue ?? 0
+        if (holdingValue != null) {
+          existing.totalValue = (existing.totalValue ?? 0) + holdingValue
+        }
         existing.portfolios.push({
           id: portfolio.id,
           name: portfolio.name,
-          qty: parseFormattedNumber(item.qty),
+          qty: qtyNum,
           value: holdingValue,
           pnl: holdingPnl,
           hasMissingPrice: metric.hasMissingPrice,
+          hasInvalidQty: hasUnreadableQty,
         })
         byCode.set(item.code, existing)
       })
     })
     return Array.from(byCode.values())
       .filter((item) => item.portfolios.length > 1)
-      .sort((a, b) => b.portfolios.length - a.portfolios.length || b.totalValue - a.totalValue)
+      .sort((a, b) => {
+        const countDiff = b.portfolios.length - a.portfolios.length
+        if (countDiff !== 0) return countDiff
+        const leftVal = a.totalValue ?? -Infinity
+        const rightVal = b.totalValue ?? -Infinity
+        return rightVal === leftVal ? 0 : rightVal - leftVal
+      })
   }, [overviewPortfolios])
 
   const overviewPendingItems = useMemo(

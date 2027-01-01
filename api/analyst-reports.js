@@ -802,6 +802,15 @@ function normalizeTargetDetails(item, insight) {
   }
 }
 
+export const ALL_TARGET_SOURCES_FAILED_CODE = 'ALL_TARGET_SOURCES_FAILED'
+
+export function hasHealthyRssSource(rssSourceHealth) {
+  if (!rssSourceHealth || rssSourceHealth.status !== 'fetched') return false
+  const sources = Array.isArray(rssSourceHealth.sources) ? rssSourceHealth.sources : []
+  const failed = Array.isArray(rssSourceHealth.failed) ? rssSourceHealth.failed : []
+  return sources.length > 0 && failed.length < sources.length
+}
+
 // `options` is not reachable from the HTTP body (the handler and the VM worker pass `input` only); tests use
 // `rssSources` to replay retired feeds through the real fetch path.
 export async function runAnalystReportsPipeline(input = {}, { rssSources = null } = {}) {
@@ -875,6 +884,23 @@ export async function runAnalystReportsPipeline(input = {}, { rssSources = null 
     cnyesPayload = await collectCnyesReports(stock)
   } catch {
     cnyesPayload = null
+  }
+
+  const rssSourceHealth = rssPayload
+    ? rssPayload.rssSourceHealth
+    : { status: 'skipped', sources: [], failed: [] }
+  const geminiSucceeded = Boolean(geminiPayload)
+  const rssSucceeded = hasHealthyRssSource(rssSourceHealth)
+  const cmoneySucceeded = Boolean(cmoneyPayload)
+  const cnyesSucceeded = Boolean(
+    cnyesPayload && (cnyesPayload.aggregate || cnyesPayload.reason === 'no_target_data')
+  )
+  if (!geminiSucceeded && !rssSucceeded && !cmoneySucceeded && !cnyesSucceeded) {
+    const error = new Error(`[analyst-reports] ${stock.code} all target-price sources failed`)
+    error.code = ALL_TARGET_SOURCES_FAILED_CODE
+    error.status = 503
+    error.rssSourceHealth = rssSourceHealth
+    throw error
   }
 
   const rssTargets = (rssPayload?.items || []).filter(
@@ -991,9 +1017,7 @@ export async function runAnalystReportsPipeline(input = {}, { rssSources = null 
   // and the aggregate branches spread other payloads, so RSS health cannot ride inside either (#1066).
   return {
     ...payload,
-    rssSourceHealth: rssPayload
-      ? rssPayload.rssSourceHealth
-      : { status: 'skipped', sources: [], failed: [] },
+    rssSourceHealth,
   }
 }
 
@@ -1279,6 +1303,15 @@ async function handler(req, res) {
     res.setHeader('x-target-price-count', String(payload.targetPriceCount || 0))
     return res.status(200).json(normalizeAnalystTargetItems(payload))
   } catch (err) {
+    if (err?.code === ALL_TARGET_SOURCES_FAILED_CODE) {
+      return res.status(503).json({
+        ok: false,
+        code: err.code,
+        error: '公開報告索引抓取失敗',
+        detail: err.message,
+        rssSourceHealth: err.rssSourceHealth,
+      })
+    }
     return res.status(500).json({ error: '公開報告索引抓取失敗', detail: err.message })
   }
 }

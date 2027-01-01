@@ -1,7 +1,7 @@
 // @ts-check
 import { buildAnalysisDossiers, buildDailyChanges } from './dailyAnalysisRuntime.js'
 import { calculateHoldingMarketValue } from './holdingMath.js'
-import { parseFormattedNumber } from './numericUtils.js'
+import { parseFormattedNumber, roundDecimal } from './numericUtils.js'
 import { normalizeUntrustedPromptSlices } from './promptInjectionGuard.js'
 
 /**
@@ -64,7 +64,7 @@ export function buildStressTestSnapshot({
   // null when NOTHING is priced (all-missing) so the prompt's unknown-total guard fires;
   // missingPriceCount lets the prompt disclose a partial total ("另有 N 檔缺價未納入") rather than
   // labelling the priced subset as the full 總市值.
-  const totalValue = pricedLegCount > 0 ? Math.round(totalValueSum) : null
+  const totalValue = pricedLegCount > 0 ? roundDecimal(totalValueSum, 0) : null
 
   return {
     changes,

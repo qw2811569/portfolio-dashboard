@@ -23,7 +23,7 @@ import {
   resolveRowExactTodayPnl,
   withTodayPnlCoverage,
 } from './dailyPnlAggregate.js'
-import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber, roundDecimal, toNullableNumber } from './numericUtils.js'
 
 /**
  * Daily print payload bridge · v2 handoff §3.7.
@@ -741,8 +741,7 @@ export function buildRollCallGroupTotals(rollCallRows, changes, holdings = null)
       THEME_SECTION_GROUPS.map((group) => {
         const bucket = totals.get(group.id)
         if (!bucket || bucket.count === 0) return [group.id, null]
-        const rounded = Math.round(bucket.sum)
-        return [group.id, rounded === 0 ? 0 : rounded]
+        return [group.id, roundDecimal(bucket.sum, 0)]
       })
     )
   )
@@ -813,9 +812,7 @@ export function buildThemeSections(rollCallRows, dailyReport, holdings = null) {
     }
     const { missingPriceCount, missingQtyCount, missingPrevCloseCount, missingOtherCount } =
       countRollCallMissingReasons(holdings)
-    const roundedContribution = Math.round(groupContributionSum)
-    const groupContribution =
-      pricedTodayCount > 0 ? (roundedContribution === 0 ? 0 : roundedContribution) : null
+    const groupContribution = pricedTodayCount > 0 ? roundDecimal(groupContributionSum, 0) : null
     const missingTodayPnlCount =
       missingPriceCount + missingQtyCount + missingPrevCloseCount + missingOtherCount
     const groupReturnPct = computeThemeReturnPct(holdings)
@@ -981,11 +978,10 @@ export function buildIndustryAllocation(holdings, changes, portfolioTotal) {
   return Array.from(buckets.values())
     .map((row) => {
       const value = row.pricedCount > 0 || row.count === 0 ? row.value : null
-      const roundedTodayPnl = Math.round(row.todayPnl)
       return {
         ...row,
         value,
-        todayPnl: row.todayPnlCount > 0 ? (roundedTodayPnl === 0 ? 0 : roundedTodayPnl) : null,
+        todayPnl: row.todayPnlCount > 0 ? roundDecimal(row.todayPnl, 0) : null,
         weightPct: safeTotal > 0 && value != null ? (value / safeTotal) * 100 : null,
       }
     })

@@ -23,7 +23,7 @@ import {
   renderFixedMarketNotePlainText,
   summarizeFixedMarketNote,
 } from './fixedMarketNote.js'
-import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber, roundDecimal, toNullableNumber } from './numericUtils.js'
 
 export const FIXED_DAILY_REPORT_FORMAT = 'fixed'
 export const FIXED_NO_PREDICTION_COPY = '這份沒有預測'
@@ -225,8 +225,7 @@ export function buildFixedClosingChanges(holdings, closePrices, closeDate) {
     const previousClose = close != null && change != null ? close - change : null
     const changePct = calculateChangePctFromPriceAndChange(close, change)
     const rawTodayPnl = change != null ? calculateHoldingDayPnl(change, qty) : null
-    const roundedTodayPnl = rawTodayPnl == null ? null : Math.round(rawTodayPnl)
-    const todayPnl = roundedTodayPnl === 0 ? 0 : roundedTodayPnl
+    const todayPnl = rawTodayPnl == null ? null : roundDecimal(rawTodayPnl, 0)
     return {
       code,
       name,

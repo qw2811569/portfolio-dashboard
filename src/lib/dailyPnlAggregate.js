@@ -1,6 +1,6 @@
 // @ts-check
 import { calculateHoldingDayPnl, isCashHolding } from './dayValuation.js'
-import { parseFormattedNumber, parseNonNegativeCount } from './numericUtils.js'
+import { parseFormattedNumber, parseNonNegativeCount, roundDecimal } from './numericUtils.js'
 
 const MISSING_QUOTE_NOTE_SUFFIX = '檔今日無報價，未計入'
 const UNKNOWN_COVERAGE_NOTE = '沒存幾檔沒報價'
@@ -108,13 +108,10 @@ export function summarizeTodayPnlCoverage(
     pricedTodayPnlCount += 1
   }
 
-  const roundedSubtotal = Math.round(subtotal)
   return {
     totalTodayPnl:
       pricedTodayPnlCount > 0
-        ? roundedSubtotal === 0
-          ? 0
-          : roundedSubtotal
+        ? roundDecimal(subtotal, 0)
         : missingTodayPnlCount > 0
           ? null
           : 0,

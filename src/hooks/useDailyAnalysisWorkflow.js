@@ -21,6 +21,7 @@ import {
 } from '../lib/holdingMath.js'
 import {
   parseFormattedNumber,
+  roundDecimal,
   roundForSignedDisplay,
   toNullableNumber,
 } from '../lib/numericUtils.js'
@@ -452,14 +453,12 @@ export function mergeDailyQuoteIntoHolding(holding, marketPrice, resolveHoldingP
   const price = parseFormattedNumber(marketPrice.price) ?? resolveHoldingPrice(holding)
   const qty = parseFormattedNumber(holding.qty) ?? 0
   const cost = parseFormattedNumber(holding.cost)
-  const newValue = Math.round(calculateHoldingMarketValue(price, qty))
+  const newValue = roundDecimal(calculateHoldingMarketValue(price, qty), 0) ?? 0
   const rawPnl = cost == null ? null : calculateHoldingUnrealizedPnl(price, qty, cost)
-  const roundedPnl = rawPnl == null ? null : Math.round(rawPnl)
-  const newPnl = roundedPnl === 0 ? 0 : roundedPnl
+  const newPnl = rawPnl == null ? null : roundDecimal(rawPnl, 0)
   const rawPct =
     cost != null && cost > 0 ? calculateHoldingReturnPct(price, qty > 0 ? qty : 1, cost) : null
-  const roundedPct = rawPct == null ? null : Math.round(rawPct * 100) / 100
-  const newPct = roundedPct === 0 ? 0 : roundedPct
+  const newPct = rawPct == null ? null : roundDecimal(rawPct, 2)
   return {
     ...holding,
     price,

@@ -6,7 +6,7 @@ import {
   recordUnsavedHoldingsTradeBatch,
   requestImmediateHoldingsCloudSave,
 } from './holdingsSync.js'
-import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber, roundDecimal, toNullableNumber } from './numericUtils.js'
 import { isHostSyncedPortfolio, readMeLists } from './portfolioListsLocal.js'
 import {
   EMPTY_PORTFOLIO_LISTS,
@@ -471,8 +471,8 @@ function withSaleResult(rows, trade, exactAverageCost) {
   if (averageCost == null) return { ...rest, realized: null, realizedNote: 'cost-unknown' }
   return {
     ...rest,
-    realized: Math.round(rest.qty * (rest.price - averageCost) * 100) / 100,
-    realizedCost: Math.round(averageCost * 10000) / 10000,
+    realized: roundDecimal(rest.qty * (rest.price - averageCost), 2),
+    realizedCost: roundDecimal(averageCost, 4),
   }
 }
 
@@ -481,7 +481,7 @@ function summarizeSaleResults(trades) {
   const known = sales.filter((trade) => trade.realized != null)
   const total = known.reduce((sum, trade) => sum + trade.realized, 0)
   return {
-    realizedPnl: sales.length > 0 && known.length === 0 ? null : Math.round(total * 100) / 100,
+    realizedPnl: sales.length > 0 && known.length === 0 ? null : roundDecimal(total, 2),
     realizedUnknownCount: sales.length - known.length,
   }
 }

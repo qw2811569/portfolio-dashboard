@@ -21,7 +21,7 @@ import {
   normalizeTradingDayKey,
   todayStorageDate,
 } from './datetime.js'
-import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber, roundDecimal, toNullableNumber } from './numericUtils.js'
 
 function validTimestamp(value) {
   return typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : ''
@@ -494,7 +494,7 @@ export function summarizeDayValuation(rows) {
       invalidQtyHoldings: invalidQtyRows,
       isFullyCovered:
         quotableCount > 0 && todayCount === quotableCount && invalidQtyRows.length === 0,
-      todayTotalPnl: hasToday ? (Math.round(todayPnl) === 0 ? 0 : Math.round(todayPnl)) : null,
+      todayTotalPnl: hasToday ? roundDecimal(todayPnl, 0) : null,
       todayRetPct: hasToday && priorCloseValue > 0 ? (todayPnl / priorCloseValue) * 100 : null,
       todayTopContributor: topContributor,
       todayTopDrag: topDrag,

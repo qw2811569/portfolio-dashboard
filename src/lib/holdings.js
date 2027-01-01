@@ -16,7 +16,7 @@ import {
 // runtime (never at module-eval time) and depends solely on numericUtils — do NOT make it reference
 // any holdings.js export or the load-time TDZ will silently break this import.
 import { isInvalidQtyLike, isMissingPriceLike } from './holdingDisplayMetrics.js'
-import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber, roundDecimal, toNullableNumber } from './numericUtils.js'
 
 // ── Price resolution ─────────────────────────────────────────────────────
 
@@ -179,7 +179,7 @@ export function normalizeHoldingMetrics(item, overridePrice = null) {
     return {
       ...item,
       price,
-      value: Math.round(value),
+      value: roundDecimal(value, 0),
       pnl: null,
       pct: null,
     }
@@ -190,12 +190,12 @@ export function normalizeHoldingMetrics(item, overridePrice = null) {
   return {
     ...item,
     price,
-    value: Math.round(value),
-    pnl: pnl == null ? null : Math.round(pnl),
+    value: roundDecimal(value, 0),
+    pnl: pnl == null ? null : roundDecimal(pnl, 0),
     // SWEEP-44: preserve a null return (zero/missing cost basis — undefined, not 0). Rounding
     // `null` here would silently coerce it back to 0 (Math.round(null*100)/100 === 0) and re-
     // fabricate a +0.00% breakeven for a gifted/pure-profit holding.
-    pct: pct == null ? null : Math.round(pct * 100) / 100,
+    pct: pct == null ? null : roundDecimal(pct, 2),
   }
 }
 
@@ -309,7 +309,7 @@ function inferHoldingTypeFromTrade(trade = {}) {
 }
 
 function roundMoney(value) {
-  return Math.round(value * 10000) / 10000
+  return roundDecimal(value, 4) ?? 0
 }
 
 function normalizeCodeKey(code) {

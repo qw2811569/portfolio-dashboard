@@ -14,7 +14,12 @@ import { sanitizeTargetFinancialEvidence } from './targetConsensus.js'
 // @arch-decisions: 2026-04-11-staged-daily-analysis · 2026-05-13-daily-analysis-state-contract · 2026-05-29-row-kind-required · 2026-05-20-conviction-tier-three-state-contract
 // HIGH-RISK SURFACE: this file builds blind/main/fallback prompts (L1838, L1874, L2018), parses STOCK_SIGNALS, and assigns rowKind. Changing prompt shape, structured block order, or fallback row generation directly toggles READY vs PARTIAL state and which rows users see as "AI 結論" vs "補資料中". Read decisions before any prompt/parser change.
 import { applyAccuracyGatePrompt } from './accuracyGate.js'
-import { parseFormattedNumber, roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
+import {
+  parseFormattedNumber,
+  roundDecimal,
+  roundForSignedDisplay,
+  toNullableNumber,
+} from './numericUtils.js'
 import { formatCompactNumber, formatFinancialMagnitude } from './financialMagnitude.js'
 import { calendarDaysBetween, formatTaipeiClockHHMM } from './datetime.js'
 import {
@@ -457,18 +462,14 @@ export function buildDailyChanges({
       const cost = parseFormattedNumber(holding.cost)
       const hasMissingCost = !invalidQty && qty > 0 && cost == null
       const rawTodayPnl = invalidQty || change == null ? null : calculateHoldingDayPnl(change, qty)
-      const roundedTodayPnl = rawTodayPnl == null ? null : Math.round(rawTodayPnl)
       const rawLiveTotalPnl =
         invalidQty || hasMissingCost || usableMarketPrice == null
           ? null
           : calculateHoldingUnrealizedPnl(usableMarketPrice, qty, cost)
-      const roundedLiveTotalPnl = rawLiveTotalPnl == null ? null : Math.round(rawLiveTotalPnl)
       const rawLiveTotalPct =
         invalidQty || usableMarketPrice == null
           ? null
           : calculateHoldingReturnPct(usableMarketPrice, qty, cost)
-      const roundedLiveTotalPct =
-        rawLiveTotalPct == null ? null : Math.round(rawLiveTotalPct * 100) / 100
       return {
         code: holding.code,
         name: holding.name,
@@ -484,14 +485,14 @@ export function buildDailyChanges({
         cost: holding.cost,
         qty: holding.qty,
         ...(invalidQty ? { integrityIssue: 'invalid-qty' } : {}),
-        todayPnl: roundedTodayPnl === 0 ? 0 : roundedTodayPnl,
+        todayPnl: rawTodayPnl == null ? null : roundDecimal(rawTodayPnl, 0),
         totalPnl:
           invalidQty || hasMissingCost
             ? null
             : usableMarketPrice != null
-              ? roundedLiveTotalPnl === 0
-                ? 0
-                : roundedLiveTotalPnl
+              ? rawLiveTotalPnl == null
+                ? null
+                : roundDecimal(rawLiveTotalPnl, 0)
               : getHoldingUnrealizedPnl(holding),
         // SWEEP-44 (zero/missing cost-basis): delegate to canonical calculateHoldingReturnPct.
         // An EMPTY position (qty<=0, fully sold) has a legitimate 0 return. A HELD position (qty>0)
@@ -499,9 +500,9 @@ export function buildDailyChanges({
         totalPct: invalidQty
           ? null
           : usableMarketPrice != null
-            ? roundedLiveTotalPct === 0
-              ? 0
-              : roundedLiveTotalPct
+            ? rawLiveTotalPct == null
+              ? null
+              : roundDecimal(rawLiveTotalPct, 2)
             : !(qty > 0)
               ? 0
               : !(cost != null && cost > 0)
@@ -629,7 +630,7 @@ export function buildAnalysisDossiers({ changes = [], dossierByCode = new Map() 
           value:
             invalidQty || missingPrice
               ? null
-              : Math.round(calculateHoldingMarketValue(positionPrice, positionQty)),
+              : roundDecimal(calculateHoldingMarketValue(positionPrice, positionQty), 0),
           pnl: invalidQty || missingPrice || missingCost ? null : change.totalPnl,
           pct: invalidQty || missingPrice || missingCost ? null : change.totalPct,
         },

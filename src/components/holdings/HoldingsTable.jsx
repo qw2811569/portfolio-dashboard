@@ -28,6 +28,7 @@ import {
   isInvalidQtyLike,
   isMissingPriceLike,
 } from '../../lib/holdingDisplayMetrics.js'
+import { roundReturnPctForThreshold } from '../../lib/holdingMath.js'
 import { hasDayQuote } from '../../lib/dayValuation.js'
 import { formatAsOfMonthDay, formatStalePriceSuffix } from '../../lib/asOfPresentation.js'
 import { normalizeTradingDayKey } from '../../lib/datetime.js'
@@ -168,7 +169,9 @@ function getHoldingSignalTag(holding = {}, { allQuotesStale = false } = {}) {
   if (level === 'triggered') return '停損'
   if (level === 'near' || level === 'watch') return '驗證'
   if (pct == null || !Number.isFinite(pct)) return ''
-  if (pct >= 12) return '順風'
+  const thresholdPct =
+    getHoldingDisplayMetric(holding).thresholdPct ?? roundReturnPctForThreshold(pct)
+  if (thresholdPct != null && thresholdPct >= 12) return '順風'
   return ''
 }
 

@@ -222,7 +222,7 @@ describe('PD-101 S1: daily-snapshot real run-cron crash/rerun & source-failure h
     ).toBe(true)
   }, 30_000)
 
-  it('SIGKILL mid-run at exact write count then rerun, and running twice same day, match baseline tree', async () => {
+  it('[原本就對、不能弄壞] SIGKILL mid-run at exact write count then rerun, and running twice same day, match baseline tree', async () => {
     const baseline = createSeededRoot()
     const writeLogFile = path.join(baseline.base, 'writes.jsonl')
     const baselineRun = await runCronChild({
@@ -259,6 +259,7 @@ describe('PD-101 S1: daily-snapshot real run-cron crash/rerun & source-failure h
     })
     expect(run1.signal).toBe('SIGKILL')
     expect(run1.killInfo?.writeCount).toBe(checkpointWrite.writeCount)
+    expect(run1.killInfo?.rel).toBe(`snapshot/localStorage-checkpoint/${FIXED_DAY}.json`)
 
     const run2 = await runCronChild({
       job: 'daily-snapshot',

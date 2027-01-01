@@ -151,7 +151,7 @@ describe('PD-101 S2: collect-close real run-cron SIGKILL after close write & rer
     expect(snapshotDataTree(killed.dataRoot)).toEqual(baselineTree)
   }, 30_000)
 
-  it('real price change after close-price seal still triggers sealed_conflict without overwriting first-sealed file', async () => {
+  it('[原本就對、不能弄壞] real price change after close-price seal still triggers sealed_conflict without overwriting first-sealed file', async () => {
     const scenario = await createSeededRoot()
     const writeLogFile = path.join(scenario.base, 'writes.jsonl')
     const probe = await createSeededRoot()
@@ -200,7 +200,7 @@ describe('PD-101 S2: collect-close real run-cron SIGKILL after close write & rer
     })
   }, 30_000)
 
-  it('source failure then recovery converges to baseline tree', async () => {
+  it('[原本就對、不能弄壞] source failure then recovery converges to baseline tree', async () => {
     const baseline = await createSeededRoot()
     expect(
       (

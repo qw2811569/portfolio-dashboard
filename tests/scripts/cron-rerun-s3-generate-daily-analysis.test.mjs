@@ -168,7 +168,7 @@ describe('PD-101 S3: generate-daily-analysis dead-PID running marker recovery vi
     ).toEqual(baselineTree)
   }, 30_000)
 
-  it('still blocks within 10 minutes for a live local pid and for legacy markers without pid/hostname', async () => {
+  it('[原本就對、不能弄壞] still blocks within 10 minutes for a live local pid and for legacy markers without pid/hostname', async () => {
     // 1. Real live local process holding the running marker.
     const liveRoot = await createSeededRoot()
     const sleeper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], {
@@ -230,7 +230,7 @@ describe('PD-101 S3: generate-daily-analysis dead-PID running marker recovery vi
     expect(legacyExpired.code).toBe(0)
   }, 30_000)
 
-  it('source failure (missing close-price) then recovery converges to baseline tree', async () => {
+  it('[原本就對、不能弄壞] source failure (missing close-price) then recovery converges to baseline tree', async () => {
     const baseline = await createSeededRoot({ includeClosePrice: true })
     expect(
       (

@@ -44,7 +44,10 @@ export async function runCronChild({
 }) {
   const signalFile =
     killAfterWrite > 0
-      ? path.join(path.dirname(dataRoot), `kill-signal-${Date.now()}-${Math.random().toString(36).slice(2)}.json`)
+      ? path.join(
+          path.dirname(dataRoot),
+          `kill-signal-${Date.now()}-${Math.random().toString(36).slice(2)}.json`
+        )
       : ''
 
   const child = spawn(process.execPath, [WORKER_PATH, job], {
@@ -122,6 +125,8 @@ export function readWriteLog(writeLogFile) {
     .map((line) => JSON.parse(line))
 }
 
+// Narrow mask: only genuine timestamps and run-time identifiers.
+// Never mask `id`, `sizeBytes`, `fixedContentFingerprint`, or static file checksums.
 const TIMESTAMP_KEYS = new Set([
   'finishedAt',
   'generatedAt',
@@ -138,28 +143,43 @@ const TIMESTAMP_KEYS = new Set([
   'writtenAt',
   'at',
   'ts',
-  'runId',
   'time',
-  'id',
-  'checksum',
-  'manifestChecksum',
-  'sizeBytes',
-  'fixedContentFingerprint',
+  'runId',
   'requestStartedAt',
   'requestFinishedAt',
-  'rowBindingHash',
   'updatedAt',
 ])
 
-function stripVolatileValue(value, key = '') {
-  if (TIMESTAMP_KEYS.has(key)) return '<VOLATILE>'
+const TIMESTAMP_EMBEDDED_MANIFEST_PATH_RE =
+  /^snapshot\/(?:localStorage-checkpoint|benchmark)\/\d{4}-\d{2}-\d{2}\.json$/
+const ANALYSIS_HISTORY_FILE_RE = /^(analysis-history__\d{4}__\d{2}__\d{2}-)(\d+)\.json$/
+
+function stripVolatileValue(value, key = '', { reportIdAliases = null } = {}) {
+  if (TIMESTAMP_KEYS.has(key)) return '<TIMESTAMP>'
+  if (key === 'manifestChecksum' && typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)) {
+    return '<MANIFEST_SHA256>'
+  }
+  if (key === 'id' && reportIdAliases && reportIdAliases.has(String(value))) {
+    return reportIdAliases.get(String(value))
+  }
   if (Array.isArray(value)) {
-    return value.map((item) => stripVolatileValue(item))
+    return value.map((item) => stripVolatileValue(item, '', { reportIdAliases }))
   }
   if (value && typeof value === 'object') {
     const out = {}
+    const isVolatileManifestFile =
+      typeof value.pathname === 'string' && TIMESTAMP_EMBEDDED_MANIFEST_PATH_RE.test(value.pathname)
     for (const k of Object.keys(value).sort()) {
-      out[k] = stripVolatileValue(value[k], k)
+      if (
+        k === 'checksum' &&
+        isVolatileManifestFile &&
+        typeof value[k] === 'string' &&
+        /^[0-9a-f]{64}$/.test(value[k])
+      ) {
+        out[k] = '<TIME_DEPENDENT_SHA256>'
+      } else {
+        out[k] = stripVolatileValue(value[k], k, { reportIdAliases })
+      }
     }
     return out
   }
@@ -167,15 +187,18 @@ function stripVolatileValue(value, key = '') {
 }
 
 /**
- * Snapshot all non-lock, non-tmp files under `dataRoot` into a sorted map of
- * relativePath -> normalized content (with timestamps/runIds masked).
+ * Snapshot all non-lock, non-tmp files under `dataRoot` into `{ fileCount, files }`.
+ * When `normalizeAnalysisHistoryKeys` is true, verifies every analysis-history
+ * filename's `<id>` matches the payload `id` AND every indexed entry matches a
+ * real file id, then maps each distinct file to a unique slot (`#0`, `#1`, …)
+ * so duplicate files can never collide or hide behind normalization.
  */
 export function snapshotDataTree(
   dataRoot,
   { ignorePaths = [], normalizeAnalysisHistoryKeys = false } = {}
 ) {
   const ignoreSet = new Set(ignorePaths)
-  const tree = {}
+  const rawEntries = []
 
   function walk(dir) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -196,31 +219,79 @@ export function snapshotDataTree(
         continue
       }
       if (ignoreSet.has(rel)) continue
-
-      const mapKey = normalizeAnalysisHistoryKeys
-        ? rel.replace(
-            /^(analysis-history__\d{4}__\d{2}__\d{2}-)\d+(\.json)$/,
-            '$1<ID>$2'
-          )
-        : rel
-
-      const raw = readFileSync(full, 'utf8')
-      if (rel.endsWith('.json')) {
-        tree[mapKey] = stripVolatileValue(JSON.parse(raw))
-      } else if (rel.endsWith('.jsonl')) {
-        tree[mapKey] = raw
-          .trim()
-          .split('\n')
-          .filter(Boolean)
-          .map((line) => stripVolatileValue(JSON.parse(line)))
-      } else if (rel.endsWith('.txt')) {
-        tree[mapKey] = '<TEXT_TIMESTAMP>'
-      } else {
-        tree[mapKey] = raw
-      }
+      rawEntries.push({ rel, full })
     }
   }
 
   walk(dataRoot)
-  return Object.fromEntries(Object.keys(tree).sort().map((key) => [key, tree[key]]))
+  rawEntries.sort((left, right) => left.rel.localeCompare(right.rel))
+
+  // Build deterministic unique aliases for generated analysis-history report IDs
+  // while asserting filename <-> payload <-> index consistency.
+  const reportIdAliases = normalizeAnalysisHistoryKeys ? new Map() : null
+  const fileKeyAliases = new Map()
+  const diskReportIds = new Set()
+
+  if (normalizeAnalysisHistoryKeys) {
+    const slotCountByPrefix = new Map()
+    for (const { rel, full } of rawEntries) {
+      const match = rel.match(ANALYSIS_HISTORY_FILE_RE)
+      if (!match) continue
+      const [, prefix, fileId] = match
+      const parsed = JSON.parse(readFileSync(full, 'utf8'))
+      if (String(parsed?.id) !== fileId) {
+        throw new Error(
+          `analysis-history filename id (${fileId}) does not match payload.id (${parsed?.id}) in ${rel}`
+        )
+      }
+      diskReportIds.add(fileId)
+      const slot = slotCountByPrefix.get(prefix) || 0
+      slotCountByPrefix.set(prefix, slot + 1)
+      const alias = `<REPORT_ID:${prefix}${slot}>`
+      reportIdAliases.set(fileId, alias)
+      fileKeyAliases.set(rel, `${prefix}#${slot}.json`)
+    }
+
+    const indexEntry = rawEntries.find((item) => item.rel === 'analysis-history-index.json')
+    if (indexEntry) {
+      const indexJson = JSON.parse(readFileSync(indexEntry.full, 'utf8'))
+      for (const report of Array.isArray(indexJson?.reports) ? indexJson.reports : []) {
+        const rid = String(report?.id ?? '').trim()
+        if (!rid || !diskReportIds.has(rid)) {
+          throw new Error(
+            `analysis-history-index.json references report id=${rid} without matching file on disk`
+          )
+        }
+      }
+    }
+  }
+
+  const files = {}
+  for (const { rel, full } of rawEntries) {
+    const mapKey = fileKeyAliases.get(rel) || rel
+    const raw = readFileSync(full, 'utf8')
+    if (rel.endsWith('.json')) {
+      files[mapKey] = stripVolatileValue(JSON.parse(raw), '', { reportIdAliases })
+    } else if (rel.endsWith('.jsonl')) {
+      files[mapKey] = raw
+        .trim()
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => stripVolatileValue(JSON.parse(line), '', { reportIdAliases }))
+    } else if (rel.endsWith('.txt')) {
+      files[mapKey] = '<TEXT_TIMESTAMP>'
+    } else {
+      files[mapKey] = raw
+    }
+  }
+
+  const sortedFiles = Object.fromEntries(
+    Object.keys(files)
+      .sort()
+      .map((key) => [key, files[key]])
+  )
+  return {
+    fileCount: rawEntries.length,
+    files: sortedFiles,
+  }
 }

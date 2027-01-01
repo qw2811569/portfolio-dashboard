@@ -5,6 +5,7 @@ import {
   resolveLatestAvailableClient,
 } from '../../src/lib/freshnessResult.js'
 import { resolveRuntimeDailyReportFreshness } from '../../src/lib/dailyReportRuntimeSelection.js'
+import { summarizeHoldingsGlance } from '../../src/lib/holdingsGlanceMetrics.js'
 import { resolveRouteMarketAsOf } from '../../src/hooks/useRouteMarketAsOf.js'
 
 function buildDataOnlyReport(date, changes = []) {
@@ -378,5 +379,105 @@ describe('lib/freshnessResult', () => {
     expect(result.data?.id).toBe('2026/07/17')
     expect(result.resolvedTradingDay).toBe('2026/07/17')
     expect(result.isFallback).toBe(false)
+  })
+
+  describe('PD-93 fix-3 · requireRowTodayPnl normalizes legacy fake-zero rows', () => {
+    it('returns no subtotal in summarizeHoldingsGlance for previous-day 20-row all fake-zero report without mutating', () => {
+      const holdings = Array.from({ length: 20 }, (_, i) => ({
+        code: String(2300 + i),
+        name: `測試股${i}`,
+        qty: 100,
+        price: 100,
+        cost: 90,
+      }))
+      const report = buildDataOnlyReport(
+        '2026/07/14',
+        holdings.map((h) => ({
+          code: h.code,
+          name: h.name,
+          price: 100,
+          change: null,
+          changePct: null,
+          todayPnl: 0,
+        }))
+      )
+      report.totalTodayPnl = 0
+      const before = structuredClone(report)
+
+      const result = resolveRuntimeDailyReportFreshness({
+        dailyReport: report,
+        history: [],
+        serverToday: '2026/07/15',
+        requireRowTodayPnl: true,
+      })
+      const summary = summarizeHoldingsGlance(holdings, result.data, 'today')
+
+      expect(summary).toMatchObject({
+        coveredCount: 0,
+        expectedCount: 20,
+        missingCount: 20,
+        hasAnyPnl: false,
+        netPnl: null,
+      })
+      expect(report).toEqual(before)
+    })
+
+    it('reports 15/20 coverage in summarizeHoldingsGlance for 15 priced + 5 legacy fake-zero rows', () => {
+      const holdings = Array.from({ length: 20 }, (_, i) => ({
+        code: String(2300 + i),
+        name: `測試股${i}`,
+        qty: 100,
+        price: 100,
+        cost: 90,
+      }))
+      const report = buildDataOnlyReport(
+        '2026/07/14',
+        holdings.map((h, i) =>
+          i < 15
+            ? { code: h.code, name: h.name, price: 100, change: 1, changePct: 1, todayPnl: 100 }
+            : { code: h.code, name: h.name, price: 100, change: null, changePct: null, todayPnl: 0 }
+        )
+      )
+      report.totalTodayPnl = 1500
+
+      const result = resolveRuntimeDailyReportFreshness({
+        dailyReport: report,
+        history: [],
+        serverToday: '2026/07/15',
+        requireRowTodayPnl: true,
+      })
+      const summary = summarizeHoldingsGlance(holdings, result.data, 'today')
+
+      expect(summary).toMatchObject({
+        coveredCount: 15,
+        expectedCount: 20,
+        missingCount: 5,
+        isFullyCovered: false,
+        hasAnyPnl: true,
+        netPnl: 1500,
+      })
+    })
+
+    it('returns the un-normalized report (same changes ref, no stamped counts) when requireRowTodayPnl is omitted', () => {
+      const report = {
+        ...buildDataOnlyReport('2026/07/14', [
+          { code: '2330', name: '台積電', price: 950, change: null, changePct: null, todayPnl: 0 },
+        ]),
+        canonical: false,
+        usable: true,
+        usableTier: 'data-only',
+      }
+      const result = resolveRuntimeDailyReportFreshness({
+        dailyReport: report,
+        history: [],
+        serverToday: '2026/07/15',
+        normalizeDailyReportEntry: (x) => x,
+      })
+      expect(result.data).toStrictEqual(report)
+      expect(result.data.changes).toBe(report.changes)
+      expect(result.data.pricedTodayPnlCount).toBeUndefined()
+      expect(result.data.missingTodayPnlCount).toBeUndefined()
+      expect(result.data.changes[0].todayPnl).toBe(0)
+    })
   })
 })

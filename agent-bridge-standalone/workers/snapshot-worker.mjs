@@ -16,6 +16,7 @@ import {
   DAILY_SNAPSHOT_SCHEMA_VERSION,
   DAILY_SNAPSHOT_STALE_AFTER_HOURS,
   DAILY_SNAPSHOT_TIMEZONE,
+  evaluateDailySnapshotRun,
   extractPortfolioStateFromBackup,
   formatDailySnapshotDate,
   getDailySnapshotDatedMarkerKey,
@@ -904,20 +905,23 @@ function buildSnapshotManifest({
       errorCode: errorCode || null,
     }))
 
-  // 假平線 review (2026-07-16, Codex blocker #2): a portfolio-snapshot failure used to be recorded
-  // in `canonicalPortfolioSnapshots.failed` while the manifest still said `complete` — one run,
-  // two contradictory truths. If the close-price authority is unreadable the portfolio lane writes
-  // nothing and marks snapshot-portfolios FAILED, so the manifest must not claim completeness.
+  // 假平線 review (2026-07-16, Codex blocker #2) + PD-101 S1: manifest status shares
+  // the single run-outcome predicate so benchmark/portfolio/artifact failures cannot
+  // produce a contradictory `complete` manifest.
   const portfolioSnapshotsFailed = Number(portfolioSnapshotResult?.failed) > 0
+  const manifestOutcome = evaluateDailySnapshotRun({
+    snapshotDate,
+    artifactFailures,
+    retentionFailures: retention?.failedPathnames || [],
+    portfolioSnapshotFailureCount: portfolioSnapshotsFailed ? 1 : 0,
+    benchmarkLane,
+  })
 
   return {
     schemaVersion: DAILY_SNAPSHOT_SCHEMA_VERSION,
     snapshotDate,
     generatedAt: new Date(now).toISOString(),
-    // Scope: only the portfolio lane gates this. Artifact write failures deliberately keep
-    // status:'complete' and report through `artifactFailures` + an error log ("degrades loudly") —
-    // that is a pre-existing contract and not this fix's business.
-    status: portfolioSnapshotsFailed ? 'degraded' : 'complete',
+    status: manifestOutcome.ok ? 'complete' : 'degraded',
     timeZone: DAILY_SNAPSHOT_TIMEZONE,
     source: 'vm-worker',
     staleAfterHours: DAILY_SNAPSHOT_STALE_AFTER_HOURS,
@@ -1512,37 +1516,53 @@ export async function runSnapshotWorker({
           benchmarkLane,
         })
 
-        const manifestText = JSON.stringify(manifest, null, 2)
-        const manifestResult = await putImpl(
-          getDailySnapshotManifestKey(bundle.snapshotDate),
-          manifestText,
-          {
+        const portfolioSnapshotFailures =
+          Number(manifest.canonicalPortfolioSnapshots?.failed) || 0
+        const outcome = evaluateDailySnapshotRun({
+          snapshotDate: bundle.snapshotDate,
+          artifactFailures: manifest.artifactFailures || [],
+          retentionFailures: retention.retentionFailures || [],
+          portfolioSnapshotFailureCount: portfolioSnapshotFailures,
+          benchmarkLane,
+        })
+
+        let manifestKey = null
+        let manifestUrl = null
+        let manifestChecksum = null
+        if (outcome.ok) {
+          const manifestText = JSON.stringify(manifest, null, 2)
+          manifestKey = getDailySnapshotManifestKey(bundle.snapshotDate)
+          const manifestResult = await putImpl(manifestKey, manifestText, {
             token,
             addRandomSuffix: false,
             allowOverwrite: true,
             access: 'private',
             contentType: 'application/json',
-          }
-        )
+          })
+          manifestUrl = manifestResult?.url || null
+          manifestChecksum = sha256Text(manifestText)
 
-        const markerText = `${new Date(now).toISOString()}\n`
-        await putImpl(getDailySnapshotDatedMarkerKey(bundle.snapshotDate), markerText, {
-          token,
-          addRandomSuffix: false,
-          allowOverwrite: true,
-          access: 'private',
-          contentType: 'text/plain; charset=utf-8',
-        })
+          const markerText = `${new Date(now).toISOString()}\n`
+          await putImpl(getDailySnapshotDatedMarkerKey(bundle.snapshotDate), markerText, {
+            token,
+            addRandomSuffix: false,
+            allowOverwrite: true,
+            access: 'private',
+            contentType: 'text/plain; charset=utf-8',
+          })
+        }
 
         return {
           bundle,
           writtenArtifacts,
           benchmarkLane,
+          outcome,
+          portfolioSnapshotFailures,
           manifest: {
             ...manifest,
-            manifestKey: getDailySnapshotManifestKey(bundle.snapshotDate),
-            manifestUrl: manifestResult?.url || null,
-            manifestChecksum: sha256Text(manifestText),
+            manifestKey,
+            manifestUrl,
+            manifestChecksum,
           },
           retention,
         }
@@ -1552,15 +1572,9 @@ export async function runSnapshotWorker({
 
     const artifactFailures = writtenRecords.manifest.artifactFailures || []
     const retentionFailures = writtenRecords.retention.retentionFailures || []
-    // 假平線 review (Codex blocker #2): the portfolio lane can fail (no close-price authority within
-    // the walk-back window) while every artifact write succeeds. Excluding it from runStatus/ok
-    // meant the run reported success while snapshot-portfolios was marked FAILED.
-    const portfolioSnapshotFailures =
-      Number(writtenRecords.manifest.canonicalPortfolioSnapshots?.failed) || 0
-    const runStatus =
-      artifactFailures.length > 0 || retentionFailures.length > 0 || portfolioSnapshotFailures > 0
-        ? 'degraded'
-        : 'success'
+    const portfolioSnapshotFailures = writtenRecords.portfolioSnapshotFailures
+    const outcome = writtenRecords.outcome
+    const runStatus = outcome.status
 
     await appendBlobJsonLine(
       getDailySnapshotLogKey(now),
@@ -1568,6 +1582,7 @@ export async function runSnapshotWorker({
         ts: new Date(now).toISOString(),
         snapshotDate: writtenRecords.bundle.snapshotDate,
         status: runStatus,
+        ...(outcome.ok ? {} : { reason: outcome.reason, reasons: outcome.reasons }),
         attempts: attemptState.count,
         fileCount: writtenRecords.manifest.counts.totalFiles,
         artifactFailureCount: artifactFailures.length,
@@ -1583,30 +1598,47 @@ export async function runSnapshotWorker({
       { token, getImpl, putImpl }
     )
 
-    await markCronSuccess(SNAPSHOT_JOB, {
-      token,
-      now,
-      expectedCadence: 'daily',
-      maxDayGap: 1,
-      access: 'private',
-      getImpl,
-      listImpl,
-      putImpl,
-      logger,
-    })
+    if (outcome.ok) {
+      await markCronSuccess(SNAPSHOT_JOB, {
+        token,
+        now,
+        expectedCadence: 'daily',
+        maxDayGap: 1,
+        access: 'private',
+        getImpl,
+        listImpl,
+        putImpl,
+        logger,
+      })
+    } else {
+      const failureError = Object.assign(
+        new Error(`daily-snapshot incomplete (${outcome.reasons.join(', ')})`),
+        { reason: outcome.reason }
+      )
+      await markCronFailure(SNAPSHOT_JOB, {
+        token,
+        now,
+        expectedCadence: 'daily',
+        maxDayGap: 1,
+        access: 'private',
+        getImpl,
+        listImpl,
+        putImpl,
+        logger,
+        error: failureError,
+      })
+    }
 
     logger.info?.(
-      runStatus === 'degraded'
-        ? `[snapshot-worker] completed ${writtenRecords.bundle.snapshotDate} (${writtenRecords.manifest.counts.totalFiles} files, ${artifactFailures.length} artifact failed, ${retentionFailures.length} retention failed, ${portfolioSnapshotFailures} portfolio failed)`
-        : `[snapshot-worker] completed ${writtenRecords.bundle.snapshotDate} (${writtenRecords.manifest.counts.totalFiles} files)`
+      outcome.ok
+        ? `[snapshot-worker] completed ${writtenRecords.bundle.snapshotDate} (${writtenRecords.manifest.counts.totalFiles} files)`
+        : `[snapshot-worker] failed ${writtenRecords.bundle.snapshotDate} (${outcome.reasons.join(', ')}; ${writtenRecords.manifest.counts.totalFiles} files, ${artifactFailures.length} artifact failed, ${retentionFailures.length} retention failed, ${portfolioSnapshotFailures} portfolio failed)`
     )
 
     return {
-      ok:
-        artifactFailures.length === 0 &&
-        retentionFailures.length === 0 &&
-        portfolioSnapshotFailures === 0,
+      ok: outcome.ok,
       status: runStatus,
+      ...(outcome.ok ? {} : { reason: outcome.reason, reasons: outcome.reasons }),
       portfolioSnapshotFailureCount: portfolioSnapshotFailures,
       portfolioSnapshotError: writtenRecords.manifest.portfolioSnapshotError || null,
       snapshotDate: writtenRecords.bundle.snapshotDate,

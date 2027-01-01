@@ -603,8 +603,10 @@ describe('snapshot-worker', () => {
 
     expect(result).toMatchObject({
       ok: false,
-      status: 'degraded',
+      status: 'failed',
+      reason: 'artifact_write_failed',
       snapshotDate: '2026-04-24',
+      manifestKey: null,
       artifactFailureCount: 1,
       artifactFailures: [
         expect.objectContaining({
@@ -645,43 +647,26 @@ describe('snapshot-worker', () => {
       totalValue: 950,
     })
     expect(writtenPathnames).toContain('last-success-snapshot-portfolios.json')
-    expect(writtenPathnames).toContain('snapshot/daily-manifest/2026-04-24.json')
-
-    const manifest = parseWrittenJson(writes, 'snapshot/daily-manifest/2026-04-24.json')
-    expect(manifest).toMatchObject({
-      status: 'complete',
-      counts: {
-        failedFiles: 1,
-      },
-      artifactFailures: [
-        expect.objectContaining({
-          pathname: 'snapshot/benchmark/2026-04-24.json',
-          status: 'failed',
-          errorCode: 'write_failed',
-        }),
-      ],
-      benchmarkLane: expect.objectContaining({ status: 'degraded', reason: 'write_failed' }),
-      canonicalPortfolioSnapshots: {
-        processed: 1,
-        succeeded: 1,
-        failed: 0,
-        portfolioIds: ['me'],
-      },
+    expect(writtenPathnames).toContain('snapshot/portfolio-state/2026-04-24/me/holdings.json')
+    expect(writtenPathnames).not.toContain('snapshot/daily-manifest/2026-04-24.json')
+    expect(writtenPathnames).not.toContain('last-success/daily-snapshot/2026-04-24.txt')
+    expect(parseWrittenJson(writes, 'last-success-daily-snapshot.json')).toMatchObject({
+      job: 'daily-snapshot',
+      lastAttemptStatus: 'failed',
+      reason: 'artifact_write_failed',
     })
-    expect(manifest.files).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          pathname: 'snapshot/benchmark/2026-04-24.json',
-          url: null,
-          writeStatus: 'failed',
-          writeFailed: true,
-          errorCode: 'write_failed',
-        }),
-      ])
-    )
+    const loggedLine = JSON.parse(appendLogLine.mock.calls.at(-1)?.[2] || '{}')
+    expect(loggedLine).toMatchObject({
+      snapshotDate: '2026-04-24',
+      status: 'failed',
+      reason: 'artifact_write_failed',
+      manifestKey: null,
+      artifactFailureCount: 1,
+      benchmarkLane: expect.objectContaining({ status: 'degraded', reason: 'write_failed' }),
+    })
   })
 
-  it('marks snapshot-portfolios FAILURE (not stale-green) when every canonical write fails, daily-snapshot stays ok', async () => {
+  it('marks both snapshot-portfolios and daily-snapshot FAILURE when every canonical portfolio write fails while preserving backups', async () => {
     tempRoot = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'snapshot-worker-'))
     process.env.STORAGE_PRIMARY_PORTFOLIO_SNAPSHOTS = 'gcs'
     const remoteFailure = new Error('GCS portfolio write unavailable')
@@ -714,19 +699,21 @@ describe('snapshot-worker', () => {
       logger,
     })
 
-    // 假平線 review (2026-07-16, Codex blocker #2): ok:true here was the split truth — the run
-    // reported success while every portfolio snapshot failed. The portfolio lane now degrades the
-    // run result. Lane isolation is intact: the daily-snapshot marker still advances (asserted
-    // below), so the backup/manifest tree is not punished for a pricing outage.
+    // PD-101 S1: daily-snapshot shares one outcome predicate with jobs.mjs. When canonical
+    // portfolio snapshots fail, already-written backups stay on disk, but daily-snapshot
+    // marks failed (preserving prior lastSuccessAt) and omits manifest and dated marker.
     expect(result).toMatchObject({
       ok: false,
-      status: 'degraded',
+      status: 'failed',
+      reason: 'portfolio_snapshot_failed',
       portfolioSnapshotFailureCount: 1,
       snapshotDate: '2026-04-24',
+      manifestKey: null,
     })
     const writtenPathnames = writes.map(([pathname]) => pathname)
     expect(writtenPathnames).toContain('snapshot/portfolio-state/2026-04-24/me/holdings.json')
-    expect(writtenPathnames).toContain('snapshot/daily-manifest/2026-04-24.json')
+    expect(writtenPathnames).not.toContain('snapshot/daily-manifest/2026-04-24.json')
+    expect(writtenPathnames).not.toContain('last-success/daily-snapshot/2026-04-24.txt')
     // RC2: every canonical portfolio snapshot write failed → a FAILED snapshot-portfolios marker is now
     // written (was previously omitted, leaving a stale-green marker in the PRODUCTION daily-snapshot path).
     expect(writtenPathnames).toContain('last-success-snapshot-portfolios.json')
@@ -737,33 +724,22 @@ describe('snapshot-worker', () => {
       job: 'snapshot-portfolios',
       lastAttemptStatus: 'failed',
     })
+    expect(parseWrittenJson(writes, 'last-success-daily-snapshot.json')).toMatchObject({
+      job: 'daily-snapshot',
+      lastAttemptStatus: 'failed',
+      reason: 'portfolio_snapshot_failed',
+    })
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining(
         'canonical portfolio snapshot skipped for me/2026-04-24: [portfolio-snapshots] primary portfolio snapshot write failed'
       )
     )
-
-    const manifest = parseWrittenJson(writes, 'snapshot/daily-manifest/2026-04-24.json')
-    const expectedError = '[portfolio-snapshots] primary portfolio snapshot write failed'
-    // 假平線 review (2026-07-16, Codex blocker #2): this used to assert status:'complete' alongside
-    // canonicalPortfolioSnapshots.failed:1 — one run telling two stories. An operator reading the
-    // manifest would conclude the day was whole while snapshot-portfolios was marked FAILED.
-    // Lane isolation is preserved below (the daily-snapshot marker still advances); only the
-    // completeness claim is corrected.
-    expect(manifest).toMatchObject({
-      status: 'degraded',
-      portfolioSnapshotFiles: [],
-      portfolioSnapshotError: `me: ${expectedError}`,
-      canonicalPortfolioSnapshots: {
-        processed: 1,
-        succeeded: 0,
-        skipped: 0,
-        failed: 1,
-        portfolioIds: [],
-        markerKey: 'last-success-snapshot-portfolios.json',
-        markerError: null,
-        errors: [{ portfolioId: 'me', error: expectedError }],
-      },
+    const loggedLine = JSON.parse(appendLogLine.mock.calls.at(-1)?.[2] || '{}')
+    expect(loggedLine).toMatchObject({
+      snapshotDate: '2026-04-24',
+      status: 'failed',
+      reason: 'portfolio_snapshot_failed',
+      manifestKey: null,
     })
   })
 
@@ -1875,10 +1851,16 @@ describe('snapshot-worker', () => {
       expect(result.benchmarkLane).toMatchObject({ status: 'missing', reason: 'raw_gap' })
     })
 
-    it('(c) adjusted failure: no benchmark key at all, and the receipt says so', async () => {
+    it('(c) adjusted failure: no benchmark key, daily-snapshot marks failed while keeping backups, same-day retry recovers', async () => {
       mockDatasets({ adjusted: new Error('FinMind adjusted down') })
       const { result, writes } = await runWorker()
       expect(await readGcsBenchmark()).toBeNull()
+      expect(result).toMatchObject({
+        ok: false,
+        status: 'failed',
+        reason: 'benchmark_adjusted_unavailable',
+        manifestKey: null,
+      })
       expect(result.benchmarkLane).toMatchObject({
         storageDate: STORAGE,
         status: 'degraded',
@@ -1886,8 +1868,44 @@ describe('snapshot-worker', () => {
         wrote: false,
         keyWritten: false,
       })
-      const manifest = parseWrittenJson(writes, `snapshot/daily-manifest/${STORAGE}.json`)
-      expect(manifest.benchmarkLane.reason).toBe('adjusted_unavailable')
+      const writtenPathnames = writes.map(([pathname]) => pathname)
+      expect(writtenPathnames).toContain(`snapshot/localStorage-checkpoint/${STORAGE}.json`)
+      expect(writtenPathnames).toContain(`snapshot/portfolio-state/${STORAGE}/me/holdings.json`)
+      expect(writtenPathnames).not.toContain(`snapshot/daily-manifest/${STORAGE}.json`)
+      expect(writtenPathnames).not.toContain(`last-success/daily-snapshot/${STORAGE}.txt`)
+      expect(parseWrittenJson(writes, 'last-success-daily-snapshot.json')).toMatchObject({
+        job: 'daily-snapshot',
+        lastAttemptStatus: 'failed',
+        reason: 'benchmark_adjusted_unavailable',
+      })
+      const loggedLine = JSON.parse(appendLogLine.mock.calls.at(-1)?.[2] || '{}')
+      expect(loggedLine).toMatchObject({
+        snapshotDate: STORAGE,
+        status: 'failed',
+        reason: 'benchmark_adjusted_unavailable',
+        benchmarkLane: expect.objectContaining({ reason: 'adjusted_unavailable' }),
+      })
+
+      mockDatasets()
+      const recovered = await runWorker()
+      expect(recovered.result).toMatchObject({
+        ok: true,
+        status: 'success',
+      })
+      expect(recovered.result.benchmarkLane).toMatchObject({
+        status: 'ready',
+        keyWritten: true,
+      })
+      expect(await readGcsBenchmark()).not.toBeNull()
+      const recoveredPathnames = recovered.writes.map(([pathname]) => pathname)
+      expect(recoveredPathnames).toContain(`snapshot/daily-manifest/${STORAGE}.json`)
+      expect(recoveredPathnames).toContain(`last-success/daily-snapshot/${STORAGE}.txt`)
+      expect(
+        parseWrittenJson(recovered.writes, 'last-success-daily-snapshot.json')
+      ).toMatchObject({
+        job: 'daily-snapshot',
+        lastAttemptStatus: 'success',
+      })
     })
 
     it('(x)(y)(ac) a run whose wall clock is another day writes no lane and says so', async () => {

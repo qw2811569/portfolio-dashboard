@@ -283,6 +283,49 @@ export function computeDailySnapshotHealth(
   }
 }
 
+export function evaluateDailySnapshotRun({
+  snapshotDate = null,
+  expectedDate = null,
+  artifactFailures = [],
+  retentionFailures = [],
+  portfolioSnapshotFailureCount = 0,
+  benchmarkLane = null,
+} = {}) {
+  const reasons = []
+  if (expectedDate && snapshotDate !== expectedDate) {
+    reasons.push('snapshot_date_mismatch')
+  }
+  const artifactFailureCount = Array.isArray(artifactFailures) ? artifactFailures.length : 0
+  if (artifactFailureCount > 0) {
+    reasons.push('artifact_write_failed')
+  }
+  const retentionFailureCount = Array.isArray(retentionFailures) ? retentionFailures.length : 0
+  if (retentionFailureCount > 0) {
+    reasons.push('retention_purge_failed')
+  }
+  const portfolioFailures =
+    typeof portfolioSnapshotFailureCount === 'number' &&
+    Number.isFinite(portfolioSnapshotFailureCount) &&
+    portfolioSnapshotFailureCount > 0
+      ? portfolioSnapshotFailureCount
+      : 0
+  if (portfolioFailures > 0) {
+    reasons.push('portfolio_snapshot_failed')
+  }
+  if (benchmarkLane?.keyWritten !== true) {
+    const laneReason = String(benchmarkLane?.reason || '').trim()
+    reasons.push(laneReason ? `benchmark_${laneReason}` : 'benchmark_not_written')
+  }
+
+  const ok = reasons.length === 0
+  return {
+    ok,
+    status: ok ? 'success' : 'failed',
+    reason: reasons[0] || null,
+    reasons,
+  }
+}
+
 export function buildManifestFileRecord({
   pathname,
   content,

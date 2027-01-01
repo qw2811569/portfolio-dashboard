@@ -335,7 +335,10 @@ export const APP_ERROR_MESSAGES = {
   backupUnsafeKeys(keys = []) {
     return `備份檔包含未允許 key：${keys.slice(0, 5).join(', ')}`
   },
-  backupInvalidHoldingQty(labels = []) {
+  backupInvalidHoldingQty(labels = [], { aggregateOnly = false } = {}) {
+    if (aggregateOnly || !Array.isArray(labels) || labels.length === 0) {
+      return '備份檔有持股股數無法判讀，已拒絕匯入'
+    }
     const shown = labels.slice(0, 5).join('、')
     const suffix = labels.length > 5 ? ` 等 ${labels.length} 檔` : ''
     return `備份檔有持股股數無法判讀（${shown}${suffix}），已拒絕匯入`

@@ -232,12 +232,28 @@ export function validateBackupImportPayload(payload, options = {}) {
     throw createTrustedPublicError(APP_ERROR_MESSAGES.backupUnrecognizedData)
   }
 
+  const importedPortfolioMeta = Array.isArray(normalizedStorage[PORTFOLIOS_KEY])
+    ? normalizedStorage[PORTFOLIOS_KEY]
+    : []
+  const holdingsSuffix = `-${PORTFOLIO_ALIAS_TO_SUFFIX.holdings}`
+  const holdingsEntries = Object.entries(normalizedStorage)
+    .filter(([key, value]) => key.endsWith(holdingsSuffix) && Array.isArray(value))
+    .map(([key, value]) => {
+      const pid = key.startsWith('pf-') ? key.slice(3, -holdingsSuffix.length) : ''
+      const portfolioMeta =
+        importedPortfolioMeta.find((item) => String(item?.id || '').trim() === pid) ||
+        (pid ? { id: pid } : null)
+      const isInsiderKey = resolveViewMode({ portfolio: portfolioMeta }) === 'insider-compressed'
+      return { rows: value, isInsiderKey }
+    })
+
   const invalidQtyLabels = []
-  for (const [key, value] of Object.entries(normalizedStorage)) {
-    if (!key.endsWith(`-${PORTFOLIO_ALIAS_TO_SUFFIX.holdings}`) || !Array.isArray(value)) continue
-    for (const row of value) {
+  let hideInvalidQtyCodes = Boolean(options?.aggregateOnly)
+  for (const { rows, isInsiderKey } of holdingsEntries) {
+    for (const row of rows) {
       if (!row || typeof row !== 'object' || Array.isArray(row)) continue
       if (isInvalidQtyLike(row) || typeof row.qty === 'boolean') {
+        if (isInsiderKey) hideInvalidQtyCodes = true
         const code = String(row.code || '').trim()
         const name = String(row.name || code).trim() || code
         invalidQtyLabels.push(code ? `${name}(${code})` : name || '未知標的')
@@ -245,32 +261,24 @@ export function validateBackupImportPayload(payload, options = {}) {
     }
   }
   if (invalidQtyLabels.length > 0) {
-    throw createTrustedPublicError(APP_ERROR_MESSAGES.backupInvalidHoldingQty(invalidQtyLabels))
+    throw createTrustedPublicError(
+      APP_ERROR_MESSAGES.backupInvalidHoldingQty(invalidQtyLabels, {
+        aggregateOnly: hideInvalidQtyCodes,
+      })
+    )
   }
 
   const duplicateLabels = []
   let hideDuplicateCodes = Boolean(options?.aggregateOnly)
-  const importedPortfolioMeta = Array.isArray(normalizedStorage[PORTFOLIOS_KEY])
-    ? normalizedStorage[PORTFOLIOS_KEY]
-    : []
-  const holdingsSuffix = `-${PORTFOLIO_ALIAS_TO_SUFFIX.holdings}`
-  for (const [key, value] of Object.entries(normalizedStorage)) {
-    if (!key.endsWith(holdingsSuffix) || !Array.isArray(value)) continue
-    const pid = key.startsWith('pf-') ? key.slice(3, -holdingsSuffix.length) : ''
-    const portfolioMeta =
-      importedPortfolioMeta.find((item) => String(item?.id || '').trim() === pid) ||
-      (pid ? { id: pid } : null)
-    const isInsiderKey = resolveViewMode({ portfolio: portfolioMeta }) === 'insider-compressed'
+  for (const { rows, isInsiderKey } of holdingsEntries) {
     const seenCodes = new Set()
     const reportedCodes = new Set()
-    for (const row of value) {
+    for (const row of rows) {
       if (!row || typeof row !== 'object' || Array.isArray(row)) continue
       const code = String(row.code || '')
         .trim()
         .toUpperCase()
       if (!code) continue
-      const parsedQty = parseFormattedNumber(row.qty)
-      if (parsedQty == null || parsedQty <= 0) continue
       if (seenCodes.has(code)) {
         if (isInsiderKey) hideDuplicateCodes = true
         if (!reportedCodes.has(code)) {

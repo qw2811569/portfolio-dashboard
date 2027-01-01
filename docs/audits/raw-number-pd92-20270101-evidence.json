@@ -1,0 +1,231 @@
+{
+  "schema": "raw-number-vitest-mutation/v1",
+  "note": "這不是檢查程式自己產的 consumer receipt。每一筆：把那一處改回 Number()，只跑 tests 列的測試檔，記下哪幾條變紅。這 17 筆都是以前已經退場的地方；法人五日合計那次改到它們引用的檔案，簽名失效，所以重跑一次。red 是空的，代表新舊寫法在那裡看不出差別；理由寫在 dispositions 的 override 和複審文件。",
+  "sourceCommit": "12e773aa315821c677600a8bdc9ab61095d6e75c",
+  "sourceManifest": [],
+  "sourceManifestHash": null,
+  "consumerManifest": null,
+  "command": "vitest run <tests>",
+  "mutations": [
+    {
+      "file": "src/components/trade/TradePanel.jsx",
+      "from": "parseFormattedNumber(fundamentalDraft.revenueYoY)",
+      "to": "Number(fundamentalDraft.revenueYoY)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": [
+        "fundamentals form revenueYoY: reads 1,080, keeps 0, and leaves a blank or a word empty"
+      ]
+    },
+    {
+      "file": "src/lib/market.js",
+      "from": "parseFormattedNumber(quote.price)",
+      "to": "Number(quote.price)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": ["stored quotes price: reads 1,080"]
+    },
+    {
+      "file": "src/lib/researchRequestRuntime.js",
+      "from": "parseFormattedNumber(stock.price)",
+      "to": "Number(stock.price)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": ["stock sent to research price: reads 1,080"]
+    },
+    {
+      "file": "src/lib/researchRequestRuntime.js",
+      "from": "parseFormattedNumber(stock.value)",
+      "to": "Number(stock.value)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": ["stock sent to research value: reads 1,080"]
+    },
+    {
+      "file": "src/lib/researchRequestRuntime.js",
+      "from": "parseFormattedNumber(stock.pct)",
+      "to": "Number(stock.pct)",
+      "tests": [
+        "tests/components/tradePanel.managedNumbers.test.jsx",
+        "tests/components/overviewPanel.managedNumbers.test.jsx",
+        "tests/lib/managedNumberConversions.test.js",
+        "tests/hooks/useWatchlistActions.managedNumbers.test.jsx"
+      ],
+      "ran": 20,
+      "red": ["stock sent to research pct: reads 1,080"]
+    },
+    {
+      "file": "src/components/reports/DailyReadyState.jsx",
+      "from": "parseNonNegativeCount(steps.finmindHydration?.requestedCodes)",
+      "to": "Number(steps.finmindHydration?.requestedCodes)",
+      "tests": ["tests/components/DailyReadyState.test.jsx"],
+      "ran": 56,
+      "red": [
+        "components/DailyReadyState PD-85 #19: renders FinMind 檔數不明 (not /0 or -3 ratio) when requestedCodes is null and missingCodes is 3",
+        "components/DailyReadyState PD-85 #19: renders FinMind 檔數不明 (not /0 or -3 ratio) when requestedCodes is undefined and missingCodes is 3",
+        "components/DailyReadyState PD-85 #19: renders FinMind 檔數不明 (not /0 or -3 ratio) when requestedCodes is empty string and missingCodes is 3",
+        "components/DailyReadyState PD-85 #19: formats 1,234 and preserves genuine 3/5 and 5/5 FinMind trace counts"
+      ]
+    },
+    {
+      "file": "src/components/reports/DailyReadyState.jsx",
+      "from": "parseNonNegativeCount(steps.finmindHydration?.missingCodes)",
+      "to": "Number(steps.finmindHydration?.missingCodes)",
+      "tests": ["tests/components/DailyReadyState.test.jsx"],
+      "ran": 56,
+      "red": [
+        "components/DailyReadyState PD-85 #19: renders FinMind 檔數不明 (not FinMind 5/5) when missingCodes is missing",
+        "components/DailyReadyState PD-85 #19: renders FinMind 檔數不明 (not FinMind 5/5) when missingCodes is null",
+        "components/DailyReadyState PD-85 #19: renders FinMind 檔數不明 (not FinMind 5/5) when missingCodes is empty string",
+        "components/DailyReadyState PD-85 #19: renders FinMind 檔數不明 (not FinMind 5/5) when missingCodes is em-dash",
+        "components/DailyReadyState PD-85 #19: formats 1,234 and preserves genuine 3/5 and 5/5 FinMind trace counts"
+      ]
+    },
+    {
+      "file": "src/components/reports/DailyReportEvidenceSections.jsx",
+      "from": "parseNonNegativeCount(report.finmindDataCount)",
+      "to": "Number(report.finmindDataCount)",
+      "tests": ["tests/components/DailyReportEvidenceSections.test.jsx"],
+      "ran": 15,
+      "red": [
+        "components/DailyReportEvidenceSections PD-85 #12: renders 筆數不明 (not 0 筆資料 / 報告內沒有資料 / 基本面缺) when finmindDataCount is decimal string 0.0001",
+        "components/DailyReportEvidenceSections PD-85 #12: renders 筆數不明 (not 0 筆資料 / 報告內沒有資料 / 基本面缺) when finmindDataCount is decimal 3.5",
+        "components/DailyReportEvidenceSections PD-85 #12: parses formatted finmindDataCount=\"1,234\" and preserves genuine 0 and normal 3"
+      ]
+    },
+    {
+      "file": "src/components/reports/DailyReportEvidenceSections.jsx",
+      "from": "parseNonNegativeCount(report?.finmindDataCount)",
+      "to": "Number(report?.finmindDataCount)",
+      "tests": ["tests/components/DailyReportEvidenceSections.test.jsx"],
+      "ran": 15,
+      "red": [
+        "components/DailyReportEvidenceSections PD-85 #12: renders 筆數不明 (not 0 筆資料 / 報告內沒有資料 / 基本面缺) when finmindDataCount is missing",
+        "components/DailyReportEvidenceSections PD-85 #12: renders 筆數不明 (not 0 筆資料 / 報告內沒有資料 / 基本面缺) when finmindDataCount is null",
+        "components/DailyReportEvidenceSections PD-85 #12: renders 筆數不明 (not 0 筆資料 / 報告內沒有資料 / 基本面缺) when finmindDataCount is empty string",
+        "components/DailyReportEvidenceSections PD-85 #12: renders 筆數不明 (not 0 筆資料 / 報告內沒有資料 / 基本面缺) when finmindDataCount is em-dash",
+        "components/DailyReportEvidenceSections PD-85 #12: renders 筆數不明 (not 0 筆資料 / 報告內沒有資料 / 基本面缺) when finmindDataCount is decimal string 0.0001",
+        "components/DailyReportEvidenceSections PD-85 #12: renders 筆數不明 (not 0 筆資料 / 報告內沒有資料 / 基本面缺) when finmindDataCount is fullwidth decimal ０．０００１",
+        "components/DailyReportEvidenceSections PD-85 #12: renders 筆數不明 (not 0 筆資料 / 報告內沒有資料 / 基本面缺) when finmindDataCount is decimal 3.5",
+        "components/DailyReportEvidenceSections PD-85 #12: parses formatted finmindDataCount=\"1,234\" and preserves genuine 0 and normal 3"
+      ]
+    },
+    {
+      "file": "src/components/reports/DailyReportPanel.jsx",
+      "from": "parseNonNegativeCount(report.finmindDataCount)",
+      "to": "Number(report.finmindDataCount)",
+      "tests": ["tests/components/DailyReportPanel.test.jsx"],
+      "ran": 16,
+      "red": []
+    },
+    {
+      "file": "src/components/reports/DailyReportPanel.jsx",
+      "from": "parseNonNegativeCount(signalMeta?.targetCount)",
+      "to": "Number(signalMeta?.targetCount)",
+      "tests": ["tests/components/DailyReportPanel.test.jsx"],
+      "ran": 16,
+      "red": []
+    },
+    {
+      "file": "src/components/reports/DailyReportPanel.jsx",
+      "from": "parseNonNegativeCount(signalMeta?.validCount)",
+      "to": "Number(signalMeta?.validCount)",
+      "tests": ["tests/components/DailyReportPanel.test.jsx"],
+      "ran": 16,
+      "red": [
+        "components/DailyReportPanel PD-85 #12/#13: treats formatted finmindDataCount=\"1,234\" as fundamentals evidence and renders 檔數不明 for unreadable legacy validCount"
+      ]
+    },
+    {
+      "file": "src/components/reports/DailyV3RitualSurface.jsx",
+      "from": "parseNonNegativeCount(meta?.targetCount)",
+      "to": "Number(meta?.targetCount)",
+      "tests": ["tests/components/dailyV3RitualSurface.test.jsx"],
+      "ran": 13,
+      "red": []
+    },
+    {
+      "file": "src/components/reports/DailyV3RitualSurface.jsx",
+      "from": "parseNonNegativeCount(meta?.validCount)",
+      "to": "Number(meta?.validCount)",
+      "tests": ["tests/components/dailyV3RitualSurface.test.jsx"],
+      "ran": 13,
+      "red": [
+        "components/DailyV3RitualSurface · v2 handoff §3.2 ritual stepper PD-85 #13: renders 檔數不明 (not 0 / 5 檔) after normalizeDailyReportEntry when validCount is missing",
+        "components/DailyV3RitualSurface · v2 handoff §3.2 ritual stepper PD-85 #13: renders 檔數不明 (not 0 / 5 檔) after normalizeDailyReportEntry when validCount is null",
+        "components/DailyV3RitualSurface · v2 handoff §3.2 ritual stepper PD-85 #13: renders 檔數不明 (not 0 / 5 檔) after normalizeDailyReportEntry when validCount is empty string",
+        "components/DailyV3RitualSurface · v2 handoff §3.2 ritual stepper PD-85 #13: renders 檔數不明 (not 0 / 5 檔) after normalizeDailyReportEntry when validCount is em-dash"
+      ]
+    },
+    {
+      "file": "src/lib/dailyReportDiff.js",
+      "from": "parseNonNegativeCount(resolvedCurrentReport?.finmindDataCount)",
+      "to": "Number(resolvedCurrentReport?.finmindDataCount)",
+      "tests": ["tests/lib/dailyReportDiff.test.js", "tests/components/SameDayDiffCard.test.jsx"],
+      "ran": 30,
+      "red": [
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is empty string",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is whitespace string",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is em-dash",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is null",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is undefined",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is boolean false",
+        "lib/dailyReportDiff.js pairs the same market day across mixed separators and marketDate-only history",
+        "lib/dailyReportDiff.js returns zero-diff metadata when only the stage label changed",
+        "lib/dailyReportDiff.js uses the latest same-day staged pair even when the mounted report is still t0",
+        "lib/dailyReportDiff.js PD-85 #12 · finmindDataCount diff honesty reports 筆數不明 (not 0) when current finmindDataCount is missing",
+        "lib/dailyReportDiff.js PD-85 #12 · finmindDataCount diff honesty reports 筆數不明 (not 0) when current finmindDataCount is null",
+        "lib/dailyReportDiff.js PD-85 #12 · finmindDataCount diff honesty reports 筆數不明 (not 0) when current finmindDataCount is empty string",
+        "lib/dailyReportDiff.js PD-85 #12 · finmindDataCount diff honesty reports 筆數不明 (not 0) when current finmindDataCount is em-dash"
+      ]
+    },
+    {
+      "file": "src/lib/dailyReportDiff.js",
+      "from": "parseNonNegativeCount(previousReport?.finmindDataCount)",
+      "to": "Number(previousReport?.finmindDataCount)",
+      "tests": ["tests/lib/dailyReportDiff.test.js", "tests/components/SameDayDiffCard.test.jsx"],
+      "ran": 30,
+      "red": [
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is empty string",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is whitespace string",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is em-dash",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is null",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is undefined",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is boolean false",
+        "lib/dailyReportDiff.js pairs the same market day across mixed separators and marketDate-only history",
+        "lib/dailyReportDiff.js returns zero-diff metadata when only the stage label changed",
+        "lib/dailyReportDiff.js uses the latest same-day staged pair even when the mounted report is still t0"
+      ]
+    },
+    {
+      "file": "src/lib/reportUtils.js",
+      "from": "parseNonNegativeCount(value.finmindDataCount)",
+      "to": "Number(value.finmindDataCount)",
+      "tests": ["tests/lib/reportUtils.test.js"],
+      "ran": 38,
+      "red": [
+        "lib/reportUtils.js PD-85 #12/#13: preserves null for unreadable finmindDataCount and parses formatted 1,234"
+      ]
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+import { isUsableDailyReport } from '../../src/lib/dailyReportContract.js'
 import {
   ANALYSIS_HISTORY_INDEX_KEY,
   ANALYSIS_HISTORY_PREFIX,
@@ -885,7 +886,8 @@ export async function adoptUnindexedAnalysisHistoryReport(
       continue
     }
     if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) continue
-    if (!normalizeAnalysisHistoryId(candidate.id)) continue
+    const candidateId = normalizeAnalysisHistoryId(candidate.id)
+    if (!candidateId) continue
     if (indexedRecordKeys.has(getAnalysisHistoryRecordKey(candidate))) continue
     if (normalizeAnalysisHistoryDateKey(candidate.date || candidate.marketDate) !== targetDate) {
       continue
@@ -893,6 +895,24 @@ export async function adoptUnindexedAnalysisHistoryReport(
     if (normalizeAnalysisHistoryPortfolioId(candidate.portfolioId) !== targetPortfolioId) continue
     if (normalizeAnalysisHistoryStage(candidate.analysisStage) !== targetStage) continue
     if (normalizeAnalysisHistoryFormat(candidate.reportFormat) !== targetFormat) continue
+
+    const keyIdMatch = key.match(/-([^/-]+)\.json$/)
+    const fileId = keyIdMatch ? keyIdMatch[1] : ''
+    const expectedSlashKey = getAnalysisHistoryKey(targetDate, candidateId)
+    const expectedHyphenKey = getAnalysisHistoryKey(targetDate.replace(/\//g, '-'), candidateId)
+    if (fileId !== candidateId || (key !== expectedSlashKey && key !== expectedHyphenKey)) {
+      options?.logger?.warn?.(
+        `[analysis-history] unindexed report skipped (${key}): storage key does not match payload id=${candidateId}`
+      )
+      continue
+    }
+
+    if (!isUsableDailyReport(candidate, 'data-only', { excludeDiagnostic: true })) {
+      options?.logger?.warn?.(
+        `[analysis-history] unindexed report skipped (${key}): report is unusable (status=${candidate.analysisStatus || 'unknown'})`
+      )
+      continue
+    }
     matching.push(candidate)
   }
 

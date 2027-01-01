@@ -1969,9 +1969,9 @@ export async function generateFixedDailyAnalysisForPortfolio(
   }
 
   const loadedAny = /** @type {any} */ (loaded)
+  const targetStage = coverage.isConfirmed ? 't1-confirmed' : 't0-preliminary'
   let effectiveHistory = history
   if (saveReport === saveAnalysisHistoryReport) {
-    const targetStage = coverage.isConfirmed ? 't1-confirmed' : 't0-preliminary'
     const adoption = await adoptUnindexedAnalysisHistoryReport(
       {
         date: dateSlash,
@@ -2012,7 +2012,7 @@ export async function generateFixedDailyAnalysisForPortfolio(
     eventsGeneratedDate: loadedAny.eventsGeneratedDate ?? null,
     eventsStatus: loaded.eventsStatus,
     eventsCoverage: loadedAny.eventsCoverage ?? null,
-    analysisStage: coverage.isConfirmed ? 't1-confirmed' : 't0-preliminary',
+    analysisStage: targetStage,
     analysisStatus: coverage.isConfirmed ? 'succeeded' : 'partial',
     id: reportId,
     time: formatTaipeiClockHHMM(now),

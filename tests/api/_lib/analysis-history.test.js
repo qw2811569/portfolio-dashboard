@@ -6,6 +6,10 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  FIXED_DAILY_REPORT_FORMAT,
+  buildFixedClosingReport,
+} from '../../../src/lib/fixedClosingReport.js'
+import {
   adoptUnindexedAnalysisHistoryReport,
   deleteAnalysisHistoryReportsByDate,
   deleteStoredAnalysisHistoryReport,
@@ -206,48 +210,49 @@ describe('api/_lib/analysis-history.js', () => {
     })
   })
 
-  it('PD-101 S4: adoptUnindexedAnalysisHistoryReport restores newest matching unindexed report without deleting any files and ignores other scopes', async () => {
+  it('PD-101 S4: adoptUnindexedAnalysisHistoryReport restores newest generatedAt (even with smaller id) without deleting files and ignores other scopes', async () => {
     const options = buildRemoteSafeOptions()
-    const previousDay = buildReport({
+    const makeUsableFixedReport = (overrides = {}) =>
+      buildFixedClosingReport({
+        dataDate: '2026-06-05',
+        holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950 }],
+        closePrices: { 2330: { close: 950, ts: '2026-06-05T13:30:00+08:00', exchange: 'TSE' } },
+        analysisStage: 't0-preliminary',
+        analysisStatus: 'partial',
+        ...overrides,
+      })
+
+    const previousDay = makeUsableFixedReport({
+      dataDate: '2026-06-04',
       id: 4001,
-      date: '2026/06/04',
-      analysisStage: 't0-preliminary',
-      reportFormat: 'fixed-closing',
       generatedAt: '2026-06-04T14:35:00.000Z',
     })
-    const sameDayT1 = buildReport({
+    const sameDayT1 = makeUsableFixedReport({
       id: 4002,
-      date: '2026/06/05',
       analysisStage: 't1-confirmed',
-      reportFormat: 'fixed-closing',
+      analysisStatus: 'succeeded',
       generatedAt: '2026-06-05T14:55:00.000Z',
     })
-    const sameDayOtherPortfolio = buildReport({
-      id: 4003,
-      date: '2026/06/05',
+    const sameDayOtherPortfolio = {
+      ...makeUsableFixedReport({
+        id: 4003,
+        generatedAt: '2026-06-05T14:40:00.000Z',
+      }),
       portfolioId: 'p2',
-      analysisStage: 't0-preliminary',
-      reportFormat: 'fixed-closing',
-      generatedAt: '2026-06-05T14:40:00.000Z',
-    })
+    }
     const sameDayOtherFormat = buildReport({
       id: 4004,
       date: '2026/06/05',
       analysisStage: 't0-preliminary',
       generatedAt: '2026-06-05T14:45:00.000Z',
     })
-    const olderUnindexed = buildReport({
-      id: 4005,
-      date: '2026/06/05',
-      analysisStage: 't0-preliminary',
-      reportFormat: 'fixed-closing',
+    // Deliberately give the newer generatedAt a SMALLER numeric id so sorting by id alone fails.
+    const olderLargerId = makeUsableFixedReport({
+      id: 4009,
       generatedAt: '2026-06-05T14:30:00.000Z',
     })
-    const newerUnindexed = buildReport({
-      id: 4006,
-      date: '2026/06/05',
-      analysisStage: 't0-preliminary',
-      reportFormat: 'fixed-closing',
+    const newerSmallerId = makeUsableFixedReport({
+      id: 4005,
       generatedAt: '2026-06-05T14:35:00.000Z',
     })
 
@@ -255,8 +260,8 @@ describe('api/_lib/analysis-history.js', () => {
     await writeAnalysisHistoryRecord(sameDayT1, null, null, options)
     await writeAnalysisHistoryRecord(sameDayOtherPortfolio, null, null, options)
     await writeAnalysisHistoryRecord(sameDayOtherFormat, null, null, options)
-    await writeAnalysisHistoryRecord(olderUnindexed, null, null, options)
-    await writeAnalysisHistoryRecord(newerUnindexed, null, null, options)
+    await writeAnalysisHistoryRecord(olderLargerId, null, null, options)
+    await writeAnalysisHistoryRecord(newerSmallerId, null, null, options)
 
     options.gcsDeleteManyImpl.mockClear()
     const result = await adoptUnindexedAnalysisHistoryReport(
@@ -264,46 +269,144 @@ describe('api/_lib/analysis-history.js', () => {
         date: '2026/06/05',
         portfolioId: 'me',
         analysisStage: 't0-preliminary',
-        reportFormat: 'fixed-closing',
+        reportFormat: FIXED_DAILY_REPORT_FORMAT,
       },
       options
     )
 
-    expect(result.adopted).toMatchObject({ id: 4006 })
+    expect(result.adopted).toMatchObject({ id: 4005, analysisStatus: 'partial' })
     expect(result.restored).toBe(true)
     expect(result.candidateCount).toBe(2)
-    expect(result.reports.map((item) => item.id)).toEqual([4006, 4001])
+    expect(result.reports.map((item) => item.id)).toEqual([4005, 4001])
     expect(options.logger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('adopting newest id=4006')
+      expect.stringContaining('adopting newest id=4005')
     )
     // Never deletes any report file.
     expect(options.gcsDeleteManyImpl).not.toHaveBeenCalled()
-    expect(await readAnalysisHistoryRecord(olderUnindexed.date, olderUnindexed.id, options)).toMatchObject({ id: 4005 })
-    expect(await readAnalysisHistoryRecord(newerUnindexed.date, newerUnindexed.id, options)).toMatchObject({ id: 4006 })
+    expect(await readAnalysisHistoryRecord(olderLargerId.date, olderLargerId.id, options)).toMatchObject({ id: 4009 })
+    expect(await readAnalysisHistoryRecord(newerSmallerId.date, newerSmallerId.id, options)).toMatchObject({ id: 4005 })
     expect(await readAnalysisHistoryRecord(sameDayT1.date, sameDayT1.id, options)).toMatchObject({ id: 4002 })
     expect(await readAnalysisHistoryRecord(sameDayOtherPortfolio.date, sameDayOtherPortfolio.id, options)).toMatchObject({ id: 4003 })
     expect(await readAnalysisHistoryRecord(sameDayOtherFormat.date, sameDayOtherFormat.id, options)).toMatchObject({ id: 4004 })
 
     // Repeating restoreAnalysisHistoryIndexRecord when already indexed is a no-op with restored: false.
-    const secondRestore = await restoreAnalysisHistoryIndexRecord(newerUnindexed, options)
+    const secondRestore = await restoreAnalysisHistoryIndexRecord(newerSmallerId, options)
     expect(secondRestore.restored).toBe(false)
-    expect(secondRestore.reports.map((item) => item.id)).toEqual([4006, 4001])
+    expect(secondRestore.reports.map((item) => item.id)).toEqual([4005, 4001])
+  })
+
+  it('PD-101 S4: skips unindexed candidates with mismatched filename/payload id and logs warning', async () => {
+    const options = buildRemoteSafeOptions()
+    const validReport = buildFixedClosingReport({
+      dataDate: '2026-06-05',
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950 }],
+      closePrices: { 2330: { close: 950, ts: '2026-06-05T13:30:00+08:00', exchange: 'TSE' } },
+      analysisStage: 't0-preliminary',
+      analysisStatus: 'partial',
+      id: 4301,
+      generatedAt: '2026-06-05T14:35:00.000Z',
+    })
+    // Store payload with id=4301 under a different filename id=4399.
+    await writeAnalysisHistoryRecord('2026/06/05', 4399, validReport, options)
+
+    const result = await adoptUnindexedAnalysisHistoryReport(
+      {
+        date: '2026/06/05',
+        portfolioId: 'me',
+        analysisStage: 't0-preliminary',
+        reportFormat: FIXED_DAILY_REPORT_FORMAT,
+      },
+      options
+    )
+
+    expect(result.adopted).toBeNull()
+    expect(result.restored).toBe(false)
+    expect(options.logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('storage key does not match payload id=4301')
+    )
+  })
+
+  it('PD-101 S4: skips unusable unindexed reports (failed, diagnostic, or missing note) while keeping valid partial closing reports', async () => {
+    const options = buildRemoteSafeOptions()
+    const baseFixed = buildFixedClosingReport({
+      dataDate: '2026-06-05',
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950 }],
+      closePrices: { 2330: { close: 950, ts: '2026-06-05T13:30:00+08:00', exchange: 'TSE' } },
+      analysisStage: 't0-preliminary',
+      analysisStatus: 'partial',
+      id: 4401,
+      generatedAt: '2026-06-05T14:30:00.000Z',
+    })
+    const failedReport = {
+      ...baseFixed,
+      id: 4402,
+      analysisStatus: 'failed',
+      generatedAt: '2026-06-05T14:36:00.000Z',
+    }
+    const diagnosticReport = {
+      ...baseFixed,
+      id: 4403,
+      _diagnosticOnly: true,
+      generatedAt: '2026-06-05T14:37:00.000Z',
+    }
+    const emptyBodyReport = {
+      ...baseFixed,
+      id: 4404,
+      fixedMarketNote: null,
+      changes: [],
+      generatedAt: '2026-06-05T14:38:00.000Z',
+    }
+
+    await writeAnalysisHistoryRecord(failedReport, null, null, options)
+    await writeAnalysisHistoryRecord(diagnosticReport, null, null, options)
+    await writeAnalysisHistoryRecord(emptyBodyReport, null, null, options)
+
+    const skippedOnly = await adoptUnindexedAnalysisHistoryReport(
+      {
+        date: '2026/06/05',
+        portfolioId: 'me',
+        analysisStage: 't0-preliminary',
+        reportFormat: FIXED_DAILY_REPORT_FORMAT,
+      },
+      options
+    )
+    expect(skippedOnly.adopted).toBeNull()
+    expect(skippedOnly.restored).toBe(false)
+    expect(options.logger.warn).toHaveBeenCalledWith(expect.stringContaining('report is unusable'))
+
+    // Once a valid partial fixed closing report exists, adoption picks it cleanly.
+    await writeAnalysisHistoryRecord(baseFixed, null, null, options)
+    const adoptedPartial = await adoptUnindexedAnalysisHistoryReport(
+      {
+        date: '2026/06/05',
+        portfolioId: 'me',
+        analysisStage: 't0-preliminary',
+        reportFormat: FIXED_DAILY_REPORT_FORMAT,
+      },
+      options
+    )
+    expect(adoptedPartial.adopted).toMatchObject({ id: 4401, analysisStatus: 'partial' })
+    expect(adoptedPartial.restored).toBe(true)
   })
 
   it('PD-101 S4: concurrent save of another same-stage report during rerun adoption keeps both files and both index entries', async () => {
     const options = buildRemoteSafeOptions()
-    const unindexedFirst = buildReport({
-      id: 4101,
-      date: '2026/06/05',
+    const unindexedFirst = buildFixedClosingReport({
+      dataDate: '2026-06-05',
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950 }],
+      closePrices: { 2330: { close: 950, ts: '2026-06-05T13:30:00+08:00', exchange: 'TSE' } },
       analysisStage: 't0-preliminary',
-      reportFormat: 'fixed-closing',
+      analysisStatus: 'partial',
+      id: 4101,
       generatedAt: '2026-06-05T14:35:00.000Z',
     })
-    const concurrentSameStage = buildReport({
-      id: 4102,
-      date: '2026/06/05',
+    const concurrentSameStage = buildFixedClosingReport({
+      dataDate: '2026-06-05',
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950 }],
+      closePrices: { 2330: { close: 950, ts: '2026-06-05T13:30:00+08:00', exchange: 'TSE' } },
       analysisStage: 't0-preliminary',
-      reportFormat: 'fixed-closing',
+      analysisStatus: 'partial',
+      id: 4102,
       generatedAt: '2026-06-05T14:36:00.000Z',
     })
 
@@ -330,7 +433,7 @@ describe('api/_lib/analysis-history.js', () => {
         date: '2026/06/05',
         portfolioId: 'me',
         analysisStage: 't0-preliminary',
-        reportFormat: 'fixed-closing',
+        reportFormat: FIXED_DAILY_REPORT_FORMAT,
       },
       options
     )

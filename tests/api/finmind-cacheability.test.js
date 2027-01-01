@@ -575,3 +575,54 @@ for (const [dataset, cases] of [
     expect(JSON.stringify(warm)).not.toMatch(/PRIVATE|DO_NOT_SPREAD/)
   })
 }
+
+it('PD-102 T5: writes server cache payload atomically via writeJsonFile without leaving temp files or corrupting prior cache on failure', async () => {
+  installHttp('price')
+  const writeJsonCalls = []
+  let failNextWrite = false
+  vi.doMock('../../api/_lib/local-json-store.js', async (importOriginal) => {
+    const actual = await importOriginal()
+    return {
+      ...actual,
+      writeJsonFile: async (...args) => {
+        writeJsonCalls.push(args)
+        if (failNextWrite) {
+          failNextWrite = false
+          throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' })
+        }
+        return actual.writeJsonFile(...args)
+      },
+    }
+  })
+  try {
+    await reloadHandler()
+    const first = await request('price', END)
+    expect(first.success).toBe(true)
+
+    const filename = path.join(cacheDir, `api-price-2330-${START}-${END}.json`)
+    expect(writeJsonCalls).toEqual(
+      expect.arrayContaining([
+        [
+          filename,
+          expect.objectContaining({
+            payload: expect.objectContaining({ dataset: 'price', code: '2330' }),
+          }),
+          expect.any(Object),
+        ],
+      ])
+    )
+    const files = await readdir(cacheDir)
+    expect(files.some((name) => name.endsWith('.tmp'))).toBe(false)
+    const validContent = await readFile(filename, 'utf8')
+    expect(JSON.parse(validContent).payload.code).toBe('2330')
+
+    // Simulated interrupted write fails without truncating the previously persisted valid file
+    failNextWrite = true
+    await rm(path.join(cacheDir, 'day'), { recursive: true })
+    await reloadHandler()
+    await request('price', END)
+    expect(await readFile(filename, 'utf8')).toBe(validContent)
+  } finally {
+    vi.doUnmock('../../api/_lib/local-json-store.js')
+  }
+})

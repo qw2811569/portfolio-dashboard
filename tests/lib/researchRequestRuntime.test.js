@@ -228,7 +228,7 @@ describe('lib/researchRequestRuntime', () => {
     }
   )
 
-  it('PD-96 B4: parses formatted pnl "1,080" and preserves genuine 0 pnl/pct', () => {
+  it('PD-96 B4: parses formatted pnl "1,080" and preserves genuine 0 pnl/pct（原本就對、不能弄壞）', () => {
     const formatted = normalizeResearchRequestInput({
       target: {
         code: '2330',

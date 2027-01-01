@@ -1128,10 +1128,8 @@ describe('ChipsPanel · live data integration (PR2)', () => {
     })
 
     it.each([
-      ['missing inflow field', { total: 4 }],
       ['null inflow', { inflow: null, total: 4 }],
       ['empty string inflow', { inflow: '', total: 4 }],
-      ['em-dash inflow', { inflow: '—', total: 4 }],
     ])(
       'PD-96 B3: %s hides hero stat and uses neutral no-overlay copy instead of 0/4',
       async (_label, heldHero) => {
@@ -1154,7 +1152,30 @@ describe('ChipsPanel · live data integration (PR2)', () => {
       }
     )
 
-    it('PD-96 B3: parses formatted count "1,080" and preserves genuine 0 inflow', async () => {
+    it.each([
+      ['missing inflow field', { total: 4 }],
+      ['em-dash inflow', { inflow: '—', total: 4 }],
+    ])(
+      'PD-96 B3: %s hides hero stat（原本就對、不能弄壞）',
+      async (_label, heldHero) => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(new Date('2026-06-15T07:00:00Z'))
+        try {
+          fetchSpy.mockResolvedValue(liveResponse({ sectorFlow: { ...liveSectorFlow, heldHero } }))
+          renderWithQuery(<ChipsPanel holdings={makeHoldings()} portfolioId="me" />)
+
+          const hero = await screen.findByTestId('chips-ink-hero')
+          await waitFor(() => {
+            expect(hero).toHaveTextContent('市場資金流已更新，持倉族群判讀暫無資料。')
+          })
+          expect(within(hero).queryByTestId('chips-ink-hero-stat')).not.toBeInTheDocument()
+        } finally {
+          vi.useRealTimers()
+        }
+      }
+    )
+
+    it('PD-96 B3: parses formatted count "1,080"', async () => {
       vi.useFakeTimers({ toFake: ['Date'] })
       vi.setSystemTime(new Date('2026-06-15T07:00:00Z'))
       try {
@@ -1168,7 +1189,15 @@ describe('ChipsPanel · live data integration (PR2)', () => {
           expect(screen.getByTestId('chips-ink-hero-stat').textContent).toBe('1080/1080')
         })
         formatted.unmount()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
 
+    it('PD-96 B3: preserves genuine 0 inflow（原本就對、不能弄壞）', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2026-06-15T07:00:00Z'))
+      try {
         fetchSpy.mockResolvedValue(
           liveResponse({
             sectorFlow: { ...liveSectorFlow, heldHero: { inflow: 0, total: 4 } },

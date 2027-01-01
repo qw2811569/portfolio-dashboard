@@ -779,7 +779,7 @@ describe('lib/holdingsFilters', () => {
       }
     )
 
-    it('treats missing/unreadable cost as null rather than coercing to zero', () => {
+    it('treats missing/unreadable cost as null rather than coercing to zero（原本就對、不能弄壞）', () => {
       vi.useFakeTimers({ toFake: ['Date'] })
       vi.setSystemTime(new Date('2026-12-24T07:00:00Z'))
       try {

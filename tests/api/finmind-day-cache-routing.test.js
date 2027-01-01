@@ -2708,7 +2708,7 @@ describe('api/finmind · day-cache routing (Wave 6.2.1)', () => {
       }
     })
 
-    it('applies the same guard to TPEx rows (skips missing/null/empty/dash/zero, parses "1,080")', async () => {
+    it('applies the same guard to TPEx rows（原本就對、不能弄壞，並與上市共用同一判斷）', async () => {
       vi.useFakeTimers({ toFake: ['Date'] })
       vi.setSystemTime(new Date('2026-05-20T07:00:00Z'))
       try {

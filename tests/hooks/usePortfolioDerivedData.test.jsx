@@ -34,6 +34,7 @@ vi.mock('../../src/lib/reportRefreshRuntime.js', () => ({
 }))
 
 import { usePortfolioDerivedData } from '../../src/hooks/usePortfolioDerivedData.js'
+import { applyMarketQuotesToHoldings } from '../../src/lib/holdings.js'
 import { hydrateLegacyPriceCache } from '../../src/lib/dayValuation.js'
 import { buildReportRefreshCandidates } from '../../src/lib/reportRefreshRuntime.js'
 import { fetchStockDossierDataState } from '../../src/lib/dataAdapters/finmindAdapter.js'
@@ -3448,38 +3449,59 @@ describe('wave-1 wiring: runtimeTaipeiClock threads valuationClock into totals, 
     }
   })
 
-  describe('PD-96 B1: overviewDuplicateHoldings qty boundary', () => {
-    function buildTwoPortfolioOverview(rawQty, { hasQtyField = true } = {}) {
-      const meHolding = {
-        code: '2330',
-        name: '台積電',
-        cost: 900,
-        price: 1000,
-        ...(hasQtyField ? { qty: rawQty } : {}),
+  describe('PD-96 B1: overviewDuplicateHoldings qty boundary via portfolioReadings.byPortfolio', () => {
+    function buildPortfolioReading(portfolioId, holdings) {
+      return {
+        portfolioId,
+        revision: 1,
+        effectiveHoldings: holdings,
+        fields: {
+          holdings: {
+            selected: { status: 'confirmed', portfolioId, dataVersion: 1, value: holdings },
+          },
+          newsEvents: {
+            selected: { status: 'confirmed', portfolioId, dataVersion: 1, value: [] },
+          },
+          portfolioNotes: {
+            selected: { status: 'confirmed', portfolioId, dataVersion: 1, value: {} },
+          },
+        },
       }
-      const otherHolding = {
-        code: '2330',
-        name: '台積電',
-        qty: 500,
-        cost: 920,
-        price: 1000,
-      }
+    }
+
+    function buildTwoPortfolioOverview(
+      meHolding,
+      otherHolding = { code: '2330', name: '台積電', qty: 500, cost: 920, price: 1000 }
+    ) {
       const helpers = stubHelpers()
-      helpers.readStorageValue = vi.fn((key) => {
-        if (key === 'pf-second-holdings-v1') return [otherHolding]
-        return null
-      })
+      // Use the real applyMarketQuotesToHoldings so missing `qty` exercises the real normalization path.
+      helpers.applyMarketQuotesToHoldings = applyMarketQuotesToHoldings
       helpers.getTaipeiClock = vi.fn(() => ({
         marketDate: '2026-12-24',
         minutes: 900,
         isWeekend: false,
       }))
+      const portfolioReadings = {
+        activePortfolioId: 'me',
+        byPortfolio: {
+          me: buildPortfolioReading('me', [meHolding]),
+          second: buildPortfolioReading('second', [otherHolding]),
+        },
+      }
       return renderHook(() =>
         usePortfolioDerivedData(
           defaultProps({
             holdings: [meHolding],
             activePortfolioId: 'me',
             viewMode: 'overview',
+            portfolioReadings,
+            marketPriceCache: {
+              marketDate: '2026-12-24',
+              prices: {
+                2330: { price: 1000, change: 10, asOf: '2026-12-24' },
+              },
+            },
+            marketPriceSync: { marketDate: '2026-12-24', serverToday: '2026-12-24' },
             portfolioSummaries: [
               { id: 'me', name: '甲組合' },
               { id: 'second', name: '乙組合' },
@@ -3496,22 +3518,33 @@ describe('wave-1 wiring: runtimeTaipeiClock threads valuationClock into totals, 
       ['empty string qty', '', true],
       ['em-dash qty', '—', true],
     ])(
-      'passes null qty to DuplicateHoldings and renders 股數讀不到 for %s instead of 0 股',
+      'passes null qty to DuplicateHoldings, renders 股數讀不到, and discloses omitted count for %s',
       (_label, rawQty, hasQtyField) => {
         vi.useFakeTimers({ toFake: ['Date'] })
         vi.setSystemTime(new Date('2026-12-24T07:00:00Z'))
         try {
-          const { result } = buildTwoPortfolioOverview(rawQty, { hasQtyField })
+          const meHolding = {
+            code: '2330',
+            name: '台積電',
+            cost: 900,
+            price: 1000,
+            ...(hasQtyField ? { qty: rawQty } : {}),
+          }
+          const { result } = buildTwoPortfolioOverview(meHolding)
           const dup = result.current.overviewDuplicateHoldings.find((item) => item.code === '2330')
           expect(dup).toBeDefined()
+          expect(dup.invalidQtyCount).toBe(1)
+          expect(dup.totalValue).toBe(500000)
           const meLeg = dup.portfolios.find((p) => p.id === 'me')
           expect(meLeg.qty).toBeNull()
+          expect(meLeg.value).toBeNull()
 
           const { container, unmount } = render(
             h(DuplicateHoldings, { holdings: result.current.overviewDuplicateHoldings })
           )
-          expect(container.textContent).toContain('甲組合 · 股數讀不到')
+          expect(container.textContent).toContain('甲組合 · 股數讀不到 · —')
           expect(container.textContent).not.toContain('甲組合 · 0 股')
+          expect(container.textContent).toContain('合計已知市值 500,000（1 檔股數讀不到未計入）')
           unmount()
         } finally {
           vi.useRealTimers()
@@ -3519,11 +3552,41 @@ describe('wave-1 wiring: runtimeTaipeiClock threads valuationClock into totals, 
       }
     )
 
-    it('parses formatted qty "1,080" as 1080 and preserves genuine 0 as 0 股', () => {
+    it('sets duplicate group totalValue to null and renders 合計市值 — when all legs have unreadable qty', () => {
       vi.useFakeTimers({ toFake: ['Date'] })
       vi.setSystemTime(new Date('2026-12-24T07:00:00Z'))
       try {
-        const formattedHook = buildTwoPortfolioOverview('1,080')
+        const { result } = buildTwoPortfolioOverview(
+          { code: '2330', name: '台積電', cost: 900, price: 1000 },
+          { code: '2330', name: '台積電', qty: '—', cost: 920, price: 1000 }
+        )
+        const dup = result.current.overviewDuplicateHoldings.find((item) => item.code === '2330')
+        expect(dup).toBeDefined()
+        expect(dup.totalValue).toBeNull()
+        expect(dup.invalidQtyCount).toBe(2)
+
+        const { container, unmount } = render(
+          h(DuplicateHoldings, { holdings: result.current.overviewDuplicateHoldings })
+        )
+        expect(container.textContent).toContain('合計市值 —')
+        expect(container.textContent).not.toContain('合計市值 0')
+        unmount()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('parses formatted qty "1,080" as 1080', () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2026-12-24T07:00:00Z'))
+      try {
+        const formattedHook = buildTwoPortfolioOverview({
+          code: '2330',
+          name: '台積電',
+          qty: '1,080',
+          cost: 900,
+          price: 1000,
+        })
         const formattedDup = formattedHook.result.current.overviewDuplicateHoldings.find(
           (item) => item.code === '2330'
         )
@@ -3533,13 +3596,29 @@ describe('wave-1 wiring: runtimeTaipeiClock threads valuationClock into totals, 
         )
         expect(formattedView.container.textContent).toContain('甲組合 · 1,080 股')
         expect(formattedView.container.textContent).toContain('乙組合 · 500 股')
+        expect(formattedView.container.textContent).toContain('合計市值 1,580,000')
         formattedView.unmount()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
 
-        const zeroHook = buildTwoPortfolioOverview(0)
+    it('preserves genuine 0 as 0 股（原本就對、不能弄壞）', () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2026-12-24T07:00:00Z'))
+      try {
+        const zeroHook = buildTwoPortfolioOverview({
+          code: '2330',
+          name: '台積電',
+          qty: 0,
+          cost: 900,
+          price: 1000,
+        })
         const zeroDup = zeroHook.result.current.overviewDuplicateHoldings.find(
           (item) => item.code === '2330'
         )
         expect(zeroDup.portfolios.find((p) => p.id === 'me').qty).toBe(0)
+        expect(zeroDup.invalidQtyCount).toBe(0)
         const zeroView = render(
           h(DuplicateHoldings, { holdings: zeroHook.result.current.overviewDuplicateHoldings })
         )

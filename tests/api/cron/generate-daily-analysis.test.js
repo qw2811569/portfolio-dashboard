@@ -4143,30 +4143,50 @@ describe('daily-holdings-corrupt/local-production', () => {
       await import('../../../api/cron/generate-daily-analysis.js')
     const requestAnalyze = vi.fn(async () => ({ rawText: createAiText(), mode: 'non-stream' }))
     const saveReport = vi.fn()
-    // 6 holdings so buildHoldingPrompt (maxEntries=5) must rank and drop the smallest/missing one.
+    // 8 holdings in holdings-v2 so buildHoldingPrompt (maxChars=2200, maxEntries=5) must rank and drop.
     // 2330 has NO market value and NO price, only cost='1,080' * qty=1000 = 1,080,000 -> MUST survive!
     // 2454 has NO value, NO price, NO cost -> all three missing -> MUST be dropped last!
     const holdings = [
-      { code: '2454', name: '聯發科', qty: 10, cost: '—', price: '—', value: '—' },
-      { code: '2317', name: '鴻海', qty: 100, cost: 100, price: 110, value: 11000 },
-      { code: '2308', name: '台達電', qty: 100, cost: 200, price: 210, value: 21000 },
-      { code: '2382', name: '廣達', qty: 100, cost: 150, price: 160, value: 16000 },
-      { code: '3017', name: '奇鋐', qty: 100, cost: 120, price: 130, value: 13000 },
-      { code: '2330', name: '台積電', qty: 1000, cost: '1,080', price: null, value: '' },
+      { code: '2454', name: '聯發科', type: '股票', qty: 10, cost: '—', price: '—', value: '—' },
+      { code: '2317', name: '鴻海', type: '股票', qty: 100, cost: 100, price: 110, value: 11000 },
+      { code: 'T001', name: '測試甲', type: '股票', qty: 100, cost: 200, price: 210, value: 21000 },
+      { code: 'T002', name: '測試乙', type: '股票', qty: 100, cost: 180, price: 190, value: 19000 },
+      { code: 'T003', name: '測試丙', type: '股票', qty: 100, cost: 160, price: 170, value: 17000 },
+      { code: 'T004', name: '測試丁', type: '股票', qty: 100, cost: 140, price: 150, value: 15000 },
+      { code: 'T005', name: '測試戊', type: '股票', qty: 100, cost: 120, price: 130, value: 13000 },
+      { code: '2330', name: '台積電', type: '股票', qty: 1000, cost: '1,080', price: null, value: '' },
     ]
-    const longNotes = Object.fromEntries(
-      holdings.map((h) => [
-        h.code,
-        {
-          code: h.code,
-          name: h.name,
-          thesis: { summary: `${h.name} 測試論點 ${'詳細背景說明'.repeat(45)}` },
-        },
-      ])
-    )
+    const dossiers = holdings.map((h) => ({
+      code: h.code,
+      name: h.name,
+      stockMeta: { code: h.code, name: h.name, strategy: '成長', industry: '半導體' },
+      meta: { code: h.code, name: h.name, strategy: '成長', industry: '半導體' },
+      position: { qty: h.qty, cost: h.cost, price: h.price, value: h.value },
+      thesis: {
+        statement: `${h.name} 測試核心論點，長句測試用來確保 compact dossier 超過字數預算`,
+        direction: 'long',
+        conviction: 'high',
+      },
+      fundamentals: { revenueMonth: '2026/05', revenueYoY: 12.5, eps: 5.5, grossMargin: 45 },
+      targets: [],
+      events: [
+        { id: `e-${h.code}-1`, date: '2026/06/10', title: `${h.name} 法說會追蹤事件`, status: 'pending' },
+        { id: `e-${h.code}-2`, date: '2026/06/15', title: `${h.name} 月營收公告觀察`, status: 'pending' },
+      ],
+      brainContext: {
+        matchedRules: [{ text: `${h.name} 紀律檢核條目一` }, { text: `${h.name} 紀律檢核條目二` }],
+      },
+      finmind: {
+        institutional: [{ date: '2026-06-05', foreign: 100 }],
+        valuation: [{ date: '2026-06-05', per: 20 }],
+        margin: [{ date: '2026-06-05', marginBalance: 1000 }],
+        shareholding: [{ date: '2026-06-05', foreignShareRatio: 60 }],
+      },
+      freshness: { fundamentals: 'fresh', targets: 'fresh', events: 'fresh', research: 'fresh' },
+    }))
     const storage = createStorage({
-      'pf-me-holdings-v1': holdings,
-      'pf-me-holding-dossiers-v1': Object.values(longNotes),
+      'pf-me-holdings-v2': holdings,
+      'pf-me-holding-dossiers-v1': dossiers,
     })
 
     await generateDailyAnalysisForPortfolio('me', {
@@ -4174,10 +4194,15 @@ describe('daily-holdings-corrupt/local-production', () => {
       storage,
       history: [],
       loadMarketQuotes: vi.fn(async () => ({
-        2317: { price: 110, change: 1 },
-        2308: { price: 210, change: 2 },
-        2382: { price: 160, change: 1 },
-        3017: { price: 130, change: 1 },
+        quotes: {
+          2317: { price: 110, yesterday: 109, change: 1, changePct: 0.91 },
+          T001: { price: 210, yesterday: 208, change: 2, changePct: 0.96 },
+          T002: { price: 190, yesterday: 189, change: 1, changePct: 0.53 },
+          T003: { price: 170, yesterday: 169, change: 1, changePct: 0.59 },
+          T004: { price: 150, yesterday: 149, change: 1, changePct: 0.67 },
+          T005: { price: 130, yesterday: 129, change: 1, changePct: 0.77 },
+        },
+        marketDate: '2026-06-05',
       })),
       loadMarketContext: vi.fn(async () => ''),
       requestAnalyze,
@@ -4188,13 +4213,14 @@ describe('daily-holdings-corrupt/local-production', () => {
 
     expect(requestAnalyze).toHaveBeenCalled()
     const userPrompt = String(requestAnalyze.mock.calls[0]?.[0]?.userPrompt || '')
-    // 2330 ranked high by cost*qty=1,080,000 and kept in the prompt
+    // 2330 ranked high by cost*qty=1,080,000 and kept in the holding dossier section
     expect(userPrompt).toContain('<holding code="2330" name="台積電"')
+    // 2454 (all 3 missing) is dropped and disclosed in prompt budget note
+    expect(userPrompt).not.toContain('<holding code="2454" name="聯發科"')
+    expect(userPrompt).toContain('【prompt budget】')
+    expect(userPrompt).toContain('聯發科')
     // MUST NOT print cost*qty (1080000) as 市值
     expect(userPrompt).not.toContain('市值:1080000')
     expect(userPrompt).not.toContain('市值: 1080000')
-    // 2454 (all 3 missing) is omitted and disclosed in prompt budget note
-    expect(userPrompt).toContain('【prompt budget】')
-    expect(userPrompt).toContain('略過：聯發科')
   })
 })

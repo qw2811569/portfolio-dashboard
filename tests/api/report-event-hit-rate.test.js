@@ -182,4 +182,78 @@ describe('PD-108 Group B (M4): HTML weekly report event hit rate and sections', 
     })
     expect(weeklyText).toContain('事件預測命中率：50%（1/2）')
   })
+
+  it('A2: rounds negative half-yuan (-1.5) to -1 via roundDecimal in HTML report overview and rows', async () => {
+    const closeSnap = {
+      date: '2026-12-23',
+      asOf: '2026-12-23T13:30:00+08:00',
+      basis: 'shioaji-raw',
+      prices: {
+        2330: { close: 10, ts: '2026-12-23T13:30:00+08:00', exchange: 'TSE' },
+      },
+      meta: {
+        source: 'shioaji',
+        sourceUniverse: 'tracked-stocks',
+        collector: 'shioaji_close.py',
+        collectedAt: '2026-12-23T14:00:00.000Z',
+        universeCount: 1,
+        priceCount: 1,
+        errorCount: 0,
+        readOnly: { SHIOAJI_READONLY: 'true', SHIOAJI_ALLOW_ORDER: 'false' },
+      },
+    }
+    stores.object.mockImplementation(async (key) => ({
+      payload:
+        key === LEGACY_HOLDINGS_KEY
+          ? [{ code: '2330', name: '台積電', type: 'stock', qty: 1, cost: 11.5 }]
+          : [],
+      meta,
+    }))
+    stores.close.mockImplementation(async (date) =>
+      date === '2026-12-23' ? { payload: closeSnap, meta } : { payload: null, meta }
+    )
+
+    const res = makeRes()
+    await handler({ method: 'GET', query: {}, headers: {} }, res)
+    expect(res.statusCode).toBe(200)
+    expect(res.payload).toContain('損益：-1（')
+    expect(res.payload).not.toContain('損益：-2（')
+  })
+
+  it('A8: prints dashes for cost/value/pnl/return when all holdings have unreadable qty', async () => {
+    const closeSnap = {
+      date: '2026-12-23',
+      asOf: '2026-12-23T13:30:00+08:00',
+      basis: 'shioaji-raw',
+      prices: {
+        2330: { close: 10.4, ts: '2026-12-23T13:30:00+08:00', exchange: 'TSE' },
+      },
+      meta: {
+        source: 'shioaji',
+        sourceUniverse: 'tracked-stocks',
+        collector: 'shioaji_close.py',
+        collectedAt: '2026-12-23T14:00:00.000Z',
+        universeCount: 1,
+        priceCount: 1,
+        errorCount: 0,
+        readOnly: { SHIOAJI_READONLY: 'true', SHIOAJI_ALLOW_ORDER: 'false' },
+      },
+    }
+    stores.object.mockImplementation(async (key) => ({
+      payload:
+        key === LEGACY_HOLDINGS_KEY
+          ? [{ code: '2330', name: '台積電', type: 'stock', qty: 'N/A', cost: 10 }]
+          : [],
+      meta,
+    }))
+    stores.close.mockImplementation(async (date) =>
+      date === '2026-12-23' ? { payload: closeSnap, meta } : { payload: null, meta }
+    )
+
+    const res = makeRes()
+    await handler({ method: 'GET', query: {}, headers: {} }, res)
+    expect(res.statusCode).toBe(200)
+    expect(res.payload).toContain('總成本：— | 總市值：— | 損益：—（—）')
+    expect(res.payload).not.toContain('總市值：0')
+  })
 })

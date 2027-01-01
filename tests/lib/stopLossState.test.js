@@ -6,12 +6,12 @@ import {
   collectStopLossTriggered,
 } from '../../src/lib/stopLossState.js'
 
-// A holding with a pre-calculated pct + a valid price so it is NOT missing-price.
+// A holding whose price genuinely reflects the requested drawdown/gain pct off cost=50.
 const at = (pct, extra = {}) => ({
   code: '1234',
   name: '測試',
   qty: 100,
-  price: 50,
+  price: Math.round(50 * (1 + pct / 100) * 100) / 100,
   cost: 50,
   pct,
   ...extra,

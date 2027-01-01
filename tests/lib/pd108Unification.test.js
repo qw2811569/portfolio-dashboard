@@ -9,12 +9,15 @@ import {
   groupHoldingsByStrategy,
   normalizeHoldingMetrics,
   normalizeHoldings,
+  resolveHoldingMarketValue,
+  resolveHoldingPrice,
 } from '../../src/lib/holdings.js'
 import {
   aggregateHoldingMetrics,
   getHoldingDisplayMetric,
 } from '../../src/lib/holdingDisplayMetrics.js'
 import {
+  applyCurrentDayQuoteToHolding,
   calculateChangePctFromPriceAndChange,
   summarizeDayValuation,
   tagDayQuotes,
@@ -23,14 +26,17 @@ import {
   extractPreviousSessionCloseFromTwsePayload,
   extractQuotesFromTwsePayload,
 } from '../../src/lib/marketSyncRuntime.js'
-import { fetchFinMindFallbackQuotes } from '../../src/lib/marketQuoteFallback.js'
+import { fetchMarketQuotesWithDegradedFallback } from '../../src/lib/marketQuoteFallback.js'
 import {
-  applyOfficialClosePrimary,
+  buildOfficialCloseQuotes,
   overlayOfficialClose,
 } from '../../src/lib/officialCloseOverlay.js'
 import { buildFixedClosingChanges } from '../../src/lib/fixedClosingReport.js'
 import { buildFixedMarketNote } from '../../src/lib/fixedMarketNote.js'
-import { buildMarketContextFromIndexData } from '../../src/lib/dailyAnalysisRuntime.js'
+import {
+  buildDailyChanges,
+  buildMarketContextFromIndexData,
+} from '../../src/lib/dailyAnalysisRuntime.js'
 import { fetchQuotes as fetchTwsePublicQuotes } from '../../src/lib/dataAdapters/twsePublicAdapter.js'
 import { valueHoldingsFromCloseSnapshot } from '../../src/lib/closeSnapshotValuation.js'
 import { buildStressTestSnapshot } from '../../src/lib/stressTestRuntime.js'
@@ -51,6 +57,10 @@ import { useHoldingsStore } from '../../src/stores/holdingsStore.js'
 import { parseFormattedNumber, roundDecimal } from '../../src/lib/numericUtils.js'
 import { summarizeClosedEventHitRate } from '../../src/lib/eventUtils.js'
 import { buildWeeklyReportTemplate } from '../../src/lib/promptTemplateCatalog.js'
+import { buildWeeklyPdfData, buildWeeklyPdfDefinition } from '../../src/lib/weeklyPdfBuilder.js'
+import { resolveStopLossState } from '../../src/lib/stopLossState.js'
+import { buildTodayActions } from '../../src/lib/holdingsActionRail.js'
+import { pnlBand } from '../../src/lib/brainRuntime.js'
 
 const FIXED_DAY = '2026-12-23'
 const FIXED_FETCHED_AT = '2026-12-23T14:00:00+08:00'
@@ -131,7 +141,7 @@ describe('PD-108 Group A: unrounded holding metrics across all outlets (M1, M2, 
     expect(aggPanelHtml).toContain('+4.0%')
   })
 
-  it('M1 odd-lot: two 1-share rows (+0.4 pnl each) do not collapse to 0 / flat in aggregate-only', () => {
+  it('M1 odd-lot & A1: two 1-share rows (+0.4 pnl each) stay profitable in aggregate-only and PDF top contributors', () => {
     const normalized = normalizeHoldings([
       { code: '2330', name: '台積電', type: '股票', qty: 1, cost: 10, price: 10.4 },
       { code: '2317', name: '鴻海', type: '股票', qty: 1, cost: 10, price: 10.4 },
@@ -163,10 +173,46 @@ describe('PD-108 Group A: unrounded holding metrics across all outlets (M1, M2, 
     expect(aggPanel.totalReturnPct).toBeCloseTo(4, 10)
     expect(aggPanel.profitableCount).toBe(2)
     expect(aggPanel.flatCount).toBe(0)
+
+    // A1: PDF top contributors uses unrounded pnl so both 1-share winners appear (never '無')
+    const pdfData = buildWeeklyPdfData({
+      holdings: normalized,
+      generatedAt: '2026-12-23T15:00:00+08:00',
+    })
+    expect(pdfData.topContributors).toHaveLength(2)
+    expect(pdfData.topContributors.map((r) => r.code)).toEqual(['2330', '2317'])
   })
 
-  it('M3: cost 10.05, price 11, 1000 shares shows +9.5% in both AgateView and PricePositionBar (no double rounding)', () => {
-    const normalized = normalizeHoldingMetrics({
+  it('A2: negative half-yuan (-1.5) rounds consistently to -1 via roundDecimal across aggregate-only and PDF', () => {
+    const row = normalizeHoldingMetrics({
+      code: '2330',
+      name: '台積電',
+      type: '股票',
+      qty: 1,
+      cost: 11.5,
+      price: 10,
+    })
+    const aggHtml = renderToStaticMarkup(
+      createElement(HoldingsAggregateOnlyPanel, { holdings: [row] })
+    )
+    expect(aggHtml).toContain('−$1')
+
+    const pdfData = buildWeeklyPdfData({
+      holdings: [row],
+      totalVal: 10,
+      totalPnl: -1.5,
+      generatedAt: '2026-12-23T15:00:00+08:00',
+    })
+    expect(pdfData.topDrags).toHaveLength(1)
+    expect(pdfData.topDrags[0].pnl).toBeCloseTo(-1.5, 10)
+    const pdfDef = buildWeeklyPdfDefinition(pdfData)
+    expect(JSON.stringify(pdfDef.content)).toContain('-1')
+    expect(JSON.stringify(pdfDef.content)).not.toContain('-1.5')
+    expect(JSON.stringify(pdfDef.content)).not.toContain('-2')
+  })
+
+  it('M3 & A3: cost 10.05/price 11 (1000 shares) and cost 20/price 20.05 (7 shares) agree across AgateView and PricePositionBar', () => {
+    const m3Row = normalizeHoldingMetrics({
       code: '2330',
       name: '台積電',
       type: '股票',
@@ -174,43 +220,122 @@ describe('PD-108 Group A: unrounded holding metrics across all outlets (M1, M2, 
       cost: 10.05,
       price: 11,
     })
-    // Persisted row keeps 2dp rounded pct (A4)
-    expect(normalized.pct).toBe(9.45)
-
-    // Getter & display metric recompute unrounded ~9.452736%
-    expect(getHoldingReturnPct(normalized)).toBeCloseTo(((11 - 10.05) / 10.05) * 100, 10)
-    expect(getHoldingDisplayMetric(normalized).pct).toBeCloseTo(((11 - 10.05) / 10.05) * 100, 10)
-
-    const priceBar = computePricePositionSummary({
-      cost: 10.05,
-      currentPrice: 11,
-      targetPrice: null,
-    })
-    expect(priceBar.text).toBe('+9.5% 超過成本')
-
-    const agateHtml = renderToStaticMarkup(
+    expect(m3Row.pct).toBe(9.45) // persisted 2dp unchanged
+    expect(getHoldingReturnPct(m3Row)).toBeCloseTo(((11 - 10.05) / 10.05) * 100, 10)
+    expect(getHoldingDisplayMetric(m3Row).pct).toBeCloseTo(((11 - 10.05) / 10.05) * 100, 10)
+    expect(
+      computePricePositionSummary({ cost: 10.05, currentPrice: 11, targetPrice: null }).text
+    ).toBe('+9.5% 超過成本')
+    const m3Agate = renderToStaticMarkup(
       createElement(HoldingsGlanceViews, {
-        holdings: [normalized],
+        holdings: [m3Row],
         viewMode: 'agate',
         metricMode: 'cumulative',
       })
     )
-    expect(agateHtml).toContain('+9.5%')
-    expect(agateHtml).not.toContain('+9.4%')
+    expect(m3Agate).toContain('+9.5%')
+    expect(m3Agate).not.toContain('+9.4%')
+
+    // A3: qty=7 vs qty=1 must yield identical qty-independent return % (+0.3% on both surfaces)
+    const a3Row = normalizeHoldingMetrics({
+      code: '2317',
+      name: '鴻海',
+      type: '股票',
+      qty: 7,
+      cost: 20,
+      price: 20.05,
+    })
+    const a3Bar = computePricePositionSummary({ cost: 20, currentPrice: 20.05, targetPrice: null })
+    expect(getHoldingReturnPct(a3Row)).toBe(a3Bar.gainPct)
+    expect(a3Bar.text).toBe('+0.3% 超過成本')
+    const a3Agate = renderToStaticMarkup(
+      createElement(HoldingsGlanceViews, {
+        holdings: [a3Row],
+        viewMode: 'agate',
+        metricMode: 'cumulative',
+      })
+    )
+    expect(a3Agate).toContain('+0.3%')
+    expect(a3Agate).not.toContain('+0.2%')
   })
 
-  it('preserves stored value/pnl/pct fallback for aggregate-only rows without price/qty/cost', () => {
-    const partnerRow = { code: 'AGG', name: '夥伴合計', value: 1000, pnl: 50, pct: 5 }
-    expect(getHoldingUnrealizedPnl(partnerRow)).toBe(50)
-    expect(getHoldingReturnPct(partnerRow)).toBe(5)
+  it('A4: preserves numeric and formatted-string stored value/pnl/pct for aggregate-only rows without price/qty/cost', () => {
+    const numericPartner = { code: 'AGG', name: '夥伴合計', value: 1000, pnl: 50, pct: 5 }
+    expect(resolveHoldingMarketValue(numericPartner)).toBe(1000)
+    expect(getHoldingUnrealizedPnl(numericPartner)).toBe(50)
+    expect(getHoldingReturnPct(numericPartner)).toBe(5)
 
-    const agg = computeHoldingsAggregate([partnerRow])
-    expect(agg.totalValue).toBe(1000)
-    expect(agg.totalPnl).toBe(50)
-    expect(agg.profitableCount).toBe(1)
+    const stringPartner = { value: '1,200', pnl: '1,000', pct: '5' }
+    expect(resolveHoldingMarketValue(stringPartner)).toBe(1200)
+    expect(getHoldingUnrealizedPnl(stringPartner)).toBe(1000)
+    expect(getHoldingReturnPct(stringPartner)).toBe(5)
+    expect(computeHoldingsAggregate([stringPartner])).toMatchObject({
+      totalValue: 1200,
+      totalPnl: 1000,
+      profitableCount: 1,
+      flatCount: 0,
+    })
+
+    const negStringPartner = { value: '1,200', pnl: '-50' }
+    expect(computeHoldingsAggregate([negStringPartner])).toMatchObject({
+      totalValue: 1200,
+      totalPnl: -50,
+      losingCount: 1,
+      flatCount: 0,
+    })
+
+    // Invalid stored values (boolean / null / blank) remain rejected
+    expect(getHoldingUnrealizedPnl({ value: '1,200', pnl: true })).toBe(0)
+    expect(getHoldingUnrealizedPnl({ value: '1,200', pnl: null })).toBe(0)
+    expect(getHoldingUnrealizedPnl({ value: '1,200', pnl: '   ' })).toBe(0)
   })
 
-  it('cross-outlet parity: mixed portfolio (odd-lot, 3-digit cost, zero-cost, missing price, missing cost, comma strings) produces identical totals everywhere', () => {
+  it('A5: partial missing quote in buildDailyChanges keeps persisted whole-yuan totalPnl and 2dp totalPct', () => {
+    const changes = buildDailyChanges({
+      holdings: [
+        { code: '2330', name: '台積電', type: '股票', qty: 10, cost: 100, price: 105 },
+        {
+          code: '2317',
+          name: '鴻海',
+          type: '股票',
+          qty: 11,
+          cost: 10.05,
+          price: 11,
+          asOf: '2026-12-22',
+        },
+      ],
+      priceMap: {
+        2330: { price: 106, yesterday: 105, change: 1, changePct: 0.95238, asOf: FIXED_DAY },
+      },
+      resolveHoldingPrice,
+      getHoldingUnrealizedPnl,
+      getHoldingReturnPct,
+    })
+    const fallbackRow = changes.find((c) => c.code === '2317')
+    expect(fallbackRow?.totalPnl).toBe(10)
+    expect(fallbackRow?.totalPct).toBe(9.45)
+  })
+
+  it('A8 & m2: all-invalid-qty yields pricedCount=0 / pnl=null, and store excludes missing-price rows', () => {
+    const invalidAgg = aggregateHoldingMetrics([
+      { code: '2330', name: '台積電', type: '股票', qty: 'N/A', cost: 10, price: 10.4 },
+    ])
+    expect(invalidAgg.pricedCount).toBe(0)
+    expect(invalidAgg.invalidQtyCount).toBe(1)
+    expect(invalidAgg.pnl).toBeNull()
+
+    useHoldingsStore.setState({
+      holdings: [{ code: '2308', name: '台達電', qty: 100, cost: 300, price: null }],
+    })
+    expect(useHoldingsStore.getState().getHoldingsSummary()).toMatchObject({
+      totalValue: 0,
+      totalCost: 0,
+      totalPnl: null,
+      totalRetPct: null,
+    })
+  })
+
+  it('cross-outlet parity: mixed portfolio (odd-lot, 3-digit cost, zero-cost, missing price, missing cost, comma strings) produces identical totals everywhere including store', () => {
     const rawHoldings = [
       { code: '2330', name: '台積電', type: '股票', qty: 11, cost: 10, price: 10.4 },
       { code: '2317', name: '鴻海', type: '股票', qty: 17, cost: 123.45, price: 130.2 },
@@ -286,24 +411,21 @@ describe('PD-108 Group A: unrounded holding metrics across all outlets (M1, M2, 
       getHoldingUnrealizedPnl,
       getHoldingReturnPct,
     })
+    useHoldingsStore.setState({ holdings: normalized })
+    const storeSummary = useHoldingsStore.getState().getHoldingsSummary()
 
-    // Independent expected values:
-    // Priced values: 11*10.4 (114.4) + 17*130.2 (2213.4) + 11*10.4 (114.4) + 11*10.4 (114.4) + 1001*1050.25 (1051300.25)
     const expectedValue = 114.4 + 2213.4 + 114.4 + 114.4 + 1051300.25
-    // Known P&L (excludes 2308 missing price, 2412 missing cost; includes 2454 zero-cost):
-    // 11*0.4 (4.4) + 17*6.75 (114.75) + 11*10.4 (114.4) + 1001*49.75 (49799.75)
     const expectedPnl = 4.4 + 114.75 + 114.4 + 49799.75
-    // Costed subset (excludes 2454 zero-cost too):
     const expectedCostedBasis = 11 * 10 + 17 * 123.45 + 1001 * 1000.5
     const expectedCostedPnl = 4.4 + 114.75 + 49799.75
     const expectedRetPct = (expectedCostedPnl / expectedCostedBasis) * 100
 
-    // Pairwise equality across every outlet
     for (const value of [
       dayVal.totalValue,
       displayAgg.pricedValue,
       aggPanel.totalValue,
       closeSnap.aggregate.pricedValue,
+      storeSummary.totalValue,
     ]) {
       expect(value).toBeCloseTo(expectedValue, 8)
     }
@@ -315,6 +437,7 @@ describe('PD-108 Group A: unrounded holding metrics across all outlets (M1, M2, 
       aggPanel.totalPnl,
       closeSnap.aggregate.pnl,
       glance.netPnl,
+      storeSummary.totalPnl,
     ]) {
       expect(pnl).toBeCloseTo(expectedPnl, 8)
     }
@@ -324,11 +447,11 @@ describe('PD-108 Group A: unrounded holding metrics across all outlets (M1, M2, 
       displayAgg.retPct,
       aggPanel.totalReturnPct,
       closeSnap.aggregate.retPct,
+      storeSummary.totalRetPct,
     ]) {
       expect(retPct).toBeCloseTo(expectedRetPct, 8)
     }
 
-    // Sanity check getter directly on comma-string raw row
     expect(getHoldingMarketValue(rawHoldings[5])).toBeCloseTo(1001 * 1050.25, 8)
   })
 })
@@ -338,7 +461,7 @@ describe('PD-108 Group B: unified closed-event hit rate (M4)', () => {
     const events = [
       { status: 'closed', pred: 'up', correct: true },
       { status: 'past', pred: 'down', correct: false },
-      { status: 'closed', pred: 'up' }, // correct: undefined must NOT count as miss
+      { status: 'closed', pred: 'up' },
       { status: 'closed', pred: 'down', correct: null },
       { status: 'closed', pred: 'up', correct: 'true' },
       { status: 'tracking', pred: 'up', correct: true },
@@ -381,25 +504,38 @@ describe('PD-108 Group C: unified daily changePct (price - prevClose) / prevClos
     )
     expect(prevExtracted['2330'].changePct).toBe(-0.625)
 
-    // 4. marketQuoteFallback.fetchFinMindFallbackQuotes
-    const finmindFallback = await fetchFinMindFallbackQuotes({
-      missingCodes: ['2330'],
-      observedMarketDate: '2026-12-23',
-      finmindStartDate: '2026-12-16',
-      finmindEndDate: '2026-12-23',
-      fetchImpl: async () => ({
-        ok: true,
-        json: async () => ({
-          data: [
-            { date: '2026-12-22', close: 40 },
-            { date: '2026-12-23', close: 39.75 },
-          ],
-        }),
-      }),
+    // 4. marketQuoteFallback.fetchMarketQuotesWithDegradedFallback
+    const finmindFallback = await fetchMarketQuotesWithDegradedFallback(['2330', '2317'], {
+      now: new Date('2026-12-23T14:00:00+08:00'),
+      extractBestPrice: (item) => parseFormattedNumber(item?.z),
+      extractYesterday: (item) => parseFormattedNumber(item?.y),
+      fetchImpl: async (input) => {
+        const url = String(input)
+        if (url.includes('/api/twse')) {
+          return {
+            ok: true,
+            json: async () => ({
+              degraded: true,
+              serverToday: '2026-12-23',
+              msgArray: [{ c: '2317', d: '20261223', z: '39.75', y: '40' }],
+            }),
+          }
+        }
+        return {
+          ok: true,
+          json: async () => ({
+            data: [
+              { date: '2026-12-22', close: 40 },
+              { date: '2026-12-23', close: 39.75 },
+            ],
+          }),
+        }
+      },
     })
     expect(finmindFallback.quotes['2330'].changePct).toBe(-0.625)
+    expect(finmindFallback.quotes['2317'].changePct).toBe(-0.625)
 
-    // 5. officialCloseOverlay (overlayOfficialClose + applyOfficialClosePrimary Tier 1 & Tier 2)
+    // 5. officialCloseOverlay (overlayOfficialClose + buildOfficialCloseQuotes Tier 1 & Tier 2)
     const overlayQuotes = { 2330: { price: 39.8, yesterday: 40, change: -0.2, changePct: -0.5 } }
     overlayOfficialClose({
       quotes: overlayQuotes,
@@ -410,7 +546,7 @@ describe('PD-108 Group C: unified daily changePct (price - prevClose) / prevClos
     expect(overlayQuotes['2330'].changePct).toBe(-0.625)
 
     const primaryQuotes = { 2330: { price: 39.8, yesterday: 40, change: -0.2, changePct: -0.5 } }
-    applyOfficialClosePrimary({
+    buildOfficialCloseQuotes({
       quotes: primaryQuotes,
       official: {
         asOf: '2026-12-23',
@@ -443,11 +579,11 @@ describe('PD-108 Group C: unified daily changePct (price - prevClose) / prevClos
     const topMover = fixedNote.blocks.find((b) => b.id === 'top-movers')?.rows?.[0]
     expect(topMover?.[2]).toBe('-0.6%')
 
-    // 7. dailyAnalysisRuntime.buildMarketContextFromIndexData
+    // 7. dailyAnalysisRuntime.buildMarketContextFromIndexData (-0.625 rounded to 2dp via toFixed(2) is -0.63%)
     const indexText = buildMarketContextFromIndexData({
       msgArray: [{ n: '加權指數', z: '39.75', y: '40' }],
     })
-    expect(indexText).toContain('-0.62%')
+    expect(indexText).toContain('-0.63%')
 
     // 8. dataAdapters/twsePublicAdapter.fetchQuotes
     const origFetch = globalThis.fetch
@@ -466,7 +602,7 @@ describe('PD-108 Group C: unified daily changePct (price - prevClose) / prevClos
   })
 })
 
-describe('PD-108 Group D: unified win/loss classification across all 4 call sites', () => {
+describe('PD-108 Group D & A6/A7: unified day-quote projection and win/loss classification', () => {
   it('excludes stale-quote profitable rows identically in countWinsLosses, summarizeHoldingsGlance, holdingsFilters, and HoldingsAggregateOnlyPanel', () => {
     const holdings = [
       {
@@ -493,7 +629,7 @@ describe('PD-108 Group D: unified win/loss classification across all 4 call site
         type: '股票',
         qty: 100,
         cost: 100,
-        price: 150, // stale profitable quote must NOT count as a win
+        price: 150,
         dayQuote: { day: FIXED_DAY, current: false, price: null, change: null },
       },
       {
@@ -525,5 +661,185 @@ describe('PD-108 Group D: unified win/loss classification across all 4 call site
       wins: 1,
       losses: 1,
     })
+  })
+
+  it('A6: active dayQuote price overrides stale stored price and clears recovered missing-price across all surfaces', () => {
+    const staleStored = {
+      code: '2330',
+      name: '台積電',
+      type: '股票',
+      qty: 10,
+      cost: 10,
+      price: 9,
+      dayQuote: { day: FIXED_DAY, current: true, price: 11, change: 1 },
+    }
+    const recoveredMissing = {
+      code: '2330',
+      name: '台積電',
+      type: '股票',
+      qty: 10,
+      cost: 10,
+      price: null,
+      integrityIssue: 'missing-price',
+      dayQuote: { day: FIXED_DAY, current: true, price: 11, change: 1 },
+    }
+
+    for (const row of [staleStored, recoveredMissing]) {
+      expect(applyCurrentDayQuoteToHolding(row).price).toBe(11)
+      expect(summarizeDayValuation([row])).toMatchObject({
+        totalValue: 110,
+        totalPnl: 10,
+        totalRetPct: 10,
+      })
+      expect(computeHoldingsAggregate([row])).toMatchObject({
+        totalValue: 110,
+        totalPnl: 10,
+        totalReturnPct: 10,
+        profitableCount: 1,
+        losingCount: 0,
+        missingPriceCount: 0,
+      })
+      expect(summarizeHoldingsGlance([row], null, 'cumulative')).toMatchObject({
+        netPnl: 10,
+        wins: 1,
+        losses: 0,
+        missingPriceCount: 0,
+      })
+      expect(countWinsLosses([row], 'cumulative')).toEqual({ wins: 1, losses: 0 })
+      expect(
+        buildHoldingsFilterModel({ holdings: [row], metricMode: 'cumulative' }).rows[0]?.pnlKey
+      ).toBe('positive')
+      expect(
+        buildHoldingGlanceRows({ holdings: [row], metricMode: 'cumulative' })[0]?.metric
+      ).toMatchObject({
+        marketValue: 110,
+        pnl: 10,
+        pct: 10,
+      })
+    }
+  })
+
+  it('A7: today mode with selected dailyReport and dayQuote.current=false agrees on 1 win and +10 across all four surfaces while keeping market value gated on current day quote', () => {
+    const row = {
+      code: '2330',
+      name: '台積電',
+      type: '股票',
+      qty: 10,
+      cost: 10,
+      price: 11,
+      dayQuote: { day: FIXED_DAY, current: false, price: null, change: null },
+    }
+    const dailyReport = {
+      changes: [{ code: '2330', todayPnl: 10, change: 1, changePct: 10 }],
+    }
+
+    expect(countWinsLosses([row], 'today', dailyReport)).toEqual({ wins: 1, losses: 0 })
+    expect(summarizeHoldingsGlance([row], dailyReport, 'today')).toMatchObject({
+      netPnl: 10,
+      wins: 1,
+      losses: 0,
+    })
+    expect(
+      buildHoldingsFilterModel({ holdings: [row], dailyReport, metricMode: 'today' }).rows[0]
+        ?.pnlKey
+    ).toBe('positive')
+    expect(computeHoldingsAggregate([row], { dailyReport, metricMode: 'today' })).toMatchObject({
+      totalValue: 0,
+      totalPnl: 10,
+      profitableCount: 1,
+      losingCount: 0,
+      uncomputedCount: 0,
+    })
+  })
+})
+
+describe('PD-108 fix-1b: threshold return-pct rounding parity (no missed stop-loss)', () => {
+  it('repro: exact -12% drawdowns (18.5->16.28, 36.75->32.34, 37->32.56, 73.5->64.68) always trigger stop-loss', () => {
+    const cases = [
+      { cost: 18.5, price: 16.28 },
+      { cost: 36.75, price: 32.34 },
+      { cost: 37, price: 32.56 },
+      { cost: 73.5, price: 64.68 },
+    ]
+    for (const { cost, price } of cases) {
+      const row = normalizeHoldingMetrics({
+        code: '2330',
+        name: '台積電',
+        type: '股票',
+        qty: 1000,
+        cost,
+        price,
+      })
+      const metric = getHoldingDisplayMetric(row)
+      expect(metric.thresholdPct).toBe(-12)
+      expect(resolveStopLossState(row).level).toBe('triggered')
+    }
+  })
+
+  it('cost 10..300 sweep: every exact 0.88x triggers stop-loss and every exact 0.90x is near stop-loss', () => {
+    let checked88 = 0
+    let checked90 = 0
+    for (let costCents = 1000; costCents <= 30000; costCents += 1) {
+      const cost = costCents / 100
+      if ((costCents * 88) % 100 === 0) {
+        checked88 += 1
+        const price = (costCents * 88) / 10000
+        const row = normalizeHoldingMetrics({
+          code: '2330',
+          name: '台積電',
+          type: '股票',
+          qty: 100,
+          cost,
+          price,
+        })
+        expect(resolveStopLossState(row).level).toBe('triggered')
+      }
+      if ((costCents * 90) % 100 === 0) {
+        checked90 += 1
+        const price = (costCents * 90) / 10000
+        const row = normalizeHoldingMetrics({
+          code: '2330',
+          name: '台積電',
+          type: '股票',
+          qty: 100,
+          cost,
+          price,
+        })
+        expect(resolveStopLossState(row).level).toBe('near')
+      }
+    }
+    expect(checked88).toBe(1161)
+    expect(checked90).toBe(2901)
+  })
+
+  it('matches persisted 2dp threshold classification across stopLossState, actionRail, holdingsFilters, and pnlBand', () => {
+    const sampleCosts = [10, 18.5, 29, 36.75, 37, 49.75, 50.25, 73.5, 100.25, 123.45, 250]
+    const mults = [0.85, 0.88, 0.9, 0.94, 0.95, 1.0, 1.05, 1.1, 1.12, 1.15]
+    for (const cost of sampleCosts) {
+      for (const mult of mults) {
+        const price = Math.round(cost * mult * 100) / 100
+        const row = normalizeHoldingMetrics({
+          code: '2330',
+          name: '台積電',
+          type: '股票',
+          qty: 100,
+          cost,
+          price,
+        })
+        const metric = getHoldingDisplayMetric(row)
+        // thresholdPct must match persisted normalizeHoldingMetrics.pct exactly.
+        expect(metric.thresholdPct).toBe(row.pct)
+        // resolveStopLossState with computed row matches explicit persisted pct.
+        expect(resolveStopLossState(row).level).toBe(
+          resolveStopLossState(row, { pct: row.pct }).level
+        )
+        // pnlBand on unrounded pct matches pnlBand on persisted 2dp pct.
+        expect(pnlBand(metric.pct)).toBe(pnlBand(row.pct))
+        // actionRail risk/dont triggers match persisted 2dp pct thresholds (±10).
+        const actions = buildTodayActions({ holdings: [row] })
+        expect(actions.dontItems.some((item) => item.body.includes('剛漲多'))).toBe(row.pct >= 10)
+        expect(actions.riskItems.some((item) => item.body.includes('回撤'))).toBe(row.pct <= -10)
+      }
+    }
   })
 })

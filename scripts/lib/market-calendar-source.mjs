@@ -124,8 +124,8 @@ function tpexRows(body, year) {
       const key = m[1]
         ? (() => {
             const resolved = rocYmdToIso(Number(m[1]), m[2], m[3])
-            requireThat(Boolean(resolved), `invalid official date ${m[1]}-${m[2]}-${m[3]}`)
-            return /** @type {string} */ (resolved)
+            requireThat(validDate(resolved), `invalid official date ${resolved}`)
+            return resolved
           })()
         : iso(year, m[2], m[3])
       requireThat('日一二三四五六'[weekday(key)] === weekdays[i], `TPEx weekday mismatch ${key}`)

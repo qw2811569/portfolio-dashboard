@@ -48,11 +48,7 @@ const ISO_RE = /^\d{4}-\d{2}-\d{2}$/u
 export function serializeTpexDate(iso, grammar) {
   if (!ISO_RE.test(String(iso))) throw new Error(`[tpex-corporate-actions] not an ISO date: ${JSON.stringify(iso)}`)
   const [y, m, d] = String(iso).split('-')
-  if (grammar === 'roc-slash') {
-    const rocYear = isoToRocYear(String(iso))
-    if (rocYear == null) throw new Error(`[tpex-corporate-actions] not an ISO date: ${JSON.stringify(iso)}`)
-    return `${rocYear}/${m}/${d}`
-  }
+  if (grammar === 'roc-slash') return `${isoToRocYear(Number(y))}/${m}/${d}`
   if (grammar === 'gregorian-slash') return `${y}/${m}/${d}`
   throw new Error(`[tpex-corporate-actions] unknown date grammar ${JSON.stringify(grammar)}`)
 }

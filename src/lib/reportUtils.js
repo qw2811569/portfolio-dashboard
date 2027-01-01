@@ -61,7 +61,8 @@ export function normalizeReportDateKey(value = '') {
   if (match[1].length === 3) {
     if (inputYear < 1 || inputYear > 300) return ''
     const iso = rocYmdToIso(inputYear, month, day)
-    return iso ? iso.replace(/-/g, '/') : ''
+    if (!isValidReportCalendarDate(Number.parseInt(iso.slice(0, 4), 10), month, day)) return ''
+    return iso.replace(/-/g, '/')
   }
   if (!isValidReportCalendarDate(inputYear, month, day)) {
     return ''

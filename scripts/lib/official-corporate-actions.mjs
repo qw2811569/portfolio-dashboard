@@ -191,7 +191,10 @@ export function parseOfficialPrice(value) {
 
 /** @param {string} yy @param {string} mm @param {string} dd */
 function rocToIso(yy, mm, dd) {
-  return rocYmdToIso(yy, mm, dd)
+  const y = Number(yy)
+  if (!Number.isFinite(y) || y < 1) return null // ROC year 0 does not exist
+  const iso = rocYmdToIso(y, Number(mm), Number(dd))
+  return isValidCalendarDate(iso) ? iso : null
 }
 
 /** @param {string} yy @param {string} mm @param {string} dd */

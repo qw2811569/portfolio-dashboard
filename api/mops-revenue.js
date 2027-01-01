@@ -184,9 +184,8 @@ function parseHiddenInputValue(html = '', name = '') {
 function parseMopsDetailPeriod(html = '') {
   const match = String(html || '').match(/民國\s*(\d{2,3})\s*年\s*(\d{1,2})\s*月/)
   if (!match) return null
+  const year = Number.parseInt(rocYmdToIso(Number(match[1]), 1, 1).slice(0, 4), 10)
   const month = Number(match[2])
-  const iso = rocYmdToIso(Number(match[1]), month, 1)
-  const year = iso ? Number.parseInt(iso.slice(0, 4), 10) : Number.NaN
   if (!Number.isFinite(year) || !Number.isFinite(month)) return null
   return { year, month, period: formatRevenuePeriod(year, month) }
 }
@@ -496,15 +495,6 @@ async function fetchMopsRevenueHtml({ code, year, month }) {
         const timer = setTimeout(() => controller.abort(), MOPS_FETCH_TIMEOUT_MS)
         const userAgent = USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)]
         const rocYear = isoToRocYear(Number(year))
-        if (rocYear == null) {
-          throw createMopsFetchError(`Invalid MOPS revenue year: ${year}`, {
-            status: 400,
-            endpoint: MOPS_REVENUE_ENDPOINT,
-            method: MOPS_FETCH_METHOD,
-            durationMs: 0,
-            timeoutMs: MOPS_FETCH_TIMEOUT_MS,
-          })
-        }
 
         try {
           const response = await fetch(MOPS_REVENUE_ENDPOINT, {

@@ -42,7 +42,7 @@ export function rocToIso(roc) {
   const s = String(roc ?? '').trim()
   const m = /^(\d{3})(\d{2})(\d{2})$/.exec(s)
   if (!m) return ''
-  return rocYmdToIso(Number(m[1]), m[2], m[3]) ?? ''
+  return rocYmdToIso(Number(m[1]), m[2], m[3])
 }
 
 /**

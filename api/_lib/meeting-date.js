@@ -318,12 +318,11 @@ export function tokenizeHeadline(title, aliases, kind, toIso) {
         const month = parseIntStrict(rawMonth)
         const day = parseIntStrict(rawDay)
         if (!Number.isFinite(yearNum) || !isValidMonthDay(month, day)) return all
-        if (yearNum < 1000) {
-          const iso = rocYmdToIso(yearNum, month, day)
-          return iso ? put(iso) : all
-        }
-        const iso = toIso(month, day, yearNum)
-        return iso ? put(iso) : all
+        const fullYear =
+          yearNum < 1000
+            ? Number.parseInt(rocYmdToIso(yearNum, month, day).slice(0, 4), 10)
+            : yearNum
+        return put(toIso(month, day, fullYear))
       }
     )
     .replace(
@@ -331,9 +330,7 @@ export function tokenizeHeadline(title, aliases, kind, toIso) {
       (all, rawMonth, rawDay1, rawDay2) => {
         const month = parseIntStrict(rawMonth)
         const day = parseIntStrict(rawDay1 ?? rawDay2 ?? '')
-        if (!isValidMonthDay(month, day)) return all
-        const iso = toIso(month, day)
-        return iso ? put(iso) : all
+        return isValidMonthDay(month, day) ? put(toIso(month, day)) : all
       }
     )
     .replace(

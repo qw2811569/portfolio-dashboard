@@ -161,6 +161,11 @@ function toIsoDate(year, month, day) {
   return `${yyyy}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`
 }
 
+function toRocIsoDate(rocYear, month, day) {
+  const [yyyy, mm, dd] = rocYmdToIso(rocYear, month, day).split('-')
+  return toIsoDate(yyyy, mm, dd)
+}
+
 function normalizeOfficialDate(value = '') {
   const raw = sanitizeText(value)
   if (!raw) return null
@@ -170,22 +175,22 @@ function normalizeOfficialDate(value = '') {
 
   const rocTextMatch = raw.match(/民國\s*(\d{2,3})\D+(\d{1,2})\D+(\d{1,2})/)
   if (rocTextMatch) {
-    return rocYmdToIso(Number(rocTextMatch[1]), rocTextMatch[2], rocTextMatch[3])
+    return toRocIsoDate(Number(rocTextMatch[1]), rocTextMatch[2], rocTextMatch[3])
   }
 
   const compact = raw.replace(/[/-]/g, '')
   if (/^\d{8}$/.test(compact)) {
     const year = Number(compact.slice(0, 4))
     if (year > 1911) return toIsoDate(year, compact.slice(4, 6), compact.slice(6, 8))
-    return rocYmdToIso(Number(compact.slice(0, 3)), compact.slice(3, 5), compact.slice(5, 7))
+    return toRocIsoDate(Number(compact.slice(0, 3)), compact.slice(3, 5), compact.slice(5, 7))
   }
 
   if (/^\d{7}$/.test(compact)) {
-    return rocYmdToIso(Number(compact.slice(0, 3)), compact.slice(3, 5), compact.slice(5, 7))
+    return toRocIsoDate(Number(compact.slice(0, 3)), compact.slice(3, 5), compact.slice(5, 7))
   }
 
   const slashMatch = raw.match(/^(\d{2,3})\/(\d{1,2})\/(\d{1,2})$/)
-  if (slashMatch) return rocYmdToIso(Number(slashMatch[1]), slashMatch[2], slashMatch[3])
+  if (slashMatch) return toRocIsoDate(Number(slashMatch[1]), slashMatch[2], slashMatch[3])
 
   return null
 }
@@ -211,16 +216,11 @@ function toTpexQueryDate(value = '') {
   const isoDate = normalizeOfficialDate(value)
   if (!isoDate) return ''
   const year = isoToRocYear(Number(isoDate.slice(0, 4)))
-  if (year == null) return ''
   return `${year}/${isoDate.slice(5, 7)}/${isoDate.slice(8, 10)}`
 }
 
 function resolveQueryDate({ startDate = '', endDate = '' } = {}) {
-  const rawEnd = sanitizeText(endDate)
-  const rawStart = sanitizeText(startDate)
-  const resolved = normalizeOfficialDate(rawEnd) || normalizeOfficialDate(rawStart)
-  if (resolved) return resolved
-  return rawEnd || rawStart ? '' : formatTaipeiToday()
+  return normalizeOfficialDate(endDate) || normalizeOfficialDate(startDate) || formatTaipeiToday()
 }
 
 function isWithinRequestedRange(date, { startDate = '', endDate = '' } = {}) {

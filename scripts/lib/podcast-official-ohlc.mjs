@@ -124,8 +124,9 @@ function responseIdentityProven(payload, stockNo, yyyymm) {
   const stamps = title.match(/\d{2,3}年\s*\d{1,2}月/g) || []
   if (stamps.length !== 1) return false
   const ms = /** @type {RegExpMatchArray} */ (stamps[0].match(/(\d{2,3})年\s*(\d{1,2})月/))
-  const iso = rocYmdToIso(Number(ms[1]), ms[2], 1)
-  if (!iso || `${iso.slice(0, 4)}${iso.slice(5, 7)}` !== yyyymm) return false
+  const mo = Number(ms[2])
+  const iso = rocYmdToIso(Number(ms[1]), mo, 1)
+  if (!(mo >= 1 && mo <= 12) || `${iso.slice(0, 4)}${iso.slice(5, 7)}` !== yyyymm) return false
   // STOCK: EVERY bare 4–6-digit code token in the title must be the requested stock.
   // Binding to a single position is not enough — a title can echo the QUERY code as a
   // heading while the FORMAL title (and the misrouted data) names a DIFFERENT stock,

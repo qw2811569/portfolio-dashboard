@@ -166,11 +166,16 @@ function latestDateNotAfter(month, day, today) {
   return null
 }
 
+function normalizeRocDateParts(rocYear, month, day) {
+  const iso = rocYmdToIso(rocYear, month, day)
+  return normalizeDateParts(Number.parseInt(iso.slice(0, 4), 10), month, day)
+}
+
 // 26/12/22 is 2026 and 99/12/22 is 民國 99 (2010): whichever has already come. Neither: not a date.
 function resolveShortYear(year, month, day, today) {
   const candidates = [
     normalizeDateParts(2000 + year, month, day),
-    rocYmdToIso(year, month, day)?.replace(/-/g, '/') ?? null,
+    normalizeRocDateParts(year, month, day),
   ]
   return candidates.find((date) => date && date >= '2000/01/01' && date <= today) ?? null
 }
@@ -222,7 +227,7 @@ function normalizeDateCandidate(value, today) {
         : null
     }
     if (rocYear >= 1 && rocYear <= 300) {
-      return rocYmdToIso(rocYear, rocMonth, rocDay)?.replace(/-/g, '/') ?? null
+      return normalizeRocDateParts(rocYear, rocMonth, rocDay)
     }
   }
 
@@ -239,12 +244,7 @@ function normalizeDateCandidate(value, today) {
   if (compactRocYear) {
     const rocYear = Number(compactRocYear[1])
     if (rocYear >= 1 && rocYear <= 300) {
-      return (
-        rocYmdToIso(rocYear, Number(compactRocYear[2]), Number(compactRocYear[3]))?.replace(
-          /-/g,
-          '/'
-        ) ?? null
-      )
+      return normalizeRocDateParts(rocYear, Number(compactRocYear[2]), Number(compactRocYear[3]))
     }
   }
 

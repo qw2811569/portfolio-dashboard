@@ -401,7 +401,7 @@ function parseTwseRocDate(value = '') {
   if (!Number.isFinite(rocYear) || !Number.isFinite(monthNumber) || !Number.isFinite(dayNumber)) {
     return ''
   }
-  return rocYmdToIso(rocYear, monthNumber, dayNumber) ?? ''
+  return rocYmdToIso(rocYear, monthNumber, dayNumber)
 }
 
 function getTwseStockDayMonth({ endDate = '' } = {}) {

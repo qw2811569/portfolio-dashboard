@@ -73,6 +73,11 @@ function toIsoDate(year, month, day) {
   return `${yyyy}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`
 }
 
+function toRocIsoDate(rocYear, month, day) {
+  const [yyyy, mm, dd] = rocYmdToIso(rocYear, month, day).split('-')
+  return toIsoDate(yyyy, mm, dd)
+}
+
 export function normalizeOfficialDate(value = '') {
   const raw = sanitizeText(value)
   if (!raw) return null
@@ -82,7 +87,7 @@ export function normalizeOfficialDate(value = '') {
 
   const rocTextMatch = raw.match(/民國\s*(\d{2,3})\D+(\d{1,2})\D+(\d{1,2})/)
   if (rocTextMatch) {
-    return rocYmdToIso(Number(rocTextMatch[1]), rocTextMatch[2], rocTextMatch[3])
+    return toRocIsoDate(Number(rocTextMatch[1]), rocTextMatch[2], rocTextMatch[3])
   }
 
   const slashMatch = raw.match(/^(\d{2,4})\/(\d{1,2})\/(\d{1,2})$/)
@@ -90,22 +95,22 @@ export function normalizeOfficialDate(value = '') {
     const year = Number(slashMatch[1])
     return year > 1911
       ? toIsoDate(year, slashMatch[2], slashMatch[3])
-      : rocYmdToIso(year, slashMatch[2], slashMatch[3])
+      : toRocIsoDate(year, slashMatch[2], slashMatch[3])
   }
 
   const compact = raw.replace(/[/-]/g, '')
   if (/^\d{8}$/.test(compact)) {
     const year = Number(compact.slice(0, 4))
     if (year > 1911) return toIsoDate(year, compact.slice(4, 6), compact.slice(6, 8))
-    return rocYmdToIso(Number(compact.slice(0, 3)), compact.slice(3, 5), compact.slice(5, 7))
+    return toRocIsoDate(Number(compact.slice(0, 3)), compact.slice(3, 5), compact.slice(5, 7))
   }
 
   if (/^\d{7}$/.test(compact)) {
-    return rocYmdToIso(Number(compact.slice(0, 3)), compact.slice(3, 5), compact.slice(5, 7))
+    return toRocIsoDate(Number(compact.slice(0, 3)), compact.slice(3, 5), compact.slice(5, 7))
   }
 
   if (/^\d{6}$/.test(compact)) {
-    return rocYmdToIso(Number(compact.slice(0, 2)), compact.slice(2, 4), compact.slice(4, 6))
+    return toRocIsoDate(Number(compact.slice(0, 2)), compact.slice(2, 4), compact.slice(4, 6))
   }
 
   return null
@@ -134,10 +139,9 @@ export function toQueryDate(value = '') {
 
 export function resolveQueryDate({ endDate = '', startDate = '', daysRequested = null } = {}) {
   const range = resolveQueryRange({ startDate, endDate, daysRequested })
-  if (range.mode === 'single') return range.date
-  const rawStart = sanitizeText(startDate)
-  const rawEnd = sanitizeText(endDate)
-  return range.endDate || range.startDate || (rawEnd || rawStart ? '' : formatTaipeiToday())
+  return range.mode === 'single'
+    ? range.date
+    : range.endDate || range.startDate || formatTaipeiToday()
 }
 
 export function resolveDaysRequested(request = {}) {
@@ -160,15 +164,13 @@ export function resolveDaysRequested(request = {}) {
 }
 
 export function resolveQueryRange({ startDate = '', endDate = '', daysRequested = null } = {}) {
-  const rawStart = sanitizeText(startDate)
-  const rawEnd = sanitizeText(endDate)
-  const normalizedStart = normalizeOfficialDate(rawStart)
-  const normalizedEnd = normalizeOfficialDate(rawEnd)
+  const normalizedStart = normalizeOfficialDate(startDate)
+  const normalizedEnd = normalizeOfficialDate(endDate)
 
   if (daysRequested === 1) {
     return {
       mode: 'single',
-      date: normalizedEnd || normalizedStart || (rawEnd || rawStart ? '' : formatTaipeiToday()),
+      date: normalizedEnd || normalizedStart || formatTaipeiToday(),
     }
   }
 

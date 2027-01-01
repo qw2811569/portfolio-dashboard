@@ -1692,7 +1692,12 @@ async function localHealth(root, now, outputDir, writeFiles) {
     ['events', 'daily-events/latest.json', value => isCurrent(value.generatedAt, market) &&
       value.stockCodes?.length > 0 &&
       !(value.stats?.finmindAttempted > 0 && value.stats.finmindFailed >= value.stats.finmindAttempted)],
-    ['finmind', 'finmind-health/finmind-tier-health.json', value => isCurrent(value.updatedAt, yesterday)],
+    [
+      'finmind',
+      'finmind-health/finmind-tier-health.json',
+      (value) =>
+        isCurrent(value.updatedAt, yesterday) && !value.markers?.['finmind-health-check-failed'],
+    ],
     ['chips', 'chips-correctness/latest.json', value => value.targetDate === market && value.ran && value.status !== 'degraded'],
   ]
   function isCurrent(stamp, date) {

@@ -177,3 +177,406 @@ it('reports storage contention as exit 4 while the collection lock is free', asy
   expect(lines[0]).toContain('storage or lock failed')
   expect(await readdir(root)).not.toContain('chips-snapshot')
 }, 10000)
+
+it('writes failed then success last-success-collect-chips.json on live daily run (2026-12-30), skips marker on holiday (2027-01-01) and backfill', async () => {
+  const liveDay = '2026-12-30'
+  const liveNow = new Date('2026-12-30T22:00:00+08:00')
+  await writeTrackedStocksSnapshot(
+    'me',
+    buildTrackedStocksSnapshot({
+      portfolioId: 'me',
+      stocks: [{ code: '2330', name: '台積電' }],
+      now: liveNow,
+    })
+  )
+
+  // Clean single run baseline in an isolated root
+  const cleanRoot = await mkdtemp(path.join(os.tmpdir(), 'pd-chips-clean-'))
+  try {
+    vi.stubEnv('STORAGE_LOCAL_DATA_DIR', cleanRoot)
+    await writeTrackedStocksSnapshot(
+      'me',
+      buildTrackedStocksSnapshot({
+        portfolioId: 'me',
+        stocks: [{ code: '2330', name: '台積電' }],
+        now: liveNow,
+      })
+    )
+    expect(
+      await runCollectChips([], {
+        now: liveNow,
+        deps: {
+          ...deps,
+          buildRecord: async (code, { date }) =>
+            completeFixture({ code, inst: 100, margin: 3, big: null }, date),
+        },
+        report: () => {},
+      })
+    ).toBe(0)
+    const cleanSnapshot = JSON.parse(
+      await readFile(path.join(cleanRoot, 'chips-snapshot', `${liveDay}.json`), 'utf8')
+    )
+
+    // Real root: attempt 1 upstream fails → exit 3 + failed marker on disk
+    vi.stubEnv('STORAGE_LOCAL_DATA_DIR', root)
+    const failExit = await runCollectChips([], {
+      now: liveNow,
+      deps: {
+        ...deps,
+        buildRecord: async () => {
+          throw new Error('upstream 503')
+        },
+      },
+      report: () => {},
+    })
+    expect(failExit).toBe(3)
+    const failedMarker = JSON.parse(
+      await readFile(path.join(root, 'last-success-collect-chips.json'), 'utf8')
+    )
+    expect(failedMarker).toMatchObject({
+      job: 'collect-chips',
+      lastAttemptStatus: 'failed',
+      reason: 'upstream_unavailable',
+    })
+    expect(await readdir(root)).not.toContain('chips-snapshot')
+
+    // Attempt 2 same day succeeds → exit 0 + success marker + same snapshot content
+    const retryNow = new Date('2026-12-30T22:15:00+08:00')
+    const okExit = await runCollectChips([], {
+      now: retryNow,
+      deps: {
+        ...deps,
+        buildRecord: async (code, { date }) =>
+          completeFixture({ code, inst: 100, margin: 3, big: null }, date),
+      },
+      report: () => {},
+    })
+    expect(okExit).toBe(0)
+    const okMarker = JSON.parse(
+      await readFile(path.join(root, 'last-success-collect-chips.json'), 'utf8')
+    )
+    expect(okMarker).toMatchObject({
+      job: 'collect-chips',
+      lastAttemptStatus: 'success',
+      lastSuccessAt: retryNow.toISOString(),
+    })
+    const retrySnapshot = JSON.parse(
+      await readFile(path.join(root, 'chips-snapshot', `${liveDay}.json`), 'utf8')
+    )
+    expect({
+      date: retrySnapshot.date,
+      holdings: retrySnapshot.holdings,
+      meta: retrySnapshot.meta,
+      focusSeriesByPortfolio: retrySnapshot.focusSeriesByPortfolio,
+    }).toEqual({
+      date: cleanSnapshot.date,
+      holdings: cleanSnapshot.holdings,
+      meta: cleanSnapshot.meta,
+      focusSeriesByPortfolio: cleanSnapshot.focusSeriesByPortfolio,
+    })
+
+    // Historical backfill must NOT overwrite today's marker
+    expect(
+      await runCollectChips(['--date', '2026-12-29'], {
+        now: retryNow,
+        deps: {
+          ...deps,
+          buildRecord: async () => {
+            throw new Error('historical fail')
+          },
+        },
+        report: () => {},
+      })
+    ).toBe(3)
+    const afterHistMarker = JSON.parse(
+      await readFile(path.join(root, 'last-success-collect-chips.json'), 'utf8')
+    )
+    expect(afterHistMarker.lastAttemptStatus).toBe('success')
+
+    // Holiday 2027-01-01 must exit 0 without turning marker to failed
+    const holidayNow = new Date('2027-01-01T22:00:00+08:00')
+    expect(
+      await runCollectChips([], {
+        now: holidayNow,
+        deps,
+        report: () => {},
+      })
+    ).toBe(0)
+    const afterHolidayMarker = JSON.parse(
+      await readFile(path.join(root, 'last-success-collect-chips.json'), 'utf8')
+    )
+    expect(afterHolidayMarker.lastAttemptStatus).toBe('success')
+  } finally {
+    await rm(cleanRoot, { recursive: true, force: true })
+  }
+})
+
+it('PD-102 M4: repairs missing/failed marker on already-collected live rerun without rewriting healthy marker, and records failure on snapshot read error', async () => {
+  const liveDay = '2026-12-30'
+  const liveNow = new Date('2026-12-30T22:00:00+08:00')
+  const retryNow = new Date('2026-12-30T22:15:00+08:00')
+  const thirdNow = new Date('2026-12-30T22:30:00+08:00')
+  await writeTrackedStocksSnapshot(
+    'me',
+    buildTrackedStocksSnapshot({
+      portfolioId: 'me',
+      stocks: [{ code: '2330', name: '台積電' }],
+      now: liveNow,
+    })
+  )
+
+  // 1. Snapshot CAS succeeds, then marker write fails → exit 4, snapshot already on disk, marker missing
+  let failMarkerOnce = true
+  const { writeLastSuccess } = await import('../../api/_lib/last-success-store.js')
+  const markerWrites = vi.fn(async (...args) => {
+    if (failMarkerOnce) {
+      failMarkerOnce = false
+      throw new Error('transient disk error')
+    }
+    return writeLastSuccess(...args)
+  })
+  expect(
+    await runCollectChips([], {
+      now: liveNow,
+      deps: {
+        ...deps,
+        buildRecord: async (code, { date }) =>
+          completeFixture({ code, inst: 100, margin: 3, big: null }, date),
+        writeLastSuccessImpl: markerWrites,
+      },
+      report: () => {},
+    })
+  ).toBe(4)
+  // Snapshot was published, and the catch block recorded the failed marker
+  expect(await readdir(path.join(root, 'chips-snapshot'))).toContain(`${liveDay}.json`)
+  expect(
+    JSON.parse(await readFile(path.join(root, 'last-success-collect-chips.json'), 'utf8'))
+  ).toMatchObject({
+    lastAttemptStatus: 'failed',
+    reason: 'storage_or_lock_failed',
+  })
+
+  // 2. Rerun takes already-collected path and repairs failed marker → success
+  markerWrites.mockClear()
+  expect(
+    await runCollectChips([], {
+      now: retryNow,
+      deps: {
+        ...deps,
+        writeLastSuccessImpl: markerWrites,
+      },
+      report: () => {},
+    })
+  ).toBe(0)
+  expect(markerWrites).toHaveBeenCalledTimes(1)
+  const repairedMarkerRaw = await readFile(
+    path.join(root, 'last-success-collect-chips.json'),
+    'utf8'
+  )
+  expect(JSON.parse(repairedMarkerRaw)).toMatchObject({
+    lastAttemptStatus: 'success',
+    lastSuccessAt: retryNow.toISOString(),
+  })
+
+  // 3. Third rerun sees healthy marker for today → does NOT rewrite marker
+  markerWrites.mockClear()
+  expect(
+    await runCollectChips([], {
+      now: thirdNow,
+      deps: {
+        ...deps,
+        writeLastSuccessImpl: markerWrites,
+      },
+      report: () => {},
+    })
+  ).toBe(0)
+  expect(markerWrites).not.toHaveBeenCalled()
+  expect(await readFile(path.join(root, 'last-success-collect-chips.json'), 'utf8')).toBe(
+    repairedMarkerRaw
+  )
+
+  // 4. Corrupt today snapshot read failure inside lock → exit 4 AND writes failed marker
+  await writeFile(path.join(root, 'chips-snapshot', `${liveDay}.json`), '{broken-json', 'utf8')
+  expect(
+    await runCollectChips([], {
+      now: thirdNow,
+      deps,
+      report: () => {},
+    })
+  ).toBe(4)
+  expect(
+    JSON.parse(await readFile(path.join(root, 'last-success-collect-chips.json'), 'utf8'))
+  ).toMatchObject({
+    lastAttemptStatus: 'failed',
+    reason: 'storage_or_lock_failed',
+  })
+})
+
+it('PD-102 T4: live rerun repairs missing marker file when today snapshot is already complete', async () => {
+  const liveDay = '2026-12-30'
+  const seedNow = new Date('2026-12-31T22:00:00+08:00')
+  const retryNow = new Date('2026-12-30T22:15:00+08:00')
+  await writeTrackedStocksSnapshot(
+    'me',
+    buildTrackedStocksSnapshot({
+      portfolioId: 'me',
+      stocks: [{ code: '2330', name: '台積電' }],
+      now: seedNow,
+    })
+  )
+
+  // Seed a real complete snapshot for 2026-12-30 without writing a marker (historical-date path).
+  expect(
+    await runCollectChips(['--date', liveDay], {
+      now: seedNow,
+      deps: {
+        ...deps,
+        buildRecord: async (code, { date }) =>
+          completeFixture({ code, inst: 100, margin: 3, big: null }, date),
+      },
+      report: () => {},
+    })
+  ).toBe(0)
+  expect(await readdir(root)).not.toContain('last-success-collect-chips.json')
+
+  // Live rerun sees complete today snapshot (must not re-fetch) and repairs missing marker.
+  expect(
+    await runCollectChips([], {
+      now: retryNow,
+      deps: {
+        ...deps,
+        buildRecord: async () => {
+          throw new Error('must not re-fetch when today snapshot is already complete')
+        },
+      },
+      report: () => {},
+    })
+  ).toBe(0)
+  expect(
+    JSON.parse(await readFile(path.join(root, 'last-success-collect-chips.json'), 'utf8'))
+  ).toMatchObject({
+    job: 'collect-chips',
+    lastAttemptStatus: 'success',
+    lastSuccessAt: retryNow.toISOString(),
+  })
+})
+
+it('PD-102 T4: live rerun repairs stale yesterday success marker when today snapshot is already complete', async () => {
+  const liveDay = '2026-12-30'
+  const yesterdayNow = new Date('2026-12-29T22:00:00+08:00')
+  const seedNow = new Date('2026-12-31T22:00:00+08:00')
+  const retryNow = new Date('2026-12-30T22:15:00+08:00')
+  const completeBuild = async (code, { date }) =>
+    completeFixture({ code, inst: 100, margin: 3, big: null }, date)
+  await writeTrackedStocksSnapshot(
+    'me',
+    buildTrackedStocksSnapshot({
+      portfolioId: 'me',
+      stocks: [{ code: '2330', name: '台積電' }],
+      now: yesterdayNow,
+    })
+  )
+
+  // Yesterday's live run wrote yesterday's success marker.
+  expect(
+    await runCollectChips([], {
+      now: yesterdayNow,
+      deps: { ...deps, buildRecord: completeBuild },
+      report: () => {},
+    })
+  ).toBe(0)
+  // Today's complete snapshot is already on disk, while the marker is still yesterday's success.
+  expect(
+    await runCollectChips(['--date', liveDay], {
+      now: seedNow,
+      deps: { ...deps, buildRecord: completeBuild },
+      report: () => {},
+    })
+  ).toBe(0)
+  expect(
+    JSON.parse(await readFile(path.join(root, 'last-success-collect-chips.json'), 'utf8'))
+  ).toMatchObject({
+    lastAttemptStatus: 'success',
+    lastSuccessAt: yesterdayNow.toISOString(),
+  })
+
+  // Today's live rerun takes already-collected path and updates marker to today's success.
+  expect(
+    await runCollectChips([], {
+      now: retryNow,
+      deps: {
+        ...deps,
+        buildRecord: async () => {
+          throw new Error('must not re-fetch when today snapshot is already complete')
+        },
+      },
+      report: () => {},
+    })
+  ).toBe(0)
+  expect(
+    JSON.parse(await readFile(path.join(root, 'last-success-collect-chips.json'), 'utf8'))
+  ).toMatchObject({
+    job: 'collect-chips',
+    lastAttemptStatus: 'success',
+    lastSuccessAt: retryNow.toISOString(),
+  })
+})
+
+it('PD-102 T4: live rerun repairs corrupt lastSuccessAt marker when today snapshot is already complete', async () => {
+  const liveDay = '2026-12-30'
+  const seedNow = new Date('2026-12-31T22:00:00+08:00')
+  const retryNow = new Date('2026-12-30T22:15:00+08:00')
+  await writeTrackedStocksSnapshot(
+    'me',
+    buildTrackedStocksSnapshot({
+      portfolioId: 'me',
+      stocks: [{ code: '2330', name: '台積電' }],
+      now: seedNow,
+    })
+  )
+
+  expect(
+    await runCollectChips(['--date', liveDay], {
+      now: seedNow,
+      deps: {
+        ...deps,
+        buildRecord: async (code, { date }) =>
+          completeFixture({ code, inst: 100, margin: 3, big: null }, date),
+      },
+      report: () => {},
+    })
+  ).toBe(0)
+  await writeFile(
+    path.join(root, 'last-success-collect-chips.json'),
+    JSON.stringify({ lastAttemptStatus: 'success', lastSuccessAt: 'not-a-date' }),
+    'utf8'
+  )
+
+  // Freeze wall clock to liveDay so formatTaipeiDate's Invalid-Date fallback to new Date()
+  // would falsely match liveDay if M2 were reverted.
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(retryNow)
+  try {
+    expect(
+      await runCollectChips([], {
+        now: retryNow,
+        deps: {
+          ...deps,
+          buildRecord: async () => {
+            throw new Error('must not re-fetch when today snapshot is already complete')
+          },
+        },
+        report: () => {},
+      })
+    ).toBe(0)
+  } finally {
+    vi.useRealTimers()
+  }
+  expect(
+    JSON.parse(await readFile(path.join(root, 'last-success-collect-chips.json'), 'utf8'))
+  ).toMatchObject({
+    job: 'collect-chips',
+    lastAttemptStatus: 'success',
+    lastSuccessAt: retryNow.toISOString(),
+  })
+})

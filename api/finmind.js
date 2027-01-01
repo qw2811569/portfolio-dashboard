@@ -45,7 +45,7 @@ import path from 'node:path'
 
 import { normalizeClockHour, storageDateDaysAgo } from '../src/lib/datetime.js'
 import { isTradingDay, resolveLastTradingDayKey } from '../src/lib/market.js'
-import { classifyMarketDate } from '../src/lib/twse-holidays.js'
+import { provenClosedMarketStatus } from './_lib/chips/market-closed-day.js'
 import { normalizeFinancialStatementRows } from '../src/lib/finmindPeriodUtils.js'
 import { toNullableNumber } from '../src/lib/numericUtils.js'
 import {
@@ -1412,13 +1412,8 @@ async function fetchOfficialFirstDataset(
   }
 }
 
-function isNonTradingMarketDate(date) {
-  const { status } = classifyMarketDate(date)
-  return status === 'closed' || status === 'settlement-only'
-}
-
 function needsShareholdingRecovery(date, todayTpe) {
-  return date <= todayTpe && !isNonTradingMarketDate(date)
+  return date <= todayTpe && !provenClosedMarketStatus(date)
 }
 
 // Fresh requests (including the nightly warmer) never stitch day-cache rows.
@@ -1601,7 +1596,7 @@ async function fetchShareholding(
         isRange &&
         cachedRows.length > 0 &&
         (officialRows.length > 0 ||
-          !officialRows.errors?.some((error) => classifyMarketDate(error.date).status !== 'closed'))
+          !officialRows.errors?.some((error) => !provenClosedMarketStatus(error.date)))
       ) {
         const byDate = new Map(cachedRows.map((row) => [row.date, row]))
         for (const row of officialRows) byDate.set(row.date, row)

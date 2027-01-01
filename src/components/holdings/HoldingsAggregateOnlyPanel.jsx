@@ -11,6 +11,13 @@ import {
 } from '../../lib/dayValuation.js'
 import { resolveHoldingGlanceMetric } from '../../lib/holdingsGlanceMetrics.js'
 import {
+  calculateHoldingCostBasis,
+  calculateHoldingMarketValue,
+  calculateHoldingUnrealizedPnl,
+  calculateUnrealizedPnlFromValueAndCost,
+} from '../../lib/holdingMath.js'
+import {
+  aggregateHoldingMetrics,
   hasMissingHoldingCost,
   isInvalidQtyLike,
   isMissingPriceLike,
@@ -62,10 +69,7 @@ export function computeHoldingsAggregate(holdings, options = {}) {
   let totalValue = 0
   let totalCost = 0
   let totalPnl = 0
-  // SWEEP-44: cumulative-return numerator over the COSTED subset only (excludes zero-cost holdings
-  // whose return is undefined) so it matches its denominator (totalCost, which already excludes a
-  // zero-cost row's 0). Mirrors canonical aggregateHoldingMetrics.
-  let costedPnl = 0
+  const cumulativeReturnRows = []
   let pricedValue = 0
   let missingPriceCount = 0
   let missingCostCount = 0
@@ -84,6 +88,7 @@ export function computeHoldingsAggregate(holdings, options = {}) {
     if (isInvalidQtyLike(h0)) {
       invalidQtyCount += 1
       uncomputedCount += 1
+      if (!useTodayMetrics) cumulativeReturnRows.push(h0)
       continue
     }
     const qty = parseFormattedNumber(h0?.qty) ?? 0
@@ -93,9 +98,9 @@ export function computeHoldingsAggregate(holdings, options = {}) {
     const value = parseFormattedNumber(h0?.value)
     const pnl = parseFormattedNumber(h0?.pnl)
     // Explicit zero `value` is preserved; only null (missing) falls
-    // through to the `qty * price` derivation.
-    const resolvedValue = value != null ? value : qty * price
-    const resolvedCost = qty * cost
+    // through to the canonical market-value derivation.
+    const resolvedValue = value != null ? value : calculateHoldingMarketValue(price, qty)
+    const resolvedCost = calculateHoldingCostBasis(cost, qty)
     const metric = useTodayMetrics
       ? resolveHoldingGlanceMetric(h0, dailyReport, 'today')
       : resolveHoldingGlanceMetric(h0, dailyReport, 'cumulative')
@@ -144,7 +149,9 @@ export function computeHoldingsAggregate(holdings, options = {}) {
           ? metricPnl
           : pnl != null
             ? pnl
-            : resolvedValue - resolvedCost
+            : value != null
+              ? calculateUnrealizedPnlFromValueAndCost(resolvedValue, resolvedCost)
+              : calculateHoldingUnrealizedPnl(price, qty, rawCost)
     if (!missing) totalValue += resolvedValue
     if (!missing && !isCashHolding(h0)) quotedCount += 1
     if (resolvedPnl != null) {
@@ -153,10 +160,21 @@ export function computeHoldingsAggregate(holdings, options = {}) {
       if (resolvedPnl > 0) profitableCount += 1
       else if (resolvedPnl < 0) losingCount += 1
       else flatCount += 1
-      // exclude a zero-cost holding's P&L from the cumulative-return numerator (see costedPnl decl)
-      if (!zeroCost) costedPnl += resolvedPnl
     } else {
       uncomputedCount += 1
+    }
+    if (!useTodayMetrics) {
+      if (missing) {
+        cumulativeReturnRows.push({ ...h0, price: null, integrityIssue: 'missing-price' })
+      } else if (missingCost) {
+        cumulativeReturnRows.push(h0)
+      } else if (pnl != null) {
+        cumulativeReturnRows.push({ ...h0, pnl })
+      } else if (value != null) {
+        cumulativeReturnRows.push({ ...h0, pnl: resolvedPnl })
+      } else {
+        cumulativeReturnRows.push(h0)
+      }
     }
     if (useTodayMetrics && metricPnl != null && metricPct != null && resolvedValue > 0) {
       todayRetPnlSum += metricPnl
@@ -170,6 +188,7 @@ export function computeHoldingsAggregate(holdings, options = {}) {
     useTodayMetrics && hasDayQuoteRows
       ? summarizeDayValuation(safeHoldings).today.todayRetPct
       : null
+  const cumulativeAggregate = useTodayMetrics ? null : aggregateHoldingMetrics(cumulativeReturnRows)
   const totalReturnPct = useTodayMetrics
     ? (dayValuationRetPct ??
       (todayPriorValueSum > 0
@@ -178,12 +197,7 @@ export function computeHoldingsAggregate(holdings, options = {}) {
           // UNKNOWN → null. The old `totalPnl / totalValue` fallback was scope-mismatched (totalPnl only
           // summed rows with a today P&L, totalValue summed ALL priced rows) → a diluted fake today %.
           null))
-    : // SWEEP-44: cumulative return over the costed subset (costedPnl), NOT totalPnl — a zero-cost
-      // holding's full P&L in the numerator over a denominator that excludes its 0 cost inflated the
-      // return (e.g. a costed +20% book with one gifted holding read +1020%). null when no costed cost.
-      totalCost > 0
-      ? (costedPnl / totalCost) * 100
-      : null
+    : (cumulativeAggregate?.retPct ?? null)
   return {
     holdingCount: safeHoldings.length,
     totalValue,

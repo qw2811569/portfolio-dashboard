@@ -14,7 +14,17 @@ import { isTradingDay } from '../lib/market.js'
 import { API_ENDPOINTS } from '../lib/apiEndpoints.js'
 import { summarizeTodayPnlCoverage } from '../lib/dailyPnlAggregate.js'
 import { formatHoldingDisplayValue, getHoldingDisplayMetric } from '../lib/holdingDisplayMetrics.js'
-import { roundForSignedDisplay, toNullableNumber } from '../lib/numericUtils.js'
+import {
+  calculateHoldingMarketValue,
+  calculateHoldingReturnPct,
+  calculateHoldingUnrealizedPnl,
+} from '../lib/holdingMath.js'
+import {
+  parseFormattedNumber,
+  roundDecimal,
+  roundForSignedDisplay,
+  toNullableNumber,
+} from '../lib/numericUtils.js'
 import { INSTITUTIONAL_WINDOW_DAYS, sumInstitutionalNetShares } from '../lib/institutionalUnits.js'
 import { formatTaipeiClockHHMM, getTaipeiClock } from '../lib/datetime.js'
 import { APP_STATUS_MESSAGES } from '../lib/appMessages.js'
@@ -440,12 +450,15 @@ function formatSignedPercent(value, digits = 2, fallback = '無漲跌資料') {
  */
 export function mergeDailyQuoteIntoHolding(holding, marketPrice, resolveHoldingPrice = () => 0) {
   if (!marketPrice) return holding
-  const price = toNullableNumber(marketPrice.price) ?? resolveHoldingPrice(holding)
-  const qty = toNullableNumber(holding.qty) ?? 0
-  const cost = toNullableNumber(holding.cost)
-  const newValue = Math.round(price * qty)
-  const newPnl = cost == null ? null : Math.round((price - cost) * qty)
-  const newPct = cost != null && cost > 0 ? Math.round((price / cost - 1) * 10000) / 100 : null
+  const price = parseFormattedNumber(marketPrice.price) ?? resolveHoldingPrice(holding)
+  const qty = parseFormattedNumber(holding.qty) ?? 0
+  const cost = parseFormattedNumber(holding.cost)
+  const newValue = roundDecimal(calculateHoldingMarketValue(price, qty), 0) ?? 0
+  const rawPnl = cost == null ? null : calculateHoldingUnrealizedPnl(price, qty, cost)
+  const newPnl = rawPnl == null ? null : roundDecimal(rawPnl, 0)
+  const rawPct =
+    cost != null && cost > 0 ? calculateHoldingReturnPct(price, qty > 0 ? qty : 1, cost) : null
+  const newPct = rawPct == null ? null : roundDecimal(rawPct, 2)
   return {
     ...holding,
     price,

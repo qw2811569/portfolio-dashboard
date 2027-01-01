@@ -2452,5 +2452,66 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
       expect(finText).not.toContain('領頭')
       expect(finText).not.toContain('拖累')
     })
+
+    it('PD-98 Major 2: renders precomputed rollCallGroupTotals (+1) and falls back cleanly for legacy payloads without it', () => {
+      seedDomWithThemes()
+      const holdings = [
+        { code: '2330', name: '台積電', industry: '半導體', qty: 1, price: 10.4 },
+        { code: '2317', name: '鴻海', industry: '半導體', qty: 1, price: 10.4 },
+        { code: '2454', name: '聯發科', industry: '半導體', qty: 1, price: 10.4 },
+      ]
+      const changes = [
+        {
+          code: '2330',
+          name: '台積電',
+          qty: 1,
+          price: 10.4,
+          change: 0.4,
+          changePct: 4,
+          todayPnl: 0,
+        },
+        { code: '2317', name: '鴻海', qty: 1, price: 10.4, change: 0.4, changePct: 4, todayPnl: 0 },
+        {
+          code: '2454',
+          name: '聯發科',
+          qty: 1,
+          price: 10.4,
+          change: 0.4,
+          changePct: 4,
+          todayPnl: 0,
+        },
+      ]
+      const payload = normalizeDailyPrintPayload({
+        dailyReport: {
+          id: 'pd98-m2-print',
+          date: '2026/12/23',
+          time: '18:30',
+          analysisStage: 't1-confirmed',
+          totalTodayPnl: 1,
+          pricedTodayPnlCount: 3,
+          missingTodayPnlCount: 0,
+          aiInsight: '摘要',
+          changes,
+        },
+        holdings,
+        isPastArchiveExport: false,
+        viewMode: 'retail',
+      })
+      renderDailyPrint(payload)
+
+      expect(document.querySelector('[data-print-bind="kpi-today-pnl"]')?.textContent).toBe('+1')
+      const headerSum = document.querySelector('.industry-header .sum strong')?.textContent
+      expect(headerSum).toBe('+1')
+
+      // Legacy saved payload without rollCallGroupTotals falls back cleanly to row-sum
+      const legacyPayload = { ...payload }
+      delete legacyPayload.rollCallGroupTotals
+      legacyPayload.rollCallRows = [
+        { code: '2330', name: '台積電', industry: '半導體', industryGroup: 'ai_semi', todayPnl: 5 },
+        { code: '2317', name: '鴻海', industry: '半導體', industryGroup: 'ai_semi', todayPnl: 7 },
+      ]
+      renderDailyPrint(legacyPayload)
+      expect(document.querySelector('.industry-header .sum strong')?.textContent).toBe('+12')
+    })
   })
 })

@@ -116,6 +116,30 @@ export function booleanSortKey(value) {
 }
 
 /**
+ * Round a finite numeric value to `digits` decimal places after stripping IEEE-754 binary
+ * representation noise (e.g. `7.4999999999999964 → 7.5 → 8`, `2562.4999999999995 → 2562.5 → 25.63`,
+ * `-207.50000000000003 → -207.5 → -207`).
+ *
+ * Preserves JavaScript `Math.round` half-toward-+Infinity direction on both positive and negative
+ * halves and normalizes `-0` to `0`. Use ONLY at final output boundaries (display, AI text,
+ * persisted fields), never during intermediate summation.
+ *
+ * @param {unknown} value
+ * @param {number} [digits=0]
+ * @returns {number | null}
+ */
+export function roundDecimal(value, digits = 0) {
+  const number = toNullableNumber(value)
+  if (number == null) return null
+  const factor = 10 ** digits
+  const scaled = number * factor
+  const cleaned =
+    Math.abs(scaled) < 1e12 ? (toNullableNumber(scaled.toPrecision(12)) ?? scaled) : scaled
+  const rounded = Math.round(cleaned) / factor
+  return rounded === 0 ? 0 : rounded
+}
+
+/**
  * SCAN-R4 signed-zero root cause: signed percent/money formatters that pick the +/− sign from the RAW
  * value BEFORE rounding to display precision render a misleading "-0.0%" / "−0.0% 低於成本" / "-$0" for a
  * fractionally-negative input that rounds to zero (e.g. -0.02 at 1dp). Round HERE first and collapse the
@@ -129,8 +153,12 @@ export function booleanSortKey(value) {
  * @returns {number | null}
  */
 export function roundForSignedDisplay(value, digits = 1) {
-  const number = toNullableNumber(value)
-  if (number == null) return null
+  const rawNumber = toNullableNumber(value)
+  if (rawNumber == null) return null
+  const number =
+    Math.abs(rawNumber) < 1e12
+      ? (toNullableNumber(rawNumber.toPrecision(12)) ?? rawNumber)
+      : rawNumber
   const rounded = Number(number.toFixed(digits))
   // `-0 === 0` is true, so this returns a positive zero and normalizes the sign for the -0 case.
   return rounded === 0 ? 0 : rounded

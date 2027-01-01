@@ -16,7 +16,7 @@ import {
 // runtime (never at module-eval time) and depends solely on numericUtils — do NOT make it reference
 // any holdings.js export or the load-time TDZ will silently break this import.
 import { isInvalidQtyLike, isMissingPriceLike } from './holdingDisplayMetrics.js'
-import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber, roundDecimal, toNullableNumber } from './numericUtils.js'
 
 // ── Price resolution ─────────────────────────────────────────────────────
 
@@ -179,7 +179,7 @@ export function normalizeHoldingMetrics(item, overridePrice = null) {
     return {
       ...item,
       price,
-      value: Math.round(value),
+      value: roundDecimal(value, 0),
       pnl: null,
       pct: null,
     }
@@ -190,12 +190,12 @@ export function normalizeHoldingMetrics(item, overridePrice = null) {
   return {
     ...item,
     price,
-    value: Math.round(value),
-    pnl: pnl == null ? null : Math.round(pnl),
+    value: roundDecimal(value, 0),
+    pnl: pnl == null ? null : roundDecimal(pnl, 0),
     // SWEEP-44: preserve a null return (zero/missing cost basis — undefined, not 0). Rounding
     // `null` here would silently coerce it back to 0 (Math.round(null*100)/100 === 0) and re-
     // fabricate a +0.00% breakeven for a gifted/pure-profit holding.
-    pct: pct == null ? null : Math.round(pct * 100) / 100,
+    pct: pct == null ? null : roundDecimal(pct, 2),
   }
 }
 
@@ -309,13 +309,53 @@ function inferHoldingTypeFromTrade(trade = {}) {
 }
 
 function roundMoney(value) {
-  return Math.round(value * 10000) / 10000
+  return roundDecimal(value, 4) ?? 0
 }
 
 function normalizeCodeKey(code) {
   return String(code || '')
     .trim()
     .toUpperCase()
+}
+
+/**
+ * Compute the unrounded weighted average unit cost after adding a buy trade.
+ *
+ * - Preserves `null` when an existing held position (`existingQty > 0`) has an unknown cost basis.
+ * - Returns `null` when inputs are unreadable or total quantity after the buy is `<= 0`.
+ * - Does not round: persisted holding writes round to 4dp via `roundMoney`, while multi-trade
+ *   intermediate previews keep full precision.
+ *
+ * @param {{
+ *   existingQty?: unknown,
+ *   existingCost?: unknown,
+ *   buyQty: unknown,
+ *   buyPrice: unknown,
+ *   fee?: unknown,
+ *   tax?: unknown,
+ * }} input
+ * @returns {number | null}
+ */
+export function calculateBuyWeightedAverageCost({
+  existingQty = 0,
+  existingCost = null,
+  buyQty,
+  buyPrice,
+  fee = 0,
+  tax = 0,
+}) {
+  const prevQty = parseFormattedNumber(existingQty) ?? 0
+  const addedQty = parseFormattedNumber(buyQty)
+  const unitPrice = parseFormattedNumber(buyPrice)
+  if (addedQty == null || addedQty <= 0 || unitPrice == null || unitPrice < 0) return null
+  const nextQty = prevQty + addedQty
+  if (!(nextQty > 0)) return null
+  const prevCost = parseFormattedNumber(existingCost)
+  if (prevQty > 0 && prevCost == null) return null
+  const safeFee = Math.max(0, parseFormattedNumber(fee) ?? 0)
+  const safeTax = Math.max(0, parseFormattedNumber(tax) ?? 0)
+  const buyCostBasis = unitPrice * addedQty + safeFee + safeTax
+  return ((prevCost ?? 0) * prevQty + buyCostBasis) / nextQty
 }
 
 /**
@@ -338,8 +378,6 @@ export function applyTradeEntryToHoldings(rows, trade, quotes = null) {
   }
   const fee = Math.max(0, parseFormattedNumber(trade.fee) ?? 0)
   const tax = Math.max(0, parseFormattedNumber(trade.tax) ?? 0)
-  const buyCostBasis = price * qty + fee + tax
-  const buyUnitCost = buyCostBasis / qty
 
   const arr = [...(Array.isArray(rows) ? rows : [])]
   const tradeCodeKey = normalizeCodeKey(trade.code)
@@ -353,14 +391,17 @@ export function applyTradeEntryToHoldings(rows, trade, quotes = null) {
       const nq = existingQty + qty
       if (nq === 0) return normalizeHoldings(arr, quotes)
 
-      const existingCost = parseFormattedNumber(h.cost)
       // A known-cost buy cannot make an older held position's unknown cost basis knowable.
       // Keep the combined basis nullable so normalization also preserves the missing-cost
       // integrity state; only an actually empty prior position may take the new buy's cost.
-      const hasUnknownExistingCost = existingQty > 0 && existingCost == null
-      const nc = hasUnknownExistingCost
-        ? null
-        : ((existingCost ?? 0) * existingQty + buyCostBasis) / nq
+      const nc = calculateBuyWeightedAverageCost({
+        existingQty,
+        existingCost: h.cost,
+        buyQty: qty,
+        buyPrice: price,
+        fee,
+        tax,
+      })
 
       arr[idx] = {
         ...h,
@@ -369,12 +410,20 @@ export function applyTradeEntryToHoldings(rows, trade, quotes = null) {
         cost: nc == null ? null : roundMoney(nc),
       }
     } else {
+      const buyUnitCost = calculateBuyWeightedAverageCost({
+        existingQty: 0,
+        existingCost: null,
+        buyQty: qty,
+        buyPrice: price,
+        fee,
+        tax,
+      })
       arr.push({
         code: trade.code,
         name: trade.name,
         qty,
         price,
-        cost: roundMoney(buyUnitCost),
+        cost: buyUnitCost == null ? null : roundMoney(buyUnitCost),
         type: inferHoldingTypeFromTrade(trade),
       })
     }
@@ -475,23 +524,6 @@ export function getPortfolioPnl(holdings, overridePrice = null) {
     knownCount += 1
   }
   return knownCount > 0 || unknownCount === 0 ? total : null
-}
-
-/**
- * Calculate portfolio return percentage
- */
-export function getPortfolioReturnPct(holdings, overridePrice = null) {
-  if (!Array.isArray(holdings)) return 0
-  let cost = 0
-  let costedPnl = 0
-  for (const item of holdings) {
-    const basis = getHoldingCostBasis(item)
-    const pnl = getHoldingUnrealizedPnl(item, overridePrice)
-    if (!(basis > 0) || pnl == null) continue
-    cost += basis
-    costedPnl += pnl
-  }
-  return cost > 0 ? (costedPnl / cost) * 100 : null
 }
 
 /**

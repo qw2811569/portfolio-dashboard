@@ -1,0 +1,1036 @@
+// @ts-check
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+import {
+  calculateHoldingCostBasis,
+  calculateHoldingMarketValue,
+  calculateHoldingReturnPct,
+  calculateHoldingUnrealizedPnl,
+  calculateReturnPctFromPnlAndCost,
+  calculateUnrealizedPnlFromValueAndCost,
+} from '../../src/lib/holdingMath.js'
+import { aggregateHoldingMetrics } from '../../src/lib/holdingDisplayMetrics.js'
+import { computePricePositionSummary } from '../../src/components/holdings/PricePositionBar.jsx'
+import { resolveDrawerPositionMetrics } from '../../src/components/holdings/HoldingDetailPane.jsx'
+import { mergeDailyQuoteIntoHolding } from '../../src/hooks/useDailyAnalysisWorkflow.js'
+import {
+  buildAnalysisDossiers,
+  buildConcentrationRiskContext,
+  buildDailyChanges,
+} from '../../src/lib/dailyAnalysisRuntime.js'
+import { buildStressTestSnapshot } from '../../src/lib/stressTestRuntime.js'
+import { computeHoldingsAggregate } from '../../src/components/holdings/HoldingsAggregateOnlyPanel.jsx'
+import {
+  buildIndustryAllocation,
+  buildRollCallGroupTotals,
+  buildThemeSections,
+  normalizeDailyPrintPayload,
+  pickTopHolding,
+  sumHoldingsMarketValue,
+} from '../../src/lib/dailyPrintPayload.js'
+import {
+  buildQuoteDayReport,
+  calculateChangePctFromPriceAndChange,
+  calculateHoldingDayPnl,
+  summarizeDayValuation,
+  tagDayQuotes,
+} from '../../src/lib/dayValuation.js'
+import {
+  readReportTodayPnl,
+  resolveRowExactTodayPnl,
+  summarizeTodayPnlCoverage,
+  withTodayPnlCoverage,
+} from '../../src/lib/dailyPnlAggregate.js'
+import {
+  buildFixedClosingChanges,
+  buildFixedClosingContentFingerprint,
+  buildFixedClosingReport,
+  compareFixedClosingReports,
+} from '../../src/lib/fixedClosingReport.js'
+import { buildFixedMarketNote } from '../../src/lib/fixedMarketNote.js'
+import { confirmDailyReports } from '../../api/cron/confirm-daily-report.js'
+import {
+  applyTradeEntryToHoldings,
+  calculateBuyWeightedAverageCost,
+  normalizeHoldingMetrics,
+} from '../../src/lib/holdings.js'
+import { formatSignedMoney, summarizeHoldingsGlance } from '../../src/lib/holdingsGlanceMetrics.js'
+import { roundDecimal, roundForSignedDisplay } from '../../src/lib/numericUtils.js'
+import { buildResearchDossiers, buildResearchStocks } from '../../src/lib/researchRuntime.js'
+import { previewTradeApply } from '../../src/lib/tradeApply.js'
+import { rankTodayPriority } from '../../src/lib/todayPriorityRanking.js'
+import { useHoldingsStore } from '../../src/stores/holdingsStore.js'
+
+describe('PD-98 Rule 1: holding market value canonicalization', () => {
+  it('sums unrounded leg values in stressTestRuntime before rounding totalValue', () => {
+    // 3 legs of 1 share at 10.4 -> old code rounded each to 10 (sum 30); unrounded sum is 31.2 -> 31
+    const snapshot = buildStressTestSnapshot({
+      holdings: [
+        { code: '2330', name: '台積電', qty: 1, cost: 10, price: 10.4, type: '股票' },
+        { code: '2317', name: '鴻海', qty: 1, cost: 10, price: 10.4, type: '股票' },
+        { code: '2454', name: '聯發科', qty: 1, cost: 10, price: 10.4, type: '股票' },
+      ],
+      priceMap: {
+        2330: { price: 10.4, yesterday: 10, change: 0.4, changePct: 4 },
+        2317: { price: 10.4, yesterday: 10, change: 0.4, changePct: 4 },
+        2454: { price: 10.4, yesterday: 10, change: 0.4, changePct: 4 },
+      },
+      resolveHoldingPrice: (h) => h.price,
+      getHoldingUnrealizedPnl: () => 0.4,
+      getHoldingReturnPct: () => 4,
+    })
+    expect(snapshot.totalValue).toBe(31)
+  })
+
+  it('handles boundaries: 1 share, 0.4 price, cost 0, missing qty/cost, "1,080", warrant across callers', () => {
+    // Canonical unrounded
+    expect(calculateHoldingMarketValue(10.4, 1)).toBeCloseTo(10.4, 10)
+    expect(calculateHoldingMarketValue('1,080', '1,000')).toBe(1080000)
+    expect(calculateHoldingMarketValue(0.4, 500)).toBeCloseTo(200, 10) // warrant non-1000 qty
+    expect(calculateHoldingMarketValue(100, null)).toBe(0)
+
+    // mergeDailyQuoteIntoHolding (persisted holding rounds at write boundary)
+    const mergedOne = mergeDailyQuoteIntoHolding(
+      { code: '2330', qty: 1, cost: 0, price: 10 },
+      { price: 10.4 }
+    )
+    expect(mergedOne.value).toBe(10)
+    const mergedComma = mergeDailyQuoteIntoHolding(
+      { code: '2330', qty: '1,080', cost: null, price: 10 },
+      { price: '1,080' }
+    )
+    expect(mergedComma.value).toBe(1166400)
+    expect(mergedComma.pnl).toBeNull()
+
+    // HoldingsAggregateOnlyPanel preserves explicit value and sums unrounded derived value
+    const agg = computeHoldingsAggregate([
+      { code: '2330', qty: 1, cost: 0, price: 10.4 },
+      { code: '2317', qty: '1,080', cost: null, price: 10 },
+      { code: '2454', qty: 10, cost: 100, price: 200, value: 0, pnl: -1000 },
+      { code: 'W001', type: '權證', qty: 500, cost: 0.3, price: 0.4 },
+    ])
+    expect(agg.totalValue).toBeCloseTo(10.4 + 10800 + 0 + 200, 10)
+
+    // dailyPrintPayload: sumHoldingsMarketValue, pickTopHolding, buildIndustryAllocation, reportOnlyHoldings
+    expect(
+      sumHoldingsMarketValue([
+        { code: '2330', qty: 1, price: 10.4 },
+        { code: '2317', qty: '1,080', price: 10 },
+        { code: '2454', qty: 5, price: 100, value: 999 }, // explicit value wins
+      ])
+    ).toBeCloseTo(10.4 + 10800 + 999, 10)
+
+    const top = pickTopHolding(
+      [
+        {
+          code: '2330',
+          name: '台積電',
+          qty: '1,080',
+          price: 10,
+          dayQuote: { current: true, price: 10.4 },
+        },
+        { code: '2317', name: '鴻海', qty: 1, price: 10.4 },
+      ],
+      11242.4
+    )
+    expect(top?.code).toBe('2330')
+    expect(top?.value).toBeCloseTo(11232, 10)
+
+    const alloc = buildIndustryAllocation(
+      [{ code: '2330', industry: '半導體', qty: 1, price: 10.4 }],
+      [],
+      10.4
+    )
+    expect(alloc[0]?.value).toBeCloseTo(10.4, 10)
+
+    const payload = normalizeDailyPrintPayload({
+      dailyReport: {
+        id: 'r1',
+        date: '2026/12/23',
+        marketDate: '2026-12-23',
+        reportFormat: 'fixed',
+        analysisStage: 't1-confirmed',
+        analysisStatus: 'succeeded',
+        totalTodayPnl: 1,
+        pricedTodayPnlCount: 1,
+        missingTodayPnlCount: 0,
+        changes: [{ code: '2330', name: '台積電', qty: 1, price: 10.4, change: 0.4, todayPnl: 0 }],
+        fixedMarketNote: {
+          schemaVersion: 1,
+          kind: 'closing',
+          dataDate: '2026-12-23',
+          complianceMode: 'retail',
+          blocks: [
+            {
+              id: 'stats',
+              type: 'stats',
+              items: [
+                { key: 'dayPnl', value: '+1', rawValue: 1, rawPct: 4 },
+                { key: 'marketValue', value: '10', rawValue: 10.4 },
+              ],
+            },
+          ],
+        },
+      },
+      holdings: [],
+    })
+    expect(payload.topHolding?.value).toBeCloseTo(10.4, 10)
+
+    // todayPriorityRanking position weight uses canonical calculateHoldingMarketValue
+    // totalVal = 22464 so weight = 11232 / 22464 = 0.5 (below cap 1, so mutations cannot be masked by Math.min)
+    const ranked = rankTodayPriority({
+      holdings: [
+        {
+          code: '2330',
+          name: '台積電',
+          qty: '1,080',
+          cost: 100,
+          price: 10.4,
+          dayQuote: { day: '2026-12-23', current: true, price: 10.4, change: -1 },
+        },
+      ],
+      totalVal: 22464,
+      todayDay: '2026-12-23',
+    })
+    expect(ranked.items[0]?.weight).toBeCloseTo(0.5, 5)
+  })
+
+  it('Major 1 remaining callers: HoldingDetailPane, buildAnalysisDossiers, buildConcentrationRiskContext, researchRuntime, holdingsStore handle "1,080" and warrants', () => {
+    // HoldingDetailPane parses "1,080" and delegates all 5 calculations
+    const drawer = resolveDrawerPositionMetrics(
+      {
+        position: {
+          code: '2330',
+          qty: '1,080',
+          cost: '10',
+          price: '12',
+          dayQuote: { current: true, price: '12' },
+        },
+      },
+      25920
+    )
+    expect(drawer.marketValue).toBe(12960)
+    expect(drawer.pnl).toBe(2160)
+    expect(drawer.pnlPct).toBeCloseTo(20, 6)
+    expect(drawer.weightPct).toBeCloseTo(50, 6)
+
+    // buildAnalysisDossiers + buildConcentrationRiskContext accept "1,080" and never multiply warrants by 1000
+    const dossiers = buildAnalysisDossiers({
+      changes: [
+        {
+          code: '2330',
+          name: '台積電',
+          qty: '1,080',
+          cost: 10,
+          price: 10,
+          totalPnl: 0,
+          totalPct: 0,
+        },
+      ],
+      dossierByCode: new Map([['2330', { code: '2330', name: '台積電', position: {} }]]),
+    })
+    expect(dossiers[0]?.position?.value).toBe(10800)
+
+    const conc = buildConcentrationRiskContext({
+      holdings: [
+        { code: '2330', name: '台積電', industry: '半導體', qty: '1,080', price: 10 }, // 10,800
+        { code: 'W001', name: '合成權證', type: '權證', industry: '權證', qty: 1080, price: 10 }, // 10,800 (no *1000 distortion)
+      ],
+    })
+    expect(conc).toContain('半導體 50%')
+    expect(conc).toContain('權證 50%')
+
+    // researchRuntime parses "1,080" instead of NaN
+    const rStocks = buildResearchStocks({
+      mode: 'portfolio',
+      holdings: [{ code: '2330', name: '台積電', qty: '1,080', cost: 10, price: 10, type: '股票' }],
+      resolveHoldingPrice: (h) => h.price,
+    })
+    expect(rStocks[0]?.value).toBe(10800)
+    const rDossiers = buildResearchDossiers({
+      stocks: [
+        { code: '2330', name: '台積電', qty: '1,080', cost: 10, price: 10, value: undefined },
+      ],
+      dossierByCode: new Map([['2330', { code: '2330', name: '台積電', position: {} }]]),
+    })
+    expect(rDossiers[0]?.position?.value).toBe(10800)
+
+    // holdingMath direct helpers
+    expect(calculateUnrealizedPnlFromValueAndCost('1,080', '1,000')).toBe(80)
+    expect(calculateReturnPctFromPnlAndCost(200, '1,000')).toBe(20)
+
+    // holdingsStore.getHoldingsSummary delegates cost/pnl/retPct cleanly
+    useHoldingsStore.setState({
+      holdings: [
+        { code: '2330', qty: '1,080', cost: '10', value: 12960 },
+        { code: '2317', qty: 10, cost: 0, value: 1000 },
+      ],
+    })
+    const summary = useHoldingsStore.getState().getHoldingsSummary()
+    expect(summary.totalCost).toBe(10800)
+    expect(summary.totalPnl).toBe(3160)
+    expect(summary.totalRetPct).toBeCloseTo(20, 6)
+  })
+})
+
+describe('PD-98 Rule 2: holding unrealized P&L canonicalization', () => {
+  it('routes mergeDailyQuoteIntoHolding, buildDailyChanges, HoldingsAggregateOnlyPanel, and todayPriorityRanking through calculateHoldingUnrealizedPnl', () => {
+    // Canonical unrounded
+    expect(calculateHoldingUnrealizedPnl(10.4, 1, 10)).toBeCloseTo(0.4, 10)
+    expect(calculateHoldingUnrealizedPnl(10.4, 1, 0)).toBeCloseTo(10.4, 10)
+    expect(calculateHoldingUnrealizedPnl(10.4, 1, null)).toBeNull()
+    expect(calculateHoldingUnrealizedPnl(10.4, null, 10)).toBe(0)
+    expect(calculateHoldingUnrealizedPnl('1,080', '1,000', '1,000')).toBe(80000)
+    expect(calculateHoldingUnrealizedPnl(0.45, 500, 0.4)).toBeCloseTo(25, 10)
+
+    // mergeDailyQuoteIntoHolding
+    const mergedZeroCost = mergeDailyQuoteIntoHolding(
+      { code: '2330', qty: 1, cost: 0, price: 10 },
+      { price: 10.4 }
+    )
+    expect(mergedZeroCost.pnl).toBe(10)
+    const mergedMissingCost = mergeDailyQuoteIntoHolding(
+      { code: '2330', qty: 1, cost: null, price: 10 },
+      { price: 10.4 }
+    )
+    expect(mergedMissingCost.pnl).toBeNull()
+    const mergedComma = mergeDailyQuoteIntoHolding(
+      { code: '2330', qty: '1,080', cost: '1,000', price: 1000 },
+      { price: '1,080' }
+    )
+    expect(mergedComma.pnl).toBe(86400)
+
+    // buildDailyChanges
+    const changes = buildDailyChanges({
+      holdings: [
+        { code: '2330', name: '台積電', qty: 1, cost: 10, price: 10, type: '股票' },
+        { code: '2317', name: '鴻海', qty: 1, cost: 0, price: 10, type: '股票' },
+        { code: '2454', name: '聯發科', qty: 1, cost: null, price: 10, type: '股票' },
+        { code: 'W001', name: '合成權證', qty: 500, cost: 0.4, price: 0.4, type: '權證' },
+      ],
+      priceMap: {
+        2330: { price: 10.4, yesterday: 10, change: 0.4, changePct: 4 },
+        2317: { price: 10.4, yesterday: 10, change: 0.4, changePct: 4 },
+        2454: { price: 10.4, yesterday: 10, change: 0.4, changePct: 4 },
+        W001: { price: 0.45, yesterday: 0.4, change: 0.05, changePct: 12.5 },
+      },
+    })
+    expect(changes.find((c) => c.code === '2330')?.totalPnl).toBe(0)
+    expect(changes.find((c) => c.code === '2317')?.totalPnl).toBe(10)
+    expect(changes.find((c) => c.code === '2454')?.totalPnl).toBeNull()
+    expect(changes.find((c) => c.code === 'W001')?.totalPnl).toBe(25)
+
+    const commaChanges = buildDailyChanges({
+      holdings: [
+        { code: '2330', name: '台積電', qty: '1,080', cost: '1,000', price: 1000, type: '股票' },
+      ],
+      priceMap: { 2330: { price: 1080, yesterday: 1000, change: 80, changePct: 8 } },
+    })
+    expect(commaChanges[0]?.totalPnl).toBe(86400)
+
+    // HoldingsAggregateOnlyPanel sums unrounded unrealized P&L
+    const agg = computeHoldingsAggregate([
+      { code: '2330', qty: 1, cost: 10, price: 10.4 },
+      { code: '2317', qty: 1, cost: 10, price: 10.4 },
+      { code: '2454', qty: 1, cost: 10, price: 10.4 },
+    ])
+    expect(agg.totalPnl).toBeCloseTo(1.2, 10)
+
+    // todayPriorityRanking stop-loss sortValue uses canonical unrealized P&L
+    const ranked = rankTodayPriority({
+      holdings: [
+        {
+          code: '2330',
+          name: '台積電',
+          qty: '1,080',
+          cost: 100,
+          price: 80,
+          dayQuote: { day: '2026-12-23', current: true, price: 80, change: -1 },
+        },
+      ],
+      totalVal: 86400,
+      todayDay: '2026-12-23',
+    })
+    expect(ranked.items[0]?.sortValue).toBe(21600)
+  })
+})
+
+describe('PD-98 Rule 3: single-holding return pct canonicalization', () => {
+  it('routes mergeDailyQuoteIntoHolding, buildDailyChanges, and PricePositionBar through calculateHoldingReturnPct', () => {
+    // Canonical unrounded
+    expect(calculateHoldingReturnPct(4, 1, 3)).toBeCloseTo(33.3333333333, 6)
+    expect(calculateHoldingReturnPct(10.4, 1, 10)).toBeCloseTo(4, 10)
+    expect(calculateHoldingReturnPct(10, 1, 0)).toBeNull()
+    expect(calculateHoldingReturnPct(10, 1, null)).toBeNull()
+    expect(calculateHoldingReturnPct(10, null, 10)).toBe(0)
+    expect(calculateHoldingReturnPct('1,080', '1,000', '1,000')).toBeCloseTo(8, 10)
+    expect(calculateHoldingReturnPct(0.45, 500, 0.4)).toBeCloseTo(12.5, 10)
+
+    // mergeDailyQuoteIntoHolding rounds at write boundary to 2dp
+    const merged = mergeDailyQuoteIntoHolding(
+      { code: '2330', qty: 1, cost: 3, price: 3 },
+      { price: 4 }
+    )
+    expect(merged.pct).toBe(33.33)
+    expect(
+      mergeDailyQuoteIntoHolding({ code: '2330', qty: 1, cost: 0, price: 3 }, { price: 4 }).pct
+    ).toBeNull()
+    expect(
+      mergeDailyQuoteIntoHolding(
+        { code: '2330', qty: '1,080', cost: '1,000', price: 1000 },
+        { price: '1,080' }
+      ).pct
+    ).toBe(8)
+
+    // buildDailyChanges rounds at saved-row boundary to 2dp
+    const changes = buildDailyChanges({
+      holdings: [
+        { code: '2330', name: '台積電', qty: 1, cost: 3, price: 3, type: '股票' },
+        { code: '2317', name: '鴻海', qty: 1, cost: 0, price: 3, type: '股票' },
+        { code: '2454', name: '聯發科', qty: 1, cost: null, price: 3, type: '股票' },
+        { code: 'W001', name: '合成權證', qty: 500, cost: 0.4, price: 0.4, type: '權證' },
+      ],
+      priceMap: {
+        2330: { price: 4, yesterday: 3.6, change: 0.4, changePct: 11.11 },
+        2317: { price: 4, yesterday: 3.6, change: 0.4, changePct: 11.11 },
+        2454: { price: 4, yesterday: 3.6, change: 0.4, changePct: 11.11 },
+        W001: { price: 0.45, yesterday: 0.4, change: 0.05, changePct: 12.5 },
+      },
+    })
+    expect(changes.find((c) => c.code === '2330')?.totalPct).toBe(33.33)
+    expect(changes.find((c) => c.code === '2317')?.totalPct).toBeNull()
+    expect(changes.find((c) => c.code === '2454')?.totalPct).toBeNull()
+    expect(changes.find((c) => c.code === 'W001')?.totalPct).toBe(12.5)
+
+    // PricePositionBar keeps unrounded gainPct and rounds only display copy
+    const summary = computePricePositionSummary({ cost: 3, currentPrice: 4, targetPrice: null })
+    expect(summary.gainPct).toBeCloseTo(33.3333333333, 6)
+    expect(summary.text).toBe('+33.3% 超過成本')
+    const commaSummary = computePricePositionSummary({
+      cost: '1,000',
+      currentPrice: '1,080',
+      targetPrice: null,
+    })
+    expect(commaSummary.gainPct).toBeCloseTo(8, 10)
+    expect(
+      computePricePositionSummary({ cost: 0, currentPrice: 4, targetPrice: null }).gainPct
+    ).toBeNull()
+  })
+})
+
+describe('PD-98 Rule 4: holding cost basis canonicalization', () => {
+  // 原本就對、不能弄壞（接線證明見 holdingMathWiring.test.js）
+  it('routes HoldingsAggregateOnlyPanel cost basis through calculateHoldingCostBasis across boundaries', () => {
+    expect(calculateHoldingCostBasis(10.4, 1)).toBeCloseTo(10.4, 10)
+    expect(calculateHoldingCostBasis(0, 1000)).toBe(0)
+    expect(calculateHoldingCostBasis(null, 1000)).toBe(0)
+    expect(calculateHoldingCostBasis(100, null)).toBe(0)
+    expect(calculateHoldingCostBasis('1,080', '1,000')).toBe(1080000)
+    expect(calculateHoldingCostBasis(0.4, 500)).toBeCloseTo(200, 10)
+
+    const agg = computeHoldingsAggregate([
+      { code: '2330', qty: 1, cost: 10.4, price: 11 },
+      { code: '2317', qty: '1,080', cost: '1,000', price: 1050 },
+      { code: '2454', qty: 100, cost: 0, price: 10 }, // zero-cost excluded from return denominator
+      { code: 'W001', type: '權證', qty: 500, cost: 0.4, price: 0.5 },
+    ])
+    expect(agg.totalCost).toBeCloseTo(10.4 + 1080000 + 200, 10)
+    // Missing-cost row is excluded from totalCost
+    expect(
+      computeHoldingsAggregate([
+        { code: '2330', qty: 100, cost: null, price: 10 },
+        { code: '2317', qty: 10, cost: 100, price: 110 },
+      ]).totalCost
+    ).toBe(1000)
+  })
+})
+
+describe('PD-98 Rule 5: portfolio return pct canonicalization', () => {
+  // 原本就對、不能弄壞（接線證明見 holdingMathWiring.test.js）
+  it('routes HoldingsAggregateOnlyPanel cumulative return pct through aggregateHoldingMetrics across boundaries', () => {
+    const rows = [
+      { code: '2330', qty: 1, cost: 10, price: 10.4 },
+      { code: '2317', qty: '1,080', cost: '1,000', price: '1,080' },
+      { code: '2454', qty: 100, cost: 0, price: 50 }, // zero-cost excluded from return basis
+      { code: 'W001', type: '權證', qty: 500, cost: 0.4, price: 0.5 },
+    ]
+    // Independent hand-calculated expected return (never derived from canonical under test):
+    // costed subset = 2330 (cost 10, pnl +0.4) + 2317 (cost 1,080,000, pnl +86,400) + warrant (cost 200, pnl +50)
+    // total costed basis = 1,080,210; total costed pnl = 86,450.4 => 8.003110506290444%
+    const expectedRetPct = (86450.4 / 1080210) * 100
+    const canonical = aggregateHoldingMetrics(rows)
+    const panelAgg = computeHoldingsAggregate(rows)
+    expect(canonical.retPct).toBeCloseTo(expectedRetPct, 8)
+    expect(panelAgg.totalReturnPct).toBeCloseTo(expectedRetPct, 8)
+    // Missing-cost row excluded from return basis
+    const withMissingCost = [
+      { code: '2330', qty: 10, cost: 100, price: 120 },
+      { code: '2317', qty: 100, cost: null, price: 50 },
+    ]
+    expect(computeHoldingsAggregate(withMissingCost).totalReturnPct).toBeCloseTo(20, 8)
+
+    // Missing qty / all-zero-cost / empty stay null
+    expect(
+      computeHoldingsAggregate([{ code: '2330', qty: null, cost: 10, price: 12 }]).totalReturnPct
+    ).toBeNull()
+    expect(
+      computeHoldingsAggregate([{ code: '2330', qty: 10, cost: 0, price: 12 }]).totalReturnPct
+    ).toBeNull()
+  })
+})
+
+describe('PD-98 Rule 6: holding day P&L canonicalization & unrounded-sum consistency', () => {
+  it('computes unrounded day P&L via calculateHoldingDayPnl across all callers and boundaries', () => {
+    expect(calculateHoldingDayPnl(0.4, 1)).toBeCloseTo(0.4, 10)
+    expect(calculateHoldingDayPnl(0, 1000)).toBe(0)
+    expect(calculateHoldingDayPnl(null, 1000)).toBeNull()
+    expect(calculateHoldingDayPnl(10, null)).toBeNull()
+    expect(calculateHoldingDayPnl('10', '1,080')).toBe(10800)
+    expect(calculateHoldingDayPnl(0.05, 500)).toBeCloseTo(25, 10) // warrant
+
+    const fractionalHoldings = [
+      { code: '2330', name: '台積電', qty: 1, cost: 10, price: 10.4, type: '股票' },
+      { code: '2317', name: '鴻海', qty: 1, cost: 10, price: 10.4, type: '股票' },
+      { code: '2454', name: '聯發科', qty: 1, cost: 10, price: 10.4, type: '股票' },
+    ]
+    const fractionalPriceMap = {
+      2330: { price: 10.4, yesterday: 10, change: 0.4, changePct: 4, asOf: '2026-12-23' },
+      2317: { price: 10.4, yesterday: 10, change: 0.4, changePct: 4, asOf: '2026-12-23' },
+      2454: { price: 10.4, yesterday: 10, change: 0.4, changePct: 4, asOf: '2026-12-23' },
+    }
+
+    // dayValuation: summarizeDayValuation + buildQuoteDayReport
+    const tagged = tagDayQuotes(fractionalHoldings, {
+      marketDate: '2026-12-23',
+      prices: fractionalPriceMap,
+    })
+    const valuation = summarizeDayValuation(tagged)
+    expect(valuation.today.todayTotalPnl).toBe(1) // Math.round(0.4 * 3) = 1
+    const quoteReport = buildQuoteDayReport(tagged)
+    expect(quoteReport?.changes.map((c) => c.todayPnl)).toEqual([0.4, 0.4, 0.4])
+
+    // dailyAnalysisRuntime + dailyPnlAggregate: saved row is integer 0, totalTodayPnl is rounded unrounded sum 1
+    const changes = buildDailyChanges({
+      holdings: fractionalHoldings,
+      priceMap: fractionalPriceMap,
+    })
+    expect(changes.map((c) => c.todayPnl)).toEqual([0, 0, 0])
+    const coverage = summarizeTodayPnlCoverage(changes)
+    expect(coverage.totalTodayPnl).toBe(1)
+    expect(coverage.pricedTodayPnlCount).toBe(3)
+
+    // fixedClosingReport: saved row is integer 0, totalTodayPnl is 1
+    const closePrices = {
+      2330: { close: 10.4, previousClose: 10, change: 0.4, asOf: '2026-12-23' },
+      2317: { close: 10.4, previousClose: 10, change: 0.4, asOf: '2026-12-23' },
+      2454: { close: 10.4, previousClose: 10, change: 0.4, asOf: '2026-12-23' },
+    }
+    const fixedChanges = buildFixedClosingChanges(fractionalHoldings, closePrices, '2026-12-23')
+    expect(fixedChanges.changes.map((c) => c.todayPnl)).toEqual([0, 0, 0])
+    expect(fixedChanges.totalTodayPnl).toBe(1)
+
+    // fixedMarketNote top-movers sorts and formats from canonical dayPnl
+    const note = buildFixedMarketNote({
+      kind: 'closing',
+      dataDate: '2026-12-23',
+      holdings: [
+        { code: '2330', name: '台積電', qty: '1,080', cost: 10, price: 11, type: '股票' },
+        { code: '2317', name: '鴻海', qty: 1, cost: 10, price: 10.4, type: '股票' },
+      ],
+      closePrices: {
+        2330: { close: 11, previousClose: 10, change: 1, asOf: '2026-12-23' },
+        2317: { close: 10.4, previousClose: 10, change: 0.4, asOf: '2026-12-23' },
+      },
+    })
+    const topMovers = note.blocks.find((b) => b.id === 'top-movers')
+    expect(topMovers?.rows?.[0]?.[0]).toBe('台積電')
+    expect(topMovers?.rows?.[0]?.[3]).toBe('+1,080')
+  })
+
+  // 原本就對、不能弄壞（AI 合計差 1 元回歸見下方 Major 2；接線證明見 holdingMathWiring.test.js）
+  it('Rule 2 consistency: row-sum (0) differing from unrounded-sum totalTodayPnl (1) passes fingerprint, confirm-daily-report, readReportTodayPnl, and print payload', async () => {
+    const holdings = [
+      { code: '2330', name: '台積電', qty: 1, cost: 10, type: '股票' },
+      { code: '2317', name: '鴻海', qty: 1, cost: 10, type: '股票' },
+      { code: '2454', name: '聯發科', qty: 1, cost: 10, type: '股票' },
+    ]
+    const closePrices = {
+      2330: { close: 10.4, previousClose: 10, change: 0.4, asOf: '2026-12-23' },
+      2317: { close: 10.4, previousClose: 10, change: 0.4, asOf: '2026-12-23' },
+      2454: { close: 10.4, previousClose: 10, change: 0.4, asOf: '2026-12-23' },
+    }
+    const prelim = buildFixedClosingReport({
+      dataDate: '2026-12-23',
+      holdings,
+      closePrices,
+      chips: null,
+      chipsDate: null,
+      analysisStage: 't0-preliminary',
+      analysisStatus: 'partial',
+      id: 1001,
+    })
+    const prelimAgain = buildFixedClosingReport({
+      dataDate: '2026-12-23',
+      holdings,
+      closePrices,
+      chips: null,
+      chipsDate: null,
+      analysisStage: 't0-preliminary',
+      analysisStatus: 'partial',
+      id: 1002,
+    })
+
+    // Row sum is 0, totalTodayPnl is 1 (differs by 1 NTD due to unrounded summation)
+    expect(prelim.changes.reduce((s, r) => s + (r.todayPnl ?? 0), 0)).toBe(0)
+    expect(prelim.totalTodayPnl).toBe(1)
+
+    // Fingerprint is deterministic and treats rerun as 'same'
+    expect(buildFixedClosingContentFingerprint(prelim)).toBe(
+      buildFixedClosingContentFingerprint(prelimAgain)
+    )
+    expect(compareFixedClosingReports(prelim, prelimAgain)).toBe('same')
+
+    // readReportTodayPnl & withTodayPnlCoverage preserve totalTodayPnl = 1 without re-summing rows
+    expect(readReportTodayPnl(prelim).totalTodayPnl).toBe(1)
+    expect(withTodayPnlCoverage(prelim).totalTodayPnl).toBe(1)
+
+    // dailyPrintPayload preserves totalTodayPnl = 1
+    const printPayload = normalizeDailyPrintPayload({ dailyReport: prelim, holdings: [] })
+    expect(printPayload.totalTodayPnl).toBe(1)
+
+    // confirmDailyReports upgrades t0 -> t1 cleanly when chips arrive
+    const written = []
+    const chips = {
+      2330: { verdict: '外資買超', reason: '買超', status: 'ok' },
+      2317: { verdict: '投信買超', reason: '買超', status: 'ok' },
+      2454: { verdict: '中性', reason: '觀望', status: 'ok' },
+    }
+    const summary = await confirmDailyReports({
+      portfolioIds: ['me'],
+      now: new Date('2026-12-23T22:55:00+08:00'),
+      loadDailyReport: async () => prelim,
+      loadFixedData: async () => ({
+        ok: true,
+        dataDate: '2026-12-23',
+        closeDate: '2026-12-23',
+        closeIsStale: false,
+        complianceMode: 'retail',
+        holdings,
+        holdingsSource: 'test',
+        closePrices,
+        chips,
+        chipsDate: '2026-12-23',
+      }),
+      writeDailyReport: async (_pid, nextReport) => {
+        written.push(nextReport)
+      },
+      logger: { info() {}, warn() {}, error() {} },
+    })
+    expect(summary.upgraded).toBe(1)
+    expect(written).toHaveLength(1)
+    expect(written[0].analysisStage).toBe('t1-confirmed')
+    expect(written[0].totalTodayPnl).toBe(1)
+    expect(written[0].changes.reduce((s, r) => s + (r.todayPnl ?? 0), 0)).toBe(0)
+  })
+
+  it('Major 2: three 1-share +0.4 rows produce +1 consistently across cover, theme group, industry, print renderer, and holdings page', () => {
+    const holdings = [
+      {
+        code: '2330',
+        name: '台積電',
+        industry: '半導體',
+        qty: 1,
+        cost: 10,
+        price: 10.4,
+        type: '股票',
+      },
+      {
+        code: '2317',
+        name: '鴻海',
+        industry: '半導體',
+        qty: 1,
+        cost: 10,
+        price: 10.4,
+        type: '股票',
+      },
+      {
+        code: '2454',
+        name: '聯發科',
+        industry: '半導體',
+        qty: 1,
+        cost: 10,
+        price: 10.4,
+        type: '股票',
+      },
+    ]
+    const priceMap = {
+      2330: { price: 10.4, yesterday: 10, change: 0.4, changePct: 4 },
+      2317: { price: 10.4, yesterday: 10, change: 0.4, changePct: 4 },
+      2454: { price: 10.4, yesterday: 10, change: 0.4, changePct: 4 },
+    }
+    const changes = buildDailyChanges({ holdings, priceMap })
+    const summary = summarizeTodayPnlCoverage(changes)
+    // Persisted rows are integer 0, total is +1
+    expect(changes.map((c) => c.todayPnl)).toEqual([0, 0, 0])
+    expect(summary.totalTodayPnl).toBe(1)
+
+    // resolveRowExactTodayPnl restores 0.4 per row while keeping missing null
+    expect(resolveRowExactTodayPnl(changes[0])).toBeCloseTo(0.4, 10)
+    expect(
+      resolveRowExactTodayPnl({ code: '2330', change: 0.4, qty: 1, todayPnl: null })
+    ).toBeNull()
+
+    const aiReport = {
+      id: 'ai-m2',
+      date: '2026/12/23',
+      marketDate: '2026-12-23',
+      analysisStage: 't1-confirmed',
+      analysisStatus: 'succeeded',
+      aiInsight: '摘要',
+      totalTodayPnl: summary.totalTodayPnl,
+      pricedTodayPnlCount: summary.pricedTodayPnlCount,
+      missingTodayPnlCount: summary.missingTodayPnlCount,
+      changes,
+    }
+
+    // PDF payload: cover, theme section, industry allocation, and roll-call group totals are all +1
+    const payload = normalizeDailyPrintPayload({ dailyReport: aiReport, holdings })
+    expect(payload.totalTodayPnl).toBe(1)
+    expect(payload.themeSections[0]?.groupContribution).toBe(1)
+    expect(payload.industryAllocation[0]?.todayPnl).toBe(1)
+    expect(payload.rollCallGroupTotals?.ai_semi).toBe(1)
+
+    // Direct helper calls also produce +1
+    expect(buildThemeSections(payload.rollCallRows, aiReport, holdings)[0]?.groupContribution).toBe(
+      1
+    )
+    expect(buildIndustryAllocation(holdings, changes, 31.2)[0]?.todayPnl).toBe(1)
+    expect(buildRollCallGroupTotals(payload.rollCallRows, changes, holdings).ai_semi).toBe(1)
+
+    // Holdings page (standard glance + insider aggregate-only) both show +$1 when reading saved report
+    const glance = summarizeHoldingsGlance(holdings, aiReport, 'today')
+    expect(glance.netPnl).toBeCloseTo(1.2, 10)
+    expect(formatSignedMoney(glance.netPnl)).toBe('+$1')
+
+    const agg = computeHoldingsAggregate(holdings, { dailyReport: aiReport, metricMode: 'today' })
+    expect(agg.totalPnl).toBeCloseTo(1.2, 10)
+    expect(agg.totalReturnPct).toBeCloseTo(4, 6)
+
+    // Verify public/daily-print-render.js consumes payload.rollCallGroupTotals (and falls back for legacy payloads)
+    const renderPath = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '../../public/daily-print-render.js'
+    )
+    const renderSrc = readFileSync(renderPath, 'utf8')
+    expect(renderSrc).toContain('payload && payload.rollCallGroupTotals')
+    expect(renderSrc).toContain('hasPrecomputed')
+  })
+})
+
+describe('PD-98 Major 3 & 4: decimal rounding boundary noise stripping (positive and negative)', () => {
+  it('handles exact half-unit boundaries for P&L, return %, and realized P&L on both sides', () => {
+    // 1. P&L: 3 shares, cost 8.2, price 10.7 => exact 7.5 -> 8; negative cost 10.7, price 8.2 => -7.5 -> -7
+    expect(roundDecimal(10.7 * 3 - 8.2 * 3, 0)).toBe(8)
+    expect(roundDecimal(8.2 * 3 - 10.7 * 3, 0)).toBe(-7)
+
+    const posChanges = buildDailyChanges({
+      holdings: [{ code: '2330', name: '台積電', qty: 3, cost: 8.2, price: 8.2, type: '股票' }],
+      priceMap: { 2330: { price: 10.7, yesterday: 10, change: 0.7, changePct: 7 } },
+    })
+    expect(posChanges[0]?.totalPnl).toBe(8)
+    expect(
+      mergeDailyQuoteIntoHolding({ code: '2330', qty: 3, cost: 8.2 }, { price: 10.7 }).pnl
+    ).toBe(8)
+    expect(normalizeHoldingMetrics({ code: '2330', qty: 3, cost: 8.2, price: 10.7 }).pnl).toBe(8)
+
+    const negChanges = buildDailyChanges({
+      holdings: [{ code: '2330', name: '台積電', qty: 3, cost: 10.7, price: 10.7, type: '股票' }],
+      priceMap: { 2330: { price: 8.2, yesterday: 10, change: -1.8, changePct: -18 } },
+    })
+    expect(negChanges[0]?.totalPnl).toBe(-7)
+    expect(
+      mergeDailyQuoteIntoHolding({ code: '2330', qty: 3, cost: 10.7 }, { price: 8.2 }).pnl
+    ).toBe(-7)
+    expect(normalizeHoldingMetrics({ code: '2330', qty: 3, cost: 10.7, price: 8.2 }).pnl).toBe(-7)
+
+    // 2. Return %: 1,000 shares, cost 8, price 10.05 => exact 25.625% -> 25.63%; negative price 5.95 => -25.625% -> -25.62%
+    const posPctChanges = buildDailyChanges({
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 8, price: 8, type: '股票' }],
+      priceMap: { 2330: { price: 10.05, yesterday: 10, change: 0.05, changePct: 0.5 } },
+    })
+    expect(posPctChanges[0]?.totalPct).toBe(25.63)
+    expect(
+      mergeDailyQuoteIntoHolding({ code: '2330', qty: 1000, cost: 8 }, { price: 10.05 }).pct
+    ).toBe(25.63)
+    expect(normalizeHoldingMetrics({ code: '2330', qty: 1000, cost: 8, price: 10.05 }).pct).toBe(
+      25.63
+    )
+    expect(roundForSignedDisplay(calculateHoldingReturnPct(10.05, 1000, 8), 2)).toBe(25.63)
+
+    const negPctChanges = buildDailyChanges({
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 8, price: 8, type: '股票' }],
+      priceMap: { 2330: { price: 5.95, yesterday: 6, change: -0.05, changePct: -0.83 } },
+    })
+    expect(negPctChanges[0]?.totalPct).toBe(-25.62)
+    expect(
+      mergeDailyQuoteIntoHolding({ code: '2330', qty: 1000, cost: 8 }, { price: 5.95 }).pct
+    ).toBe(-25.62)
+    expect(normalizeHoldingMetrics({ code: '2330', qty: 1000, cost: 8, price: 5.95 }).pct).toBe(
+      -25.62
+    )
+
+    // 3. Same-batch buy + sell realized P&L:
+    //    existing 1 @ 10.05, buy 1 @ 15.10 + fee 1 => avg 13.075
+    //    sell 1 @ 15.15 => +2.075 -> +2.08; negative sell 1 @ 11.00 => -2.075 -> -2.07
+    const posBatch = previewTradeApply({
+      holdings: [{ code: '2330', name: '台積電', qty: 1, cost: 10.05, price: 10.05, type: '股票' }],
+      trades: [
+        {
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 1,
+          price: 15.1,
+          fee: 1,
+          tax: 0,
+          date: '2026-12-23',
+          time: '09:05',
+        },
+        {
+          code: '2330',
+          name: '台積電',
+          action: '賣出',
+          qty: 1,
+          price: 15.15,
+          fee: 0,
+          tax: 0,
+          date: '2026-12-23',
+          time: '10:05',
+        },
+      ],
+    })
+    expect(posBatch.after[0]?.cost).toBe(13.075)
+    expect(posBatch.realizedPnl).toBe(2.08)
+
+    const negBatch = previewTradeApply({
+      holdings: [{ code: '2330', name: '台積電', qty: 1, cost: 10.05, price: 10.05, type: '股票' }],
+      trades: [
+        {
+          code: '2330',
+          name: '台積電',
+          action: '買進',
+          qty: 1,
+          price: 15.1,
+          fee: 1,
+          tax: 0,
+          date: '2026-12-23',
+          time: '09:05',
+        },
+        {
+          code: '2330',
+          name: '台積電',
+          action: '賣出',
+          qty: 1,
+          price: 11.0,
+          fee: 0,
+          tax: 0,
+          date: '2026-12-23',
+          time: '10:05',
+        },
+      ],
+    })
+    expect(negBatch.after[0]?.cost).toBe(13.075)
+    expect(negBatch.realizedPnl).toBe(-2.07)
+  })
+})
+
+describe('PD-98 Rule 7: reverse-previous-close change pct canonicalization', () => {
+  // 原本就對、不能弄壞（接線證明見 holdingMathWiring.test.js）
+  it('routes buildQuoteDayReport, fixedClosingReport, fixedMarketNote, and todayPriorityRanking through calculateChangePctFromPriceAndChange', () => {
+    expect(calculateChangePctFromPriceAndChange(10.4, 0.4)).toBeCloseTo(4, 10)
+    expect(calculateChangePctFromPriceAndChange('1,080', '80')).toBeCloseTo(8, 10)
+    expect(calculateChangePctFromPriceAndChange(0.5, 0.05)).toBeCloseTo(11.1111111, 5)
+    expect(calculateChangePctFromPriceAndChange(10, 10)).toBeNull() // prevClose = 0
+    expect(calculateChangePctFromPriceAndChange(10, 15)).toBeNull() // prevClose < 0
+    expect(calculateChangePctFromPriceAndChange(null, 0.4)).toBeNull()
+    expect(calculateChangePctFromPriceAndChange(10, null)).toBeNull()
+
+    const holdings = [{ code: '2330', name: '台積電', qty: 1, cost: 10, type: '股票' }]
+    const tagged = tagDayQuotes(holdings, {
+      marketDate: '2026-12-23',
+      prices: { 2330: { price: 10.4, change: 0.4, asOf: '2026-12-23' } },
+    })
+    expect(buildQuoteDayReport(tagged)?.changes[0]?.changePct).toBeCloseTo(4, 10)
+
+    const fixed = buildFixedClosingChanges(
+      holdings,
+      { 2330: { close: 10.4, change: 0.4, asOf: '2026-12-23' } },
+      '2026-12-23'
+    )
+    expect(fixed.changes[0]?.changePct).toBeCloseTo(4, 10)
+
+    const note = buildFixedMarketNote({
+      kind: 'closing',
+      dataDate: '2026-12-23',
+      holdings,
+      closePrices: { 2330: { close: 10.4, change: 0.4, asOf: '2026-12-23' } },
+    })
+    const topMovers = note.blocks.find((b) => b.id === 'top-movers')
+    expect(topMovers?.rows?.[0]?.[2]).toBe('+4.0%')
+
+    // todayPriorityRanking derives dailyPct via calculateChangePctFromPriceAndChange and verifies sortValue day P&L
+    const ranked = rankTodayPriority({
+      holdings: [
+        {
+          code: '2330',
+          name: '台積電',
+          qty: 1000,
+          cost: 100,
+          price: 106,
+          dayQuote: { day: '2026-12-23', current: true, price: 106, change: 6 },
+        },
+      ],
+      totalVal: 212000,
+      todayDay: '2026-12-23',
+    })
+    expect(ranked.items[0]?.kind).toBe('daily-move')
+    expect(ranked.items[0]?.evidence).toContain('6.00%')
+    expect(ranked.items[0]?.sortValue).toBe(6000)
+  })
+})
+
+describe('PD-98 Rule 8: buy weighted-average cost canonicalization', () => {
+  it('computes unrounded weighted average cost, keeps persisted 4dp parity, and shares formula with previewTradeApply', () => {
+    // 3 shares costing 100 total -> unrounded 33.333333..., persisted 33.3333
+    expect(
+      calculateBuyWeightedAverageCost({
+        existingQty: 0,
+        existingCost: null,
+        buyQty: 3,
+        buyPrice: 33.33,
+        fee: 0.01,
+        tax: 0,
+      })
+    ).toBeCloseTo(100 / 3, 10)
+
+    // Boundaries: 1 share + 0.4 price, cost 0, missing cost, missing qty, "1,080", warrant
+    expect(
+      calculateBuyWeightedAverageCost({
+        existingQty: 0,
+        existingCost: null,
+        buyQty: 1,
+        buyPrice: 0.4,
+      })
+    ).toBeCloseTo(0.4, 10)
+    expect(
+      calculateBuyWeightedAverageCost({
+        existingQty: 100,
+        existingCost: 0,
+        buyQty: 100,
+        buyPrice: 10,
+      })
+    ).toBe(5)
+    expect(
+      calculateBuyWeightedAverageCost({
+        existingQty: 100,
+        existingCost: null,
+        buyQty: 100,
+        buyPrice: 10,
+      })
+    ).toBeNull()
+    expect(
+      calculateBuyWeightedAverageCost({
+        existingQty: 0,
+        existingCost: null,
+        buyQty: null,
+        buyPrice: 10,
+      })
+    ).toBeNull()
+    expect(
+      calculateBuyWeightedAverageCost({
+        existingQty: '1,080',
+        existingCost: '1,000',
+        buyQty: '1,080',
+        buyPrice: '1,080',
+        fee: '1,080',
+      })
+    ).toBeCloseTo((1080 * 1000 + 1080 * 1080 + 1080) / 2160, 10)
+    expect(
+      calculateBuyWeightedAverageCost({
+        existingQty: 500,
+        existingCost: 0.4,
+        buyQty: 500,
+        buyPrice: 0.6,
+        fee: 20,
+      })
+    ).toBeCloseTo(0.52, 10)
+
+    // Rule 4 parity: identical trade batch produces exact same stored 4dp average cost
+    const initialHoldings = [
+      { code: '2330', name: '台積電', qty: 1, cost: 33.3333, price: 40, type: '股票' },
+    ]
+    const trades = [
+      {
+        code: '2330',
+        name: '台積電',
+        action: '買進',
+        qty: 2,
+        price: 33.33,
+        fee: 0.01,
+        tax: 0,
+        date: '2026-12-23',
+      },
+      {
+        code: '2317',
+        name: '鴻海',
+        action: '買進',
+        qty: 3,
+        price: 33.33,
+        fee: 0.01,
+        tax: 0,
+        date: '2026-12-23',
+      },
+    ]
+    const applied = trades.reduce(
+      (rows, trade) => applyTradeEntryToHoldings(rows, trade),
+      initialHoldings
+    )
+    expect(applied.find((h) => h.code === '2330')?.cost).toBe(
+      Math.round(((33.3333 * 1 + (33.33 * 2 + 0.01)) / 3) * 10000) / 10000
+    )
+    expect(applied.find((h) => h.code === '2317')?.cost).toBe(33.3333)
+
+    // previewTradeApply uses unrounded intermediate cost (10000/300 = 33.333333...) vs 4dp (33.3333):
+    // Selling 300 @ 40 => unrounded gives 300*(40 - 100/3) = 2000.00, while 4dp rounded 33.3333 gives 2000.01!
+    const preview = previewTradeApply({
+      holdings: [],
+      trades: [
+        {
+          code: '2317',
+          name: '鴻海',
+          action: '買進',
+          qty: 300,
+          price: 33.33,
+          fee: 1,
+          tax: 0,
+          date: '2026-12-23',
+          time: '09:05',
+        },
+        {
+          code: '2317',
+          name: '鴻海',
+          action: '賣出',
+          qty: 300,
+          price: 40,
+          fee: 0,
+          tax: 0,
+          date: '2026-12-23',
+          time: '10:05',
+        },
+      ],
+    })
+    expect(preview.realizedPnl).toBe(2000)
+  })
+})

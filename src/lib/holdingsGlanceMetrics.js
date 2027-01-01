@@ -1,5 +1,6 @@
 // @ts-check
 import { getHoldingMarketValue, getHoldingReturnPct, getHoldingUnrealizedPnl } from './holdings.js'
+import { resolveRowExactTodayPnl } from './dailyPnlAggregate.js'
 import { hasDayQuote, summarizeDayValuation } from './dayValuation.js'
 import { isMissingPriceLike } from './holdingDisplayMetrics.js'
 import { toNullableNumber, roundForSignedDisplay } from './numericUtils.js'
@@ -186,11 +187,23 @@ export function resolveHoldingGlanceMetric(
   if (mode === HOLDINGS_GLANCE_METRIC_MODES.TODAY) {
     const dailyChange = buildDailyChangeMap(dailyReport).get(code) || null
     const canUseHoldingFallback = !hasDailyChangeRows(dailyReport)
-    const pnl =
+    const storedPnl =
       pickNullableNumber(dailyChange, ['todayPnl', 'dayPnl', 'dailyPnl', 'pnlToday']) ??
       (canUseHoldingFallback
         ? pickNullableNumber(holding, ['todayPnl', 'dayPnl', 'dailyPnl', 'pnlToday'])
         : null)
+    const pnl =
+      dailyChange != null
+        ? resolveRowExactTodayPnl(dailyChange, {
+            storedTodayPnl: storedPnl,
+            fallbackQty: holding?.qty,
+          })
+        : canUseHoldingFallback
+          ? resolveRowExactTodayPnl(holding, {
+              storedTodayPnl: storedPnl,
+              fallbackQty: holding?.qty,
+            })
+          : null
     const pct =
       pickNullableNumber(dailyChange, ['changePct', 'todayPct', 'dailyPct']) ??
       (canUseHoldingFallback

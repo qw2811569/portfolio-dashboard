@@ -44,6 +44,38 @@ export function calculateHoldingMarketValue(price, qty) {
 }
 
 /**
+ * Compute unrealized P&L from an already-resolved market value and cost basis (`marketValue - costBasis`).
+ * Returns `null` when either input cannot be parsed as a finite number. Does not round.
+ *
+ * @param {unknown} marketValue
+ * @param {unknown} costBasis
+ * @returns {number | null}
+ */
+export function calculateUnrealizedPnlFromValueAndCost(marketValue, costBasis) {
+  const parsedValue = parseFormattedNumber(marketValue)
+  const parsedCostBasis = parseFormattedNumber(costBasis)
+  if (parsedValue == null || parsedCostBasis == null) return null
+  const pnl = parsedValue - parsedCostBasis
+  return pnl === 0 ? 0 : pnl
+}
+
+/**
+ * Compute single-holding return % from an already-resolved unrealized P&L and cost basis.
+ * Returns `null` when inputs are unreadable or `costBasis <= 0`. Does not round.
+ *
+ * @param {unknown} pnl
+ * @param {unknown} costBasis
+ * @returns {number | null}
+ */
+export function calculateReturnPctFromPnlAndCost(pnl, costBasis) {
+  const parsedPnl = parseFormattedNumber(pnl)
+  const parsedCostBasis = parseFormattedNumber(costBasis)
+  if (parsedPnl == null || parsedCostBasis == null || !(parsedCostBasis > 0)) return null
+  const pct = (parsedPnl / parsedCostBasis) * 100
+  return pct === 0 ? 0 : pct
+}
+
+/**
  * @param {unknown} price
  * @param {unknown} qty
  * @param {unknown} cost
@@ -54,7 +86,10 @@ export function calculateHoldingUnrealizedPnl(price, qty, cost) {
   // A held position without a cost basis has an unknown dollar P&L. This must stay distinct from
   // an explicit zero-cost gift/stock dividend, whose P&L really is the full market value.
   if (normalizedQty > 0 && parseFormattedNumber(cost) == null) return null
-  return calculateHoldingMarketValue(price, qty) - calculateHoldingCostBasis(cost, qty)
+  return calculateUnrealizedPnlFromValueAndCost(
+    calculateHoldingMarketValue(price, qty),
+    calculateHoldingCostBasis(cost, qty)
+  )
 }
 
 /**
@@ -76,5 +111,5 @@ export function calculateHoldingReturnPct(price, qty, cost) {
     return (parseFormattedNumber(qty) ?? 0) > 0 ? null : 0
   }
   const pnl = calculateHoldingUnrealizedPnl(price, qty, cost)
-  return pnl == null ? null : (pnl / costBasis) * 100
+  return calculateReturnPctFromPnlAndCost(pnl, costBasis)
 }

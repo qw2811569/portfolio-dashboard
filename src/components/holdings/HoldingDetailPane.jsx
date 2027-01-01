@@ -32,6 +32,12 @@ import { roundForSignedDisplay, toNullableNumber } from '../../lib/numericUtils.
 import { INSTITUTIONAL_WINDOW_DAYS } from '../../lib/institutionalUnits.js'
 import { sanitizeHref } from '../../lib/safeHref.js'
 import { isMissingPriceLike } from '../../lib/holdingDisplayMetrics.js'
+import {
+  calculateHoldingCostBasis,
+  calculateHoldingMarketValue,
+  calculateReturnPctFromPnlAndCost,
+  calculateUnrealizedPnlFromValueAndCost,
+} from '../../lib/holdingMath.js'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
 import { hasDayQuote } from '../../lib/dayValuation.js'
 import { formatAsOfMonthDay, formatStalePriceSuffix } from '../../lib/asOfPresentation.js'
@@ -475,7 +481,7 @@ function resolveDrawerEffectivePrice(detail, freshValuation = null) {
   return { price: null, asOf: null, source: 'missing' }
 }
 
-function resolveDrawerPositionMetrics(detail, portfolioTotalValue, freshValuation = null) {
+export function resolveDrawerPositionMetrics(detail, portfolioTotalValue, freshValuation = null) {
   const position = detail?.position || {}
   const quantity = firstFiniteNumber([position.qty, position.shares, position.quantity])
   const cost = firstFiniteNumber([position.cost, position.avgCost, position.averageCost])
@@ -508,9 +514,9 @@ function resolveDrawerPositionMetrics(detail, portfolioTotalValue, freshValuatio
       (rawPositionPrice == null || Math.abs(price - rawPositionPrice) > 1e-9))
   const costBasis =
     quantity != null && cost != null
-      ? quantity * cost
+      ? calculateHoldingCostBasis(cost, quantity)
       : firstFiniteNumber([position.totalCost, position.costBasis, position.bookValue])
-  const computedMarketValue = quantity != null ? quantity * price : null
+  const computedMarketValue = quantity != null ? calculateHoldingMarketValue(price, quantity) : null
   const marketValue = priceOverridden
     ? (computedMarketValue ??
       firstFiniteNumber([
@@ -526,12 +532,14 @@ function resolveDrawerPositionMetrics(detail, portfolioTotalValue, freshValuatio
         position.totalValue,
         computedMarketValue,
       ])
-  const computedPnl = marketValue != null && costBasis != null ? marketValue - costBasis : null
+  const computedPnl =
+    marketValue != null && costBasis != null
+      ? calculateUnrealizedPnlFromValueAndCost(marketValue, costBasis)
+      : null
   const pnl = priceOverridden
     ? (computedPnl ?? firstFiniteNumber([position.pnl, position.unrealizedPnl, position.totalPnl]))
     : firstFiniteNumber([position.pnl, position.unrealizedPnl, position.totalPnl, computedPnl])
-  const computedPnlPct =
-    pnl != null && costBasis != null && costBasis > 0 ? (pnl / costBasis) * 100 : null
+  const computedPnlPct = calculateReturnPctFromPnlAndCost(pnl, costBasis)
   const pnlPct = priceOverridden
     ? (computedPnlPct ??
       firstFiniteNumber([position.pct, position.pnlPct, position.returnPct, position.retPct]))
@@ -554,7 +562,7 @@ function resolveDrawerPositionMetrics(detail, portfolioTotalValue, freshValuatio
   const weightMarketValue = dayQuoteMissing
     ? null
     : dayQuote?.current && dayQuote.price != null && quantity != null
-      ? quantity * dayQuote.price
+      ? calculateHoldingMarketValue(dayQuote.price, quantity)
       : marketValue
   const weightPct = dayQuoteMissing
     ? null

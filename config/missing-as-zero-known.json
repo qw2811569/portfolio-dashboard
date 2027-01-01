@@ -294,12 +294,6 @@
     "reason": "畫面已經會講：〔public/daily-print-render.js｜setAllText('stat-top-concentration-sub', '這份報告沒有存當天市值')〕 DailyReportPanel.jsx:394 的 totalVal 僅於第 976,1213 行傳入 PDF 匯出管線（usePortfolioPanelsContextComposer.js:875 傳入衍生值或 null），下游 src/lib/dailyPrintPayload.js:1221-1229,1286-1287 在缺報價或 !(totalVal > 0) 時設 totalVal = null 並隱藏權重，PDF 渲染端 public/daily-print-render.js:41-45,548-560,570-577 明確顯示「--」與「這份報告沒有存當天市值」。"
   },
   {
-    "file": "src/components/reports/DailyReportSections.jsx",
-    "expression": "roundForSignedDisplay(c.todayPnl, 3) ?? 0",
-    "count": 1,
-    "reason": "會印錯：AppPanels.jsx:268→DailyReportStateRouter.jsx:430,489,717→DailyReportEvidenceSections.jsx:456→HoldingsChanges（DailyReportSections.jsx:326,363）→renderMatchCard（DailyReportSections.jsx:80,152）直接讀取未經 toNullableNumber 清理的 report.changes[].todayPnl；80 行只檢查 c.todayPnl != null，遇到空字串「」、字元「—」或 NaN 時 roundForSignedDisplay 回傳 null，被 ?? 0 轉成 0 而印出「+0」。"
-  },
-  {
     "file": "src/components/reports/DailyReportSummary.jsx",
     "expression": "roundForSignedDisplay(value, 0) ?? 0",
     "count": 1,

@@ -9,7 +9,11 @@ import {
   roundForSignedDisplay,
   toNullableNumber,
 } from '../../lib/numericUtils.js'
-import { countChangeDirections, readReportTodayPnl } from '../../lib/dailyPnlAggregate.js'
+import {
+  countChangeDirections,
+  parseTodayPnl,
+  readReportTodayPnl,
+} from '../../lib/dailyPnlAggregate.js'
 import { deriveDailyHoldingTone, isAlertTone } from '../../lib/dailyHoldingTone.js'
 import { AggregateDailySummary } from './AggregateDailySummary.jsx'
 
@@ -82,7 +86,8 @@ function othersHelper(filter, others = []) {
  * @returns {import('react').ReactElement}
  */
 function renderMatchCard(c, isLast) {
-  const roundedTodayPnl = c.todayPnl != null ? (roundForSignedDisplay(c.todayPnl, 3) ?? 0) : null
+  const parsedTodayPnl = parseTodayPnl(c?.todayPnl)
+  const roundedTodayPnl = parsedTodayPnl == null ? null : roundForSignedDisplay(parsedTodayPnl, 3)
   const todayPnlLabel =
     roundedTodayPnl == null
       ? '—'
@@ -164,7 +169,7 @@ function renderMatchCard(c, isLast) {
             // ROOT-A PR-A2: a holding with no quote today has todayPnl == null. Show「—」(neutral
             // colour) instead of a fabricated「+0」, mirroring the changePct cell above — a missing
             // value must not read as a real flat day.
-            color: c.todayPnl != null ? pc(c.todayPnl) : C.textSec,
+            color: roundedTodayPnl != null ? pc(roundedTodayPnl) : C.textSec,
             minWidth: 50,
             textAlign: 'right',
           },

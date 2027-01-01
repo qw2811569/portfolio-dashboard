@@ -4234,24 +4234,31 @@ describe('daily-holdings-corrupt/local-production', () => {
     const holdingsMatch = userPrompt.match(/<portfolio_holdings>([\s\S]*?)<\/portfolio_holdings>/)
     expect(holdingsMatch).not.toBeNull()
     const holdingsSection = holdingsMatch?.[1] || ''
+    // Independently count complete <holding>...</holding> blocks in <portfolio_holdings>
+    const completeHoldingCodes = [
+      ...holdingsSection.matchAll(/<holding code="([^"]+)"[\s\S]*?<\/holding>/g),
+    ].map((match) => match[1])
     // 2330 ranked high by cost*qty=1,080,000 and kept in the holding dossier section
+    expect(completeHoldingCodes).toContain('2330')
     expect(holdingsSection).toContain('<holding code="2330" name="台積電"')
     // 2454 (all 3 missing) is dropped and named inside the prompt budget omission line itself
+    expect(completeHoldingCodes).not.toContain('2454')
     expect(holdingsSection).not.toContain('<holding code="2454" name="聯發科"')
     const budgetLine = holdingsSection
       .split('\n')
       .find((line) => line.startsWith('【prompt budget】'))
     expect(budgetLine).toBeDefined()
-    expect(budgetLine).toMatch(/已省略較小部位(\d+)檔，僅保留最大部位(\d+)檔/)
     const countMatch = budgetLine?.match(/已省略較小部位(\d+)檔，僅保留最大部位(\d+)檔/)
+    expect(countMatch).not.toBeNull()
     const omittedCount = Number.parseInt(countMatch?.[1] || '', 10)
     const retainedCount = Number.parseInt(countMatch?.[2] || '', 10)
-    expect(omittedCount + retainedCount).toBe(holdings.length)
+    expect(retainedCount).toBe(completeHoldingCodes.length)
+    expect(omittedCount).toBe(holdings.length - completeHoldingCodes.length)
     expect(omittedCount).toBeGreaterThanOrEqual(3)
     expect(budgetLine).toContain('略過：')
     expect(budgetLine?.split('略過：')[1] || '').toContain('聯發科')
-    // MUST NOT print cost*qty (1080000) as 市值
-    expect(holdingsSection).not.toContain('市值:1080000')
-    expect(holdingsSection).not.toContain('市值: 1080000')
+    // MUST NOT print cost*qty (1080000) as 市值 anywhere in the entire userPrompt
+    expect(userPrompt).not.toContain('市值:1080000')
+    expect(userPrompt).not.toContain('市值: 1080000')
   })
 })

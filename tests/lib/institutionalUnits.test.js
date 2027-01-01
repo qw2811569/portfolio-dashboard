@@ -1,9 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import {
+  INSTITUTIONAL_WINDOW_DAYS,
   institutionalRowNetShares,
+  resolveInstitutionalTradingWindow,
   sharesToLots,
   sumInstitutionalLots,
+  sumInstitutionalNetShares,
 } from '../../src/lib/institutionalUnits.js'
+
+const COMPLETE_5D_ROWS = [
+  { date: '2026-11-12', foreign: 1_000_000, investment: 200_000, dealer: -50_000 },
+  { date: '2026-11-11', foreign: -300_000, investment: 100_000, dealer: 20_000 },
+  { date: '2026-11-10', foreign: 500_000, investment: 0, dealer: 0 },
+  { date: '2026-11-09', foreign: 200_000, investment: 50_000, dealer: 10_000 },
+  { date: '2026-11-06', foreign: -100_000, investment: 150_000, dealer: -30_000 },
+]
 
 describe('institutionalUnits', () => {
   it('converts raw institutional shares to integer lots', () => {
@@ -47,5 +58,149 @@ describe('institutionalUnits', () => {
     expect(institutionalRowNetShares(longRows[0])).toBeNull()
     expect(sumInstitutionalLots(longRows, 'foreign')).toBeNull()
     expect(sumInstitutionalLots(longRows, 'total')).toBeNull()
+  })
+})
+
+describe('PD-92 institutional 5 trading-day window contract', () => {
+  it('test 1: complete 5 trading days match exact pre-fix baseline outputs', () => {
+    expect(INSTITUTIONAL_WINDOW_DAYS).toBe(5)
+    expect(sumInstitutionalNetShares(COMPLETE_5D_ROWS, 'foreign', 5)).toBe(1_300_000)
+    expect(sumInstitutionalNetShares(COMPLETE_5D_ROWS, 'investment', 5)).toBe(500_000)
+    expect(sumInstitutionalNetShares(COMPLETE_5D_ROWS, 'dealer', 5)).toBe(-50_000)
+    expect(sumInstitutionalNetShares(COMPLETE_5D_ROWS, 'total', 5)).toBe(1_750_000)
+    expect(sumInstitutionalLots(COMPLETE_5D_ROWS, 'foreign', 5)).toBe(1300)
+    expect(sumInstitutionalLots(COMPLETE_5D_ROWS, 'investment', 5)).toBe(500)
+    expect(sumInstitutionalLots(COMPLETE_5D_ROWS, 'dealer', 5)).toBe(-50)
+    expect(sumInstitutionalLots(COMPLETE_5D_ROWS, 'total', 5)).toBe(1750)
+  })
+
+  it('test 2: missing interior day (11/12 missing 11/06, 11/05 present) returns null and never extends to 6th day', () => {
+    const rows = [
+      ...COMPLETE_5D_ROWS.slice(0, 4),
+      { date: '2026-11-05', foreign: 9_000_000, investment: 9_000_000, dealer: 9_000_000 },
+    ]
+    const win = resolveInstitutionalTradingWindow(rows, 5)
+    expect(win.expectedDates).toEqual([
+      '2026-11-12',
+      '2026-11-11',
+      '2026-11-10',
+      '2026-11-09',
+      '2026-11-06',
+    ])
+    expect(win.missingDates).toEqual(['2026-11-06'])
+    expect(win.entries.map((e) => [e.date, e.row != null])).toEqual([
+      ['2026-11-12', true],
+      ['2026-11-11', true],
+      ['2026-11-10', true],
+      ['2026-11-09', true],
+      ['2026-11-06', false],
+    ])
+    expect(sumInstitutionalNetShares(rows, 'foreign', 5)).toBeNull()
+    expect(sumInstitutionalNetShares(rows, 'investment', 5)).toBeNull()
+    expect(sumInstitutionalNetShares(rows, 'dealer', 5)).toBeNull()
+    expect(sumInstitutionalNetShares(rows, 'total', 5)).toBeNull()
+    expect(sumInstitutionalLots(rows, 'total', 5)).toBeNull()
+  })
+
+  it('test 3: missing single component on one day nulls that component and total, keeps others', () => {
+    const rows = COMPLETE_5D_ROWS.map((row) =>
+      row.date === '2026-11-06' ? { ...row, foreign: '' } : row
+    )
+    expect(institutionalRowNetShares(rows[4])).toBeNull()
+    expect(sumInstitutionalNetShares(rows, 'foreign', 5)).toBeNull()
+    expect(sumInstitutionalNetShares(rows, 'investment', 5)).toBe(500_000)
+    expect(sumInstitutionalNetShares(rows, 'dealer', 5)).toBe(-50_000)
+    expect(sumInstitutionalNetShares(rows, 'total', 5)).toBeNull()
+  })
+
+  it('test 3b: omitted days requires every passed row to have a value', () => {
+    const rows = [
+      { foreign: 100_000, investment: 50_000, dealer: 0 },
+      { foreign: null, investment: 50_000, dealer: 0 },
+    ]
+    expect(sumInstitutionalNetShares(rows, 'foreign')).toBeNull()
+    expect(sumInstitutionalNetShares(rows, 'investment')).toBe(100_000)
+    expect(sumInstitutionalNetShares(rows, 'dealer')).toBe(0)
+    expect(sumInstitutionalNetShares(rows, 'total')).toBeNull()
+  })
+
+  it('test 3c: duplicate date inside window marks that day unknown; outside window does not poison', () => {
+    const dupInside = [
+      ...COMPLETE_5D_ROWS,
+      { date: '2026-11-10', foreign: 1, investment: 2, dealer: 3 },
+    ]
+    const dupWin = resolveInstitutionalTradingWindow(dupInside, 5)
+    expect(dupWin.missingDates).toEqual(['2026-11-10'])
+    expect(dupWin.duplicateDates).toEqual(['2026-11-10'])
+    expect(sumInstitutionalNetShares(dupInside, 'foreign', 5)).toBeNull()
+    expect(sumInstitutionalNetShares(dupInside, 'total', 5)).toBeNull()
+
+    const dupOutside = [
+      ...COMPLETE_5D_ROWS,
+      { date: '2026-11-05', foreign: 10, investment: 20, dealer: 30 },
+      { date: '2026-11-05', foreign: 40, investment: 50, dealer: 60 },
+    ]
+    const outsideWin = resolveInstitutionalTradingWindow(dupOutside, 5)
+    expect(outsideWin.missingDates).toEqual([])
+    expect(sumInstitutionalNetShares(dupOutside, 'total', 5)).toBe(1_750_000)
+  })
+
+  it('test 4: official total is honored even when one component is blank (including total = 0)', () => {
+    const rows = COMPLETE_5D_ROWS.map((row) => {
+      if (row.date === '2026-11-06') return { date: '2026-11-06', foreign: null, investment: 150_000, dealer: -30_000, total: 20_000 }
+      if (row.date === '2026-11-10') return { date: '2026-11-10', foreign: 0, investment: null, dealer: 0, total: 0 }
+      return row
+    })
+    expect(institutionalRowNetShares(rows[4])).toBe(20_000)
+    expect(institutionalRowNetShares(rows[2])).toBe(0)
+    expect(sumInstitutionalNetShares(rows, 'foreign', 5)).toBeNull()
+    expect(sumInstitutionalNetShares(rows, 'investment', 5)).toBeNull()
+    expect(sumInstitutionalNetShares(rows, 'dealer', 5)).toBe(-50_000)
+    // 1_150_000 + (-180_000) + 0 + 260_000 + 20_000 = 1_250_000
+    expect(sumInstitutionalNetShares(rows, 'total', 5)).toBe(1_250_000)
+  })
+
+  it('test 5: cross-holiday and cross-year window skips 2027-01-01 closure', () => {
+    const rows = [
+      { date: '2027-01-04', foreign: 100_000, investment: 0, dealer: 0 },
+      { date: '2026-12-31', foreign: 200_000, investment: 0, dealer: 0 },
+      { date: '2026-12-30', foreign: 300_000, investment: 0, dealer: 0 },
+      { date: '2026-12-29', foreign: 400_000, investment: 0, dealer: 0 },
+      { date: '2026-12-28', foreign: 500_000, investment: 0, dealer: 0 },
+    ]
+    const win = resolveInstitutionalTradingWindow(rows, 5)
+    expect(win.expectedDates).toEqual([
+      '2027-01-04',
+      '2026-12-31',
+      '2026-12-30',
+      '2026-12-29',
+      '2026-12-28',
+    ])
+    expect(win.missingDates).toEqual([])
+    expect(sumInstitutionalNetShares(rows, 'total', 5)).toBe(1_500_000)
+  })
+
+  it('test 6: new listing with only 3 trading days has 2 missing dates and null 5d sum', () => {
+    const rows = COMPLETE_5D_ROWS.slice(0, 3)
+    const win = resolveInstitutionalTradingWindow(rows, 5)
+    expect(win.missingDates).toEqual(['2026-11-09', '2026-11-06'])
+    expect(sumInstitutionalNetShares(rows, 'total', 5)).toBeNull()
+  })
+
+  it('test 7: shuffled input order produces identical window and sums', () => {
+    const shuffled = [
+      COMPLETE_5D_ROWS[3],
+      COMPLETE_5D_ROWS[0],
+      COMPLETE_5D_ROWS[4],
+      COMPLETE_5D_ROWS[2],
+      COMPLETE_5D_ROWS[1],
+    ]
+    expect(resolveInstitutionalTradingWindow(shuffled, 5).expectedDates).toEqual(
+      resolveInstitutionalTradingWindow(COMPLETE_5D_ROWS, 5).expectedDates
+    )
+    expect(sumInstitutionalNetShares(shuffled, 'foreign', 5)).toBe(1_300_000)
+    expect(sumInstitutionalNetShares(shuffled, 'investment', 5)).toBe(500_000)
+    expect(sumInstitutionalNetShares(shuffled, 'dealer', 5)).toBe(-50_000)
+    expect(sumInstitutionalNetShares(shuffled, 'total', 5)).toBe(1_750_000)
   })
 })

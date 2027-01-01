@@ -24,7 +24,7 @@
 import { fetchInstitutionalFromOfficialSourceResult } from '../../../src/lib/dataAdapters/twseInstitutionalAdapter.js'
 import { assessFocusCards } from './focus-builder.js'
 import { fetchChipPriceSeries, assertFocusSeriesPayload } from './focus-series.js'
-import { toNullableNumber } from '../../../src/lib/numericUtils.js'
+import { institutionalRowNetShares } from '../../../src/lib/institutionalUnits.js'
 import { isCertifiedFocusEmptyScan } from '../../../src/lib/chipsFocusCoverage.js'
 
 /** Stable identity for "which codes produced this focus set" (scope compat checks). */
@@ -39,13 +39,15 @@ export function hashCodes(codes) {
 /**
  * Daily institutional net (股→張) cumulated into an ascending {date,value} series.
  *
- * Completeness (#1109 residual 1): a day is complete only when foreign,
- * investment and dealer are all known (null / '' / '--' are unknown, never 0).
- * An incomplete day's net is unknowable, so cumulating THROUGH it would make
- * every later point wrong; the series therefore restarts after the newest
- * incomplete day (every point is then an exact cumulative from that origin).
- * The dropped dates come back as `incompleteDates` so the caller can refuse to
- * treat the holding as a clean full-window scan.
+ * Completeness (#1109 residual 1, unified via `institutionalRowNetShares`):
+ * delegates per-row net shares to the canonical helper — official `total` is
+ * used when present, otherwise foreign, investment and dealer must all be known
+ * (null / '' / '--' are unknown, never 0). An incomplete day's net is
+ * unknowable, so cumulating THROUGH it would make every later point wrong; the
+ * series therefore restarts after the newest incomplete day (every point is
+ * then an exact cumulative from that origin). The dropped dates come back as
+ * `incompleteDates` so the caller can refuse to treat the holding as a clean
+ * full-window scan.
  *
  * @param {Array<Record<string, any>>} rows
  * @returns {{ series: Array<{date: string, value: number}>, incompleteDates: string[] }}
@@ -57,10 +59,8 @@ export function buildInstitutionalCumulativeSeries(rows) {
     const date = row && (row.date || row.Date)
     if (!date) continue
     const key = String(date)
-    const parts = [row.foreign, row.investment, row.dealer].map((v) => toNullableNumber(v))
-    const net = parts.some((n) => n == null)
-      ? null
-      : /** @type {number[]} */ (parts).reduce((a, b) => a + b, 0) / 1000 // 股 → 張
+    const netShares = institutionalRowNetShares(row)
+    const net = netShares == null ? null : netShares / 1000 // 股 → 張
     const prev = daily.has(key) ? daily.get(key) : 0
     daily.set(key, prev == null || net == null ? null : prev + net)
   }

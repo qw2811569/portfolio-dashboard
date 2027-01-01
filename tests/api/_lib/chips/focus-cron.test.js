@@ -53,6 +53,27 @@ describe('buildInstitutionalCumulativeSeries', () => {
       buildInstitutionalCumulativeSeries([{ foreign: 1 }, { date: '2026-06-01', foreign: 'x' }])
     ).toEqual({ series: [], incompleteDates: ['2026-06-01'] })
   })
+
+  it('delegates to institutionalRowNetShares: honors official total and alternate actor keys', () => {
+    const out = buildInstitutionalCumulativeSeries([
+      { date: '2026-06-01', foreign: null, investment: 100_000, dealer: 50_000, total: 500_000 },
+      { date: '2026-06-02', foreign: 0, investment: null, dealer: 0, total: 0 },
+      {
+        date: '2026-06-03',
+        Foreign_Investor: 300_000,
+        Investment_Trust: 200_000,
+        Dealer_self: -100_000,
+      },
+    ])
+    expect(out).toEqual({
+      series: [
+        { date: '2026-06-01', value: 500 },
+        { date: '2026-06-02', value: 500 },
+        { date: '2026-06-03', value: 900 },
+      ],
+      incompleteDates: [],
+    })
+  })
 })
 
 describe('computeFocusSeriesByPortfolio', () => {

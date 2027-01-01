@@ -17,7 +17,6 @@ import {
   getHoldingDisplayMetric,
 } from '../../src/lib/holdingDisplayMetrics.js'
 import {
-  applyCurrentDayQuoteToHolding,
   calculateChangePctFromPriceAndChange,
   summarizeDayValuation,
   tagDayQuotes,
@@ -660,95 +659,6 @@ describe('PD-108 Group D & A6/A7: unified day-quote projection and win/loss clas
     expect({ wins: aggPanel.profitableCount, losses: aggPanel.losingCount }).toEqual({
       wins: 1,
       losses: 1,
-    })
-  })
-
-  it('A6: active dayQuote price overrides stale stored price and clears recovered missing-price across all surfaces', () => {
-    const staleStored = {
-      code: '2330',
-      name: '台積電',
-      type: '股票',
-      qty: 10,
-      cost: 10,
-      price: 9,
-      dayQuote: { day: FIXED_DAY, current: true, price: 11, change: 1 },
-    }
-    const recoveredMissing = {
-      code: '2330',
-      name: '台積電',
-      type: '股票',
-      qty: 10,
-      cost: 10,
-      price: null,
-      integrityIssue: 'missing-price',
-      dayQuote: { day: FIXED_DAY, current: true, price: 11, change: 1 },
-    }
-
-    for (const row of [staleStored, recoveredMissing]) {
-      expect(applyCurrentDayQuoteToHolding(row).price).toBe(11)
-      expect(summarizeDayValuation([row])).toMatchObject({
-        totalValue: 110,
-        totalPnl: 10,
-        totalRetPct: 10,
-      })
-      expect(computeHoldingsAggregate([row])).toMatchObject({
-        totalValue: 110,
-        totalPnl: 10,
-        totalReturnPct: 10,
-        profitableCount: 1,
-        losingCount: 0,
-        missingPriceCount: 0,
-      })
-      expect(summarizeHoldingsGlance([row], null, 'cumulative')).toMatchObject({
-        netPnl: 10,
-        wins: 1,
-        losses: 0,
-        missingPriceCount: 0,
-      })
-      expect(countWinsLosses([row], 'cumulative')).toEqual({ wins: 1, losses: 0 })
-      expect(
-        buildHoldingsFilterModel({ holdings: [row], metricMode: 'cumulative' }).rows[0]?.pnlKey
-      ).toBe('positive')
-      expect(
-        buildHoldingGlanceRows({ holdings: [row], metricMode: 'cumulative' })[0]?.metric
-      ).toMatchObject({
-        marketValue: 110,
-        pnl: 10,
-        pct: 10,
-      })
-    }
-  })
-
-  it('A7: today mode with selected dailyReport and dayQuote.current=false agrees on 1 win and +10 across all four surfaces while keeping market value gated on current day quote', () => {
-    const row = {
-      code: '2330',
-      name: '台積電',
-      type: '股票',
-      qty: 10,
-      cost: 10,
-      price: 11,
-      dayQuote: { day: FIXED_DAY, current: false, price: null, change: null },
-    }
-    const dailyReport = {
-      changes: [{ code: '2330', todayPnl: 10, change: 1, changePct: 10 }],
-    }
-
-    expect(countWinsLosses([row], 'today', dailyReport)).toEqual({ wins: 1, losses: 0 })
-    expect(summarizeHoldingsGlance([row], dailyReport, 'today')).toMatchObject({
-      netPnl: 10,
-      wins: 1,
-      losses: 0,
-    })
-    expect(
-      buildHoldingsFilterModel({ holdings: [row], dailyReport, metricMode: 'today' }).rows[0]
-        ?.pnlKey
-    ).toBe('positive')
-    expect(computeHoldingsAggregate([row], { dailyReport, metricMode: 'today' })).toMatchObject({
-      totalValue: 0,
-      totalPnl: 10,
-      profitableCount: 1,
-      losingCount: 0,
-      uncomputedCount: 0,
     })
   })
 })

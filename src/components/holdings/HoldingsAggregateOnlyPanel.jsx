@@ -8,7 +8,6 @@ import {
   roundForSignedDisplay,
 } from '../../lib/numericUtils.js'
 import {
-  applyCurrentDayQuoteToHolding,
   hasDayQuote,
   isCashHolding,
   quoteDayWord,
@@ -103,39 +102,39 @@ export function computeHoldingsAggregate(holdings, options = {}) {
       if (!useTodayMetrics) cumulativeReturnRows.push(h0)
       continue
     }
-    const effectiveHolding = applyCurrentDayQuoteToHolding(h0)
     const qty = parseFormattedNumber(h0?.qty) ?? 0
-    const rawCost = parseFormattedNumber(effectiveHolding?.cost)
+    const rawCost = parseFormattedNumber(h0?.cost)
     const cost = rawCost ?? 0
     const price = parseFormattedNumber(h0?.price) ?? 0
-    const effectivePrice = parseFormattedNumber(effectiveHolding?.price)
+    const dayQuotePrice = h0?.dayQuote?.current ? parseFormattedNumber(h0?.dayQuote?.price) : null
+    const overridePrice = dayQuotePrice != null && dayQuotePrice > 0 ? dayQuotePrice : null
     const hasPriceAndQty =
-      effectivePrice != null && effectivePrice > 0 && parseFormattedNumber(h0?.qty) != null
-    const value = parseFormattedNumber(effectiveHolding?.value)
-    const pnl = parseFormattedNumber(effectiveHolding?.pnl)
-    const displayMetric = getHoldingDisplayMetric(effectiveHolding)
+      (overridePrice != null || price > 0) && parseFormattedNumber(h0?.qty) != null
+    const value = parseFormattedNumber(h0?.value)
+    const pnl = parseFormattedNumber(h0?.pnl)
+    const displayMetric = getHoldingDisplayMetric(h0, { overridePrice })
     const resolvedValue = displayMetric.value
     const resolvedCost = calculateHoldingCostBasis(cost, qty)
     const metric = useTodayMetrics
-      ? resolveHoldingGlanceMetric(effectiveHolding, dailyReport, 'today', {
+      ? resolveHoldingGlanceMetric(h0, dailyReport, 'today', {
           dailyChange: pairedDailyChanges
             ? (pairedDailyChanges[holdingIndex]?.change ?? null)
             : null,
         })
-      : resolveHoldingGlanceMetric(effectiveHolding, dailyReport, 'cumulative')
+      : resolveHoldingGlanceMetric(h0, dailyReport, 'cumulative')
     const metricPnl = parseFormattedNumber(metric?.pnl)
     const metricPct = parseFormattedNumber(metric?.pct)
     // C1 / SWEEP-41: a missing-price holding's stored pnl is a fabricated -cost; exclude it from
     // the aggregate P&L tally (honest metric is null). Use the canonical isMissingPriceLike (also
     // catches structural qty>0/price<=0), consistent with aggregateHoldingMetrics/PDF/report.
     // A price from an earlier session is not today's price either: count it, do not add it up.
-    const missing = isMissingPriceLike(effectiveHolding) || !hasDayQuote(effectiveHolding)
+    const missing = isMissingPriceLike(h0) || !hasDayQuote(h0)
     // Daily P&L does not need cost. Cumulative P&L does, so only that mode excludes missing-cost.
-    const missingCost = !useTodayMetrics && hasMissingHoldingCost(effectiveHolding)
+    const missingCost = !useTodayMetrics && hasMissingHoldingCost(h0)
     // SWEEP-44: a priced holding with a non-positive cost basis (gifted/配股) has market value +
     // $P&L but an UNDEFINED return — exclude it from the return basis (mirror of the missing-price
     // exclusion), while keeping its value/$P&L in the honest dollar tallies.
-    const zeroCost = !missing && !missingCost && isZeroCostHolding(effectiveHolding)
+    const zeroCost = !missing && !missingCost && isZeroCostHolding(h0)
     if (missing) {
       missingPriceCount += 1
       if (missingCost) {
@@ -161,27 +160,29 @@ export function computeHoldingsAggregate(holdings, options = {}) {
       // (costBasis skips missing). totalCost is denominator-only (not displayed) → pure fix.
       totalCost += resolvedCost
     }
-    const resolvedPnl = useTodayMetrics
-      ? metricPnl
-      : missing || missingCost
+    const resolvedPnl =
+      missing || missingCost
         ? null
-        : hasPriceAndQty
-          ? displayMetric.pnl
-          : pnl != null
+        : useTodayMetrics
+          ? metricPnl
+          : hasPriceAndQty
             ? displayMetric.pnl
-            : value != null
-              ? calculateUnrealizedPnlFromValueAndCost(resolvedValue, resolvedCost)
-              : displayMetric.pnl
+            : pnl != null
+              ? displayMetric.pnl
+              : value != null
+                ? calculateUnrealizedPnlFromValueAndCost(resolvedValue, resolvedCost)
+                : displayMetric.pnl
     if (!missing && resolvedValue != null) totalValue += resolvedValue
-    if (!missing && !isCashHolding(effectiveHolding)) quotedCount += 1
+    if (!missing && !isCashHolding(h0)) quotedCount += 1
     if (resolvedPnl != null) {
       totalPnl += resolvedPnl
       hasAnyPnl = true
     }
-    const outcome = classifyHoldingWinLoss(effectiveHolding, {
+    const outcome = classifyHoldingWinLoss(h0, {
       metricMode,
       pnl: resolvedPnl,
       hasExplicitPnl: true,
+      requireDayQuoteInTodayMode: true,
     })
     if (outcome === 'win') profitableCount += 1
     else if (outcome === 'loss') losingCount += 1
@@ -189,17 +190,15 @@ export function computeHoldingsAggregate(holdings, options = {}) {
     else uncomputedCount += 1
     if (!useTodayMetrics) {
       if (missing) {
-        cumulativeReturnRows.push({
-          ...effectiveHolding,
-          price: null,
-          integrityIssue: 'missing-price',
-        })
+        cumulativeReturnRows.push({ ...h0, price: null, integrityIssue: 'missing-price' })
       } else if (missingCost) {
-        cumulativeReturnRows.push(effectiveHolding)
+        cumulativeReturnRows.push(h0)
+      } else if (overridePrice != null) {
+        cumulativeReturnRows.push({ ...h0, price: overridePrice })
       } else if (!hasPriceAndQty && value != null && pnl == null) {
-        cumulativeReturnRows.push({ ...effectiveHolding, pnl: resolvedPnl })
+        cumulativeReturnRows.push({ ...h0, pnl: resolvedPnl })
       } else {
-        cumulativeReturnRows.push(effectiveHolding)
+        cumulativeReturnRows.push(h0)
       }
     }
     if (
@@ -212,7 +211,6 @@ export function computeHoldingsAggregate(holdings, options = {}) {
       todayRetPnlSum += metricPnl
       todayPriorValueSum += resolvedValue - metricPnl
     }
-    void price
   }
   // Same rule as dayValuation.js: cash alone does not make an unknown P&L 0.
   const nothingQuoted = missingPriceCount > 0 && quotedCount === 0
@@ -235,14 +233,12 @@ export function computeHoldingsAggregate(holdings, options = {}) {
     holdingCount: safeHoldings.length,
     totalValue,
     totalCost,
-    totalPnl: useTodayMetrics
-      ? hasAnyPnl
-        ? totalPnl
-        : null
-      : !nothingQuoted && (hasAnyPnl || (missingCostCount === 0 && invalidQtyCount === 0))
+    totalPnl:
+      !nothingQuoted &&
+      (hasAnyPnl || (!useTodayMetrics && missingCostCount === 0 && invalidQtyCount === 0))
         ? totalPnl
         : null,
-    totalReturnPct: useTodayMetrics ? totalReturnPct : nothingQuoted ? null : totalReturnPct,
+    totalReturnPct: nothingQuoted ? null : totalReturnPct,
     missingPriceCount,
     missingCostCount,
     dualMissingCount,
@@ -323,17 +319,11 @@ export function HoldingsAggregateOnlyPanel({
     aggregate.missingPriceCount + aggregate.invalidQtyCount === aggregate.holdingCount
   const hideAggregateNumbers =
     isUnpricedAggregate(aggregate) || allInvalidQty || allMissingOrInvalid
-  const hidePnlNumbers = useTodayMetrics
-    ? allInvalidQty || aggregate.totalPnl == null
-    : hideAggregateNumbers
-  const hideReturnNumbers = useTodayMetrics
-    ? allInvalidQty || aggregate.totalReturnPct == null
-    : hideAggregateNumbers
   const tallyText = allInvalidQty
     ? `${aggregate.holdingCount} 檔部位 · 全部股數讀不到，賺虧分布無法計算`
     : allMissingOrInvalid
       ? `${aggregate.holdingCount} 檔部位 · ${aggregate.missingPriceCount} 檔沒有當天報價、${aggregate.invalidQtyCount} 檔股數讀不到，賺虧分布無法計算`
-      : isUnpricedAggregate(aggregate) && !(useTodayMetrics && aggregate.totalPnl != null)
+      : isUnpricedAggregate(aggregate)
         ? `${aggregate.holdingCount} 檔部位 · 全部沒有當天報價，賺虧分布無法計算${aggregate.missingCostCount > 0 ? ` · ${aggregate.missingCostCount} 檔也缺成本` : ''}`
         : aggregate.uncomputedCount === 0
           ? `${aggregate.holdingCount} 檔部位 · ${aggregate.profitableCount} 檔賺、${aggregate.losingCount} 檔虧、${aggregate.flatCount} 檔持平`
@@ -402,12 +392,12 @@ export function HoldingsAggregateOnlyPanel({
           {
             label: `${modeLabel}損益`,
             value:
-              hidePnlNumbers || aggregate.totalPnl == null
+              hideAggregateNumbers || aggregate.totalPnl == null
                 ? '—'
                 : formatSignedCurrency(aggregate.totalPnl),
             testId: 'aggregate-total-pnl',
             color:
-              hidePnlNumbers || aggregate.totalPnl == null
+              hideAggregateNumbers || aggregate.totalPnl == null
                 ? C.textMute
                 : aggregate.totalPnl > 0
                   ? C.up
@@ -417,10 +407,10 @@ export function HoldingsAggregateOnlyPanel({
           },
           {
             label: '報酬率',
-            value: hideReturnNumbers ? '—' : formatSignedPct(aggregate.totalReturnPct),
+            value: hideAggregateNumbers ? '—' : formatSignedPct(aggregate.totalReturnPct),
             testId: 'aggregate-return-pct',
             color:
-              hideReturnNumbers || aggregate.totalReturnPct == null
+              hideAggregateNumbers || aggregate.totalReturnPct == null
                 ? C.textMute
                 : aggregate.totalReturnPct > 0
                   ? C.up

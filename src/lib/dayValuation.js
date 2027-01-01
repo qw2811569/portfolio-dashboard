@@ -358,29 +358,10 @@ function isHeld(row) {
   return qty != null && qty > 0
 }
 
-/**
- * Project a holding row onto its active same-day quote price (display/valuation only; never
- * mutates stored holdings). When `row.dayQuote.current` is true and carries a positive numeric
- * `dayQuote.price`, use that price, clear stale cached value/pnl/pct, and clear a recovered
- * `missing-price` integrity flag (while preserving `invalid-qty` / `missing-cost`).
- * Otherwise return the original row untouched.
- *
- * @param {any} row
- * @returns {any}
- */
-export function applyCurrentDayQuoteToHolding(row) {
-  if (!row || typeof row !== 'object') return row
-  const quote = /** @type {DayQuote | undefined} */ (row.dayQuote)
-  const dayPrice = quote?.current ? parseFormattedNumber(quote.price) : null
-  if (!(dayPrice != null && dayPrice > 0)) return row
-  return {
-    ...row,
-    price: dayPrice,
-    value: undefined,
-    pnl: undefined,
-    pct: undefined,
-    ...(row.integrityIssue === 'missing-price' ? { integrityIssue: null } : {}),
-  }
+/** Price the row with the day's quote, so no stored price, value or P&L reaches a total. */
+function priceWithDayQuote(row) {
+  const recompute = { value: undefined, pnl: undefined, pct: undefined, integrityIssue: undefined }
+  return { ...row, ...recompute, price: row.dayQuote.price }
 }
 
 /**
@@ -475,7 +456,7 @@ export function summarizeDayValuation(rows) {
     }
     quotedCount += 1
     if (quote?.intraday) intradayCount += 1
-    priced.push(quote ? applyCurrentDayQuoteToHolding(row) : row)
+    priced.push(quote ? priceWithDayQuote(row) : row)
     if (quote?.change == null || quote.price == null) continue
 
     const qty = parseFormattedNumber(row.qty) ?? 0

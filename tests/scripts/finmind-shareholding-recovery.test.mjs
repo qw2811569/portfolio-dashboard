@@ -545,3 +545,28 @@ it('keeps a settlement-only row returned inside an already-needed FinMind recove
   expect(result.data.map((row) => row.date)).toContain('2027-02-03')
   expect(read(dayFile('2027-02-03')).row.foreignShareRatio).toBe(3)
 })
+
+it('drops closed-holiday rows returned inside a FinMind recovery span while keeping settlement-only rows', async () => {
+  vi.setSystemTime(new Date('2027-02-11T22:00:00+08:00'))
+  const calls = providers({
+    gaps: [
+      '2027-02-01',
+      '2027-02-02',
+      '2027-02-03',
+      '2027-02-04',
+      '2027-02-05',
+      '2027-02-08',
+      '2027-02-09',
+      '2027-02-10',
+      '2027-02-11',
+    ],
+    fill: ['2027-02-01', '2027-02-03', '2027-02-04', '2027-02-11'],
+  })
+  const result = await requestRange({ start_date: '2027-01-29', end_date: '2027-02-11' })
+  expect(calls.finmind).toEqual([[code, '2027-02-01', '2027-02-11']])
+  expect(result.errors).toEqual([])
+  expect(result.data.map((row) => row.date)).toContain('2027-02-03')
+  expect(result.data.map((row) => row.date)).not.toContain('2027-02-04')
+  expect(read(dayFile('2027-02-03')).row.foreignShareRatio).toBe(3)
+  expect(fs.existsSync(dayFile('2027-02-04'))).toBe(false)
+})

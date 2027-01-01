@@ -1455,9 +1455,11 @@ async function resolveFreshShareholdingRange(
     for (const row of fullData) byDate.set(row.date, row)
   } else if (needed.length) {
     // One bounded query per stock, including when holes are non-contiguous.
-    // An intervening official row must never be overwritten. If FinMind
-    // returns a published row for a settlement-only day inside that span, keep it.
-    const pending = new Set(gaps.filter((date) => date <= publishedThrough))
+    // An intervening official row must never be overwritten. Keep a published
+    // settlement-only row returned inside that span, but continue dropping closed days.
+    const pending = new Set(
+      gaps.filter((date) => date <= publishedThrough && provenClosedMarketStatus(date) !== 'closed')
+    )
     try {
       const rows = await fetchShareholdingFromFinMind(stockCode, {
         startDate: needed[0],

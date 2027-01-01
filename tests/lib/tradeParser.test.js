@@ -990,4 +990,37 @@ describe('lib/tradeParser', () => {
       { date: '2026/12/23', time: '' },
     ])
   })
+
+  it('G5: does not guess a price from two money figures when share quantity is missing, blank, dash, or zero', () => {
+    const FALLBACK = { fallbackDate: '2026/12/24' }
+    for (const line of [
+      '2330 買進 0.5元 100元',
+      '2330 買進 股數:null 0.5元 100元',
+      '2330 買進 股數: 0.5元 100元',
+      '2330 買進 — 0.5元 100元',
+      '2330 買進 0股 0.5元 100元',
+    ]) {
+      const parsed = parseTradesFromText(line, FALLBACK)
+      expect(parsed.trades, line).toEqual([])
+      expect(parsed.rowWarnings.flatMap((w) => w.issues).join('\n'), line).toContain(
+        '讀不出股數和成交價'
+      )
+    }
+
+    // With a valid comma-formatted share count ("1,080"), matching price × shares = total still works.
+    expect(parseTradesFromText('2330 買進 1,080股 100元 108,000元', FALLBACK).trades[0]).toMatchObject(
+      {
+        code: '2330',
+        action: '買進',
+        qty: 1080,
+        price: 100,
+      }
+    )
+    expect(parseTradesFromText('2330 買進 1,080股 0.5元 540元', FALLBACK).trades[0]).toMatchObject({
+      code: '2330',
+      action: '買進',
+      qty: 1080,
+      price: 0.5,
+    })
+  })
 })

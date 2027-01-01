@@ -11,7 +11,7 @@ import {
   classifyFetchFailure,
   retryWithBackoff,
 } from '../../../api/_lib/retry-with-backoff.js'
-import { toNullableNumber } from '../numericUtils.js'
+import { parseFormattedNumber, toNullableNumber } from '../numericUtils.js'
 
 export const DEFAULT_OFFICIAL_TIMEOUT_MS = 6000
 
@@ -34,20 +34,32 @@ export function isCommonStockCode(code = '') {
   return /^\d{4}$/.test(normalizeStockCode(code))
 }
 
+/**
+ * Parse an official TWSE/TPEx numeric cell as a nullable number.
+ * Official feeds emit `'0'` for genuine zero / untraded sides (verified across
+ * 2026-11-26..2026-12-31 in runtime `finmind-cache/day/{institutional,margin}`),
+ * so missing, blank, `'--'`, `'—'`, `'N/A'`, or non-numeric cells stay `null`
+ * instead of fabricating `0`.
+ */
 export function parseNumberValue(value) {
-  const normalized = sanitizeText(value).replace(/,/g, '').replace(/%/g, '')
-  if (!normalized || normalized === '--' || normalized === '-' || /^N\/?A$/i.test(normalized)) {
-    return 0
-  }
-  return toNullableNumber(normalized) ?? 0
+  return parseNullableNumber(value)
 }
 
 export function parseNullableNumber(value) {
-  const normalized = sanitizeText(value).replace(/,/g, '').replace(/%/g, '')
-  if (!normalized || normalized === '--' || normalized === '-' || /^N\/?A$/i.test(normalized)) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (typeof value !== 'string') return null
+  const normalized = sanitizeText(value).replace(/%$/, '').trim()
+  if (
+    !normalized ||
+    normalized === '--' ||
+    normalized === '---' ||
+    normalized === '-' ||
+    normalized === '—' ||
+    /^N\/?A$/i.test(normalized)
+  ) {
     return null
   }
-  return toNullableNumber(normalized)
+  return parseFormattedNumber(normalized)
 }
 
 function toIsoDate(year, month, day) {

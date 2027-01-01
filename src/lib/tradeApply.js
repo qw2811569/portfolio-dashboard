@@ -525,6 +525,21 @@ export function isBuyTradeMissingFee(trade) {
   return parsedFee == null || parsedFee < 0
 }
 
+/**
+ * Return true when a trade is a buy whose `tax` cannot be parsed as a non-negative number
+ * (missing key, null, empty string, em-dash, boolean, or negative). Explicit `0` and comma-formatted
+ * values like `"1,353"` count as filled.
+ *
+ * @param {unknown} trade
+ * @returns {boolean}
+ */
+export function isBuyTradeMissingTax(trade) {
+  if (!trade || typeof trade !== 'object') return false
+  if (normalizeTradeAction(trade.action) !== '買進') return false
+  const parsedTax = parseFormattedNumber(trade.tax)
+  return parsedTax == null || parsedTax < 0
+}
+
 export function previewTradeApply({
   holdings = [],
   trades = [],
@@ -599,6 +614,7 @@ export function previewTradeApply({
   }, before)
   const saleSummary = summarizeSaleResults(appliedTrades)
   const missingBuyFeeCount = normalizedTrades.filter((trade) => isBuyTradeMissingFee(trade)).length
+  const missingBuyTaxCount = normalizedTrades.filter((trade) => isBuyTradeMissingTax(trade)).length
   const beforeByCode = new Map(before.map((holding) => [normalizeCodeKey(holding?.code), holding]))
   const afterByCode = new Map(after.map((holding) => [normalizeCodeKey(holding?.code), holding]))
   const codes = Array.from(new Set([...beforeByCode.keys(), ...afterByCode.keys()])).sort()
@@ -615,6 +631,7 @@ export function previewTradeApply({
     realizedPnl: blockReasons.length > 0 ? null : saleSummary.realizedPnl,
     realizedUnknownCount: saleSummary.realizedUnknownCount,
     missingBuyFeeCount,
+    missingBuyTaxCount,
     warnings,
     errors,
     blockReasons,

@@ -723,13 +723,13 @@
     "file": "src/lib/holdings.js",
     "expression": "parseFormattedNumber(trade.fee) ?? 0",
     "count": 1,
-    "reason": "會印錯：AppPanels.jsx:120,274（TradePanel）→ useTradeCaptureRuntime.js:509 → tradeApply.js:575 → applyTradeEntryToHoldings（holdings.js:339,341-342），買進沒填手續費就當 0 元算均價，連帶偏低總成本、偏高損益與報酬率，且畫面只在賣出標「沒扣賣出的手續費和交易稅」（TradeWizardStep3Preview.jsx:124），買進沒講。"
+    "reason": "畫面已經會講：〔src/components/trade/TradeWizardStep3Preview.jsx｜手續費、交易稅沒填，均價沒算進去〕 買進均價公式不變（未填先不算），確認頁 TradeWizardStep3Preview.jsx 於摘要格副註依缺漏顯示「手續費、交易稅沒填，均價沒算進去」或「手續費沒填，均價沒算進去」（並於頂部提示「有 N 筆買進沒填手續費，均價沒算進去」），填了（含填 0）則不印。"
   },
   {
     "file": "src/lib/holdings.js",
     "expression": "parseFormattedNumber(trade.tax) ?? 0",
     "count": 1,
-    "reason": "會印錯：AppPanels.jsx:120,274（TradePanel）→ useTradeCaptureRuntime.js:509 → tradeApply.js:575 → applyTradeEntryToHoldings（holdings.js:340-342），買進成本公式 price * qty + fee + tax 對缺值 trade.tax 靜默當 0 元且買進流程未揭露（TradeWizardStep3Preview.jsx:124 僅於賣出提示）。"
+    "reason": "畫面已經會講：〔src/components/trade/TradeWizardStep3Preview.jsx｜手續費、交易稅沒填，均價沒算進去〕 買進均價公式不變（未填先不算），確認頁 TradeWizardStep3Preview.jsx 於摘要格副註依缺漏顯示「手續費、交易稅沒填，均價沒算進去」或「交易稅沒填，均價沒算進去」，填了（含填 0）則不印。"
   },
   {
     "file": "src/lib/holdings.js",
@@ -1005,7 +1005,7 @@
     "file": "src/lib/tradeApply.js",
     "expression": "parseFormattedNumber(trade?.fee) ?? 0",
     "count": 1,
-    "reason": "會印錯：previewTradeApply（src/lib/tradeApply.js:573,585，由原 L558 toNullableNumber 改用 parseFormattedNumber）：經 TradePanel → TradeWizard → previewTradeApply，買進未填手續費時直接當 0 元計入 exactBook 均價，且 TradeWizardStep3Preview.jsx 只註明「沒扣賣出的手續費和交易稅」、未標明買進沒算手續費，使同批先買後賣的實現損益與均價失準。"
+    "reason": "畫面已經會講：〔src/components/trade/TradeWizardStep3Preview.jsx｜手續費、交易稅沒填，均價沒算進去〕 previewTradeApply 計算 exactBook 均價算法不變（未填先不算），同時透過 isBuyTradeMissingFee／missingBuyFeeCount 在 TradeWizardStep3Preview.jsx 明確顯示「手續費、交易稅沒填，均價沒算進去」／「手續費沒填，均價沒算進去」，填了（含填 0）不印。"
   },
   {
     "file": "src/lib/tradeApply.js",
@@ -1023,7 +1023,7 @@
     "file": "src/lib/tradeApply.js",
     "expression": "parseFormattedNumber(trade?.tax) ?? 0",
     "count": 1,
-    "reason": "會印錯：previewTradeApply（src/lib/tradeApply.js:574,585，由原 L559 toNullableNumber 改用 parseFormattedNumber）：經 TradePanel → TradeWizard → previewTradeApply，買進未填交易稅時直接當 0 元計入 exactBook 均價且未於 TradeWizardStep3Preview.jsx 標明買進費用缺漏。"
+    "reason": "畫面已經會講：〔src/components/trade/TradeWizardStep3Preview.jsx｜手續費、交易稅沒填，均價沒算進去〕 previewTradeApply 計算 exactBook 均價算法不變（未填先不算），同時透過 isBuyTradeMissingTax／missingBuyTaxCount 在 TradeWizardStep3Preview.jsx 明確顯示「手續費、交易稅沒填，均價沒算進去」／「交易稅沒填，均價沒算進去」，填了（含填 0）不印。"
   },
   {
     "file": "src/lib/tradeApply.js",

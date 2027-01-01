@@ -227,8 +227,8 @@ const TRADE_LOCK_PATH =
 // below still matches. Updating it is an explicit review event, not a semantic judgement (same
 // known gap as check-chips-lock-anchor L1). Normalized: NFKC, LF, per-line trim, blank lines out.
 // 2026-10-15(Thu) #1170 LOCK FIX1 (Codex R1 F1) sealed this value; resealed after public-repo persona B pseudonymization,
-// PD-77 aggregate-only contract 5 (F2 M4 + C-fix-1: blocked batch total prints —), and PD-93 contract 6 (A3 buy fee note).
-const TRADE_LOCK_SHA256 = 'dbc7171b2750c51289958901e296794614d2dc363e86d2e3a734d28b48519976'
+// PD-77 aggregate-only contract 5 (F2 M4 + C-fix-1: blocked batch total prints —), PD-93 contract 6 (A3 buy fee note), and PD-107 contract 6 (buy fee/tax summary sub note).
+const TRADE_LOCK_SHA256 = 'a02989098a3335224711c57df609510294f1aaeaed2f0e57d32501eee5e4deb2'
 const collapse = (text) => text.replace(/\s+/gu, ' ').trim()
 const tradeLock = readFileSync(resolve(process.cwd(), TRADE_LOCK_PATH), 'utf8')
 const normalizedTradeLock = tradeLock

@@ -481,7 +481,7 @@ function resolveDrawerEffectivePrice(detail, freshValuation = null) {
   return { price: null, asOf: null, source: 'missing' }
 }
 
-function resolveDrawerPositionMetrics(detail, portfolioTotalValue, freshValuation = null) {
+export function resolveDrawerPositionMetrics(detail, portfolioTotalValue, freshValuation = null) {
   const position = detail?.position || {}
   const quantity = firstFiniteNumber([position.qty, position.shares, position.quantity])
   const cost = firstFiniteNumber([position.cost, position.avgCost, position.averageCost])

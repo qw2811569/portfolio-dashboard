@@ -1,19 +1,31 @@
 // @ts-check
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
   calculateHoldingCostBasis,
   calculateHoldingMarketValue,
   calculateHoldingReturnPct,
   calculateHoldingUnrealizedPnl,
+  calculateReturnPctFromPnlAndCost,
+  calculateUnrealizedPnlFromValueAndCost,
 } from '../../src/lib/holdingMath.js'
 import { aggregateHoldingMetrics } from '../../src/lib/holdingDisplayMetrics.js'
 import { computePricePositionSummary } from '../../src/components/holdings/PricePositionBar.jsx'
+import { resolveDrawerPositionMetrics } from '../../src/components/holdings/HoldingDetailPane.jsx'
 import { mergeDailyQuoteIntoHolding } from '../../src/hooks/useDailyAnalysisWorkflow.js'
-import { buildDailyChanges } from '../../src/lib/dailyAnalysisRuntime.js'
+import {
+  buildAnalysisDossiers,
+  buildConcentrationRiskContext,
+  buildDailyChanges,
+} from '../../src/lib/dailyAnalysisRuntime.js'
 import { buildStressTestSnapshot } from '../../src/lib/stressTestRuntime.js'
 import { computeHoldingsAggregate } from '../../src/components/holdings/HoldingsAggregateOnlyPanel.jsx'
 import {
   buildIndustryAllocation,
+  buildRollCallGroupTotals,
+  buildThemeSections,
   normalizeDailyPrintPayload,
   pickTopHolding,
   sumHoldingsMarketValue,
@@ -27,6 +39,7 @@ import {
 } from '../../src/lib/dayValuation.js'
 import {
   readReportTodayPnl,
+  resolveRowExactTodayPnl,
   summarizeTodayPnlCoverage,
   withTodayPnlCoverage,
 } from '../../src/lib/dailyPnlAggregate.js'
@@ -41,9 +54,14 @@ import { confirmDailyReports } from '../../api/cron/confirm-daily-report.js'
 import {
   applyTradeEntryToHoldings,
   calculateBuyWeightedAverageCost,
+  normalizeHoldingMetrics,
 } from '../../src/lib/holdings.js'
+import { formatSignedMoney, summarizeHoldingsGlance } from '../../src/lib/holdingsGlanceMetrics.js'
+import { roundDecimal, roundForSignedDisplay } from '../../src/lib/numericUtils.js'
+import { buildResearchDossiers, buildResearchStocks } from '../../src/lib/researchRuntime.js'
 import { previewTradeApply } from '../../src/lib/tradeApply.js'
 import { rankTodayPriority } from '../../src/lib/todayPriorityRanking.js'
+import { useHoldingsStore } from '../../src/stores/holdingsStore.js'
 
 describe('PD-98 Rule 1: holding market value canonicalization', () => {
   it('sums unrounded leg values in stressTestRuntime before rounding totalValue', () => {
@@ -161,6 +179,7 @@ describe('PD-98 Rule 1: holding market value canonicalization', () => {
     expect(payload.topHolding?.value).toBeCloseTo(10.4, 10)
 
     // todayPriorityRanking position weight uses canonical calculateHoldingMarketValue
+    // totalVal = 22464 so weight = 11232 / 22464 = 0.5 (below cap 1, so mutations cannot be masked by Math.min)
     const ranked = rankTodayPriority({
       holdings: [
         {
@@ -172,10 +191,75 @@ describe('PD-98 Rule 1: holding market value canonicalization', () => {
           dayQuote: { day: '2026-12-23', current: true, price: 10.4, change: -1 },
         },
       ],
-      totalVal: 11232,
+      totalVal: 22464,
       todayDay: '2026-12-23',
     })
-    expect(ranked.items[0]?.weight).toBeCloseTo(1, 5)
+    expect(ranked.items[0]?.weight).toBeCloseTo(0.5, 5)
+  })
+
+  it('Major 1 remaining callers: HoldingDetailPane, buildAnalysisDossiers, buildConcentrationRiskContext, researchRuntime, holdingsStore handle "1,080" and warrants', () => {
+    // HoldingDetailPane parses "1,080" and delegates all 5 calculations
+    const drawer = resolveDrawerPositionMetrics(
+      {
+        position: {
+          code: '2330',
+          qty: '1,080',
+          cost: '10',
+          price: '12',
+          dayQuote: { current: true, price: '12' },
+        },
+      },
+      25920
+    )
+    expect(drawer.marketValue).toBe(12960)
+    expect(drawer.pnl).toBe(2160)
+    expect(drawer.pnlPct).toBeCloseTo(20, 6)
+    expect(drawer.weightPct).toBeCloseTo(50, 6)
+
+    // buildAnalysisDossiers + buildConcentrationRiskContext accept "1,080" and never multiply warrants by 1000
+    const dossiers = buildAnalysisDossiers({
+      changes: [{ code: '2330', name: '台積電', qty: '1,080', cost: 10, price: 10, totalPnl: 0, totalPct: 0 }],
+      dossierByCode: new Map([['2330', { code: '2330', name: '台積電', position: {} }]]),
+    })
+    expect(dossiers[0]?.position?.value).toBe(10800)
+
+    const conc = buildConcentrationRiskContext({
+      holdings: [
+        { code: '2330', name: '台積電', industry: '半導體', qty: '1,080', price: 10 }, // 10,800
+        { code: '2317', name: '權證', type: '權證', industry: '權證', qty: 1080, price: 10 }, // 10,800 (no *1000 distortion)
+      ],
+    })
+    expect(conc).toContain('半導體 50%')
+    expect(conc).toContain('權證 50%')
+
+    // researchRuntime parses "1,080" instead of NaN
+    const rStocks = buildResearchStocks({
+      mode: 'portfolio',
+      holdings: [{ code: '2330', name: '台積電', qty: '1,080', cost: 10, price: 10, type: '股票' }],
+      resolveHoldingPrice: (h) => h.price,
+    })
+    expect(rStocks[0]?.value).toBe(10800)
+    const rDossiers = buildResearchDossiers({
+      stocks: [{ code: '2330', name: '台積電', qty: '1,080', cost: 10, price: 10, value: undefined }],
+      dossierByCode: new Map([['2330', { code: '2330', name: '台積電', position: {} }]]),
+    })
+    expect(rDossiers[0]?.position?.value).toBe(10800)
+
+    // holdingMath direct helpers
+    expect(calculateUnrealizedPnlFromValueAndCost('1,080', '1,000')).toBe(80)
+    expect(calculateReturnPctFromPnlAndCost(200, '1,000')).toBe(20)
+
+    // holdingsStore.getHoldingsSummary delegates cost/pnl/retPct cleanly
+    useHoldingsStore.setState({
+      holdings: [
+        { code: '2330', qty: '1,080', cost: '10', value: 12960 },
+        { code: '2317', qty: 10, cost: 0, value: 1000 },
+      ],
+    })
+    const summary = useHoldingsStore.getState().getHoldingsSummary()
+    expect(summary.totalCost).toBe(10800)
+    expect(summary.totalPnl).toBe(3160)
+    expect(summary.totalRetPct).toBeCloseTo(20, 6)
   })
 })
 
@@ -320,6 +404,7 @@ describe('PD-98 Rule 3: single-holding return pct canonicalization', () => {
 })
 
 describe('PD-98 Rule 4: holding cost basis canonicalization', () => {
+  // 原本就對、不能弄壞（接線證明見 holdingMathWiring.test.js）
   it('routes HoldingsAggregateOnlyPanel cost basis through calculateHoldingCostBasis across boundaries', () => {
     expect(calculateHoldingCostBasis(10.4, 1)).toBeCloseTo(10.4, 10)
     expect(calculateHoldingCostBasis(0, 1000)).toBe(0)
@@ -340,6 +425,7 @@ describe('PD-98 Rule 4: holding cost basis canonicalization', () => {
 })
 
 describe('PD-98 Rule 5: portfolio return pct canonicalization', () => {
+  // 原本就對、不能弄壞（接線證明見 holdingMathWiring.test.js）
   it('routes HoldingsAggregateOnlyPanel cumulative return pct through aggregateHoldingMetrics across boundaries', () => {
     const rows = [
       { code: '2330', qty: 1, cost: 10, price: 10.4 },
@@ -348,9 +434,14 @@ describe('PD-98 Rule 5: portfolio return pct canonicalization', () => {
       { code: '2308', qty: 100, cost: null, price: 50 }, // missing-cost excluded
       { code: '030001', type: '權證', qty: 500, cost: 0.4, price: 0.5 },
     ]
+    // Independent hand-calculated expected return (never derived from canonical under test):
+    // costed subset = 2330 (cost 10, pnl +0.4) + 2317 (cost 1,080,000, pnl +86,400) + warrant (cost 200, pnl +50)
+    // total costed basis = 1,080,210; total costed pnl = 86,450.4 => 8.003110506290444%
+    const expectedRetPct = (86450.4 / 1080210) * 100
     const canonical = aggregateHoldingMetrics(rows)
     const panelAgg = computeHoldingsAggregate(rows)
-    expect(panelAgg.totalReturnPct).toBeCloseTo(canonical.retPct ?? 0, 10)
+    expect(canonical.retPct).toBeCloseTo(expectedRetPct, 8)
+    expect(panelAgg.totalReturnPct).toBeCloseTo(expectedRetPct, 8)
 
     // Missing qty / all-zero-cost / empty stay null
     expect(
@@ -430,6 +521,7 @@ describe('PD-98 Rule 6: holding day P&L canonicalization & unrounded-sum consist
     expect(topMovers?.rows?.[0]?.[3]).toBe('+1,080')
   })
 
+  // 原本就對、不能弄壞（AI 合計差 1 元回歸見下方 Major 2；接線證明見 holdingMathWiring.test.js）
   it('Rule 2 consistency: row-sum (0) differing from unrounded-sum totalTodayPnl (1) passes fingerprint, confirm-daily-report, readReportTodayPnl, and print payload', async () => {
     const holdings = [
       { code: '2330', name: '台積電', qty: 1, cost: 10, type: '股票' },
@@ -514,9 +606,148 @@ describe('PD-98 Rule 6: holding day P&L canonicalization & unrounded-sum consist
     expect(written[0].totalTodayPnl).toBe(1)
     expect(written[0].changes.reduce((s, r) => s + (r.todayPnl ?? 0), 0)).toBe(0)
   })
+
+  it('Major 2: three 1-share +0.4 rows produce +1 consistently across cover, theme group, industry, print renderer, and holdings page', () => {
+    const holdings = [
+      { code: '2330', name: '台積電', industry: '半導體', qty: 1, cost: 10, price: 10.4, type: '股票' },
+      { code: '2317', name: '鴻海', industry: '半導體', qty: 1, cost: 10, price: 10.4, type: '股票' },
+      { code: '2454', name: '聯發科', industry: '半導體', qty: 1, cost: 10, price: 10.4, type: '股票' },
+    ]
+    const priceMap = {
+      2330: { price: 10.4, yesterday: 10, change: 0.4, changePct: 4 },
+      2317: { price: 10.4, yesterday: 10, change: 0.4, changePct: 4 },
+      2454: { price: 10.4, yesterday: 10, change: 0.4, changePct: 4 },
+    }
+    const changes = buildDailyChanges({ holdings, priceMap })
+    const summary = summarizeTodayPnlCoverage(changes)
+    // Persisted rows are integer 0, total is +1
+    expect(changes.map((c) => c.todayPnl)).toEqual([0, 0, 0])
+    expect(summary.totalTodayPnl).toBe(1)
+
+    // resolveRowExactTodayPnl restores 0.4 per row while keeping missing null
+    expect(resolveRowExactTodayPnl(changes[0])).toBeCloseTo(0.4, 10)
+    expect(resolveRowExactTodayPnl({ code: '2330', change: 0.4, qty: 1, todayPnl: null })).toBeNull()
+
+    const aiReport = {
+      id: 'ai-m2',
+      date: '2026/12/23',
+      marketDate: '2026-12-23',
+      analysisStage: 't1-confirmed',
+      analysisStatus: 'succeeded',
+      aiInsight: '摘要',
+      totalTodayPnl: summary.totalTodayPnl,
+      pricedTodayPnlCount: summary.pricedTodayPnlCount,
+      missingTodayPnlCount: summary.missingTodayPnlCount,
+      changes,
+    }
+
+    // PDF payload: cover, theme section, industry allocation, and roll-call group totals are all +1
+    const payload = normalizeDailyPrintPayload({ dailyReport: aiReport, holdings })
+    expect(payload.totalTodayPnl).toBe(1)
+    expect(payload.themeSections[0]?.groupContribution).toBe(1)
+    expect(payload.industryAllocation[0]?.todayPnl).toBe(1)
+    expect(payload.rollCallGroupTotals?.ai_semi).toBe(1)
+
+    // Direct helper calls also produce +1
+    expect(buildThemeSections(payload.rollCallRows, aiReport, holdings)[0]?.groupContribution).toBe(1)
+    expect(buildIndustryAllocation(holdings, changes, 31.2)[0]?.todayPnl).toBe(1)
+    expect(buildRollCallGroupTotals(payload.rollCallRows, changes, holdings).ai_semi).toBe(1)
+
+    // Holdings page (standard glance + insider aggregate-only) both show +$1 when reading saved report
+    const glance = summarizeHoldingsGlance(holdings, aiReport, 'today')
+    expect(glance.netPnl).toBeCloseTo(1.2, 10)
+    expect(formatSignedMoney(glance.netPnl)).toBe('+$1')
+
+    const agg = computeHoldingsAggregate(holdings, { dailyReport: aiReport, metricMode: 'today' })
+    expect(agg.totalPnl).toBeCloseTo(1.2, 10)
+    expect(agg.totalReturnPct).toBeCloseTo(4, 6)
+
+    // Verify public/daily-print-render.js consumes payload.rollCallGroupTotals (and falls back for legacy payloads)
+    const renderPath = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '../../public/daily-print-render.js'
+    )
+    const renderSrc = readFileSync(renderPath, 'utf8')
+    expect(renderSrc).toContain('payload && payload.rollCallGroupTotals')
+    expect(renderSrc).toContain('hasPrecomputed')
+  })
+})
+
+describe('PD-98 Major 3 & 4: decimal rounding boundary noise stripping (positive and negative)', () => {
+  it('handles exact half-unit boundaries for P&L, return %, and realized P&L on both sides', () => {
+    // 1. P&L: 3 shares, cost 8.2, price 10.7 => exact 7.5 -> 8; negative cost 10.7, price 8.2 => -7.5 -> -7
+    expect(roundDecimal(10.7 * 3 - 8.2 * 3, 0)).toBe(8)
+    expect(roundDecimal(8.2 * 3 - 10.7 * 3, 0)).toBe(-7)
+
+    const posChanges = buildDailyChanges({
+      holdings: [{ code: '2330', name: '台積電', qty: 3, cost: 8.2, price: 8.2, type: '股票' }],
+      priceMap: { 2330: { price: 10.7, yesterday: 10, change: 0.7, changePct: 7 } },
+    })
+    expect(posChanges[0]?.totalPnl).toBe(8)
+    expect(mergeDailyQuoteIntoHolding({ code: '2330', qty: 3, cost: 8.2 }, { price: 10.7 }).pnl).toBe(8)
+    expect(normalizeHoldingMetrics({ code: '2330', qty: 3, cost: 8.2, price: 10.7 }).pnl).toBe(8)
+
+    const negChanges = buildDailyChanges({
+      holdings: [{ code: '2330', name: '台積電', qty: 3, cost: 10.7, price: 10.7, type: '股票' }],
+      priceMap: { 2330: { price: 8.2, yesterday: 10, change: -1.8, changePct: -18 } },
+    })
+    expect(negChanges[0]?.totalPnl).toBe(-7)
+    expect(mergeDailyQuoteIntoHolding({ code: '2330', qty: 3, cost: 10.7 }, { price: 8.2 }).pnl).toBe(-7)
+    expect(normalizeHoldingMetrics({ code: '2330', qty: 3, cost: 10.7, price: 8.2 }).pnl).toBe(-7)
+
+    // 2. Return %: 1,000 shares, cost 8, price 10.05 => exact 25.625% -> 25.63%; negative price 5.95 => -25.625% -> -25.62%
+    const posPctChanges = buildDailyChanges({
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 8, price: 8, type: '股票' }],
+      priceMap: { 2330: { price: 10.05, yesterday: 10, change: 0.05, changePct: 0.5 } },
+    })
+    expect(posPctChanges[0]?.totalPct).toBe(25.63)
+    expect(
+      mergeDailyQuoteIntoHolding({ code: '2330', qty: 1000, cost: 8 }, { price: 10.05 }).pct
+    ).toBe(25.63)
+    expect(normalizeHoldingMetrics({ code: '2330', qty: 1000, cost: 8, price: 10.05 }).pct).toBe(
+      25.63
+    )
+    expect(roundForSignedDisplay(calculateHoldingReturnPct(10.05, 1000, 8), 2)).toBe(25.63)
+
+    const negPctChanges = buildDailyChanges({
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 8, price: 8, type: '股票' }],
+      priceMap: { 2330: { price: 5.95, yesterday: 6, change: -0.05, changePct: -0.83 } },
+    })
+    expect(negPctChanges[0]?.totalPct).toBe(-25.62)
+    expect(
+      mergeDailyQuoteIntoHolding({ code: '2330', qty: 1000, cost: 8 }, { price: 5.95 }).pct
+    ).toBe(-25.62)
+    expect(normalizeHoldingMetrics({ code: '2330', qty: 1000, cost: 8, price: 5.95 }).pct).toBe(
+      -25.62
+    )
+
+    // 3. Same-batch buy + sell realized P&L:
+    //    existing 1 @ 10.05, buy 1 @ 15.10 + fee 1 => avg 13.075
+    //    sell 1 @ 15.15 => +2.075 -> +2.08; negative sell 1 @ 11.00 => -2.075 -> -2.07
+    const posBatch = previewTradeApply({
+      holdings: [{ code: '2330', name: '台積電', qty: 1, cost: 10.05, price: 10.05, type: '股票' }],
+      trades: [
+        { code: '2330', name: '台積電', action: '買進', qty: 1, price: 15.1, fee: 1, tax: 0, date: '2026-12-23', time: '09:05' },
+        { code: '2330', name: '台積電', action: '賣出', qty: 1, price: 15.15, fee: 0, tax: 0, date: '2026-12-23', time: '10:05' },
+      ],
+    })
+    expect(posBatch.after[0]?.cost).toBe(13.075)
+    expect(posBatch.realizedPnl).toBe(2.08)
+
+    const negBatch = previewTradeApply({
+      holdings: [{ code: '2330', name: '台積電', qty: 1, cost: 10.05, price: 10.05, type: '股票' }],
+      trades: [
+        { code: '2330', name: '台積電', action: '買進', qty: 1, price: 15.1, fee: 1, tax: 0, date: '2026-12-23', time: '09:05' },
+        { code: '2330', name: '台積電', action: '賣出', qty: 1, price: 11.0, fee: 0, tax: 0, date: '2026-12-23', time: '10:05' },
+      ],
+    })
+    expect(negBatch.after[0]?.cost).toBe(13.075)
+    expect(negBatch.realizedPnl).toBe(-2.07)
+  })
 })
 
 describe('PD-98 Rule 7: reverse-previous-close change pct canonicalization', () => {
+  // 原本就對、不能弄壞（接線證明見 holdingMathWiring.test.js）
   it('routes buildQuoteDayReport, fixedClosingReport, fixedMarketNote, and todayPriorityRanking through calculateChangePctFromPriceAndChange', () => {
     expect(calculateChangePctFromPriceAndChange(10.4, 0.4)).toBeCloseTo(4, 10)
     expect(calculateChangePctFromPriceAndChange('1,080', '80')).toBeCloseTo(8, 10)
@@ -549,7 +780,7 @@ describe('PD-98 Rule 7: reverse-previous-close change pct canonicalization', () 
     const topMovers = note.blocks.find((b) => b.id === 'top-movers')
     expect(topMovers?.rows?.[0]?.[2]).toBe('+4.0%')
 
-    // todayPriorityRanking derives dailyPct via calculateChangePctFromPriceAndChange when changePct is omitted
+    // todayPriorityRanking derives dailyPct via calculateChangePctFromPriceAndChange and verifies sortValue day P&L
     const ranked = rankTodayPriority({
       holdings: [
         {
@@ -561,11 +792,12 @@ describe('PD-98 Rule 7: reverse-previous-close change pct canonicalization', () 
           dayQuote: { day: '2026-12-23', current: true, price: 106, change: 6 },
         },
       ],
-      totalVal: 106000,
+      totalVal: 212000,
       todayDay: '2026-12-23',
     })
     expect(ranked.items[0]?.kind).toBe('daily-move')
     expect(ranked.items[0]?.evidence).toContain('6.00%')
+    expect(ranked.items[0]?.sortValue).toBe(6000)
   })
 })
 
@@ -670,7 +902,8 @@ describe('PD-98 Rule 8: buy weighted-average cost canonicalization', () => {
     )
     expect(applied.find((h) => h.code === '2317')?.cost).toBe(33.3333)
 
-    // previewTradeApply uses unrounded intermediate cost for same-batch buy then sell realized P&L
+    // previewTradeApply uses unrounded intermediate cost (10000/300 = 33.333333...) vs 4dp (33.3333):
+    // Selling 300 @ 40 => unrounded gives 300*(40 - 100/3) = 2000.00, while 4dp rounded 33.3333 gives 2000.01!
     const preview = previewTradeApply({
       holdings: [],
       trades: [
@@ -678,9 +911,9 @@ describe('PD-98 Rule 8: buy weighted-average cost canonicalization', () => {
           code: '2317',
           name: '鴻海',
           action: '買進',
-          qty: 3,
+          qty: 300,
           price: 33.33,
-          fee: 0.01,
+          fee: 1,
           tax: 0,
           date: '2026-12-23',
           time: '09:05',
@@ -689,7 +922,7 @@ describe('PD-98 Rule 8: buy weighted-average cost canonicalization', () => {
           code: '2317',
           name: '鴻海',
           action: '賣出',
-          qty: 3,
+          qty: 300,
           price: 40,
           fee: 0,
           tax: 0,
@@ -698,7 +931,6 @@ describe('PD-98 Rule 8: buy weighted-average cost canonicalization', () => {
         },
       ],
     })
-    // Unrounded buy cost = 100/3, sell 3 at 40 => realized = 3 * (40 - 100/3) = 20 (exact, not 19.9999...)
-    expect(preview.realizedPnl).toBe(20)
+    expect(preview.realizedPnl).toBe(2000)
   })
 })

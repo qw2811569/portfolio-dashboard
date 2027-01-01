@@ -244,9 +244,14 @@ describe('PD-104 U1: collect-target-prices via run-cron.mjs', () => {
       cnyes: hangOnSignal,
     })
 
-    const pending = runCron(['collect-target-prices'], { now: NOW_EVENT })
-    // Stock 1: 8s RSS timeout + 8s Cnyes timeout + 250ms pause; Stock 2: 8s RSS + 8s Cnyes.
-    await vi.advanceTimersByTimeAsync(40_000)
+    let settled = false
+    const pending = runCron(['collect-target-prices'], { now: NOW_EVENT }).finally(() => {
+      settled = true
+    })
+    // Step fake timers until all async I/O (lock, imports, 8s RSS/Cnyes timeouts, 250ms pause) settles.
+    for (let step = 0; step < 60 && !settled; step += 1) {
+      await vi.advanceTimersByTimeAsync(1000)
+    }
     const exitCode = await pending
 
     expect(exitCode).toBe(3)

@@ -860,14 +860,32 @@ const RC_TARGET = '2026-06-18'
 const RC_MARGIN_BASE = '2026-06-12'
 const RC_NOW = '2026-06-18T06:00:00Z' // Taipei 14:00 → 2026-06-18
 
-// One Foreign_Investor row per date; buy=lots*1000股, sell=0 → net = lots 張/day.
-const rcInstRows = (dates, lotsPerDate = 1500) =>
-  (Array.isArray(dates) ? dates : [dates]).map((date) => ({
+// One Foreign_Investor row per date; when given a single date string, expands to 5 trading days
+// ending on that date so the 5-day institutional window is complete and totals `totalLots` 張.
+// When given an explicit array of dates, uses those exact dates with `lotsPerDate` 張 each.
+const rcFiveTradingDays = (endDate) => {
+  if (endDate === '2026-06-17') {
+    return ['2026-06-17', '2026-06-16', '2026-06-15', '2026-06-12', '2026-06-11']
+  }
+  return ['2026-06-18', '2026-06-17', '2026-06-16', '2026-06-15', '2026-06-12']
+}
+const rcInstRows = (dates, lots = 1500) => {
+  if (Array.isArray(dates)) {
+    return dates.map((date) => ({
+      date,
+      name: 'Foreign_Investor',
+      buy: lots * 1000,
+      sell: 0,
+    }))
+  }
+  const windowDates = rcFiveTradingDays(dates)
+  return windowDates.map((date, idx) => ({
     date,
     name: 'Foreign_Investor',
-    buy: lotsPerDate * 1000,
+    buy: idx === 0 ? lots * 1000 : 0,
     sell: 0,
   }))
+}
 // Margin rows: latest RC_TARGET + baseline RC_MARGIN_BASE → (10300-10000)/10000*100 = 3%.
 const rcMarginRows = (latestBal = 10300, baseBal = 10000) => [
   { date: RC_TARGET, MarginPurchaseTodayBalance: latestBal },
@@ -882,7 +900,7 @@ const rcHolding = (asOfDate = RC_TARGET, opts = {}) => {
   const {
     inst = 1500,
     margin = 3,
-    instWindow = [asOfDate],
+    instWindow = rcFiveTradingDays(asOfDate),
     marginWindow = [asOfDate, RC_MARGIN_BASE],
   } = opts
   return {
@@ -1206,6 +1224,67 @@ describe('runChipsCorrectnessCron · reconcile wiring', () => {
     expect(report.reconcileStats.windowGap).toBe(1)
     // inst dropped → only margin checked, and margin aligns → NO mismatch.
     expect(report.reconcile.mismatchCount).toBe(0)
+  })
+
+  it('PD-92 test 8: interior day missing on FinMind side OR TWSE side counts as windowGap, never mismatch', async () => {
+    const completeWindow = ['2026-11-12', '2026-11-11', '2026-11-10', '2026-11-09', '2026-11-06']
+    const gappedWindow = ['2026-11-12', '2026-11-11', '2026-11-10', '2026-11-09', '2026-11-05']
+    const marginNov = [
+      { date: '2026-11-12', MarginPurchaseTodayBalance: 10300 },
+      { date: '2026-11-11', MarginPurchaseTodayBalance: 10200 },
+      { date: '2026-11-10', MarginPurchaseTodayBalance: 10100 },
+      { date: '2026-11-09', MarginPurchaseTodayBalance: 10050 },
+      { date: '2026-11-06', MarginPurchaseTodayBalance: 10000 },
+    ]
+    const novNow = '2026-11-12T06:00:00Z'
+
+    // Case A: TWSE complete 5 days, FinMind missing 11/06 (has 11/05)
+    const dFinmindGap = rcDeps({
+      readRecentSnapshots: async () => [
+        { date: '2026-11-11', holdings: { 2330: rcHolding('2026-11-11') } },
+        {
+          date: '2026-11-12',
+          holdings: {
+            2330: rcHolding('2026-11-12', {
+              inst: 1500,
+              instWindow: completeWindow,
+              marginWindow: ['2026-11-12', '2026-11-06'],
+            }),
+          },
+        },
+      ],
+      readCollectMarker: async () => ({ lastSuccessAt: novNow }),
+      fetchInstitutional: () => Promise.resolve(rcInstRows(gappedWindow, 50)),
+      fetchMargin: () => Promise.resolve(marginNov),
+    })
+    const reportA = await runChipsCorrectnessCron({ now: novNow, dryRun: true, deps: dFinmindGap })
+    expect(reportA.reconcileStats.windowGap).toBe(1)
+    expect(reportA.reconcileStats.instChecked).toBe(0)
+    expect(reportA.reconcile.mismatchCount).toBe(0)
+
+    // Case B: FinMind complete 5 days, TWSE missing 11/06 (inst: null, 4-day window)
+    const dTwseGap = rcDeps({
+      readRecentSnapshots: async () => [
+        { date: '2026-11-11', holdings: { 2330: rcHolding('2026-11-11') } },
+        {
+          date: '2026-11-12',
+          holdings: {
+            2330: rcHolding('2026-11-12', {
+              inst: null,
+              instWindow: gappedWindow.slice(0, 4),
+              marginWindow: ['2026-11-12', '2026-11-06'],
+            }),
+          },
+        },
+      ],
+      readCollectMarker: async () => ({ lastSuccessAt: novNow }),
+      fetchInstitutional: () => Promise.resolve(rcInstRows(completeWindow, 300)),
+      fetchMargin: () => Promise.resolve(marginNov),
+    })
+    const reportB = await runChipsCorrectnessCron({ now: novNow, dryRun: true, deps: dTwseGap })
+    expect(reportB.reconcileStats.windowGap).toBe(1)
+    expect(reportB.reconcileStats.instChecked).toBe(0)
+    expect(reportB.reconcile.mismatchCount).toBe(0)
   })
 
   it('reconcile:false disables cross-source entirely (no fetch)', async () => {

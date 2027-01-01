@@ -14,6 +14,7 @@ import {
 } from '../../../../api/_lib/chips/focus-cron.js'
 
 // 四種列（股）。
+// Note: 5-day aggregator tests use 5 consecutive trading days (2026-06-04, 06-05, 06-08, 06-09, 06-10).
 const COMPLETE_A = { date: '2026-06-01', foreign: 1_000_000, investment: 200_000, dealer: 50_000 } // +1250 張
 const DEALER_NULL = { date: '2026-06-02', foreign: 300_000, investment: 100_000, dealer: null }
 const ALL_NULL = { date: '2026-06-03', foreign: null, investment: null, dealer: null }
@@ -23,23 +24,27 @@ const COMPLETE_C = { date: '2026-06-08', foreign: 400_000, investment: 0, dealer
 const COMPLETE_D = { date: '2026-06-09', foreign: 100_000, investment: 100_000, dealer: 100_000 } // +300 張
 const COMPLETE_E = { date: '2026-06-10', foreign: 0, investment: 0, dealer: 0 } // 0 張（真 0）
 
+const WIN_COMPLETE_A = { ...COMPLETE_A, date: '2026-06-04' }
+const WIN_DEALER_NULL = { ...DEALER_NULL, date: '2026-06-04' }
+const WIN_ALL_NULL = { ...ALL_NULL, date: '2026-06-04' }
+
 describe('aggregateInstitutionalNet · incomplete day is not a full day', () => {
   it('normal: five complete days sum, real zeros stay zero', () => {
     // 1250 − 140 + 400 + 300 + 0 = 1810
     expect(
-      aggregateInstitutionalNet([COMPLETE_A, COMPLETE_B, COMPLETE_C, COMPLETE_D, COMPLETE_E])
+      aggregateInstitutionalNet([WIN_COMPLETE_A, COMPLETE_B, COMPLETE_C, COMPLETE_D, COMPLETE_E])
     ).toBe(1810)
   })
 
   it('dealer null inside the window → null (not foreign+investment as the whole day)', () => {
     expect(
-      aggregateInstitutionalNet([DEALER_NULL, COMPLETE_B, COMPLETE_C, COMPLETE_D, COMPLETE_E])
+      aggregateInstitutionalNet([WIN_DEALER_NULL, COMPLETE_B, COMPLETE_C, COMPLETE_D, COMPLETE_E])
     ).toBeNull()
   })
 
   it('all three null inside the window → null (not a 4-day sum labeled 5-day)', () => {
     expect(
-      aggregateInstitutionalNet([ALL_NULL, COMPLETE_B, COMPLETE_C, COMPLETE_D, COMPLETE_E])
+      aggregateInstitutionalNet([WIN_ALL_NULL, COMPLETE_B, COMPLETE_C, COMPLETE_D, COMPLETE_E])
     ).toBeNull()
   })
 
@@ -50,21 +55,24 @@ describe('aggregateInstitutionalNet · incomplete day is not a full day', () => 
   })
 
   it('incomplete day older than the 5-row window does not poison it', () => {
-    // window = B..E + A (newest five); DEALER_NULL (06-02) is the 6th-newest
+    // window = B..E + WIN_COMPLETE_A (06-04..06-10); DEALER_NULL (06-02) is older than the 5-day window
     // 1250 − 140 + 400 + 300 + 0 = 1810
     expect(
-      aggregateInstitutionalNet(
-        [COMPLETE_A, DEALER_NULL, COMPLETE_B, COMPLETE_C, COMPLETE_D, COMPLETE_E].map((r, i) =>
-          i === 0 ? { ...r, date: '2026-06-06' } : r
-        )
-      )
+      aggregateInstitutionalNet([
+        WIN_COMPLETE_A,
+        DEALER_NULL,
+        COMPLETE_B,
+        COMPLETE_C,
+        COMPLETE_D,
+        COMPLETE_E,
+      ])
     ).toBe(1810)
   })
 })
 
 describe('aggregateInstitutionalBreakdown · per-actor sums stay consistent with total', () => {
   it('normal: per-actor sums and total', () => {
-    const rows = [COMPLETE_A, COMPLETE_B, COMPLETE_C, COMPLETE_D, COMPLETE_E]
+    const rows = [WIN_COMPLETE_A, COMPLETE_B, COMPLETE_C, COMPLETE_D, COMPLETE_E]
     // foreign 1000−200+400+100+0=1300; investment 200+50+0+100+0=350; dealer 50+10+0+100+0=160
     expect(aggregateInstitutionalBreakdown(rows)).toEqual({
       foreign: 1300,
@@ -75,7 +83,7 @@ describe('aggregateInstitutionalBreakdown · per-actor sums stay consistent with
   })
 
   it('dealer null one day: dealer + total null, foreign/investment (present every day) kept', () => {
-    const rows = [DEALER_NULL, COMPLETE_B, COMPLETE_C, COMPLETE_D, COMPLETE_E]
+    const rows = [WIN_DEALER_NULL, COMPLETE_B, COMPLETE_C, COMPLETE_D, COMPLETE_E]
     // foreign 300−200+400+100+0=600; investment 100+50+0+100+0=250
     const breakdown = aggregateInstitutionalBreakdown(rows)
     expect(breakdown).toEqual({ foreign: 600, investment: 250, dealer: null, total: null })
@@ -83,7 +91,7 @@ describe('aggregateInstitutionalBreakdown · per-actor sums stay consistent with
   })
 
   it('all-null day: every actor + total null → null', () => {
-    const rows = [ALL_NULL, COMPLETE_B, COMPLETE_C, COMPLETE_D, COMPLETE_E]
+    const rows = [WIN_ALL_NULL, COMPLETE_B, COMPLETE_C, COMPLETE_D, COMPLETE_E]
     expect(aggregateInstitutionalBreakdown(rows)).toBeNull()
     expect(aggregateInstitutionalNet(rows)).toBeNull()
   })

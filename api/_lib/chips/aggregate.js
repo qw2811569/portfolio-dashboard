@@ -11,30 +11,21 @@
  * module can downgrade gracefully.
  */
 
-import { toNullableNumber } from '../../../src/lib/numericUtils.js'
+import {
+  INSTITUTIONAL_WINDOW_DAYS,
+  institutionalComponentShares,
+  institutionalRowNetShares,
+  resolveInstitutionalTradingWindow,
+  sumInstitutionalWindowEntries,
+} from '../../../src/lib/institutionalUnits.js'
 
-const TRAILING_INST_DAYS = 5
+const TRAILING_INST_DAYS = INSTITUTIONAL_WINDOW_DAYS
 const TRAILING_MARGIN_DAYS = 5
 const TRAILING_BIG_WEEKS = 3
 
 function toFiniteOrNull(value) {
   const n = Number(value)
   return Number.isFinite(n) ? n : null
-}
-
-// Institutional nets use the strict nullable parser: a missing / '' / '--' /
-// boolean component is UNKNOWN, never 0 股 (`Number('') === 0` fabricated a
-// real-looking zero flow — #1109 residual 1). A published '0' stays 0.
-function readForeignNet(row) {
-  return toNullableNumber(row?.foreign ?? row?.Foreign_Investor ?? row?.foreignNet)
-}
-
-function readInvestmentNet(row) {
-  return toNullableNumber(row?.investment ?? row?.Investment_Trust ?? row?.investmentNet)
-}
-
-function readDealerNet(row) {
-  return toNullableNumber(row?.dealer ?? row?.Dealer_self ?? row?.Dealer_Hedging ?? row?.dealerNet)
 }
 
 function sortDatedRowsDesc(rows) {
@@ -72,8 +63,8 @@ function readLargeHolderPct(row) {
 }
 
 /**
- * Sum (foreign + investment + dealer) net over the most recent N rows,
- * normalized to 張 (lots, 1 張 = 1000 股).
+ * Sum institutional net over the canonical trailing N trading-day window
+ * (via `isTradingDay`), normalized to 張 (lots, 1 張 = 1000 股).
  *
  * Both upstreams (TWSE T86, FinMind TaiwanStockInstitutionalInvestorsBuySell)
  * return values in 股. The verdict module's thresholds
@@ -81,10 +72,11 @@ function readLargeHolderPct(row) {
  * conversion lives here once at aggregation time. Mirrors the convention
  * in `scripts/lib/podcast-finmind-fetcher.mjs` (`(buy - sell) / 1000`).
  *
- * Completeness (#1109 residual 1): a day counts only when all three actors are
- * known. One unknown actor on ANY day inside the window makes the window's
- * total unknown (null) — never a partial sum labeled as the N-day 法人 total,
- * and never a skipped day that still occupies a window slot.
+ * Completeness: delegates to `resolveInstitutionalTradingWindow` and
+ * `institutionalRowNetShares` — official `total` is used when present;
+ * otherwise all three actors must be known for each trading day. A missing,
+ * duplicate, or incomplete trading day inside the N-day window returns null
+ * rather than extending to an older day or returning a partial sum.
  *
  * @param {Array<Record<string, any>>} rows
  * @param {number} [days]
@@ -95,41 +87,36 @@ export function aggregateInstitutionalNet(rows, days = TRAILING_INST_DAYS) {
 }
 
 /**
- * Sum each institutional actor over the most recent N rows, normalized to 張.
- * `total` IS aggregateInstitutionalNet(rows, days) (the net delegates here).
+ * Sum each institutional actor over the canonical trailing N trading-day
+ * window, normalized to 張. `total` IS aggregateInstitutionalNet(rows, days)
+ * (the net delegates here).
  *
- * Each actor sum is null unless that actor is known on every row in the window;
- * `total` is null unless every row in the window is complete. Returns null when
- * nothing at all is known.
+ * Delegates window completeness to `sumInstitutionalWindowEntries`: each actor
+ * sum is null unless that actor is known on every trading day in the window;
+ * `total` honors official `total` when present or requires all three actors
+ * on every trading day. Returns null when nothing is known.
  *
  * @param {Array<Record<string, any>>} rows
  * @param {number} [days]
  * @returns {{ foreign: number | null, investment: number | null, dealer: number | null, total: number | null } | null}
  */
 export function aggregateInstitutionalBreakdown(rows, days = TRAILING_INST_DAYS) {
-  if (!Array.isArray(rows) || rows.length === 0) return null
-  const sorted = sortDatedRowsDesc(rows)
-  if (sorted.length === 0) return null
-  const recent = sorted.slice(0, days)
-  /** @type {{ foreign: number | null, investment: number | null, dealer: number | null }} */
-  const sums = { foreign: 0, investment: 0, dealer: 0 }
-  // An actor's window sum survives only while that actor is known on every row.
-  const addKnown = (/** @type {number | null} */ sum, /** @type {number | null} */ value) =>
-    sum == null || value == null ? null : sum + value
-  for (const row of recent) {
-    sums.foreign = addKnown(sums.foreign, readForeignNet(row))
-    sums.investment = addKnown(sums.investment, readInvestmentNet(row))
-    sums.dealer = addKnown(sums.dealer, readDealerNet(row))
-  }
-  const total =
-    sums.foreign == null || sums.investment == null || sums.dealer == null
-      ? null
-      : sums.foreign + sums.investment + sums.dealer
-  if (sums.foreign == null && sums.investment == null && sums.dealer == null) return null
+  const window = resolveInstitutionalTradingWindow(rows, days)
+  const foreign = sumInstitutionalWindowEntries(window, (row) =>
+    institutionalComponentShares(row, 'foreign')
+  )
+  const investment = sumInstitutionalWindowEntries(window, (row) =>
+    institutionalComponentShares(row, 'investment')
+  )
+  const dealer = sumInstitutionalWindowEntries(window, (row) =>
+    institutionalComponentShares(row, 'dealer')
+  )
+  const total = sumInstitutionalWindowEntries(window, institutionalRowNetShares)
+  if (foreign == null && investment == null && dealer == null && total == null) return null
   return {
-    foreign: sums.foreign == null ? null : sums.foreign / 1000,
-    investment: sums.investment == null ? null : sums.investment / 1000,
-    dealer: sums.dealer == null ? null : sums.dealer / 1000,
+    foreign: foreign == null ? null : foreign / 1000,
+    investment: investment == null ? null : investment / 1000,
+    dealer: dealer == null ? null : dealer / 1000,
     total: total == null ? null : total / 1000,
   }
 }
@@ -152,7 +139,7 @@ export function aggregateLatestForeignNet(rows) {
   let counted = 0
   for (const row of dated) {
     if (String(row.date || row.Date) !== latestDate) continue
-    const foreign = readForeignNet(row)
+    const foreign = institutionalComponentShares(row, 'foreign')
     if (foreign == null) continue
     sum += foreign
     counted += 1
@@ -188,10 +175,11 @@ export function aggregateMarginChangePct(rows, days = TRAILING_MARGIN_DAYS) {
 }
 
 /**
- * The trading dates `aggregateInstitutionalNet` actually draws from: the dates of
- * the most-recent `days` rows (newest→oldest). Used by the cross-source reconcile
- * to prove the FinMind 5-day window covers the SAME dates as the TWSE snapshot's —
- * two windows with the same latest date can still differ on an interior day, which
+ * The trading dates actually present inside the canonical trailing N
+ * trading-day window (newest→oldest, never extending to day N+1 when an
+ * interior trading day is missing). Used by the cross-source reconcile to prove
+ * the FinMind 5-day window covers the SAME dates as the TWSE snapshot's — two
+ * windows with the same latest date can still differ on an interior day, which
  * would otherwise read as a (false) cross-source mismatch.
  *
  * @param {Array<Record<string, any>>} rows
@@ -199,10 +187,8 @@ export function aggregateMarginChangePct(rows, days = TRAILING_MARGIN_DAYS) {
  * @returns {string[]} newest→oldest ISO dates (≤ days)
  */
 export function institutionalWindowDates(rows, days = TRAILING_INST_DAYS) {
-  if (!Array.isArray(rows) || rows.length === 0) return []
-  return sortDatedRowsDesc(rows)
-    .slice(0, days)
-    .map((r) => String(r.date || r.Date))
+  const window = resolveInstitutionalTradingWindow(rows, days)
+  return window.entries.filter((entry) => entry.row != null).map((entry) => entry.date)
 }
 
 /**

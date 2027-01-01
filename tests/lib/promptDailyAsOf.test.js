@@ -21,16 +21,39 @@ import {
 } from '../../src/lib/dailyAnalysisRuntime.js'
 import { buildBudgetedHoldingSummary } from '../../src/lib/promptBudget.js'
 import { buildBatchTargetContextLines } from '../../src/lib/stockSignalsBatch.js'
+import { isTradingDay } from '../../src/lib/market.js'
+
+function collectPrevTradingDates(latestDate, count) {
+  if (typeof latestDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(latestDate)) return []
+  const cursor = new Date(`${latestDate}T00:00:00Z`)
+  if (Number.isNaN(cursor.getTime()) || cursor.toISOString().slice(0, 10) !== latestDate) return []
+  const dates = []
+  for (let i = 0; i < 30 && dates.length < count; i += 1) {
+    const iso = cursor.toISOString().slice(0, 10)
+    if (isTradingDay(iso)) dates.push(iso)
+    cursor.setUTCDate(cursor.getUTCDate() - 1)
+  }
+  return dates
+}
 
 const TEST_CODE = '9001'
 const TEST_NAME = '測試甲'
 
 function makeDailyFinMind(latestDate, prevDate) {
+  const windowDates = collectPrevTradingDates(latestDate, 5)
+  const institutional =
+    windowDates.length === 5
+      ? [
+          { date: windowDates[0], foreign: 80_000, investment: 20_000, dealer: -5_000 },
+          { date: windowDates[1], foreign: 40_000, investment: 10_000, dealer: -5_000 },
+          ...windowDates.slice(2).map((date) => ({ date, foreign: 0, investment: 0, dealer: 0 })),
+        ]
+      : [
+          { date: latestDate, foreign: 80_000, investment: 20_000, dealer: -5_000 },
+          { date: prevDate, foreign: 40_000, investment: 10_000, dealer: -5_000 },
+        ]
   return {
-    institutional: [
-      { date: latestDate, foreign: 80_000, investment: 20_000, dealer: -5_000 },
-      { date: prevDate, foreign: 40_000, investment: 10_000, dealer: -5_000 },
-    ],
+    institutional,
     valuation: [{ date: latestDate, per: 15.0, pbr: 2.1, dividendYield: 3.25 }],
     margin: [
       { date: latestDate, marginBalance: 1050 },
@@ -263,7 +286,13 @@ describe('PD-58 daily FinMind prompt as-of dates and staleness', () => {
   describe('boundary values and prompt budget', () => {
     it('preserves real zero values when a valid date is present', () => {
       const finmind = {
-        institutional: [{ date: '2026-12-18', foreign: 0, investment: 0, dealer: 0 }],
+        institutional: [
+          { date: '2026-12-18', foreign: 0, investment: 0, dealer: 0 },
+          { date: '2026-12-17', foreign: 0, investment: 0, dealer: 0 },
+          { date: '2026-12-16', foreign: 0, investment: 0, dealer: 0 },
+          { date: '2026-12-15', foreign: 0, investment: 0, dealer: 0 },
+          { date: '2026-12-14', foreign: 0, investment: 0, dealer: 0 },
+        ],
         margin: [
           { date: '2026-12-18', marginBalance: 1000 },
           { date: '2026-12-17', marginBalance: 1000 },
@@ -300,6 +329,10 @@ describe('PD-58 daily FinMind prompt as-of dates and staleness', () => {
         institutional: [
           { foreign: 999_000, investment: 999_000, dealer: 999_000 },
           { date: '2026-12-18', foreign: 10_000, investment: 5_000, dealer: 0 },
+          { date: '2026-12-17', foreign: 0, investment: 0, dealer: 0 },
+          { date: '2026-12-16', foreign: 0, investment: 0, dealer: 0 },
+          { date: '2026-12-15', foreign: 0, investment: 0, dealer: 0 },
+          { date: '2026-12-14', foreign: 0, investment: 0, dealer: 0 },
         ],
         margin: [
           { marginBalance: 9999 },
@@ -489,5 +522,117 @@ describe('PD-58 daily FinMind prompt as-of dates and staleness', () => {
       expect(lastResult?.epsTtm).toBeNull()
       expect(lastResult?.historicalPerBand).toBeNull()
     })
+  })
+})
+
+describe('PD-92 · 5 trading-day completeness across AI prompt surfaces', () => {
+  const ROWS_5 = [
+    { date: '2026-11-12', foreign: 1_000_000, investment: 200_000, dealer: -50_000 },
+    { date: '2026-11-11', foreign: -300_000, investment: 100_000, dealer: 20_000 },
+    { date: '2026-11-10', foreign: 500_000, investment: 0, dealer: 0 },
+    { date: '2026-11-09', foreign: 200_000, investment: 50_000, dealer: 10_000 },
+    { date: '2026-11-06', foreign: -100_000, investment: 150_000, dealer: -30_000 },
+  ]
+  const CLOCK = { referenceDate: '2026-11-12' }
+
+  function renderAll(institutional, clockOpts = CLOCK) {
+    const finmind = { institutional }
+    const dossier = makeDossier(finmind)
+    const change = { code: TEST_CODE, price: 110, changePct: 1.5, totalPct: 10 }
+    const compact = buildDailyHoldingDossierContext(dossier, change, {
+      compact: true,
+      ...clockOpts,
+    })
+    const chipContext = buildFinMindChipContext(finmind, clockOpts)
+    const batch = buildBatchTargetContextLines({ dossier, change, ...clockOpts })
+    const signals = buildTaiwanMarketSignals({
+      holdings: [{ code: TEST_CODE, name: TEST_NAME, price: 110 }],
+      dossiers: [dossier],
+      newsEvents: [],
+      today: clockOpts.referenceDate,
+    })
+    const formattedSignals = formatTaiwanMarketSignals(signals, { now: clockOpts.referenceDate })
+    return { compact, chipContext, batch, signals: signals[0], formattedSignals }
+  }
+
+  it('matches pre-fix 5-day baseline exactly when all 5 trading days exist (test 1)', () => {
+    const out = renderAll(ROWS_5)
+    expect(out.compact).toContain('finmind=法人5日 外資+1300 投信+500(截至 11/12)')
+    expect(out.chipContext).toContain(
+      '  三大法人近 5 日：外資+1300張、投信+500張、自營商-50張（截至 11/12）'
+    )
+    expect(out.batch).toContain('法人5日 外資+1,300 投信+500 自營-50(截至 11/12)')
+    expect(out.signals.institutionalFlow5d).toEqual({
+      foreign: 1300,
+      investmentTrust: 500,
+      dealer: -50,
+    })
+    expect(out.formattedSignals).toContain(
+      '三大法人5日(張): 外資 1300 / 投信 500 / 自營商 -50（截至 11/12）'
+    )
+  })
+
+  it('missing interior trading day with day 6 present withholds 5d sums everywhere (test 2)', () => {
+    const missing1106 = [
+      ...ROWS_5.slice(0, 4),
+      { date: '2026-11-05', foreign: 900_000, investment: 100_000, dealer: 50_000 },
+    ]
+    const out = renderAll(missing1106)
+    expect(out.compact).not.toContain('法人5日')
+    expect(out.chipContext).not.toContain('三大法人近 5 日')
+    expect(out.batch).not.toContain('法人5日')
+    expect(out.signals.institutionalFlow5d).toEqual({
+      foreign: null,
+      investmentTrust: null,
+      dealer: null,
+    })
+    expect(out.formattedSignals).toContain('三大法人5日(張): 外資 NA / 投信 NA / 自營商 NA')
+  })
+
+  it('blank foreign on one day nulls foreign only while investment and dealer stay finite (test 3)', () => {
+    const rows = ROWS_5.map((row, idx) => (idx === 2 ? { ...row, foreign: null } : row))
+    const out = renderAll(rows)
+    expect(out.compact).toContain('法人5日 外資NA 投信+500(截至 11/12)')
+    expect(out.chipContext).toContain(
+      '三大法人近 5 日：外資NA、投信+500張、自營商-50張（截至 11/12）'
+    )
+    expect(out.batch).toContain('法人5日 外資NA 投信+500 自營-50(截至 11/12)')
+    expect(out.signals.institutionalFlow5d).toEqual({
+      foreign: null,
+      investmentTrust: 500,
+      dealer: -50,
+    })
+    expect(out.formattedSignals).toContain('三大法人5日(張): 外資 NA / 投信 500 / 自營商 -50')
+  })
+
+  it('cross-holiday and cross-year window excludes 2027-01-01 market closure (test 5)', () => {
+    const rows = [
+      { date: '2027-01-04', foreign: 100_000, investment: 10_000, dealer: 0 },
+      { date: '2026-12-31', foreign: 200_000, investment: 20_000, dealer: 0 },
+      { date: '2026-12-30', foreign: 300_000, investment: 30_000, dealer: 0 },
+      { date: '2026-12-29', foreign: 400_000, investment: 40_000, dealer: 0 },
+      { date: '2026-12-28', foreign: 500_000, investment: 50_000, dealer: 0 },
+    ]
+    const out = renderAll(rows, { referenceDate: '2027-01-04' })
+    expect(out.compact).toContain('法人5日 外資+1500 投信+150(截至 1/4)')
+    expect(out.chipContext).toContain(
+      '三大法人近 5 日：外資+1500張、投信+150張、自營商+0張（截至 1/4）'
+    )
+    expect(out.batch).toContain('法人5日 外資+1,500 投信+150 自營+0(截至 1/4)')
+    expect(out.signals.institutionalFlow5d).toEqual({
+      foreign: 1500,
+      investmentTrust: 150,
+      dealer: 0,
+    })
+  })
+
+  it('shuffled input order yields identical outputs across all prompt surfaces (test 7)', () => {
+    const ordered = renderAll(ROWS_5)
+    const shuffled = renderAll([ROWS_5[2], ROWS_5[4], ROWS_5[0], ROWS_5[3], ROWS_5[1]])
+    expect(shuffled.compact).toBe(ordered.compact)
+    expect(shuffled.chipContext).toBe(ordered.chipContext)
+    expect(shuffled.batch).toBe(ordered.batch)
+    expect(shuffled.signals.institutionalFlow5d).toEqual(ordered.signals.institutionalFlow5d)
+    expect(shuffled.formattedSignals).toBe(ordered.formattedSignals)
   })
 })

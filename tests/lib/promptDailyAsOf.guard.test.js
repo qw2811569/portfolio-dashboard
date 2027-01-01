@@ -23,7 +23,13 @@ const TEST_NAME = '測試甲'
 
 const SAMPLE_BY_DATASET = Object.freeze({
   institutional: {
-    dated: [{ date: '2026-12-18', foreign: 50_000, investment: 10_000, dealer: 5_000 }],
+    dated: [
+      { date: '2026-12-18', foreign: 50_000, investment: 10_000, dealer: 5_000 },
+      { date: '2026-12-17', foreign: 0, investment: 0, dealer: 0 },
+      { date: '2026-12-16', foreign: 0, investment: 0, dealer: 0 },
+      { date: '2026-12-15', foreign: 0, investment: 0, dealer: 0 },
+      { date: '2026-12-14', foreign: 0, investment: 0, dealer: 0 },
+    ],
     undated: [{ foreign: 50_000, investment: 10_000, dealer: 5_000 }],
     numericNeedle: '50',
   },

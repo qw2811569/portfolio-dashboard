@@ -2512,7 +2512,10 @@ OK
               // realistic 股 magnitudes so the 股→張 ÷1000 is exercised, not rounded to ~0.
               institutional: [
                 { date: '2026-05-11', foreign: 800_000, investment: 200_000, dealer: -50_000 },
-                { date: '2026-05-09', foreign: -100_000, investment: 50_000, dealer: 10_000 },
+                { date: '2026-05-08', foreign: -100_000, investment: 50_000, dealer: 10_000 },
+                { date: '2026-05-07', foreign: 0, investment: 0, dealer: 0 },
+                { date: '2026-05-06', foreign: 0, investment: 0, dealer: 0 },
+                { date: '2026-05-05', foreign: 0, investment: 0, dealer: 0 },
               ],
             },
             targets: [],
@@ -4335,5 +4338,59 @@ describe('normalizeDividendYield · already on 0-100 percent scale (SWEEP-18 #4)
     expect(normalizeDividendYield(undefined)).toBeNull()
     expect(normalizeDividendYield(Number.NaN)).toBeNull()
     expect(normalizeDividendYield('')).toBeNull()
+  })
+})
+
+describe('PD-92 · buildTaiwanMarketSignals non-zero day-5 window contract', () => {
+  const ROWS_5 = [
+    { date: '2026-11-12', foreign: 1_000_000, investment: 200_000, dealer: -50_000 },
+    { date: '2026-11-11', foreign: -300_000, investment: 100_000, dealer: 20_000 },
+    { date: '2026-11-10', foreign: 500_000, investment: 0, dealer: 0 },
+    { date: '2026-11-09', foreign: 200_000, investment: 50_000, dealer: 10_000 },
+    { date: '2026-11-06', foreign: -100_000, investment: 150_000, dealer: -30_000 },
+  ]
+
+  it('includes non-zero day 5 and nulls all actors when an interior trading day is missing', () => {
+    const completeSignals = buildTaiwanMarketSignals({
+      today: '2026-11-12',
+      holdings: [{ code: '2330', name: '台積電', price: 950 }],
+      dossiers: [{ code: '2330', name: '台積電', finmind: { institutional: ROWS_5 }, targets: [] }],
+      newsEvents: [],
+    })
+    expect(completeSignals[0].institutionalFlow5d).toEqual({
+      foreign: 1300,
+      investmentTrust: 500,
+      dealer: -50,
+    })
+    expect(formatTaiwanMarketSignals(completeSignals, { now: '2026-11-12' })).toContain(
+      '三大法人5日(張): 外資 1300 / 投信 500 / 自營商 -50（截至 11/12）'
+    )
+
+    const missing1106Signals = buildTaiwanMarketSignals({
+      today: '2026-11-12',
+      holdings: [{ code: '2330', name: '台積電', price: 950 }],
+      dossiers: [
+        {
+          code: '2330',
+          name: '台積電',
+          finmind: {
+            institutional: [
+              ...ROWS_5.slice(0, 4),
+              { date: '2026-11-05', foreign: 900_000, investment: 100_000, dealer: 50_000 },
+            ],
+          },
+          targets: [],
+        },
+      ],
+      newsEvents: [],
+    })
+    expect(missing1106Signals[0].institutionalFlow5d).toEqual({
+      foreign: null,
+      investmentTrust: null,
+      dealer: null,
+    })
+    expect(formatTaiwanMarketSignals(missing1106Signals, { now: '2026-11-12' })).toContain(
+      '三大法人5日(張): 外資 NA / 投信 NA / 自營商 NA'
+    )
   })
 })

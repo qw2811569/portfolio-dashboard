@@ -128,6 +128,10 @@ describe('api/research', () => {
             finmind: {
               institutional: [
                 { date: '2026-03-31', foreign: 100_000, investment: 10_000, dealer: -5_000 },
+                { date: '2026-03-30', foreign: 0, investment: 0, dealer: 0 },
+                { date: '2026-03-27', foreign: 0, investment: 0, dealer: 0 },
+                { date: '2026-03-26', foreign: 0, investment: 0, dealer: 0 },
+                { date: '2026-03-25', foreign: 0, investment: 0, dealer: 0 },
               ],
               valuation: [{ date: '2026-03-31', per: 18.2, pbr: 3.1 }],
               margin: [

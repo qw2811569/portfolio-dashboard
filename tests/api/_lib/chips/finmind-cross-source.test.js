@@ -152,6 +152,9 @@ describe('finmind-cross-source · deriveFinmindChipMetrics (reuses the snapshot 
     const instRaw = [
       { date: '2026-06-18', name: 'Foreign_Investor', buy: 1_200_000, sell: 0 }, // +1200 張
       { date: '2026-06-17', name: 'Investment_Trust', buy: 300_000, sell: 0 }, // +300 張
+      { date: '2026-06-16', name: 'Foreign_Investor', buy: 0, sell: 0 },
+      { date: '2026-06-15', name: 'Foreign_Investor', buy: 0, sell: 0 },
+      { date: '2026-06-12', name: 'Foreign_Investor', buy: 0, sell: 0 },
     ]
     const marginRaw = [
       { date: '2026-06-18', MarginPurchaseTodayBalance: 10_300 },
@@ -161,14 +164,20 @@ describe('finmind-cross-source · deriveFinmindChipMetrics (reuses the snapshot 
       { date: '2026-06-14', MarginPurchaseTodayBalance: 10_000 },
     ]
     const got = deriveFinmindChipMetrics(instRaw, marginRaw)
-    // inst = sum over recent days / 1000 = (1_200_000 + 300_000)/1000 = 1500 張
+    // inst = sum over recent 5 trading days / 1000 = (1_200_000 + 300_000)/1000 = 1500 張
     expect(got.inst).toBe(1500)
     // margin = (10300 - 10000)/10000 * 100 = 3 over the full five-row window.
     expect(got.margin).toBeCloseTo(3, 6)
     expect(got.asOf).toEqual({ inst: '2026-06-18', margin: '2026-06-18' })
     // asOfWindow = the exact dates each aggregator drew from (newest→oldest):
-    // inst = both rows; margin = [latest, fifth-row baseline].
-    expect(got.asOfWindow.inst).toEqual(['2026-06-18', '2026-06-17'])
+    // inst = 5 trading days; margin = [latest, fifth-row baseline].
+    expect(got.asOfWindow.inst).toEqual([
+      '2026-06-18',
+      '2026-06-17',
+      '2026-06-16',
+      '2026-06-15',
+      '2026-06-12',
+    ])
     expect(got.asOfWindow.margin).toEqual(['2026-06-18', '2026-06-14'])
 
     // Parity: deriving === transform → aggregator (no hand-rolled aggregation).

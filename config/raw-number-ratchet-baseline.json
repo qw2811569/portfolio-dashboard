@@ -234,7 +234,7 @@
     },
     {
       "file": "src/components/holdings/HoldingDetailPane.jsx",
-      "sourceHash": "d9804aa2397d28b8079b51056297b551240d6933e236762500529bc97a89b222"
+      "sourceHash": "9be771903a0926c710390d470e9fa5a79f97585adf8703a2e49be30412233bf8"
     },
     {
       "file": "src/components/holdings/HoldingDrillPane.jsx",
@@ -786,7 +786,7 @@
     },
     {
       "file": "src/hooks/useDailyAnalysisWorkflow.js",
-      "sourceHash": "c6a8645896dec1466c80984fe9ad9fef27ef20eba18cdad056718b352ec8b482"
+      "sourceHash": "de44c97d24d571714059974b952ace524a256a42d8a1030e36f4180389c86369"
     },
     {
       "file": "src/hooks/useDailyReportState.js",
@@ -1050,7 +1050,7 @@
     },
     {
       "file": "src/lib/backtestRuntime.js",
-      "sourceHash": "0d8f37a0ab0ae50167e097bdcf7eeec92fc6fe9b799ee9c175bd84f34da0112e"
+      "sourceHash": "3d706595beb1c691eb67d45ab1c8eb72150f7ca38b0e39698d9f0125bd346776"
     },
     {
       "file": "src/lib/backupImportPlan.js",
@@ -1146,7 +1146,7 @@
     },
     {
       "file": "src/lib/dailyAnalysisRuntime.js",
-      "sourceHash": "43fea4d2bc36c160c2729952f563b714f7a6a0e5920337f7556b6a97dab80f5c"
+      "sourceHash": "f02269436798dad375493c1b85f5630a95b5436397d072cafba8985b9d0c00ea"
     },
     {
       "file": "src/lib/dailyConfirmationStatus.js",
@@ -1350,7 +1350,7 @@
     },
     {
       "file": "src/lib/dossierUtils.js",
-      "sourceHash": "0279d6aceaff341d492d9941ecf1a486328ee04c272ee5f19e6179b54cff39c7"
+      "sourceHash": "ae2e51b25331b6889c83584c77f8be9af2d5e4e32c7dfd44b44653606e58e691"
     },
     {
       "file": "src/lib/errorTypes.js",
@@ -1462,7 +1462,7 @@
     },
     {
       "file": "src/lib/holdingDetailDossier.js",
-      "sourceHash": "8df897c8071a985cf9643719962fd36b6b77a68253f2b6325eae33a82ddce628"
+      "sourceHash": "58771327dee61a7a805c1990a6c55252171a21606d78361502623ada5cff9b20"
     },
     {
       "file": "src/lib/holdingDisplayMetrics.js",
@@ -1518,7 +1518,7 @@
     },
     {
       "file": "src/lib/institutionalUnits.js",
-      "sourceHash": "8070eca2463fc682138e030da6a9174d28ffb8dddaf3e139cde9141f7cb9090d"
+      "sourceHash": "fcbecff38e8a965265295600885002ed5568c0fb4f3ac0050d3c2577801f0806"
     },
     {
       "file": "src/lib/instrumentTypes.js",
@@ -1786,7 +1786,7 @@
     },
     {
       "file": "src/lib/stockSignalsBatch.js",
-      "sourceHash": "2a9b94b8e19c060ec75037ab46536064f3eb5fa93f2725feec993a715da3f86a"
+      "sourceHash": "d72960aa1b1f2718970f1384ce7038e7527c7f633da639349a7836b5419280fd"
     },
     {
       "file": "src/lib/stopLossState.js",

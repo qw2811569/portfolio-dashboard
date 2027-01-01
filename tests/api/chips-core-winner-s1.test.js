@@ -269,26 +269,34 @@ for (const writer of ['endpoint', 'cron']) {
     for (const provider of ['twse', 'tpex']) {
       const code = provider === 'twse' ? '2330' : '6488'
       for (const reverse of [false, true]) {
-        it(`A1 raw A600/B1300 ${provider} ${reverse ? 'B→A' : 'A→B'} keeps first whole row/date`, async () => {
+        it(`A1 raw A600/B1300 ${provider} ${reverse ? 'B→A' : 'A→B'} classifies incomplete windows as F (null inst)`, async () => {
           const a = await row('A', { code, provider })
           const b = await row('B', { code, provider })
+          // PD-92: A has 3 trading days and B has 4 (missing interior D[1]), so neither has a
+          // complete 5-trading-day institutional window → inst is null and class is 'F'.
           expect([a.inst, b.inst, a.margin, b.margin, a.big, b.big]).toEqual([
-            600, 1300, 2, 2, 0, 0,
+            null,
+            null,
+            2,
+            2,
+            0,
+            0,
           ])
-          expect([classifyChipsCore(a), classifyChipsCore(b)]).toEqual(['P', 'P'])
+          expect([classifyChipsCore(a), classifyChipsCore(b)]).toEqual(['F', 'F'])
           expect(a.asOfWindow.inst).toEqual([D[2], D[1], D[0]])
           expect(b.asOfWindow.inst).toEqual([D[4], D[3], D[2], D[0]])
           const [first, second] = reverse ? [b, a] : [a, b]
           await write(writer, first)
           await write(writer, second)
-          const saved = await durableOracle(first)
-          expect(first.inst).toBe(reverse ? 1300 : 600)
-          expect(first.asOf.inst).toBe(reverse ? DAY : D[2])
-          const counts =
-            writer === 'endpoint'
-              ? saved.meta.lastEndpointWinnerCounts
-              : saved.meta.coreWinnerCounts
-          expect(counts['quality-tie-keep']).toBe(1)
+          if (writer === 'endpoint') {
+            const saved = await store.readChipsSnapshot(DAY)
+            expect(saved?.holdings?.[code]).toBeUndefined()
+          } else {
+            const saved = await durableOracle(second)
+            expect(second.inst).toBeNull()
+            expect(second.asOf.inst).toBe(reverse ? D[2] : DAY)
+            expect(saved.meta.coreWinnerCounts['failure-evidence']).toBe(1)
+          }
         })
       }
     }
@@ -523,10 +531,18 @@ it('Round4 exact requested d1…d5 domain: A600/B1300, P/U/U-U, C5 strictly impr
         await write(writer, first)
         await write(writer, second)
         const saved = await store.readChipsSnapshot(DAY)
-        expect(saved.holdings['2330']).toEqual(pair[1] === 'C5' ? b : first)
-        expect(saved.holdings['2330'].coreBuild.domain.requestedStartDate).toBe('2026-09-14')
-        if (pair[0] === 'A' && pair[1] === 'B')
-          expect(saved.holdings['2330'].inst).toBe(reverse ? 1300 : 600)
+        if (pair[0] === 'A' && pair[1] === 'B') {
+          if (writer === 'endpoint') {
+            expect(saved?.holdings?.['2330']).toBeUndefined()
+          } else {
+            expect(saved.holdings['2330']).toEqual(second)
+            expect(saved.holdings['2330'].coreBuild.domain.requestedStartDate).toBe('2026-09-14')
+            expect(saved.holdings['2330'].inst).toBeNull()
+          }
+        } else {
+          expect(saved.holdings['2330']).toEqual(pair[1] === 'C5' ? b : first)
+          expect(saved.holdings['2330'].coreBuild.domain.requestedStartDate).toBe('2026-09-14')
+        }
       }
     }
 })

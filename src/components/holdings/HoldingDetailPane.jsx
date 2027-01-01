@@ -29,6 +29,7 @@ import {
 } from '../../lib/holdingDetailDossier.js'
 import { firstFiniteNumber } from '../../lib/numberSelection.js'
 import { roundForSignedDisplay, toNullableNumber } from '../../lib/numericUtils.js'
+import { INSTITUTIONAL_WINDOW_DAYS } from '../../lib/institutionalUnits.js'
 import { sanitizeHref } from '../../lib/safeHref.js'
 import { isMissingPriceLike } from '../../lib/holdingDisplayMetrics.js'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
@@ -61,6 +62,9 @@ import {
  * @property {number | null | undefined} [total5d]
  * @property {string | null | undefined} [lastUpdated]
  * @property {Array<unknown>} [series]
+ * @property {number | null | undefined} [windowDays]
+ * @property {number | null | undefined} [presentDays]
+ * @property {string[]} [missingDates]
  */
 
 /**
@@ -1510,7 +1514,7 @@ function resolveFlowSeries(series) {
       return firstFiniteNumber([record.value, record.net, record.netBuy, record.amount])
     })
     .filter((value) => value != null)
-  return values.slice(-5)
+  return values.slice(-INSTITUTIONAL_WINDOW_DAYS)
 }
 
 /**
@@ -1656,15 +1660,25 @@ function resolveFlowLastUpdated(flow) {
 }
 
 /**
- * @param {{ values: number[], total5d?: number | null, lastUpdated?: string | null }} props
+ * @param {{ values: number[], total5d?: number | null, lastUpdated?: string | null, windowDays?: number | null }} props
  */
-function FlowBars({ values, total5d = null, lastUpdated = null }) {
-  const fallbackTotal = values.reduce((sum, value) => sum + value, 0)
+function FlowBars({
+  values,
+  total5d = null,
+  lastUpdated = null,
+  windowDays = INSTITUTIONAL_WINDOW_DAYS,
+}) {
+  const resolvedWindowDays = toNullableNumber(windowDays) ?? INSTITUTIONAL_WINDOW_DAYS
   const explicitTotal = toNullableNumber(total5d)
-  const total = explicitTotal == null ? fallbackTotal : explicitTotal
-  const roundedTotal = roundForSignedDisplay(total, 0) ?? 0
+  const isComplete = explicitTotal != null && values.length >= resolvedWindowDays
+  const roundedTotal = isComplete ? (roundForSignedDisplay(explicitTotal, 0) ?? 0) : null
   const maxAbs = Math.max(1, ...values.map((value) => Math.abs(value)))
   const asOfLabel = formatAsOfMonthDay(lastUpdated)
+  const summaryText = isComplete
+    ? `三大法人 5 日累計 ${roundedTotal >= 0 ? '+' : '−'}${Math.abs(roundedTotal).toLocaleString('zh-TW')} 張`
+    : values.length < resolvedWindowDays
+      ? `近 ${resolvedWindowDays} 個交易日只有 ${values.length} 天資料，不算累計`
+      : `近 ${resolvedWindowDays} 個交易日資料不齊，不算累計`
   return (
     <>
       <div className="holding-drawer-flow-bars" aria-hidden="true">
@@ -1688,10 +1702,7 @@ function FlowBars({ values, total5d = null, lastUpdated = null }) {
         })}
       </div>
       <div className="num holding-drawer-flow-summary">
-        <span>
-          三大法人 5 日累計 {roundedTotal >= 0 ? '+' : '−'}
-          {Math.abs(roundedTotal).toLocaleString('zh-TW')} 張
-        </span>
+        <span>{summaryText}</span>
         {asOfLabel ? (
           <span data-testid="holding-drawer-flow-as-of">（截至 {asOfLabel}）</span>
         ) : null}
@@ -2552,6 +2563,7 @@ export default function HoldingDetailPane(props) {
                 values={flowValues}
                 total5d={detail.institutionalFlow?.total5d}
                 lastUpdated={resolveFlowLastUpdated(detail.institutionalFlow)}
+                windowDays={detail.institutionalFlow?.windowDays}
               />
             ) : (
               <p className="holding-drawer-empty-copy" data-testid="holding-drawer-flow-empty">

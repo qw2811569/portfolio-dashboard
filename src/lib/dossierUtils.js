@@ -31,7 +31,7 @@ import {
   MISSING_PRICE_PROMPT_NOTE,
 } from './holdingDisplayMetrics.js'
 import { todayStorageDate } from './datetime.js'
-import { sumInstitutionalLots } from './institutionalUnits.js'
+import { INSTITUTIONAL_WINDOW_DAYS, sumInstitutionalLots } from './institutionalUnits.js'
 import { filterDatedDailyRows, resolveDatedDailySeries } from './promptDailyAsOf.js'
 
 function compactPromptText(value, limit = 48) {
@@ -261,12 +261,18 @@ function buildCompactFinMindSummary(
     const instSeries = resolveDatedDailySeries(finmind.institutional, {
       ...asOfOptions,
       dateSelection: 'max',
-      windowSize: 5,
     })
     if (instSeries) {
-      const recent5 = instSeries.rows.slice(0, 5)
-      const foreignLots = sumInstitutionalLots(recent5, 'foreign')
-      const investmentLots = sumInstitutionalLots(recent5, 'investment')
+      const foreignLots = sumInstitutionalLots(
+        instSeries.rows,
+        'foreign',
+        INSTITUTIONAL_WINDOW_DAYS
+      )
+      const investmentLots = sumInstitutionalLots(
+        instSeries.rows,
+        'investment',
+        INSTITUTIONAL_WINDOW_DAYS
+      )
       // null = no published data → 'NA', not '+0' (Codex 股張 adversarial R1 #2).
       if (foreignLots != null || investmentLots != null) {
         const fmtL = (n) => (n == null ? 'NA' : formatSignedNumber(n))
@@ -860,13 +866,19 @@ export function buildFinMindChipContext(finmind, options = {}) {
     const instSeries = resolveDatedDailySeries(finmind.institutional, {
       ...asOfOptions,
       dateSelection: 'max',
-      windowSize: 5,
     })
     if (instSeries) {
-      const recent5 = instSeries.rows.slice(0, 5)
-      const foreignLots = sumInstitutionalLots(recent5, 'foreign')
-      const investmentLots = sumInstitutionalLots(recent5, 'investment')
-      const dealerLots = sumInstitutionalLots(recent5, 'dealer')
+      const foreignLots = sumInstitutionalLots(
+        instSeries.rows,
+        'foreign',
+        INSTITUTIONAL_WINDOW_DAYS
+      )
+      const investmentLots = sumInstitutionalLots(
+        instSeries.rows,
+        'investment',
+        INSTITUTIONAL_WINDOW_DAYS
+      )
+      const dealerLots = sumInstitutionalLots(instSeries.rows, 'dealer', INSTITUTIONAL_WINDOW_DAYS)
       // null = no published data → 'NA', not '+0' (Codex 股張 adversarial R1 #2).
       if (foreignLots != null || investmentLots != null || dealerLots != null) {
         const fmtL = (n) => (n == null ? 'NA' : `${formatSignedNumber(n)}張`)

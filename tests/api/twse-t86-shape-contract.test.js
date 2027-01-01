@@ -376,8 +376,8 @@ it('t86-adapter-null: actual TWSE adapter preserves null, real zero and unaffect
     dealerHedgeNet: null,
     total: null,
   })
-  expect(aggregateInstitutionalNet(rows)).toBeNull()
-  expect(aggregateInstitutionalBreakdown(rows)).toEqual({
+  expect(aggregateInstitutionalNet(rows, 1)).toBeNull()
+  expect(aggregateInstitutionalBreakdown(rows, 1)).toEqual({
     foreign: null,
     investment: 2,
     dealer: 3,
@@ -464,7 +464,7 @@ it('t86-adapter-all-null: all unknown actors reach aggregators as null; all real
       dealer: expected,
       total: expected,
     })
-    expect(aggregateInstitutionalNet(rows)).toBe(expected)
+    expect(aggregateInstitutionalNet(rows, 1)).toBe(expected)
     expect(aggregateLatestForeignNet(rows)).toBe(expected)
   }
 })

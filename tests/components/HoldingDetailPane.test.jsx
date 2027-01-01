@@ -461,7 +461,13 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
           name: '台積電',
           position: { qty: 1000, cost: 900, price: 950 },
           finmind: {
-            institutional: [{ date: '2026-05-09', foreign: 6_824_000, investment: 0, dealer: 0 }],
+            institutional: [
+              { date: '2026-05-08', foreign: 6_824_000, investment: 0, dealer: 0 },
+              { date: '2026-05-07', foreign: 0, investment: 0, dealer: 0 },
+              { date: '2026-05-06', foreign: 0, investment: 0, dealer: 0 },
+              { date: '2026-05-05', foreign: 0, investment: 0, dealer: 0 },
+              { date: '2026-05-04', foreign: 0, investment: 0, dealer: 0 },
+            ],
           },
         },
       ],
@@ -482,7 +488,13 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
       institutionalFlow: {
         ...canonicalDetail.institutionalFlow,
         total5d: -0.3,
-        series: [{ date: '2026-05-09', value: -0.3 }],
+        series: [
+          { date: '2026-05-04', value: 0 },
+          { date: '2026-05-05', value: 0 },
+          { date: '2026-05-06', value: 0 },
+          { date: '2026-05-07', value: 0 },
+          { date: '2026-05-08', value: -0.3 },
+        ],
       },
     })
 
@@ -2554,5 +2566,127 @@ describe('HoldingDetailPane canonical drawer first screen', () => {
         '只算有報價的'
       )
     })
+  })
+})
+
+describe('PD-92 · FlowBars incomplete 5d copy and no client-side summing', () => {
+  it('renders identical summary for 5 complete trading days', () => {
+    renderPane({
+      ...canonicalDetail,
+      institutionalFlow: {
+        lastUpdated: '2026-11-12',
+        total5d: 1750,
+        windowDays: 5,
+        presentDays: 5,
+        series: [
+          { date: '2026-11-06', value: 20 },
+          { date: '2026-11-09', value: 260 },
+          { date: '2026-11-10', value: 500 },
+          { date: '2026-11-11', value: -180 },
+          { date: '2026-11-12', value: 1150 },
+        ],
+      },
+    })
+
+    expect(screen.getByText('三大法人 5 日累計 +1,750 張')).toBeInTheDocument()
+    expect(screen.getByTestId('holding-drawer-flow-as-of')).toHaveTextContent('（截至 11/12）')
+  })
+
+  it('shows 只有 4 天 copy with as-of when 4 days present and total5d is null', () => {
+    renderPane({
+      ...canonicalDetail,
+      institutionalFlow: {
+        lastUpdated: '2026-11-12',
+        total5d: null,
+        windowDays: 5,
+        presentDays: 4,
+        series: [
+          { date: '2026-11-09', value: 260 },
+          { date: '2026-11-10', value: 500 },
+          { date: '2026-11-11', value: -180 },
+          { date: '2026-11-12', value: 1150 },
+        ],
+      },
+    })
+
+    expect(screen.getByText('近 5 個交易日只有 4 天資料，不算累計')).toBeInTheDocument()
+    expect(screen.getByTestId('holding-drawer-flow-as-of')).toHaveTextContent('（截至 11/12）')
+    expect(screen.queryByText(/三大法人 5 日累計/)).not.toBeInTheDocument()
+    expect(getVisibleFlowBarHeights()).toHaveLength(4)
+  })
+
+  it('shows 只有 3 天 copy for a new listing with 3 trading days', () => {
+    renderPane({
+      ...canonicalDetail,
+      institutionalFlow: {
+        lastUpdated: '2027-01-04',
+        total5d: null,
+        windowDays: 5,
+        presentDays: 3,
+        series: [
+          { date: '2026-12-30', value: 100 },
+          { date: '2026-12-31', value: 200 },
+          { date: '2027-01-04', value: 300 },
+        ],
+      },
+    })
+
+    expect(screen.getByText('近 5 個交易日只有 3 天資料，不算累計')).toBeInTheDocument()
+    expect(screen.getByTestId('holding-drawer-flow-as-of')).toHaveTextContent('（截至 1/4）')
+    expect(getVisibleFlowBarHeights()).toHaveLength(3)
+  })
+
+  it('never sums bars itself when total5d is null or omitted even with 5 bars', () => {
+    for (const total5d of [null, undefined]) {
+      const { unmount } = renderPane({
+        ...canonicalDetail,
+        institutionalFlow: {
+          lastUpdated: '2026-11-12',
+          ...(total5d === null ? { total5d: null } : {}),
+          series: [
+            { date: '2026-11-06', value: 20 },
+            { date: '2026-11-09', value: 260 },
+            { date: '2026-11-10', value: 500 },
+            { date: '2026-11-11', value: -180 },
+            { date: '2026-11-12', value: 1150 },
+          ],
+        },
+      })
+
+      expect(screen.getByText('近 5 個交易日資料不齊，不算累計')).toBeInTheDocument()
+      expect(screen.getByTestId('holding-drawer-flow-as-of')).toHaveTextContent('（截至 11/12）')
+      expect(screen.queryByText(/三大法人 5 日累計/)).not.toBeInTheDocument()
+      unmount()
+    }
+  })
+
+  it('rejects a stale numeric total5d when fewer than 5 bars are present', () => {
+    renderPane({
+      ...canonicalDetail,
+      institutionalFlow: {
+        lastUpdated: '2026-11-12',
+        total5d: 99,
+        series: [
+          { date: '2026-11-09', value: 20 },
+          { date: '2026-11-10', value: 25 },
+          { date: '2026-11-11', value: 24 },
+          { date: '2026-11-12', value: 30 },
+        ],
+      },
+    })
+
+    expect(screen.getByText('近 5 個交易日只有 4 天資料，不算累計')).toBeInTheDocument()
+    expect(screen.queryByText(/三大法人 5 日累計/)).not.toBeInTheDocument()
+  })
+
+  it('keeps existing empty copy when institutionalFlow has zero valid days', () => {
+    renderPane({
+      ...canonicalDetail,
+      institutionalFlow: null,
+    })
+
+    expect(screen.getByTestId('holding-drawer-flow-empty')).toHaveTextContent(
+      '法人動向還在補，等齊了再給你看 5 日進出。'
+    )
   })
 })

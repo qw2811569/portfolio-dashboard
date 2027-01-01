@@ -165,6 +165,10 @@ describe('buildBatchTargetContextLines', () => {
           revenue: [{ revenueMonth: '2026/04', revenueYoY: 25.6, revenueMoM: 3.1 }],
           institutional: [
             { date: '2026-05-11', foreign: 800_000, investment: 250_000, dealer: -50_000 },
+            { date: '2026-05-08', foreign: 0, investment: 0, dealer: 0 },
+            { date: '2026-05-07', foreign: 0, investment: 0, dealer: 0 },
+            { date: '2026-05-06', foreign: 0, investment: 0, dealer: 0 },
+            { date: '2026-05-05', foreign: 0, investment: 0, dealer: 0 },
           ],
           valuation: [{ date: '2026-05-11', per: 18.2, pbr: 4.5, dividendYield: 1.6 }],
         },
@@ -203,7 +207,13 @@ describe('buildBatchTargetContextLines', () => {
         code: '2330',
         finmind: {
           revenue: [{ revenueMonth: '2026/05', revenueYoY: -0.04, revenueMoM: -0.04 }],
-          institutional: [{ date: '2026-05-11', foreign: -300, investment: -300, dealer: -300 }],
+          institutional: [
+            { date: '2026-05-11', foreign: -300, investment: -300, dealer: -300 },
+            { date: '2026-05-08', foreign: 0, investment: 0, dealer: 0 },
+            { date: '2026-05-07', foreign: 0, investment: 0, dealer: 0 },
+            { date: '2026-05-06', foreign: 0, investment: 0, dealer: 0 },
+            { date: '2026-05-05', foreign: 0, investment: 0, dealer: 0 },
+          ],
         },
       },
     })
@@ -385,7 +395,10 @@ describe('buildBatchTargetContextLines', () => {
           finmind: {
             institutional: [
               { date: '2026-05-11', foreign: 1_000_000, investment: 500_000, dealer: 200_000 },
-              { date: '2026-05-10', foreign: -300_000, investment: 100_000, dealer: -50_000 },
+              { date: '2026-05-08', foreign: -300_000, investment: 100_000, dealer: -50_000 },
+              { date: '2026-05-07', foreign: 0, investment: 0, dealer: 0 },
+              { date: '2026-05-06', foreign: 0, investment: 0, dealer: 0 },
+              { date: '2026-05-05', foreign: 0, investment: 0, dealer: 0 },
             ],
           },
         },
@@ -395,20 +408,21 @@ describe('buildBatchTargetContextLines', () => {
       expect(text).toContain('自營+150')
     })
 
-    it('mixes real numbers with null gracefully (null is no-op, real numbers still count)', () => {
+    it('treats any null actor day in the 5-day window as incomplete (PD-92)', () => {
       const text = buildBatchTargetContextLines({
         dossier: {
           finmind: {
             institutional: [
               { date: '2026-05-11', foreign: 1_000_000, investment: null, dealer: 200_000 },
-              { date: '2026-05-10', foreign: null, investment: 50_000, dealer: null },
+              { date: '2026-05-08', foreign: null, investment: 50_000, dealer: null },
+              { date: '2026-05-07', foreign: 0, investment: 0, dealer: 0 },
+              { date: '2026-05-06', foreign: 0, investment: 0, dealer: 0 },
+              { date: '2026-05-05', foreign: 0, investment: 0, dealer: 0 },
             ],
           },
         },
       })
-      expect(text).toContain('外資+1,000')
-      expect(text).toContain('投信+50')
-      expect(text).toContain('自營+200')
+      expect(text).not.toContain('法人5日')
     })
 
     // Audit Phase 2A R2 (Codex P2 #2) — `investmentTrust` / `trust`
@@ -420,7 +434,10 @@ describe('buildBatchTargetContextLines', () => {
           finmind: {
             institutional: [
               { date: '2026-05-11', foreign: 100_000, investmentTrust: 50_000, dealer: 25_000 },
-              { date: '2026-05-10', foreign: 200_000, investmentTrust: 75_000, dealer: 30_000 },
+              { date: '2026-05-08', foreign: 200_000, investmentTrust: 75_000, dealer: 30_000 },
+              { date: '2026-05-07', foreign: 0, investmentTrust: 0, dealer: 0 },
+              { date: '2026-05-06', foreign: 0, investmentTrust: 0, dealer: 0 },
+              { date: '2026-05-05', foreign: 0, investmentTrust: 0, dealer: 0 },
             ],
           },
         },
@@ -436,6 +453,10 @@ describe('buildBatchTargetContextLines', () => {
           finmind: {
             institutional: [
               { date: '2026-05-11', foreign: 100_000, trust: 60_000, dealer: 25_000 },
+              { date: '2026-05-08', foreign: 0, trust: 0, dealer: 0 },
+              { date: '2026-05-07', foreign: 0, trust: 0, dealer: 0 },
+              { date: '2026-05-06', foreign: 0, trust: 0, dealer: 0 },
+              { date: '2026-05-05', foreign: 0, trust: 0, dealer: 0 },
             ],
           },
         },
@@ -456,5 +477,37 @@ describe('buildStockSignalsBatchRequest conviction tier instruction', () => {
     expect(systemPrompt).toContain('"convictionTier":"high"')
     expect(systemPrompt).toContain(`(high) 不得超過 ${STOCK_SIGNAL_CONVICTION_HIGH_LIMIT}`)
     expect(systemPrompt).toContain('too-many-high-conviction')
+  })
+})
+
+describe('PD-92 · buildBatchTargetContextLines non-zero day-5 window contract', () => {
+  const ROWS_5 = [
+    { date: '2026-11-12', foreign: 1_000_000, investment: 200_000, dealer: -50_000 },
+    { date: '2026-11-11', foreign: -300_000, investment: 100_000, dealer: 20_000 },
+    { date: '2026-11-10', foreign: 500_000, investment: 0, dealer: 0 },
+    { date: '2026-11-09', foreign: 200_000, investment: 50_000, dealer: 10_000 },
+    { date: '2026-11-06', foreign: -100_000, investment: 150_000, dealer: -30_000 },
+  ]
+
+  it('includes non-zero day 5 and omits 法人5日 when an interior trading day is missing', () => {
+    const complete = buildBatchTargetContextLines({
+      referenceDate: '2026-11-12',
+      dossier: { code: '2330', finmind: { institutional: ROWS_5 } },
+    })
+    expect(complete).toContain('法人5日 外資+1,300 投信+500 自營-50(截至 11/12)')
+
+    const missing1106 = buildBatchTargetContextLines({
+      referenceDate: '2026-11-12',
+      dossier: {
+        code: '2330',
+        finmind: {
+          institutional: [
+            ...ROWS_5.slice(0, 4),
+            { date: '2026-11-05', foreign: 900_000, investment: 100_000, dealer: 50_000 },
+          ],
+        },
+      },
+    })
+    expect(missing1106).not.toContain('法人5日')
   })
 })

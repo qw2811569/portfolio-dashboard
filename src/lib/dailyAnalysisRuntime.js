@@ -17,7 +17,11 @@ import { applyAccuracyGatePrompt } from './accuracyGate.js'
 import { parseFormattedNumber, roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
 import { formatCompactNumber, formatFinancialMagnitude } from './financialMagnitude.js'
 import { calendarDaysBetween, formatTaipeiClockHHMM } from './datetime.js'
-import { sharesToLots, sumInstitutionalNetShares } from './institutionalUnits.js'
+import {
+  INSTITUTIONAL_WINDOW_DAYS,
+  sharesToLots,
+  sumInstitutionalNetShares,
+} from './institutionalUnits.js'
 // Phase 6.4 R14 (Codex R12 P3 + R13 P1 + Qwen R13 F1): the hardened scalar
 // parser. Pre-R14 the file's local numeric coercer used `Number()` directly
 // and minted `holding.price: true → 1, [100] → 100, new Date() → epoch-ms`,
@@ -1646,32 +1650,27 @@ export function buildTaiwanMarketSignals({
       referenceDate: typeof today === 'string' ? today : null,
       now: today instanceof Date ? today : null,
       dateSelection: 'max',
-      windowSize: 5,
     })
-    const finmindInstitutional5d = instSeries ? instSeries.rows.slice(0, 5) : []
+    const instRows = instSeries ? instSeries.rows : []
     // Audit Phase 2A R2 (Qwen Fix 3) — institutional flow sums must
     // route through `toNullableNumber` so boolean / null / '' / 'N/A'
     // values do not fabricate fake flow. `readInstitutionalTrust` is
     // already migrated; `foreign` + `dealer` accumulators get the
     // same treatment here.
     // Route through the canonical helper so each actor's 5-day sum is null when NO
-    // row has data for it (not a fabricated 0). The old `?? 0` reduce seeded from
-    // `{foreign:0,...}`, so an all-null window collapsed to 0 → flowText printed
-    // "外資 0" instead of NA, telling the AI flow was flat when it was simply absent
+    // row has data for it or any trading day in the 5-day window is missing (not a
+    // fabricated 0). The old `?? 0` reduce seeded from `{foreign:0,...}`, so an
+    // all-null window collapsed to 0 → flowText printed "外資 0" instead of NA
     // (Codex 股張 adversarial R1 #2). The helper's investment aliases cover
     // investment/investmentTrust/trust, matching the removed readInstitutionalTrust.
     const finmindFlowSums = {
-      foreign: sumInstitutionalNetShares(finmindInstitutional5d, 'foreign'),
-      investmentTrust: sumInstitutionalNetShares(finmindInstitutional5d, 'investment'),
-      dealer: sumInstitutionalNetShares(finmindInstitutional5d, 'dealer'),
+      foreign: sumInstitutionalNetShares(instRows, 'foreign', INSTITUTIONAL_WINDOW_DAYS),
+      investmentTrust: sumInstitutionalNetShares(instRows, 'investment', INSTITUTIONAL_WINDOW_DAYS),
+      dealer: sumInstitutionalNetShares(instRows, 'dealer', INSTITUTIONAL_WINDOW_DAYS),
     }
 
     const pickFlow = (legacyValue, finmindValue) =>
-      Number.isFinite(legacyValue)
-        ? legacyValue
-        : finmindInstitutional5d.length > 0
-          ? finmindValue
-          : null
+      Number.isFinite(legacyValue) ? legacyValue : instRows.length > 0 ? finmindValue : null
 
     return {
       code: holding.code,

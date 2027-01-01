@@ -196,6 +196,17 @@ function tdccHoldingWeeks(weeks, stockId = '2330') {
   return weeks.flatMap(({ date, pct }) => tdccHoldingWeek(date, pct, stockId))
 }
 
+function fiveDayInstRows(rows, latestDate = '2026-06-10') {
+  const tradingDays =
+    latestDate === '2026-06-09'
+      ? ['2026-06-09', '2026-06-08', '2026-06-05', '2026-06-04', '2026-06-03']
+      : ['2026-06-10', '2026-06-09', '2026-06-08', '2026-06-05', '2026-06-04']
+  const byDate = new Map(rows.map((r) => [r.date, r]))
+  return tradingDays.map(
+    (date) => byDate.get(date) || { date, foreign: 0, investment: 0, dealer: 0 }
+  )
+}
+
 function fiveDayMarginWindow(latestDate, latestBalance = 1100, baselineBalance = 1000) {
   const base = new Date(`${latestDate}T00:00:00.000Z`)
   return Array.from({ length: 5 }, (_, index) => {
@@ -335,8 +346,8 @@ describe('POST /api/chips-overview · aggregation happy path', () => {
         { date: '2026-06-10', foreign: 1_000_000, investment: 100_000, dealer: 20_000 },
         { date: '2026-06-09', foreign: 800_000, investment: 100_000, dealer: 30_000 },
         { date: '2026-06-08', foreign: 500_000, investment: 0, dealer: 0 },
-        { date: '2026-06-07', foreign: 400_000, investment: 50_000, dealer: 10_000 },
-        { date: '2026-06-06', foreign: 300_000, investment: 100_000, dealer: 20_000 },
+        { date: '2026-06-05', foreign: 400_000, investment: 50_000, dealer: 10_000 },
+        { date: '2026-06-04', foreign: 300_000, investment: 100_000, dealer: 20_000 },
       ],
     })
     marginAdapterMock.fetchMarginFromOfficialSourceResult.mockResolvedValue({
@@ -344,8 +355,8 @@ describe('POST /api/chips-overview · aggregation happy path', () => {
         { date: '2026-06-10', marginBalance: 9700 },
         { date: '2026-06-09', marginBalance: 9750 },
         { date: '2026-06-08', marginBalance: 9800 },
-        { date: '2026-06-07', marginBalance: 9900 },
-        { date: '2026-06-06', marginBalance: 10000 }, // baseline → margin = -3%
+        { date: '2026-06-05', marginBalance: 9900 },
+        { date: '2026-06-04', marginBalance: 10000 }, // baseline → margin = -3%
       ],
     })
     tdccAdapterMock.getTdccHoldingRowsForStock.mockResolvedValue([
@@ -421,7 +432,13 @@ describe('POST /api/chips-overview · aggregation happy path', () => {
 
   it('marks status="partial" when only TDCC returns null', async () => {
     instAdapterMock.fetchInstitutionalFromOfficialSourceResult.mockResolvedValue({
-      data: [{ date: '2026-06-10', foreign: 1000, investment: 0, dealer: 0 }],
+      data: [
+        { date: '2026-06-10', foreign: 1000, investment: 0, dealer: 0 },
+        { date: '2026-06-09', foreign: 0, investment: 0, dealer: 0 },
+        { date: '2026-06-08', foreign: 0, investment: 0, dealer: 0 },
+        { date: '2026-06-05', foreign: 0, investment: 0, dealer: 0 },
+        { date: '2026-06-04', foreign: 0, investment: 0, dealer: 0 },
+      ],
     })
     marginAdapterMock.fetchMarginFromOfficialSourceResult.mockResolvedValue({
       data: fiveDayMarginWindow('2026-06-10', 1100, 1000),
@@ -542,8 +559,8 @@ describe('POST /api/chips-overview · aggregation happy path', () => {
         { date: '2026-06-10', foreign: -400_000, investment: 0, dealer: 0 },
         { date: '2026-06-09', foreign: -400_000, investment: 0, dealer: 0 },
         { date: '2026-06-08', foreign: -400_000, investment: 0, dealer: 0 },
-        { date: '2026-06-07', foreign: -400_000, investment: 0, dealer: 0 },
-        { date: '2026-06-06', foreign: -400_000, investment: 0, dealer: 0 },
+        { date: '2026-06-05', foreign: -400_000, investment: 0, dealer: 0 },
+        { date: '2026-06-04', foreign: -400_000, investment: 0, dealer: 0 },
       ],
     })
     // Flat margin: latest == baseline → 0% change → margin 'flat'.
@@ -552,8 +569,8 @@ describe('POST /api/chips-overview · aggregation happy path', () => {
         { date: '2026-06-10', marginBalance: 10000 },
         { date: '2026-06-09', marginBalance: 10000 },
         { date: '2026-06-08', marginBalance: 10000 },
-        { date: '2026-06-07', marginBalance: 10000 },
-        { date: '2026-06-06', marginBalance: 10000 },
+        { date: '2026-06-05', marginBalance: 10000 },
+        { date: '2026-06-04', marginBalance: 10000 },
       ],
     })
     // Flat 大戶: three weekly TDCC snapshots, same largeHolderPct → delta 0 → big 'flat'.
@@ -587,8 +604,8 @@ describe('POST /api/chips-overview · aggregation happy path', () => {
         { date: '2026-06-10', foreign: -400_000, investment: 0, dealer: 0 },
         { date: '2026-06-09', foreign: -400_000, investment: 0, dealer: 0 },
         { date: '2026-06-08', foreign: -400_000, investment: 0, dealer: 0 },
-        { date: '2026-06-07', foreign: -400_000, investment: 0, dealer: 0 },
-        { date: '2026-06-06', foreign: -400_000, investment: 0, dealer: 0 },
+        { date: '2026-06-05', foreign: -400_000, investment: 0, dealer: 0 },
+        { date: '2026-06-04', foreign: -400_000, investment: 0, dealer: 0 },
       ],
     })
     marginAdapterMock.fetchMarginFromOfficialSourceResult.mockResolvedValue({
@@ -615,7 +632,9 @@ describe('POST /api/chips-overview · aggregation happy path', () => {
   it('parallelizes across codes — independent failures do not block siblings', async () => {
     instAdapterMock.fetchInstitutionalFromOfficialSourceResult.mockImplementation(async (code) => {
       if (code === 'BROKEN') throw new Error('upstream 500')
-      return { data: [{ date: '2026-06-10', foreign: 100, investment: 0, dealer: 0 }] }
+      return {
+        data: fiveDayInstRows([{ date: '2026-06-10', foreign: 100, investment: 0, dealer: 0 }]),
+      }
     })
     marginAdapterMock.fetchMarginFromOfficialSourceResult.mockResolvedValue({
       data: fiveDayMarginWindow('2026-06-10', 1100, 1000),
@@ -1005,10 +1024,10 @@ describe('POST /api/chips-overview · cache-first scenarios', () => {
       }),
     })
     instAdapterMock.fetchInstitutionalFromOfficialSourceResult.mockResolvedValue({
-      data: [
+      data: fiveDayInstRows([
         { date: '2026-06-10', foreign: 1000, investment: 0, dealer: 0 },
         { date: '2026-06-09', foreign: 900, investment: 0, dealer: 0 },
-      ],
+      ]),
     })
     marginAdapterMock.fetchMarginFromOfficialSourceResult.mockResolvedValue({
       data: fiveDayMarginWindow('2026-06-10', 1100, 1000),
@@ -1454,8 +1473,8 @@ describe('POST /api/chips-overview · cache-first scenarios', () => {
         { date: '2026-06-10', foreign: -400_000, investment: 0, dealer: 0 },
         { date: '2026-06-09', foreign: -400_000, investment: 0, dealer: 0 },
         { date: '2026-06-08', foreign: -400_000, investment: 0, dealer: 0 },
-        { date: '2026-06-07', foreign: -400_000, investment: 0, dealer: 0 },
-        { date: '2026-06-06', foreign: -400_000, investment: 0, dealer: 0 },
+        { date: '2026-06-05', foreign: -400_000, investment: 0, dealer: 0 },
+        { date: '2026-06-04', foreign: -400_000, investment: 0, dealer: 0 },
       ],
     })
     marginAdapterMock.fetchMarginFromOfficialSourceResult.mockResolvedValue({
@@ -1543,10 +1562,10 @@ describe('POST /api/chips-overview · cache-first scenarios', () => {
 
     // Live re-fetch for 2454 now succeeds.
     instAdapterMock.fetchInstitutionalFromOfficialSourceResult.mockResolvedValue({
-      data: [
+      data: fiveDayInstRows([
         { date: '2026-06-10', foreign: 500_000, investment: 0, dealer: 0 },
         { date: '2026-06-09', foreign: 500_000, investment: 0, dealer: 0 },
-      ],
+      ]),
     })
     marginAdapterMock.fetchMarginFromOfficialSourceResult.mockResolvedValue({
       data: fiveDayMarginWindow('2026-06-10', 10000, 10000),
@@ -1583,10 +1602,13 @@ describe('POST /api/chips-overview · cache-first scenarios', () => {
     // cache-first read: today snapshot absent → live-fetch path.
     chipsSnapshotStoreMock.readChipsSnapshot.mockResolvedValue(null)
     instAdapterMock.fetchInstitutionalFromOfficialSourceResult.mockResolvedValue({
-      data: [
-        { date: today, foreign: 500_000, investment: 0, dealer: 0 },
-        { date: '2026-06-09', foreign: 500_000, investment: 0, dealer: 0 },
-      ],
+      data: fiveDayInstRows(
+        [
+          { date: today, foreign: 500_000, investment: 0, dealer: 0 },
+          { date: '2026-06-09', foreign: 500_000, investment: 0, dealer: 0 },
+        ],
+        today
+      ),
     })
     marginAdapterMock.fetchMarginFromOfficialSourceResult.mockResolvedValue({
       data: fiveDayMarginWindow(today, 10000, 10000),
@@ -1700,10 +1722,13 @@ describe('POST /api/chips-overview · cache-first scenarios', () => {
     const today = __internal.todayTaipeiIso()
     chipsSnapshotStoreMock.readChipsSnapshot.mockResolvedValue(null) // force live-fetch → opportunistic merge
     instAdapterMock.fetchInstitutionalFromOfficialSourceResult.mockResolvedValue({
-      data: [
-        { date: today, foreign: 1000, investment: 0, dealer: 0 },
-        { date: '2026-06-09', foreign: 1000, investment: 0, dealer: 0 },
-      ],
+      data: fiveDayInstRows(
+        [
+          { date: today, foreign: 1000, investment: 0, dealer: 0 },
+          { date: '2026-06-09', foreign: 1000, investment: 0, dealer: 0 },
+        ],
+        today
+      ),
     })
     marginAdapterMock.fetchMarginFromOfficialSourceResult.mockResolvedValue({
       data: fiveDayMarginWindow(today, 1000, 1000),
@@ -1748,10 +1773,13 @@ describe('POST /api/chips-overview · cache-first scenarios', () => {
     const today = __internal.todayTaipeiIso()
     chipsSnapshotStoreMock.readChipsSnapshot.mockResolvedValue(null)
     instAdapterMock.fetchInstitutionalFromOfficialSourceResult.mockResolvedValue({
-      data: [
-        { date: today, foreign: 1, investment: 0, dealer: 0 },
-        { date: '2026-06-09', foreign: 1, investment: 0, dealer: 0 },
-      ],
+      data: fiveDayInstRows(
+        [
+          { date: today, foreign: 1, investment: 0, dealer: 0 },
+          { date: '2026-06-09', foreign: 1, investment: 0, dealer: 0 },
+        ],
+        today
+      ),
     })
     marginAdapterMock.fetchMarginFromOfficialSourceResult.mockResolvedValue({
       data: fiveDayMarginWindow(today, 1, 1),
@@ -1780,10 +1808,13 @@ describe('POST /api/chips-overview · cache-first scenarios', () => {
   it('self-heal matrix: TDCC-only partial stays cached; 法人/融資 failure re-fetches', async () => {
     const today = __internal.todayTaipeiIso()
     instAdapterMock.fetchInstitutionalFromOfficialSourceResult.mockResolvedValue({
-      data: [
-        { date: today, foreign: 1, investment: 0, dealer: 0 },
-        { date: '2026-06-09', foreign: 1, investment: 0, dealer: 0 },
-      ],
+      data: fiveDayInstRows(
+        [
+          { date: today, foreign: 1, investment: 0, dealer: 0 },
+          { date: '2026-06-09', foreign: 1, investment: 0, dealer: 0 },
+        ],
+        today
+      ),
     })
     marginAdapterMock.fetchMarginFromOfficialSourceResult.mockResolvedValue({
       data: fiveDayMarginWindow(today, 1, 1),
@@ -1896,7 +1927,7 @@ describe('POST /api/chips-overview · cache-first scenarios', () => {
 
     // Today's request — should NOT use yesterday's snapshot
     instAdapterMock.fetchInstitutionalFromOfficialSourceResult.mockResolvedValue({
-      data: [{ date: '2026-06-10', foreign: 1000, investment: 0, dealer: 0 }],
+      data: fiveDayInstRows([{ date: '2026-06-10', foreign: 1000, investment: 0, dealer: 0 }]),
     })
     marginAdapterMock.fetchMarginFromOfficialSourceResult.mockResolvedValue({
       data: fiveDayMarginWindow('2026-06-10', 1100, 1000),
@@ -2018,10 +2049,10 @@ describe('POST /api/chips-overview · §3 大戶 bigAsOf freshness (Codex R11)',
     // 本期 date would imply both are 06-08 — dishonest. The kicker must drop the
     // parenthetical instead.
     instAdapterMock.fetchInstitutionalFromOfficialSourceResult.mockResolvedValue({
-      data: [
+      data: fiveDayInstRows([
         { date: '2026-06-10', foreign: 1_000_000, investment: 0, dealer: 0 },
         { date: '2026-06-09', foreign: 1_000_000, investment: 0, dealer: 0 },
-      ],
+      ]),
     })
     marginAdapterMock.fetchMarginFromOfficialSourceResult.mockResolvedValue({
       data: fiveDayMarginWindow('2026-06-10', 1000, 1000),
@@ -2055,10 +2086,10 @@ describe('POST /api/chips-overview · §3 大戶 bigAsOf freshness (Codex R11)',
 
   it('all-undated (no 大戶 anywhere) → bigAsOf null, coverage dated 0', async () => {
     instAdapterMock.fetchInstitutionalFromOfficialSourceResult.mockResolvedValue({
-      data: [
+      data: fiveDayInstRows([
         { date: '2026-06-10', foreign: 1_000_000, investment: 0, dealer: 0 },
         { date: '2026-06-09', foreign: 1_000_000, investment: 0, dealer: 0 },
-      ],
+      ]),
     })
     marginAdapterMock.fetchMarginFromOfficialSourceResult.mockResolvedValue({
       data: fiveDayMarginWindow('2026-06-10', 1000, 1000),
@@ -2098,10 +2129,10 @@ describe('POST /api/chips-overview · §3 大戶 bigAsOf freshness (Codex R11)',
       },
     })
     instAdapterMock.fetchInstitutionalFromOfficialSourceResult.mockResolvedValue({
-      data: [
+      data: fiveDayInstRows([
         { date: '2026-06-10', foreign: 1_000_000, investment: 0, dealer: 0 },
         { date: '2026-06-09', foreign: 1_000_000, investment: 0, dealer: 0 },
-      ],
+      ]),
     })
     marginAdapterMock.fetchMarginFromOfficialSourceResult.mockResolvedValue({
       data: fiveDayMarginWindow('2026-06-10', 1000, 1000),
@@ -2646,7 +2677,7 @@ describe('POST /api/chips-overview · §3 focusSeries scope-serve (W1 R31 D1)', 
 
 it('F2 partial attempt retains source metadata; handler rejects it both live and cached', async () => {
   const source = createSourceResult(
-    [{ date: '2026-06-10', foreign: 1000, investment: 0, dealer: 0 }],
+    fiveDayInstRows([{ date: '2026-06-10', foreign: 1000, investment: 0, dealer: 0 }]),
     {
       source: 'twse',
       freshness: 'fallback',

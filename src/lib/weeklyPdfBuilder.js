@@ -47,7 +47,7 @@ export const PDF_CJK_FONT_REGISTRY = Object.freeze({
 // "missing data" instead of fabricated numbers.
 function money(value) {
   const number = toNullableNumber(value) ?? 0
-  return (roundDecimal(number, 0) ?? number).toLocaleString('zh-TW')
+  return number.toLocaleString('zh-TW')
 }
 
 function pct(value) {
@@ -306,8 +306,8 @@ export function buildWeeklyPdfData({
     : pnlUnknown
       ? `持股市值 ${money(totalVal)}，未實現損益／未實現報酬率無法計算。${missingDisclosureText}`
       : returnUnknown
-        ? `持股市值 ${money(totalVal)}，未實現損益 ${money(totalPnl)}，未實現報酬率無法計算。${missingDisclosureText}`
-        : `持股市值 ${money(totalVal)}，未實現損益 ${money(totalPnl)}，未實現報酬率 ${pct(roundReturnPctForDisplay(retPct, 2))}。${missingDisclosureText}`
+        ? `持股市值 ${money(totalVal)}，未實現損益 ${money(roundDecimal(totalPnl, 0))}，未實現報酬率無法計算。${missingDisclosureText}`
+        : `持股市值 ${money(totalVal)}，未實現損益 ${money(roundDecimal(totalPnl, 0))}，未實現報酬率 ${pct(roundReturnPctForDisplay(retPct, 2))}。${missingDisclosureText}`
   const weeklyNarrative = [
     portfolioLine,
     eventRows(visibleEvents, false, isClosedEvent)
@@ -389,7 +389,7 @@ export function buildWeeklyPdfDefinition(data) {
         }
       : { text: '無', style: 'muted' },
   ]
-  const pnlColumn = (row) => money(row.pnl)
+  const pnlColumn = (row) => money(roundDecimal(row.pnl, 0))
   // 直接傳 definition 的事件列可能沒有 status：寫明缺值，不推測它驗證過沒有
   const statusColumn = (row) =>
     typeof row.status === 'string' && row.status.trim() ? row.status : '狀態未知'
@@ -409,7 +409,7 @@ export function buildWeeklyPdfDefinition(data) {
             text:
               data.pnl.allMissing || data.pnl.pnlUnknown
                 ? '未實現損益 無法計算'
-                : `未實現損益 ${money(data.pnl.totalPnl)}`,
+                : `未實現損益 ${money(roundDecimal(data.pnl.totalPnl, 0))}`,
           },
           {
             text:

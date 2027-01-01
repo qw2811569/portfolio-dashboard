@@ -183,6 +183,66 @@ describe('PD-108 Group B (M4): HTML weekly report event hit rate and sections', 
     expect(weeklyText).toContain('事件預測命中率：50%（1/2）')
   })
 
+  async function weeklyReports(qty, cost, close) {
+    const { valueHoldingsFromCloseSnapshot } =
+      await import('../../src/lib/closeSnapshotValuation.js')
+    const { buildWeeklyPdfDataFromViewModel } =
+      await import('../../src/lib/weeklyExportAdapters.js')
+    const holdings = [{ code: '2330', name: '台積電', type: 'stock', qty, cost }]
+    const snapshot = {
+      date: '2026-12-23',
+      asOf: '2026-12-23T13:30:00+08:00',
+      basis: 'shioaji-raw',
+      prices: { 2330: { close, ts: '2026-12-23T13:30:00+08:00', exchange: 'TSE' } },
+      meta: {
+        source: 'shioaji',
+        sourceUniverse: 'tracked-stocks',
+        collector: 'shioaji_close.py',
+        collectedAt: '2026-12-23T14:00:00.000Z',
+        universeCount: 1,
+        priceCount: 1,
+        errorCount: 0,
+        readOnly: { SHIOAJI_READONLY: 'true', SHIOAJI_ALLOW_ORDER: 'false' },
+      },
+    }
+    stores.object.mockImplementation(async (key) => ({
+      payload: key === LEGACY_HOLDINGS_KEY ? holdings : [],
+      meta,
+    }))
+    stores.close.mockImplementation(async (date) => ({
+      payload: date === snapshot.date ? snapshot : null,
+      meta,
+    }))
+    const res = makeRes()
+    await handler({ method: 'GET', query: {}, headers: {} }, res)
+    expect(res.statusCode).toBe(200)
+    expect(res.payload).not.toContain('Infinity')
+    const pdf = buildWeeklyPdfDataFromViewModel({
+      closePrice: { state: 'certified', snapshot },
+      holdingValuationNeed: 'needed',
+      valuation: valueHoldingsFromCloseSnapshot(holdings, snapshot),
+      watchlistRows: [],
+      newsEvents: [],
+    })
+    const text = JSON.stringify(pdf.content)
+    expect(text).not.toContain('Infinity')
+    return { html: res.payload, doc: new JSDOM(res.payload).window.document, text }
+  }
+
+  it.each([
+    [1, 10.4, '10.4'],
+    [90, 10.45, '940.5'],
+  ])('preserves weekly market value precision for %i shares', async (qty, price, value) => {
+    const { html, doc, text } = await weeklyReports(qty, price, price)
+    expect(text).toContain('持股市值：' + value + '｜')
+    expect(text).toContain('市值' + value + ' | 未實現損益')
+    expect(text).toContain('"持股市值 ' + value + '"')
+    if (qty === 90) {
+      expect(html).toContain('總成本：940 | 總市值：940 |')
+      expect(doc.querySelector('table td:nth-child(6)')?.textContent).toBe('940')
+    }
+  })
+
   it.each([
     [100, 1e307, '—', '—'],
     [11.5, 10, '-13.04%', '-13.04%'],
@@ -192,55 +252,17 @@ describe('PD-108 Group B (M4): HTML weekly report event hit rate and sections', 
   ])(
     'uses consistent returns in HTML and PDF for cost %s',
     async (cost, close, htmlPct, pdfPct) => {
-      const { valueHoldingsFromCloseSnapshot } =
-        await import('../../src/lib/closeSnapshotValuation.js')
-      const { buildWeeklyPdfDataFromViewModel } =
-        await import('../../src/lib/weeklyExportAdapters.js')
-      const holdings = [{ code: '2330', name: '台積電', type: 'stock', qty: 1, cost }]
-      const snapshot = {
-        date: '2026-12-23',
-        asOf: '2026-12-23T13:30:00+08:00',
-        basis: 'shioaji-raw',
-        prices: { 2330: { close, ts: '2026-12-23T13:30:00+08:00', exchange: 'TSE' } },
-        meta: {
-          source: 'shioaji',
-          sourceUniverse: 'tracked-stocks',
-          collector: 'shioaji_close.py',
-          collectedAt: '2026-12-23T14:00:00.000Z',
-          universeCount: 1,
-          priceCount: 1,
-          errorCount: 0,
-          readOnly: { SHIOAJI_READONLY: 'true', SHIOAJI_ALLOW_ORDER: 'false' },
-        },
-      }
-      stores.object.mockImplementation(async (key) => ({
-        payload: key === LEGACY_HOLDINGS_KEY ? holdings : [],
-        meta,
-      }))
-      stores.close.mockImplementation(async (date) => ({
-        payload: date === snapshot.date ? snapshot : null,
-        meta,
-      }))
-      const res = makeRes()
-      await handler({ method: 'GET', query: {}, headers: {} }, res)
-      expect(res.statusCode).toBe(200)
-      expect(res.payload).not.toContain('Infinity')
-      expect(res.payload).toContain('（' + htmlPct + '）')
-      const doc = new JSDOM(res.payload).window.document
+      const { html, doc, text } = await weeklyReports(1, cost, close)
+      expect(html).toContain('（' + htmlPct + '）')
       expect(doc.querySelector('table td:last-child')?.textContent).toBe(htmlPct)
-
-      const pdf = buildWeeklyPdfDataFromViewModel({
-        closePrice: { state: 'certified', snapshot },
-        holdingValuationNeed: 'needed',
-        valuation: valueHoldingsFromCloseSnapshot(holdings, snapshot),
-        watchlistRows: [],
-        newsEvents: [],
-      })
-      const text = JSON.stringify(pdf.content)
-      expect(text).not.toContain('Infinity')
       expect(text).toContain('未實現報酬率 ' + pdfPct)
       expect(text).toContain('未實現報酬率' + pdfPct)
-      if (cost === 11.5) expect(text).toContain('未實現損益-1 |')
+      if (cost === 11.5) {
+        expect(doc.querySelector('table td:nth-child(7)')?.textContent).toBe('-1')
+        expect(text).toContain('未實現損益-1 |')
+        expect(text).toContain('未實現損益：-1｜')
+        expect(text).toContain('"未實現損益 -1"')
+      }
     }
   )
 

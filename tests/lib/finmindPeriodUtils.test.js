@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import { mapFinMindToFundamentals } from '../../src/lib/dataAdapters/finmindFundamentalsMapper.js'
 import { normalizeFinancialStatementRows } from '../../src/lib/finmindPeriodUtils.js'
+import { classifyStock } from '../../src/lib/stockClassifier.js'
 
 function monthlyRevenueRows(startMonth, endMonth) {
   return Array.from({ length: endMonth - startMonth + 1 }, (_, index) => ({
@@ -327,16 +328,47 @@ describe('normalizeFinancialStatementRows cumulative decumulation', () => {
       })
     })
 
-    it('does not treat missing prior quarters as 0 in YTD or H2 cumulative checks', () => {
-      // Only Q4 has all 3 months (300k); Q3 is missing. Reported Q4 revenue is 300k (standalone),
-      // while another row with reported=300k must NOT accidentally match H2=0+300k.
+    it('returns null grossMargin and derived operatingMargin when prior quarter is incomplete so current quarter period is mismatched', () => {
+      // Q3 only has 2 months (Jul, Aug; Sep missing) while Q4 has all 3 months (Oct-Dec = 300k).
+      // Reported Q4 statement is H2 cumulative (Revenue=600k, GrossProfit=240k, OperatingIncome=150k).
+      // Because Q3 is incomplete, H2 cannot be verified -> statementPeriodMode='reported-unverified'
+      // with revenue-period-mismatch. Standalone monthly revenue sum stays 300k, but grossMargin
+      // and derived operatingMargin MUST be null (cannot divide cumulative profit by 1Q revenue).
+      const revenueRows = [
+        { revenueYear: 2025, revenueMonth: 7, revenue: 100_000 },
+        { revenueYear: 2025, revenueMonth: 8, revenue: 100_000 },
+        ...monthlyRevenueRows(10, 12),
+      ]
       const rows = normalizeFinancialStatementRows(
-        [{ date: '2025-12-31', Revenue: 600_000, GrossProfit: 200_000, EPS: 6 }],
-        monthlyRevenueRows(10, 12)
+        [
+          {
+            date: '2025-12-31',
+            Revenue: 600_000,
+            GrossProfit: 240_000,
+            OperatingIncome: 150_000,
+            EPS: 6,
+          },
+        ],
+        revenueRows
       )
       const q4 = findQuarter(rows, '2025Q4')
       expect(q4.monthlyRevenueQuarterSum).toBe(300_000)
+      expect(q4.Revenue).toBe(300_000)
       expect(q4.statementPeriodMode).toBe('reported-unverified')
+      expect(q4.statementWarnings.some((w) => w.startsWith('revenue-period-mismatch:'))).toBe(true)
+
+      const mapped = mapFinMindToFundamentals(
+        { financials: rows, revenue: revenueRows },
+        { code: '2330', now: new Date('2026-12-24T07:00:00.000Z') }
+      )
+      expect(mapped?.entry.grossMargin).toBeNull()
+
+      const classified = classifyStock({
+        code: '2330',
+        name: '台積電',
+        finmind: { financials: rows },
+      })
+      expect(classified?.leaderDimensions?.profit?.operatingMargin).toBeNull()
     })
   })
 })

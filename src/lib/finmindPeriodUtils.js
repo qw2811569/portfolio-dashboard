@@ -231,6 +231,17 @@ function deriveStandaloneMetricValue({
   return rawValue
 }
 
+export function hasMismatchedStatementRevenuePeriod(row) {
+  if (!row || typeof row !== 'object') return false
+  return (
+    row.statementPeriodMode === 'reported-unverified' &&
+    Array.isArray(row.statementWarnings) &&
+    row.statementWarnings.some((warning) =>
+      String(warning || '').startsWith('revenue-period-mismatch:')
+    )
+  )
+}
+
 export function isUntrustedQuarterRevenueRow(row) {
   if (!row || typeof row !== 'object') return false
   if (row.monthlyRevenueIncomplete === true) return true
@@ -240,14 +251,7 @@ export function isUntrustedQuarterRevenueRow(row) {
     )
     if (uniqueValid.size > 0 && uniqueValid.size < 3) return true
   }
-  if (
-    !Array.isArray(row.monthlyRevenueMonths) &&
-    row.statementPeriodMode === 'reported-unverified' &&
-    Array.isArray(row.statementWarnings) &&
-    row.statementWarnings.some((warning) =>
-      String(warning || '').startsWith('revenue-period-mismatch:')
-    )
-  ) {
+  if (!Array.isArray(row.monthlyRevenueMonths) && hasMismatchedStatementRevenuePeriod(row)) {
     const monthlySum = parseFormattedNumber(row.monthlyRevenueQuarterSum)
     const revenue = parseFormattedNumber(row.Revenue)
     if (monthlySum != null && revenue != null && revenue === monthlySum) {

@@ -19,7 +19,7 @@ import { mkdir, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { isMainModule } from './lib/is-main-module.mjs'
 
-import { computeStartDateForTrailingWindow, todayTaipeiIso } from '../api/_lib/chips/build-record.js'
+import { computeChipsWindowStartDate, todayTaipeiIso } from '../api/_lib/chips/build-record.js'
 import { MARKET_CLOSED_DAY_REASON, provenClosedMarketStatus } from '../api/_lib/chips/market-closed-day.js'
 import { deriveFinmindChipMetrics } from '../api/_lib/chips/finmind-cross-source.js'
 import { queryFinMindDataset } from '../api/_lib/finmind-governor.js'
@@ -42,11 +42,10 @@ const GATE_JOB = 'chips-correctness-gate'
 const COLLECT_JOB = 'collect-chips'
 const ARTIFACT_DIR = path.join(process.cwd(), '.tmp', 'chips-correctness')
 // Cross-source reconcile knobs. The FinMind fetch window MUST match the snapshot
-// producer's (`collect-chips` uses computeStartDateForTrailingWindow(date, 9)) so
-// the FinMind 5-trading-day aggregation pairs the SAME dates the TWSE record drew
+// producer's (`collect-chips` uses computeChipsWindowStartDate(date)) so the
+// FinMind 5-trading-day aggregation pairs the SAME dates the TWSE record drew
 // from. Batch + pause + sub-budget mirror collect-chips so a slow upstream can't
 // run the gate cron past its window.
-const RECONCILE_WINDOW_CALENDAR_DAYS = 9
 const FINMIND_BATCH_SIZE = 3
 const FINMIND_PAUSE_MS = 250
 const FINMIND_BUDGET_MS = 120_000
@@ -177,7 +176,7 @@ export async function buildFinmindReconcileInput(today, options) {
     const rec = holdings[code]
     return Number.isFinite(rec?.inst) || Number.isFinite(rec?.margin)
   })
-  const windowStart = computeStartDateForTrailingWindow(options.targetDate, RECONCILE_WINDOW_CALENDAR_DAYS)
+  const windowStart = computeChipsWindowStartDate(options.targetDate)
   const windowEnd = options.targetDate
 
   /** @type {Record<string, { inst: number|null, margin: number|null }>} */

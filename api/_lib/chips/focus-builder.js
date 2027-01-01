@@ -10,7 +10,7 @@
  * pp) or daily institutional cumulative (張) — never spliced into one line.
  */
 
-import { divergenceScore, normalizeWalk } from './divergence.js'
+import { FOCUS_DIVERGENCE_MIN_POINTS, divergenceScore, normalizeWalk } from './divergence.js'
 import { assertFocusCardSchema } from './focus-series.js'
 
 /** Min divergence to ship a card — below this it's a weak signal, show 0 not a misleading 3 (Qwen R30). */
@@ -132,7 +132,7 @@ function classify(priceNetSign, chipsNetSign) {
  * @returns {{ card: object|null, judged: boolean }}
  */
 export function evaluateFocusHolding(input, opts = {}) {
-  const minPoints = opts.minPoints ?? 6
+  const minPoints = opts.minPoints ?? FOCUS_DIVERGENCE_MIN_POINTS
   const points = opts.points ?? 10
   const src = CHIP_SOURCES[input?.chipsSource ?? 'tdcc'] || CHIP_SOURCES.tdcc
   const unjudged = { card: null, judged: false }

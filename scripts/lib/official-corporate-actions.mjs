@@ -27,6 +27,7 @@
 
 import { round2, isValidCalendarDate } from './total-return-calc.mjs'
 import { normalizeStockCode } from '../../src/lib/dataAdapters/twseOfficialUtils.js'
+import { rocYmdToIso } from '../../src/lib/rocDate.js'
 
 /**
  * The official action families B2 tries to cover. `etfSplit` is registered but
@@ -190,10 +191,7 @@ export function parseOfficialPrice(value) {
 
 /** @param {string} yy @param {string} mm @param {string} dd */
 function rocToIso(yy, mm, dd) {
-  const y = Number(yy)
-  if (!Number.isFinite(y) || y < 1) return null // ROC year 0 does not exist
-  const iso = `${y + 1911}-${String(Number(mm)).padStart(2, '0')}-${String(Number(dd)).padStart(2, '0')}`
-  return isValidCalendarDate(iso) ? iso : null
+  return rocYmdToIso(yy, mm, dd)
 }
 
 /** @param {string} yy @param {string} mm @param {string} dd */

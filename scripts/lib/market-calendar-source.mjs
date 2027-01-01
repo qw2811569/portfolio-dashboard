@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { JSDOM } from 'jsdom'
 import { format } from 'prettier'
+import { rocYmdToIso } from '../../src/lib/rocDate.js'
 
 export const BEGIN = '// BEGIN GENERATED MARKET CALENDAR\n'
 export const END = '// END GENERATED MARKET CALENDAR\n'
@@ -120,7 +121,13 @@ function tpexRows(body, year) {
     )
     requireThat(matches.length === weekdays.length, 'TPEx weekday count drift')
     const keys = matches.map((m, i) => {
-      const key = iso(m[1] ? Number(m[1]) + 1911 : year, m[2], m[3])
+      const key = m[1]
+        ? (() => {
+            const resolved = rocYmdToIso(Number(m[1]), m[2], m[3])
+            requireThat(Boolean(resolved), `invalid official date ${m[1]}-${m[2]}-${m[3]}`)
+            return /** @type {string} */ (resolved)
+          })()
+        : iso(year, m[2], m[3])
       requireThat('日一二三四五六'[weekday(key)] === weekdays[i], `TPEx weekday mismatch ${key}`)
       // Annual2021 includes next year's Jan1. Validate it but never widen coverage.
       requireThat(

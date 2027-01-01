@@ -1699,19 +1699,46 @@ async function localHealth(root, now, outputDir, writeFiles) {
     const time = Date.parse(stamp)
     return Number.isFinite(time) && time <= now.getTime() && formatTaipeiDate(new Date(time)) >= date
   }
+  async function readDailySnapshotAttemptForDay(targetDay) {
+    try {
+      const marker = JSON.parse(
+        await readFile(path.join(root, getLastSuccessBlobKey('daily-snapshot')), 'utf8')
+      )
+      const attemptMs = Date.parse(String(marker?.lastAttemptAt || '').trim())
+      if (!Number.isFinite(attemptMs)) return null
+      if (formatTaipeiDate(new Date(attemptMs)) !== targetDay) return null
+      return {
+        status: String(marker?.lastAttemptStatus || '').trim(),
+        reason:
+          typeof marker?.reason === 'string' && marker.reason.trim() ? marker.reason.trim() : null,
+      }
+    } catch {
+      return null
+    }
+  }
   for (const [id, key, validate] of expected) {
     let ok = false
     let label = id
     const details = { market, yesterday }
+    const dayAttempt = id === 'daily-snapshot' ? await readDailySnapshotAttemptForDay(yesterday) : null
     try {
       const value = JSON.parse(await readFile(path.join(root, key), 'utf8'))
       if (id === 'daily-snapshot') {
         const outcome = evaluateDailySnapshotManifest(value, yesterday)
-        ok = outcome.ok
-        if (!ok && outcome.reason) {
-          label = `${id} (${outcome.reason})`
-          details.reason = outcome.reason
-          details.reasons = outcome.reasons
+        if (!outcome.ok) {
+          ok = false
+          if (outcome.reason) {
+            label = `${id} (${outcome.reason})`
+            details.reason = outcome.reason
+            details.reasons = outcome.reasons
+          }
+        } else if (dayAttempt?.status === 'failed') {
+          ok = false
+          const failReason = dayAttempt.reason || 'last_attempt_failed'
+          label = `${id} (${failReason})`
+          details.reason = failReason
+        } else {
+          ok = true
         }
       } else if (id === 'daily-analysis') {
         const validRows = (Array.isArray(value.reports) ? value.reports : []).filter(
@@ -1742,17 +1769,10 @@ async function localHealth(root, now, outputDir, writeFiles) {
     } catch {
       // Missing or unreadable is a failed check. Never copy private payloads to reports.
       if (id === 'daily-snapshot') {
-        let missingReason = 'manifest_missing'
-        try {
-          const marker = JSON.parse(
-            await readFile(path.join(root, getLastSuccessBlobKey('daily-snapshot')), 'utf8')
-          )
-          if (marker?.lastAttemptStatus === 'failed' && typeof marker?.reason === 'string' && marker.reason.trim()) {
-            missingReason = marker.reason.trim()
-          }
-        } catch {
-          // Keep manifest_missing when marker is also absent or unreadable.
-        }
+        const missingReason =
+          dayAttempt?.status === 'failed' && dayAttempt.reason
+            ? dayAttempt.reason
+            : 'manifest_missing'
         label = `${id} (${missingReason})`
         details.reason = missingReason
       }

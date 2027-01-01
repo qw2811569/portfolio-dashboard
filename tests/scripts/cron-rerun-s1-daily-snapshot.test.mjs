@@ -356,4 +356,99 @@ describe('PD-101 S1: daily-snapshot real run-cron crash/rerun & source-failure h
       status: 'pass',
     })
   }, 30_000)
+
+  it('SIGKILL after manifest write then rerun with benchmark failure makes server-health fail with reason, and ignores other-day failure markers', async () => {
+    const nextMorning = new Date('2026-12-31T08:00:00+08:00')
+
+    // Discover the exact write count where daily-manifest is committed.
+    const probe = createSeededRoot()
+    const writeLogFile = path.join(probe.base, 'writes.jsonl')
+    expect(
+      (
+        await runCronChild({
+          job: 'daily-snapshot',
+          dataRoot: probe.dataRoot,
+          nowIso: FIXED_NOW_RUN1,
+          writeLogFile,
+        })
+      ).code
+    ).toBe(0)
+    const manifestWrite = readWriteLog(writeLogFile).find(
+      (entry) => entry.rel === `snapshot/daily-manifest/${FIXED_DAY}.json`
+    )
+    expect(manifestWrite).toBeTruthy()
+
+    // 1. SIGKILL right after daily-manifest is written (before cron-runs).
+    const scenario = createSeededRoot()
+    const killedRun = await runCronChild({
+      job: 'daily-snapshot',
+      dataRoot: scenario.dataRoot,
+      nowIso: FIXED_NOW_RUN1,
+      killAfterWrite: manifestWrite.writeCount,
+    })
+    expect(killedRun.signal).toBe('SIGKILL')
+    expect(killedRun.killInfo?.rel).toBe(`snapshot/daily-manifest/${FIXED_DAY}.json`)
+    expect(existsSync(path.join(scenario.dataRoot, `snapshot/daily-manifest/${FIXED_DAY}.json`))).toBe(true)
+
+    // 2. Same-day rerun fails benchmark: prior complete manifest stays on disk, latest marker is failed for 2026-12-30.
+    const rerunFail = await runCronChild({
+      job: 'daily-snapshot',
+      dataRoot: scenario.dataRoot,
+      nowIso: FIXED_NOW_RUN2,
+      env: { TEST_BENCHMARK_MODE: 'fail' },
+    })
+    expect(rerunFail.code).toBe(3)
+
+    const redHealth = await runServerHealthReport({
+      localRoot: scenario.dataRoot,
+      now: nextMorning,
+      writeFiles: false,
+    })
+    const redCheck = redHealth.report.checks.find((item) => item.id === 'daily-snapshot')
+    expect(redCheck).toMatchObject({
+      id: 'daily-snapshot',
+      status: 'fail',
+      details: expect.objectContaining({ reason: 'benchmark_adjusted_unavailable' }),
+    })
+    expect(redCheck.label).toContain('benchmark_adjusted_unavailable')
+
+    // 3. Same-day rerun succeeds -> server-health turns green.
+    const rerunOk = await runCronChild({
+      job: 'daily-snapshot',
+      dataRoot: scenario.dataRoot,
+      nowIso: '2026-12-30T22:17:00+08:00',
+      env: { TEST_BENCHMARK_MODE: 'ok' },
+    })
+    expect(rerunOk.code).toBe(0)
+
+    const greenHealth = await runServerHealthReport({
+      localRoot: scenario.dataRoot,
+      now: nextMorning,
+      writeFiles: false,
+    })
+    const greenCheck = greenHealth.report.checks.find((item) => item.id === 'daily-snapshot')
+    expect(greenCheck).toMatchObject({ id: 'daily-snapshot', status: 'pass' })
+
+    // 4. A failed marker from a DIFFERENT Taipei day must never bleed into yesterday's check.
+    const otherDayScenario = createSeededRoot()
+    writeJsonInRoot(otherDayScenario.dataRoot, 'last-success-daily-snapshot.json', {
+      job: 'daily-snapshot',
+      lastSuccessAt: null,
+      lastAttemptAt: '2026-12-29T22:15:00+08:00',
+      lastAttemptStatus: 'failed',
+      reason: 'benchmark_adjusted_unavailable',
+    })
+    const otherDayHealth = await runServerHealthReport({
+      localRoot: otherDayScenario.dataRoot,
+      now: nextMorning,
+      writeFiles: false,
+    })
+    const otherDayCheck = otherDayHealth.report.checks.find((item) => item.id === 'daily-snapshot')
+    expect(otherDayCheck).toMatchObject({
+      id: 'daily-snapshot',
+      status: 'fail',
+      details: expect.objectContaining({ reason: 'manifest_missing' }),
+    })
+    expect(otherDayCheck.label).not.toContain('benchmark_adjusted_unavailable')
+  }, 30_000)
 })

@@ -1003,6 +1003,18 @@
   },
   {
     "file": "src/lib/tradeApply.js",
+    "expression": "parseFormattedNumber(next?.qty) ?? 0",
+    "count": 1,
+    "reason": "真的就是 0：有交易時 after 必經 applyTradeEntryToHoldings → normalizeHoldings（src/lib/holdings.js:218-221）轉成純數字 qty，賣光刪除時 next 為 null 代表真的 0 股；若是 invalid-qty 列則 applyTradeEntryToHoldings（holdings.js:346,377）不改動使 prevQty 與 nextQty 同為 0 而在 tradeApply.js:618 跳過且已有「存的股數讀不到」警告。"
+  },
+  {
+    "file": "src/lib/tradeApply.js",
+    "expression": "parseFormattedNumber(prev?.qty) ?? 0",
+    "count": 1,
+    "reason": "畫面已經會講：〔src/lib/tradeApply.js｜message: `${label} 存的股數讀不到，這筆先記不了。把這筆勾掉，其他筆可以照記。`,〕 previewTradeApply 已改用 parseFormattedNumber 讀取含千分位逗號的既有股數，並於同段先以 isInvalidQtyLike(prev) || isInvalidQtyLike(next) 跳過無法判讀股數的異常列（且 detectTradeApplyWarnings 已阻擋並顯示「存的股數讀不到，這筆先記不了」），?? 0 僅對應尚未持有的新買標的或舊清倉列 0 股。"
+  },
+  {
+    "file": "src/lib/tradeApply.js",
     "expression": "parseFormattedNumber(trade?.fee) ?? 0",
     "count": 1,
     "reason": "畫面已經會講：〔src/components/trade/TradeWizardStep3Preview.jsx｜手續費、交易稅沒填，均價沒算進去〕 previewTradeApply 計算 exactBook 均價算法不變（未填先不算），同時透過 isBuyTradeMissingFee／missingBuyFeeCount 在 TradeWizardStep3Preview.jsx 明確顯示「手續費、交易稅沒填，均價沒算進去」／「手續費沒填，均價沒算進去」，填了（含填 0）不印。"
@@ -1027,9 +1039,9 @@
   },
   {
     "file": "src/lib/tradeApply.js",
-    "expression": "qty <= 0 ? 0 : toNullableNumber(row?.value)",
+    "expression": "qty <= 0 ? 0 : parseFormattedNumber(row?.value)",
     "count": 1,
-    "reason": "真的就是 0：sideValue（tradeApply.js:637）在 qty <= 0（新買標的交易前或全數賣清交易後的 0 股空部位）回傳真實市值 0；持倉 qty > 0 但缺市值時回傳 null，由 TradeWizardStep3Preview.jsx:23,27 顯示「市值 —」（上游 prev.qty 逗號字串解析問題已獨立列於 L630）。"
+    "reason": "真的就是 0：sideValue（tradeApply.js）在 qty <= 0（新買標的交易前或全數賣清交易後的 0 股空部位）回傳真實市值 0；持倉 qty > 0 但缺市值時回傳 null，由 TradeWizardStep3Preview.jsx 顯示「市值 —」。"
   },
   {
     "file": "src/lib/tradeApply.js",
@@ -1042,18 +1054,6 @@
     "expression": "toNullableNumber(later?.qty) ?? 0",
     "count": 1,
     "reason": "畫面已經會講：〔src/components/trade/TradeWizardStep2Parse.jsx｜if (missing.length > 0) return `讀不出${missing.join('和')}，請補上。沒補的話這筆不會套用。`〕 laterSameDayBuys 來自已過 normalizeTrades（tradeApply.js:115,121 強制正整數 qty）的 normalizedTrades；缺股數或格式錯列在 Step 2 即由 TradeWizardStep2Parse.jsx:42-50,328-332 明確顯示「讀不出股數，請補上。沒補的話這筆不會套用。」並濾除，抵達 L344 時 ?? 0 不可達。"
-  },
-  {
-    "file": "src/lib/tradeApply.js",
-    "expression": "toNullableNumber(next?.qty) ?? 0",
-    "count": 1,
-    "reason": "真的就是 0：有交易時 after 必經 applyTradeEntryToHoldings → normalizeHoldings（src/lib/holdings.js:218-221）轉成純數字 qty，賣光刪除時 next 為 null 代表真的 0 股；若是 invalid-qty 列則 applyTradeEntryToHoldings（holdings.js:346,377）不改動使 prevQty 與 nextQty 同為 0 而在 tradeApply.js:618 跳過且已有「存的股數讀不到」警告。"
-  },
-  {
-    "file": "src/lib/tradeApply.js",
-    "expression": "toNullableNumber(prev?.qty) ?? 0",
-    "count": 1,
-    "reason": "會印錯：經 AppPanels → TradePanel → TradeWizard → previewTradeApply（src/lib/tradeApply.js:630）讀取原始 before 持倉時用 toNullableNumber 而非 parseFormattedNumber，若 prev.qty 為帶逗號字串（如 1,080）會被轉成 0（連帶第 637 行 sideValue 變 0），而 after 經 normalizeHoldings 轉成數字 1080，導致 TradeWizardStep3Preview.jsx 錯印「前：0 股 / 市值 0」並錯標「新標的」。"
   },
   {
     "file": "src/lib/tradeApply.js",

@@ -639,19 +639,15 @@ export function previewTradeApply({
       .map((code) => {
         const prev = beforeByCode.get(code) || null
         const next = afterByCode.get(code) || null
-        // Audit Phase 3A R3 (Codex R2 P1) — corrupted holdings with
-        // `qty: true` / `value: true` previously showed `beforeQty: 1`
-        // / `beforeValue: 1` in trade preview via `Number(true) === 1`.
-        // Strict coercion now collapses boolean / null / 'N/A' to 0
-        // so preview reflects honest "missing data" not fake "1 share".
-        const prevQty = toNullableNumber(prev?.qty) ?? 0
-        const nextQty = toNullableNumber(next?.qty) ?? 0
+        if (isInvalidQtyLike(prev) || isInvalidQtyLike(next)) return null
+        const prevQty = parseFormattedNumber(prev?.qty) ?? 0
+        const nextQty = parseFormattedNumber(next?.qty) ?? 0
         // ROOT-A: distinguish an EMPTY/absent side (qty<=0 → genuinely $0) from a HELD position whose
         // price is unresolvable (qty>0 && value missing → null → preview card shows 「市值 —」). Keying off
         // value alone conflated them, so a brand-new buy's before side and a sold-out after side (both
-        // qty 0) showed 「市值 —」 instead of the correct 「市值 0」 (Codex R2 P1). A corrupt qty (`true`)
-        // collapses to 0 → empty side → $0, preserving the Audit-Phase-3A intent (no fake "1 share").
-        const sideValue = (row, qty) => (qty <= 0 ? 0 : toNullableNumber(row?.value))
+        // qty 0) showed 「市值 —」 instead of the correct 「市值 0」 (Codex R2 P1). Invalid qty rows are
+        // already blocked by detectTradeApplyWarnings and skipped above.
+        const sideValue = (row, qty) => (qty <= 0 ? 0 : parseFormattedNumber(row?.value))
         const prevValue = sideValue(prev, prevQty)
         const nextValue = sideValue(next, nextQty)
         const beforeValue = prevValue == null ? null : Math.round(prevValue)

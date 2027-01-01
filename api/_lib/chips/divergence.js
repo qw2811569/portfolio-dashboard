@@ -139,6 +139,9 @@ function netSign(xs) {
   return d > 0 ? 1 : d < 0 ? -1 : 0
 }
 
+/** Canonical minimum aligned trading-day points required to score focus divergence. */
+export const FOCUS_DIVERGENCE_MIN_POINTS = 6
+
 /**
  * Divergence score in [0, 1] for one holding's aligned price + chips series.
  * Higher = price and chips disagree more. Returns null when either series is
@@ -148,7 +151,7 @@ function netSign(xs) {
  * @param {{ price: number[], chips: number[], minPoints?: number }} input
  * @returns {{ score: number, spearman: number, signMismatch: number, terminalGap: number, priceNetSign: number, chipsNetSign: number } | null}
  */
-export function divergenceScore({ price, chips, minPoints = 6 }) {
+export function divergenceScore({ price, chips, minPoints = FOCUS_DIVERGENCE_MIN_POINTS }) {
   const pFull = cleanSeries(price)
   const cFull = cleanSeries(chips)
   const n = Math.min(pFull.length, cFull.length)

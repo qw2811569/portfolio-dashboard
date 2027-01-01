@@ -23,6 +23,7 @@ import {
 } from '../../lib/chipsProvenance.js'
 
 import { classifyChipRecordGap } from '../../lib/chipsSourceResult.js'
+import { parseFormattedNumber } from '../../lib/numericUtils.js'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
 
 const CHIPS_FLOW_MOCK_LABEL = '示意資料 · 市場級資金流串接中'
@@ -156,8 +157,8 @@ function normalizeSectorFlowTier(value) {
  * @returns {number | null}
  */
 function finiteCount(value) {
-  const n = Number(value)
-  return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : null
+  const n = parseFormattedNumber(value)
+  return n != null && n >= 0 ? Math.trunc(n) : null
 }
 
 /**

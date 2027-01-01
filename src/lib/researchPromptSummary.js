@@ -4,6 +4,8 @@ import { summarizeFixedMarketNote } from './fixedMarketNote.js'
 import { readReportTodayPnl } from './dailyPnlAggregate.js'
 import { parseFormattedNumber } from './numericUtils.js'
 
+export const UNKNOWN_RESEARCH_PNL_LABEL = '損益未知'
+
 /**
  * @param {unknown} value
  * @returns {string}
@@ -24,7 +26,7 @@ export function formatResearchPredictionDirection(value) {
  */
 export function formatResearchHistoryPnl(value) {
   const pnl = parseFormattedNumber(value)
-  if (pnl == null) return '損益未知'
+  if (pnl == null) return UNKNOWN_RESEARCH_PNL_LABEL
   return `損益${pnl >= 0 ? '+' : ''}${pnl}`
 }
 

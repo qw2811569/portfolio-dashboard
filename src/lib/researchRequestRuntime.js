@@ -7,31 +7,29 @@ function normalizeResearchStock(stock) {
   if (!code) return null
 
   const invalidQty = isInvalidQtyLike(stock)
-  const price = parseFormattedNumber(stock.price) ?? 0
-  const parsedQty = invalidQty ? null : parseFormattedNumber(stock.qty)
-  const qty = invalidQty ? null : (parsedQty ?? 0)
+  const price = parseFormattedNumber(stock.price)
+  const qty = invalidQty ? null : parseFormattedNumber(stock.qty)
   // ROOT (missing-price boundary · X4 P1): a held position with no resolvable price gets null
   // value/pnl/pct in the research request body — not Number(null)||0 = a fake 0 / +0% to the AI.
   const missing = !invalidQty && isMissingPriceLike({ price, qty })
   const cost = parseFormattedNumber(stock.cost)
   const missingCost = !invalidQty && !missing && isMissingCostLike({ price, qty, cost })
   const parsedValue = parseFormattedNumber(stock.value)
-  const pricedValue = parsedValue || (qty != null ? price * qty : 0) || 0
+  const pricedValue =
+    parsedValue != null ? parsedValue : price != null && qty != null ? price * qty : null
 
   return {
     code,
     name: String(stock.name || stock.label || code).trim(),
     price,
-    cost: invalidQty ? cost : qty > 0 ? cost : (cost ?? 0),
+    cost,
     qty,
-    value: invalidQty || missing ? null : pricedValue,
-    pnl: invalidQty || missing || missingCost ? null : (parseFormattedNumber(stock.pnl) ?? 0),
+    value:
+      invalidQty || (missing && !(parsedValue != null && parsedValue > 0)) ? null : pricedValue,
+    pnl: invalidQty || missing || missingCost ? null : parseFormattedNumber(stock.pnl),
     // SWEEP-44: a zero-cost holding arrives with pct=null (undefined return). Preserve an explicit
     // null; a genuine numeric pct still normalizes.
-    pct:
-      invalidQty || missing || missingCost || stock.pct == null
-        ? null
-        : (parseFormattedNumber(stock.pct) ?? 0),
+    pct: invalidQty || missing || missingCost ? null : parseFormattedNumber(stock.pct),
     type: String(stock.type || '股票').trim() || '股票',
   }
 }

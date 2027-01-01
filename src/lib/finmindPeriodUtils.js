@@ -1,6 +1,6 @@
 // @ts-check
 
-import { toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
 
 function padQuarter(quarter) {
   return Number.isFinite(quarter) ? String(quarter) : ''
@@ -25,34 +25,71 @@ function parseQuarterId(quarterId) {
 }
 
 function revenueYear(row) {
-  return toNullableNumber(row?.revenueYear ?? row?.revenue_year)
+  return parseFormattedNumber(row?.revenueYear ?? row?.revenue_year)
 }
 
 function revenueMonth(row) {
-  return toNullableNumber(row?.revenueMonth ?? row?.revenue_month)
+  return parseFormattedNumber(row?.revenueMonth ?? row?.revenue_month)
 }
 
 function approximatelyEqual(left, right, toleranceRatio = 0.03, minimumTolerance = 1_000) {
-  const a = toNullableNumber(left)
-  const b = toNullableNumber(right)
+  const a = parseFormattedNumber(left)
+  const b = parseFormattedNumber(right)
   if (a == null || b == null) return false
   const tolerance = Math.max(Math.abs(b) * toleranceRatio, minimumTolerance)
   return Math.abs(a - b) <= tolerance
 }
 
 function buildQuarterRevenueMaps(revenueRows = []) {
-  const quarterSums = new Map()
+  const quarterMonthMaps = new Map()
+  const observedQuarters = new Set()
+  let anyValidRevenueRows = false
   const rows = Array.isArray(revenueRows) ? revenueRows : []
 
   for (const row of rows) {
     const year = revenueYear(row)
     const month = revenueMonth(row)
-    const revenue = toNullableNumber(row?.revenue)
-    if (!Number.isFinite(year) || !Number.isFinite(month) || revenue == null) continue
+    if (
+      year == null ||
+      !Number.isInteger(year) ||
+      month == null ||
+      !Number.isInteger(month) ||
+      month < 1 ||
+      month > 12
+    ) {
+      continue
+    }
 
     const quarter = Math.ceil(month / 3)
     const quarterKey = `${year}Q${quarter}`
-    quarterSums.set(quarterKey, (quarterSums.get(quarterKey) || 0) + revenue)
+    observedQuarters.add(quarterKey)
+
+    const revenue = parseFormattedNumber(row?.revenue)
+    if (revenue == null) continue
+
+    anyValidRevenueRows = true
+    let monthMap = quarterMonthMaps.get(quarterKey)
+    if (!monthMap) {
+      monthMap = new Map()
+      quarterMonthMaps.set(quarterKey, monthMap)
+    }
+    monthMap.set(month, revenue)
+  }
+
+  const quarterSums = new Map()
+  const quarterPresentMonths = new Map()
+  for (const [quarterKey, monthMap] of quarterMonthMaps.entries()) {
+    const parsed = parseQuarterId(quarterKey)
+    if (!parsed) continue
+    const presentMonths = [...monthMap.keys()].sort((a, b) => a - b)
+    quarterPresentMonths.set(quarterKey, presentMonths)
+    const firstMonth = (parsed.quarter - 1) * 3 + 1
+    if (monthMap.has(firstMonth) && monthMap.has(firstMonth + 1) && monthMap.has(firstMonth + 2)) {
+      quarterSums.set(
+        quarterKey,
+        monthMap.get(firstMonth) + monthMap.get(firstMonth + 1) + monthMap.get(firstMonth + 2)
+      )
+    }
   }
 
   const ytdSums = new Map()
@@ -61,17 +98,35 @@ function buildQuarterRevenueMaps(revenueRows = []) {
     const parsed = parseQuarterId(quarterKey)
     if (!parsed) continue
     let ytd = 0
+    let ytdComplete = true
     for (let q = 1; q <= parsed.quarter; q += 1) {
-      ytd += quarterSums.get(`${parsed.year}Q${q}`) || 0
+      const qRev = quarterSums.get(`${parsed.year}Q${q}`)
+      if (qRev == null) {
+        ytdComplete = false
+        break
+      }
+      ytd += qRev
     }
-    ytdSums.set(quarterKey, ytd)
+    if (ytdComplete) {
+      ytdSums.set(quarterKey, ytd)
+    }
 
     if (parsed.quarter === 4) {
-      h2Sums.set(quarterKey, (quarterSums.get(`${parsed.year}Q3`) || 0) + quarterRevenue)
+      const q3Rev = quarterSums.get(`${parsed.year}Q3`)
+      if (q3Rev != null) {
+        h2Sums.set(quarterKey, q3Rev + quarterRevenue)
+      }
     }
   }
 
-  return { quarterSums, ytdSums, h2Sums }
+  return {
+    quarterSums,
+    ytdSums,
+    h2Sums,
+    quarterPresentMonths,
+    observedQuarters,
+    anyValidRevenueRows,
+  }
 }
 
 function sumPriorStandaloneMetrics(standaloneRowsByQuarter, year, quarter, metric) {
@@ -114,8 +169,10 @@ function deriveStandaloneMetricValue({
 
   if (statementPeriodMode === 'standalone-monthly-verified' || metric === 'Revenue') {
     if (metric === 'Revenue') {
-      const normalizedRevenue = toNullableNumber(normalized.monthlyRevenueQuarterSum)
-      return normalizedRevenue != null ? normalizedRevenue : rawValue
+      const normalizedRevenue = parseFormattedNumber(normalized.monthlyRevenueQuarterSum)
+      if (normalizedRevenue != null) return normalizedRevenue
+      if (normalized.monthlyRevenueIncomplete) return null
+      return rawValue
     }
     return rawValue
   }
@@ -174,8 +231,54 @@ function deriveStandaloneMetricValue({
   return rawValue
 }
 
+export function hasMismatchedStatementRevenuePeriod(row) {
+  if (!row || typeof row !== 'object') return false
+  return (
+    row.statementPeriodMode === 'reported-unverified' &&
+    Array.isArray(row.statementWarnings) &&
+    row.statementWarnings.some((warning) =>
+      String(warning || '').startsWith('revenue-period-mismatch:')
+    )
+  )
+}
+
+export function isUntrustedQuarterRevenueRow(row) {
+  if (!row || typeof row !== 'object') return false
+  if (row.monthlyRevenueIncomplete === true) return true
+  if (Array.isArray(row.monthlyRevenueMonths)) {
+    const uniqueValid = new Set(
+      row.monthlyRevenueMonths.filter((m) => Number.isInteger(m) && m >= 1 && m <= 12)
+    )
+    if (uniqueValid.size > 0 && uniqueValid.size < 3) return true
+  }
+  if (!Array.isArray(row.monthlyRevenueMonths) && hasMismatchedStatementRevenuePeriod(row)) {
+    const monthlySum = parseFormattedNumber(row.monthlyRevenueQuarterSum)
+    const revenue = parseFormattedNumber(row.Revenue)
+    if (monthlySum != null && revenue != null && revenue === monthlySum) {
+      return true
+    }
+  }
+  return false
+}
+
+export function sanitizeFinancialStatementRow(row) {
+  if (!isUntrustedQuarterRevenueRow(row)) return row
+  return {
+    ...row,
+    monthlyRevenueQuarterSum: null,
+    Revenue: null,
+  }
+}
+
 export function normalizeFinancialStatementRows(statementRows = [], revenueRows = []) {
-  const { quarterSums, ytdSums, h2Sums } = buildQuarterRevenueMaps(revenueRows)
+  const {
+    quarterSums,
+    ytdSums,
+    h2Sums,
+    quarterPresentMonths,
+    observedQuarters,
+    anyValidRevenueRows,
+  } = buildQuarterRevenueMaps(revenueRows)
   const rowsAsc = [...(Array.isArray(statementRows) ? statementRows : [])]
     .filter((row) => row?.date)
     .sort((a, b) => String(a.date).localeCompare(String(b.date)))
@@ -187,7 +290,13 @@ export function normalizeFinancialStatementRows(statementRows = [], revenueRows 
     const quarterRevenue = quarterSums.get(quarterId) ?? null
     const ytdRevenue = ytdSums.get(quarterId) ?? null
     const h2Revenue = h2Sums.get(quarterId) ?? null
-    const reportedRevenue = toNullableNumber(row?.Revenue)
+    const reportedRevenue = parseFormattedNumber(row?.Revenue)
+    const presentMonths = quarterPresentMonths.get(quarterId) || []
+    const monthlyRevenueIncomplete =
+      quarterRevenue == null &&
+      (presentMonths.length > 0 ||
+        anyValidRevenueRows ||
+        (observedQuarters.has(quarterId) && reportedRevenue !== 0))
 
     let statementPeriodMode = 'reported-unverified'
     if (reportedRevenue != null && quarterRevenue != null) {
@@ -225,11 +334,13 @@ export function normalizeFinancialStatementRows(statementRows = [], revenueRows 
       quarter: quarterId,
       statementPeriodMode,
       monthlyRevenueQuarterSum: quarterRevenue,
-      statementWarnings: [],
+      monthlyRevenueMonths: presentMonths,
+      ...(monthlyRevenueIncomplete ? { monthlyRevenueIncomplete: true } : {}),
+      statementWarnings: monthlyRevenueIncomplete ? ['incomplete-monthly-revenue'] : [],
     }
 
     for (const metric of INCOME_STATEMENT_METRICS) {
-      const rawValue = toNullableNumber(row?.[metric])
+      const rawValue = parseFormattedNumber(row?.[metric])
       if (rawValue == null) continue
       normalized[`reported${metric}`] = rawValue
       normalized[metric] = deriveStandaloneMetricValue({

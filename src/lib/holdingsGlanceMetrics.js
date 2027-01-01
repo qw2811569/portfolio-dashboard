@@ -2,7 +2,7 @@
 import { getHoldingMarketValue, getHoldingReturnPct, getHoldingUnrealizedPnl } from './holdings.js'
 import { hasDayQuote, summarizeDayValuation } from './dayValuation.js'
 import { isMissingPriceLike } from './holdingDisplayMetrics.js'
-import { toNullableNumber, roundForSignedDisplay } from './numericUtils.js'
+import { parseFormattedNumber, toNullableNumber, roundForSignedDisplay } from './numericUtils.js'
 import { collectStopLossTriggered, isStopLossTriggered } from './stopLossState.js'
 
 export const HOLDINGS_GLANCE_METRIC_MODES = Object.freeze({
@@ -95,7 +95,7 @@ function expectsTodayPnl(holding = {}, dailyChange = null) {
 
 function pickNullableNumber(row, keys = []) {
   for (const key of keys) {
-    const candidate = toNullableNumber(row?.[key])
+    const candidate = parseFormattedNumber(row?.[key])
     if (candidate != null) return candidate
   }
   return null

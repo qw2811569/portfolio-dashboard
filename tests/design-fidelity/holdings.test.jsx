@@ -20,6 +20,7 @@ import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { IndustryNewsCard } from '../../src/components/holdings/IndustryNewsCard.jsx'
 import { HoldingsTable } from '../../src/components/holdings/HoldingsTable.jsx'
+import HoldingDetailPane from '../../src/components/holdings/HoldingDetailPane.jsx'
 import { C } from '../../src/theme.js'
 
 // jsdom normalizes #RRGGBB inline-style color to `rgb(r, g, b)`.
@@ -827,4 +828,98 @@ it('PD-8 R2 · root-page path: rebuilt dossier (finmind null) + the API serving 
   expect(row.querySelector('[data-testid="finmind-history-values"]').textContent).toContain(
     '本益比: 20.1'
   )
+})
+
+describe('Holdings · 契約 14 抽屜法人動向 5 日累計與不齊規則 (PD-92)', () => {
+  const drawerBase = {
+    code: '2330',
+    displayName: '台積電',
+    position: { code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950, value: 950000 },
+    freshness: {
+      targets: '2026-11-12',
+      fundamentals: '2026-11-12',
+      daily: '2026-11-12',
+      events: '2026-11-12',
+      statuses: { targets: 'fresh', fundamentals: 'fresh', daily: 'fresh', events: 'fresh' },
+    },
+    thesis: { text: '', pillars: [] },
+    recentDailyMentions: [],
+    relatedEvents: [],
+    shareholdingFlow: null,
+  }
+
+  it('5 complete trading days keep exact copy with as-of label', () => {
+    render(
+      <HoldingDetailPane
+        open
+        detail={{
+          ...drawerBase,
+          institutionalFlow: {
+            lastUpdated: '2026-11-12',
+            total5d: 1750,
+            series: [
+              { date: '2026-11-06', value: 20 },
+              { date: '2026-11-09', value: 260 },
+              { date: '2026-11-10', value: 500 },
+              { date: '2026-11-11', value: -180 },
+              { date: '2026-11-12', value: 1150 },
+            ],
+          },
+        }}
+        onClose={() => {}}
+      />
+    )
+    expect(screen.getByText('三大法人 5 日累計 +1,750 張')).toBeInTheDocument()
+    expect(screen.getByTestId('holding-drawer-flow-as-of')).toHaveTextContent('（截至 11/12）')
+  })
+
+  it('4 days present shows honest incomplete copy and keeps as-of label', () => {
+    render(
+      <HoldingDetailPane
+        open
+        detail={{
+          ...drawerBase,
+          institutionalFlow: {
+            lastUpdated: '2026-11-12',
+            total5d: null,
+            series: [
+              { date: '2026-11-09', value: 260 },
+              { date: '2026-11-10', value: 500 },
+              { date: '2026-11-11', value: -180 },
+              { date: '2026-11-12', value: 1150 },
+            ],
+          },
+        }}
+        onClose={() => {}}
+      />
+    )
+    expect(screen.getByText('近 5 個交易日只有 4 天資料，不算累計')).toBeInTheDocument()
+    expect(screen.getByTestId('holding-drawer-flow-as-of')).toHaveTextContent('（截至 11/12）')
+    expect(screen.queryByText(/三大法人 5 日累計/)).not.toBeInTheDocument()
+  })
+
+  it('5 bars without total5d never self-sums', () => {
+    render(
+      <HoldingDetailPane
+        open
+        detail={{
+          ...drawerBase,
+          institutionalFlow: {
+            lastUpdated: '2026-11-12',
+            series: [
+              { date: '2026-11-06', value: 20 },
+              { date: '2026-11-09', value: 260 },
+              { date: '2026-11-10', value: 500 },
+              { date: '2026-11-11', value: -180 },
+              { date: '2026-11-12', value: 1150 },
+            ],
+          },
+        }}
+        onClose={() => {}}
+      />
+    )
+    expect(screen.getByText('近 5 個交易日資料不齊，不算累計')).toBeInTheDocument()
+    expect(screen.getByTestId('holding-drawer-flow-as-of')).toHaveTextContent('（截至 11/12）')
+    expect(screen.queryByText(/三大法人 5 日累計/)).not.toBeInTheDocument()
+  })
 })

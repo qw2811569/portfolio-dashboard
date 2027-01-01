@@ -698,7 +698,7 @@ describe('lib/holdingDetailDossier', () => {
     ])
     expect(result.institutionalFlow).toMatchObject({
       lastUpdated: '2026-04-24',
-      total5d: 1780,
+      total5d: null,
       series: [
         { date: '2026-04-22', value: -270 },
         { date: '2026-04-23', value: 830 },
@@ -783,11 +783,11 @@ describe('lib/holdingDetailDossier', () => {
           position: { qty: 1000, cost: 900, price: 950 },
           finmind: {
             institutional: [
+              { date: '2026-05-04', foreign: 501, investment: 0, dealer: 0 },
               { date: '2026-05-05', foreign: 501, investment: 0, dealer: 0 },
               { date: '2026-05-06', foreign: 501, investment: 0, dealer: 0 },
               { date: '2026-05-07', foreign: 501, investment: 0, dealer: 0 },
               { date: '2026-05-08', foreign: 501, investment: 0, dealer: 0 },
-              { date: '2026-05-09', foreign: 501, investment: 0, dealer: 0 },
             ],
           },
         },
@@ -1253,5 +1253,143 @@ describe('lib/holdingDetailDossier', () => {
     expect(pbrBand?.lowerBound ?? null).toBeNull()
     expect(pbrBand?.midPoint ?? null).toBeNull()
     expect(pbrBand?.upperBound ?? null).toBeNull()
+  })
+})
+
+describe('PD-92 · buildInstitutionalFlow 5 trading-day completeness window', () => {
+  const ROWS_5 = [
+    { date: '2026-11-12', foreign: 1_000_000, investment: 200_000, dealer: -50_000 },
+    { date: '2026-11-11', foreign: -300_000, investment: 100_000, dealer: 20_000 },
+    { date: '2026-11-10', foreign: 500_000, investment: 0, dealer: 0 },
+    { date: '2026-11-09', foreign: 200_000, investment: 50_000, dealer: 10_000 },
+    { date: '2026-11-06', foreign: -100_000, investment: 150_000, dealer: -30_000 },
+  ]
+
+  function buildFlow(institutional) {
+    return buildHoldingDetailDossier({
+      code: '2330',
+      holdings: [{ code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950, type: '股票' }],
+      holdingDossiers: [
+        {
+          code: '2330',
+          name: '台積電',
+          position: { qty: 1000, cost: 900, price: 950 },
+          finmind: { institutional },
+        },
+      ],
+      dailyReports: [],
+      researchHistory: [],
+    }).institutionalFlow
+  }
+
+  it('matches pre-fix output exactly for 5 complete trading days (test 1)', () => {
+    expect(buildFlow(ROWS_5)).toMatchObject({
+      lastUpdated: '2026-11-12',
+      total5d: 1750,
+      windowDays: 5,
+      presentDays: 5,
+      missingDates: [],
+      series: [
+        { date: '2026-11-06', value: 20 },
+        { date: '2026-11-09', value: 260 },
+        { date: '2026-11-10', value: 500 },
+        { date: '2026-11-11', value: -180 },
+        { date: '2026-11-12', value: 1150 },
+      ],
+      foreignStreakDays: 1,
+      trustStreakDays: 2,
+      dealerStreakDays: -1,
+      lastBuyDate: '2026-11-12',
+    })
+  })
+
+  it('missing interior trading day sets total5d to null and never pulls day 6 (test 2)', () => {
+    const missing1106 = [
+      ...ROWS_5.slice(0, 4),
+      { date: '2026-11-05', foreign: 900_000, investment: 0, dealer: 0 },
+    ]
+    const flow = buildFlow(missing1106)
+    expect(flow.total5d).toBeNull()
+    expect(flow.windowDays).toBe(5)
+    expect(flow.presentDays).toBe(4)
+    expect(flow.missingDates).toEqual(['2026-11-06'])
+    expect(flow.series.map((row) => row.date)).toEqual([
+      '2026-11-09',
+      '2026-11-10',
+      '2026-11-11',
+      '2026-11-12',
+    ])
+  })
+
+  it('blank component without official total drops that day and nulls total5d (test 3)', () => {
+    const rows = ROWS_5.map((row, idx) => (idx === 2 ? { ...row, foreign: null } : row))
+    const flow = buildFlow(rows)
+    expect(flow.total5d).toBeNull()
+    expect(flow.presentDays).toBe(4)
+    expect(flow.missingDates).toEqual(['2026-11-10'])
+    expect(flow.series.map((row) => row.date)).not.toContain('2026-11-10')
+  })
+
+  it('blank component with official total still completes the day using total (test 4)', () => {
+    const rows = ROWS_5.map((row, idx) =>
+      idx === 2 ? { ...row, foreign: null, total: 500_000 } : row
+    )
+    const flow = buildFlow(rows)
+    expect(flow.total5d).toBe(1750)
+    expect(flow.presentDays).toBe(5)
+    expect(flow.missingDates).toEqual([])
+  })
+
+  it('cross-holiday and cross-year window excludes 2027-01-01 market closure (test 5)', () => {
+    const rows = [
+      { date: '2027-01-04', foreign: 100_000, investment: 0, dealer: 0 },
+      { date: '2026-12-31', foreign: 200_000, investment: 0, dealer: 0 },
+      { date: '2026-12-30', foreign: 300_000, investment: 0, dealer: 0 },
+      { date: '2026-12-29', foreign: 400_000, investment: 0, dealer: 0 },
+      { date: '2026-12-28', foreign: 500_000, investment: 0, dealer: 0 },
+    ]
+    const flow = buildFlow(rows)
+    expect(flow.total5d).toBe(1500)
+    expect(flow.presentDays).toBe(5)
+    expect(flow.missingDates).toEqual([])
+    expect(flow.series.map((row) => row.date)).toEqual([
+      '2026-12-28',
+      '2026-12-29',
+      '2026-12-30',
+      '2026-12-31',
+      '2027-01-04',
+    ])
+  })
+
+  it('new listing with only 3 trading days returns total5d null and 3 series entries (test 6)', () => {
+    const flow = buildFlow(ROWS_5.slice(0, 3))
+    expect(flow.total5d).toBeNull()
+    expect(flow.windowDays).toBe(5)
+    expect(flow.presentDays).toBe(3)
+    expect(flow.series).toHaveLength(3)
+    expect(flow.missingDates).toEqual(['2026-11-09', '2026-11-06'])
+  })
+
+  it('produces identical output regardless of input row order (test 7)', () => {
+    const ordered = buildFlow(ROWS_5)
+    const shuffled = buildFlow([ROWS_5[2], ROWS_5[4], ROWS_5[0], ROWS_5[3], ROWS_5[1]])
+    expect(shuffled.lastUpdated).toBe(ordered.lastUpdated)
+    expect(shuffled.total5d).toBe(ordered.total5d)
+    expect(shuffled.series).toEqual(ordered.series)
+    expect(shuffled.windowDays).toBe(ordered.windowDays)
+    expect(shuffled.presentDays).toBe(ordered.presentDays)
+    expect(shuffled.missingDates).toEqual(ordered.missingDates)
+  })
+
+  it('marks duplicate rows on the same date as unknown and nulls total5d', () => {
+    const rows = [
+      ...ROWS_5,
+      { date: '2026-11-10', foreign: 100_000, investment: 0, dealer: 0 },
+    ]
+    const flow = buildFlow(rows)
+    expect(flow.total5d).toBeNull()
+    expect(flow.presentDays).toBe(4)
+    expect(flow.missingDates).toEqual(['2026-11-10'])
+    expect(flow.series.map((row) => row.date)).not.toContain('2026-11-10')
   })
 })

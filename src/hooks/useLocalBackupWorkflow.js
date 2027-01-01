@@ -235,13 +235,15 @@ export function validateBackupImportPayload(payload, options = {}) {
   const importedPortfolioMeta = Array.isArray(normalizedStorage[PORTFOLIOS_KEY])
     ? normalizedStorage[PORTFOLIOS_KEY]
     : []
+  const marketQuotes = options?.marketQuotes ?? null
   const holdingsSuffix = `-${PORTFOLIO_ALIAS_TO_SUFFIX.holdings}`
   const holdingsEntries = Object.entries(normalizedStorage)
     .filter(([key]) => key.endsWith(holdingsSuffix))
     .map(([key, value]) => {
       if (
         !Array.isArray(value) ||
-        value.some((row) => !row || typeof row !== 'object' || Array.isArray(row))
+        value.some((row) => !row || typeof row !== 'object' || Array.isArray(row)) ||
+        (value.length > 0 && normalizeHoldings(value, marketQuotes).length === 0)
       ) {
         throw createTrustedPublicError(APP_ERROR_MESSAGES.backupInvalidShape)
       }
@@ -519,7 +521,7 @@ export function useLocalBackupWorkflow({
                 : null) || (activePortfolioId ? { id: activePortfolioId } : null)
             const aggregateOnly =
               resolveViewMode({ portfolio: activePortfolio }) === 'insider-compressed'
-            const validated = validateBackupImportPayload(parsed, { aggregateOnly })
+            const validated = validateBackupImportPayload(parsed, { aggregateOnly, marketQuotes })
             const plan = { ...validated.normalizedStorage }
             const importedPortfolios = buildPortfoliosFromStorage(plan)
             // Final normalization runs before review so the equality check sees the written value.

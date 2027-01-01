@@ -20,6 +20,7 @@ import {
   readNewsSourceQualityMode,
   shouldEnforceNewsSourceQuality,
 } from '../src/lib/newsSourceQuality.js'
+import { isoToRocYear } from '../src/lib/rocDate.js'
 
 const MOPS_FAILED_FALLBACK_REASON = 'mops-failed'
 const MOPS_EMPTY_FALLBACK_REASON = 'mops-empty'
@@ -385,7 +386,16 @@ async function loadFinMindAnnouncementFallback(codes = [], date = '', maintenanc
 }
 
 async function fetchMopsAnnouncementsHtml(date = '') {
-  const year = Number(date.slice(0, 4)) - 1911
+  const year = isoToRocYear(Number(date.slice(0, 4)))
+  if (year == null) {
+    throw createMopsFetchError(`Invalid MOPS announcement date: ${date}`, {
+      status: 400,
+      endpoint: MOPS_ANNOUNCEMENTS_ENDPOINT,
+      method: MOPS_FETCH_METHOD,
+      durationMs: 0,
+      timeoutMs: MOPS_FETCH_TIMEOUT_MS,
+    })
+  }
   const month = date.slice(4, 6)
   const day = date.slice(6, 8)
 

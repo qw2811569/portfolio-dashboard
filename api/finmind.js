@@ -62,6 +62,7 @@ import {
   getFinMindDatasetConfig,
 } from '../src/lib/dataAdapters/finmindDatasetRegistry.js'
 import { getInstrumentMarketKey } from '../src/lib/instrumentTypes.js'
+import { rocYmdToIso } from '../src/lib/rocDate.js'
 import { fetchInstitutionalFromOfficialSourceResult } from '../src/lib/dataAdapters/twseInstitutionalAdapter.js'
 import { fetchMarginFromOfficialSourceResult } from '../src/lib/dataAdapters/twseMarginAdapter.js'
 import { fetchRiskFromOfficialSourceResult } from '../src/lib/dataAdapters/twseRiskAdapter.js'
@@ -400,7 +401,7 @@ function parseTwseRocDate(value = '') {
   if (!Number.isFinite(rocYear) || !Number.isFinite(monthNumber) || !Number.isFinite(dayNumber)) {
     return ''
   }
-  return `${rocYear + 1911}-${String(monthNumber).padStart(2, '0')}-${String(dayNumber).padStart(2, '0')}`
+  return rocYmdToIso(rocYear, monthNumber, dayNumber) ?? ''
 }
 
 function getTwseStockDayMonth({ endDate = '' } = {}) {

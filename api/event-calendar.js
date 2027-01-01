@@ -1,4 +1,5 @@
 import { buildInternalAuthHeaders, withApiAuth } from './_lib/auth-middleware.js'
+import { rocYmdToIso } from '../src/lib/rocDate.js'
 import { resolveInternalApiOrigin } from './_lib/signed-url.js'
 import { getCachedResponse, setCachedResponse } from './_lib/cache.js'
 import { readDailyEventsSnapshot } from './_lib/daily-events-store.js'
@@ -265,18 +266,12 @@ export function parseRocDateString(value) {
 
   const rocMatch = raw.match(/(\d{2,3})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/)
   if (rocMatch) {
-    const year = Number(rocMatch[1]) + 1911
-    const month = Number(rocMatch[2])
-    const day = Number(rocMatch[3])
-    return formatIsoDate(year, month, day)
+    return rocYmdToIso(Number(rocMatch[1]), Number(rocMatch[2]), Number(rocMatch[3]))
   }
 
   const compactMatch = raw.match(/(\d{3})(\d{2})(\d{2})/)
   if (compactMatch) {
-    const year = Number(compactMatch[1]) + 1911
-    const month = Number(compactMatch[2])
-    const day = Number(compactMatch[3])
-    return formatIsoDate(year, month, day)
+    return rocYmdToIso(Number(compactMatch[1]), Number(compactMatch[2]), Number(compactMatch[3]))
   }
 
   return null
@@ -485,13 +480,13 @@ function extractFullDate(raw) {
 
   const rocMatch = raw.match(/(?<!\d)(\d{2,3})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/)
   if (rocMatch) {
-    return formatIsoDate(Number(rocMatch[1]) + 1911, Number(rocMatch[2]), Number(rocMatch[3]))
+    return rocYmdToIso(Number(rocMatch[1]), Number(rocMatch[2]), Number(rocMatch[3]))
   }
 
   const rocSlashMatch = raw.match(/(\d{2,3})\/(\d{1,2})\/(\d{1,2})/)
   if (rocSlashMatch) {
-    return formatIsoDate(
-      Number(rocSlashMatch[1]) + 1911,
+    return rocYmdToIso(
+      Number(rocSlashMatch[1]),
       Number(rocSlashMatch[2]),
       Number(rocSlashMatch[3])
     )
@@ -505,6 +500,9 @@ export function extractIsoDateFromText(text = '', baseDate = new Date()) {
   if (!raw) return null
   const withYear = extractFullDate(raw)
   if (withYear) return withYear
+  if (/(?<!\d)(\d{2,3})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/.test(raw)) {
+    return null
+  }
 
   const monthDayMatch = raw.match(/(\d{1,2})\s*月\s*(\d{1,2})\s*日/)
   if (monthDayMatch) {
@@ -587,9 +585,10 @@ export function parseCbcBoardScheduleLinks(html = '') {
     const yearMatch = row.title.match(/(\d{2,3})\s*年.*理監事聯席會議預定日期/)
     if (!yearMatch) continue
     const rocYear = Number.parseInt(yearMatch[1], 10)
-    if (!Number.isFinite(rocYear)) continue
+    const iso = rocYmdToIso(rocYear, 1, 1)
+    if (!iso) continue
     links.push({
-      year: rocYear + 1911,
+      year: Number.parseInt(iso.slice(0, 4), 10),
       title: row.title,
       link: row.link,
     })
@@ -598,13 +597,15 @@ export function parseCbcBoardScheduleLinks(html = '') {
 }
 
 function parseCbcBoardScheduleDates(html = '') {
-  return [...html.matchAll(/(\d{2,3})年(\d{1,2})月(\d{1,2})日/g)].map((match) =>
-    formatIsoDate(
-      Number.parseInt(match[1], 10) + 1911,
-      Number.parseInt(match[2], 10),
-      Number.parseInt(match[3], 10)
+  return [...html.matchAll(/(\d{2,3})年(\d{1,2})月(\d{1,2})日/g)]
+    .map((match) =>
+      rocYmdToIso(
+        Number.parseInt(match[1], 10),
+        Number.parseInt(match[2], 10),
+        Number.parseInt(match[3], 10)
+      )
     )
-  )
+    .filter(Boolean)
 }
 
 function extractStatCalendarMeta(html = '') {
@@ -618,8 +619,14 @@ function extractStatCalendarMeta(html = '') {
   const rawYear = Number.parseInt(yearMatch[1], 10)
   const month = Number.parseInt(monthMatch[1], 10)
   if (!Number.isFinite(rawYear) || !Number.isFinite(month) || month < 1 || month > 12) return null
+  let baseYear = rawYear
+  if (rawYear < 1911) {
+    const iso = rocYmdToIso(rawYear, month, 1)
+    if (!iso) return null
+    baseYear = Number.parseInt(iso.slice(0, 4), 10)
+  }
   return {
-    baseYear: rawYear < 1911 ? rawYear + 1911 : rawYear,
+    baseYear,
     baseMonth: month,
   }
 }
@@ -653,10 +660,9 @@ function parseRocStatsMonthNotice(notice = '', fallbackDateIso = '') {
   const cleaned = normalizeText(notice).replace(/[()\s]/g, '')
   const match = cleaned.match(/^(\d{3})(\d{2})$/)
   if (match) {
-    const year = Number.parseInt(match[1], 10) + 1911
-    const month = Number.parseInt(match[2], 10)
-    if (month >= 1 && month <= 12) {
-      return `${year}/${String(month).padStart(2, '0')}`
+    const iso = rocYmdToIso(Number.parseInt(match[1], 10), Number.parseInt(match[2], 10), 1)
+    if (iso) {
+      return `${iso.slice(0, 4)}/${iso.slice(5, 7)}`
     }
   }
   const isoMatch = String(fallbackDateIso || '').match(/^(\d{4})-(\d{2})-\d{2}$/)

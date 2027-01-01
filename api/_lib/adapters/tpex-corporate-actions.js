@@ -20,6 +20,8 @@
  * pipeline (§1 精度 v20).
  */
 
+import { isoToRocYear, rocYmdToIso } from '../../../src/lib/rocDate.js'
+
 export const TPEX_BULLETIN_BASE = 'https://www.tpex.org.tw/www/zh-tw/bulletin'
 
 export const TPEX_BULLETINS = Object.freeze({
@@ -46,7 +48,11 @@ const ISO_RE = /^\d{4}-\d{2}-\d{2}$/u
 export function serializeTpexDate(iso, grammar) {
   if (!ISO_RE.test(String(iso))) throw new Error(`[tpex-corporate-actions] not an ISO date: ${JSON.stringify(iso)}`)
   const [y, m, d] = String(iso).split('-')
-  if (grammar === 'roc-slash') return `${Number(y) - 1911}/${m}/${d}`
+  if (grammar === 'roc-slash') {
+    const rocYear = isoToRocYear(String(iso))
+    if (rocYear == null) throw new Error(`[tpex-corporate-actions] not an ISO date: ${JSON.stringify(iso)}`)
+    return `${rocYear}/${m}/${d}`
+  }
   if (grammar === 'gregorian-slash') return `${y}/${m}/${d}`
   throw new Error(`[tpex-corporate-actions] unknown date grammar ${JSON.stringify(grammar)}`)
 }
@@ -61,9 +67,9 @@ export function compactDate(iso) {
 export function parseTpexDate(value) {
   const text = String(value ?? '').trim()
   let match = /^(\d{2,3})\/(\d{2})\/(\d{2})$/u.exec(text)
-  if (match) return `${Number(match[1]) + 1911}-${match[2]}-${match[3]}`
+  if (match) return rocYmdToIso(Number(match[1]), match[2], match[3])
   match = /^(\d{3})(\d{2})(\d{2})$/u.exec(text)
-  if (match) return `${Number(match[1]) + 1911}-${match[2]}-${match[3]}`
+  if (match) return rocYmdToIso(Number(match[1]), match[2], match[3])
   match = /^(\d{4})\/(\d{2})\/(\d{2})$/u.exec(text)
   if (match) return `${match[1]}-${match[2]}-${match[3]}`
   return null

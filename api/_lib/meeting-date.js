@@ -11,6 +11,7 @@ import {
 } from '../../src/lib/eventSemanticKey.js'
 import { formatTaipeiDate, normalizeTradingDayKey } from '../../src/lib/datetime.js'
 import { toNullableNumber } from '../../src/lib/numericUtils.js'
+import { rocYmdToIso } from '../../src/lib/rocDate.js'
 import { OFFICIAL_SECURITY_NAMES } from '../../src/lib/securityNames.js'
 
 /** @typedef {'conference' | 'shareholder' | 'shareholder-extraordinary'} MeetingKind */
@@ -317,8 +318,12 @@ export function tokenizeHeadline(title, aliases, kind, toIso) {
         const month = parseIntStrict(rawMonth)
         const day = parseIntStrict(rawDay)
         if (!Number.isFinite(yearNum) || !isValidMonthDay(month, day)) return all
-        const fullYear = yearNum < 1000 ? yearNum + 1911 : yearNum
-        return put(toIso(month, day, fullYear))
+        if (yearNum < 1000) {
+          const iso = rocYmdToIso(yearNum, month, day)
+          return iso ? put(iso) : all
+        }
+        const iso = toIso(month, day, yearNum)
+        return iso ? put(iso) : all
       }
     )
     .replace(
@@ -326,7 +331,9 @@ export function tokenizeHeadline(title, aliases, kind, toIso) {
       (all, rawMonth, rawDay1, rawDay2) => {
         const month = parseIntStrict(rawMonth)
         const day = parseIntStrict(rawDay1 ?? rawDay2 ?? '')
-        return isValidMonthDay(month, day) ? put(toIso(month, day)) : all
+        if (!isValidMonthDay(month, day)) return all
+        const iso = toIso(month, day)
+        return iso ? put(iso) : all
       }
     )
     .replace(

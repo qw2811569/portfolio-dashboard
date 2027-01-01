@@ -231,7 +231,7 @@
     "file": "src/components/holdings/HoldingsPanelChunk.jsx",
     "expression": "panelProps?.totalVal || 0",
     "count": 3,
-    "reason": "畫面已經會講：L1043（沒有頁面在用）：傳給 HoldingsGlanceViews（src/components/holdings/HoldingsPanelChunk.jsx:1043），該元件與 buildHoldingGlanceRows 呼叫端未渲染或讀取 weightPct，不影響畫面。；L1059：〔src/components/holdings/HoldingsTable.jsx｜formatHoldingDisplayValue(weight, (pct) => pct.toFixed(1)),〕 傳給 HoldingsTable → HoldingEditorialExpandedDetails（src/components/holdings/HoldingsTable.jsx:602-606,736-740），當 !(totalValue > 0) 時將 weight 設為 null 並透過 formatHoldingDisplayValue 印「—」且隱藏「%」。；L1079：〔src/components/holdings/HoldingDetailPane.jsx｜{metrics.weightPct == null\n                ? '—'〕 傳給 HoldingDetailPane → resolveDrawerPositionMetrics（src/components/holdings/HoldingDetailPane.jsx:559-565,2257-2259），當 !(totalValue > 0) 時會先改用既存權重（position.weightPct／portfolioWeight／weight），若皆缺則於第 2257-2259 行明確印出「—」。"
+    "reason": "沒印假數字，但也沒講缺什麼：L1043（沒有頁面在用）：〔src/components/holdings/HoldingsGlanceViews.jsx｜portfolioTotalValue,〕 傳給 HoldingsGlanceViews（src/components/holdings/HoldingsPanelChunk.jsx:1043 → HoldingsGlanceViews.jsx:494,505-512），該元件未顯示權重，buildHoldingGlanceRows 產出的 weightPct 無畫面讀取。；L1059（畫面已經會講）：〔src/components/holdings/HoldingsTable.jsx｜formatHoldingDisplayValue(weight, (pct) => pct.toFixed(1)),〕 傳給 HoldingsTable → HoldingEditorialExpandedDetails（src/components/holdings/HoldingsTable.jsx:602-606,736-740），當 !(totalValue > 0) 時將 weight 設為 null 並透過 formatHoldingDisplayValue 印「—」且隱藏「%」。；L1079：〔src/components/holdings/HoldingDetailPane.jsx｜firstFiniteNumber([position.weightPct, position.portfolioWeight, position.weight])〕 〔src/components/holdings/HoldingDetailPane.jsx｜{metrics.weightPct == null\n                ? '—'〕 傳給 HoldingDetailPane → resolveDrawerPositionMetrics（src/components/holdings/HoldingDetailPane.jsx:559-565,2257-2259），當 !(totalValue > 0) 時會先改用既存權重（position.weightPct／portfolioWeight／weight）而不提示即時 totalVal 缺漏，僅在既存權重皆缺時才印出「—」。"
   },
   {
     "file": "src/components/holdings/HoldingsSummary.jsx",
@@ -639,7 +639,7 @@
     "file": "src/lib/dailyPrintPayload.js",
     "expression": "pnl == null ? 0 : pnl",
     "count": 1,
-    "reason": "畫面已經會講：〔public/daily-print-render.js｜if (missingPriceCount > 0) parts.push(prefix + missingPriceCount + ' 檔無報價')〕 〔public/daily-print-render.js｜return num == null ? ROLL_CALL_PLACEHOLDER : fmtSignedMoney(num)〕 〔public/daily-print-render.js｜if (num == null) return '--'〕 themeRowTodayPnl 僅用於主題排序與權重；部分持股缺 todayPnl 時 src/lib/dailyPrintPayload.js:737-749 累計具體缺因，PDF 由 public/daily-print-render.js:443-446,764-786 透過 formatOmissionSuffix 優先印出「少算 N 檔無報價／股數讀不到／缺前一天收盤」等具體缺項提示（僅缺因皆未明時才退回後備「少算 N 檔」）；全部缺失時 groupContribution 與 groupReturnPct 皆為 null，不走 groupOmission 而分別由 fmtRollCallMoney 與 fmtSignedPct 直接印出「--」。"
+    "reason": "畫面已經會講：〔public/daily-print-render.js｜if (missingPriceCount > 0) parts.push(prefix + missingPriceCount + ' 檔無報價')〕 〔public/daily-print-render.js｜var ROLL_CALL_PLACEHOLDER = '—'〕 〔public/daily-print-render.js｜return num == null ? ROLL_CALL_PLACEHOLDER : fmtSignedMoney(num)〕 〔src/lib/dailyPrintPayload.js｜return equalCount > 0 ? equalSum / equalCount : null〕 〔public/daily-print-render.js｜if (num == null) return '--'〕 themeRowTodayPnl 僅用於主題排序與權重，兩個欄位顯示分開處理：(1) 群淨貢獻（groupContribution）在部分持股缺 todayPnl 時由 dailyPrintPayload.js:737-749 與 public/daily-print-render.js:443-446,764-785 透過 formatOmissionSuffix 印出具體缺因（如「少算 N 檔無報價」）；全部缺 todayPnl 時 groupContribution 為 null，不走 groupOmission 而由 fmtRollCallMoney（public/daily-print-render.js:24,74-76,785）印出「—」；(2) 群平均報酬（groupReturnPct）由 computeThemeReturnPct（src/lib/dailyPrintPayload.js:673-693,746-749）計算，即使全部缺 todayPnl，只要仍有任一檔具漲跌幅（equalCount > 0）仍會採等權平均算出；僅所有持股都缺漲跌幅（equalCount === 0）時才回 null，由 fmtSignedPct（public/daily-print-render.js:54-56,786）印出「--」。"
   },
   {
     "file": "src/lib/dailyPrintPayload.js",
@@ -669,13 +669,13 @@
     "file": "src/lib/dailyReportHelpers.js",
     "expression": "roundForSignedDisplay(number, digits) ?? 0",
     "count": 1,
-    "reason": "沒印假數字，但也沒講缺什麼：formatSignedPct 字串分支（src/lib/dailyReportHelpers.js:30-48）遇缺值會回傳呼叫端傳入的 fallback（收盤分析元件多採預設「—」）；但晨報呼叫端 src/components/reports/MorningNoteSection.jsx:176-178 明傳空字串 fallback（formatSignedPct(row.distance, 1, '')），缺距離時靜默省略「距離 ... · 」片段，依多用途取最差分類改列「沒印假數字，但也沒講缺什麼」。"
+    "reason": "沒印假數字，但也沒講缺什麼：〔src/lib/dailyReportHelpers.js｜export function formatSignedPct(value, digits = 2, fallback = '—')〕 〔src/components/reports/MorningNoteSection.jsx｜const distance = formatSignedPct(row.distance, 1, '')〕 〔src/components/reports/MorningNoteSection.jsx｜const distanceLabel = distance ? `距離 ${distance} · ` : ''〕 formatSignedPct 字串分支（src/lib/dailyReportHelpers.js:30-48）遇缺值會回傳呼叫端傳入的 fallback（收盤分析元件多採預設「—」）；但晨報呼叫端 src/components/reports/MorningNoteSection.jsx:176-178 明傳空字串 fallback，缺距離時靜默省略「距離 ... · 」片段，依多用途取最差分類列「沒印假數字，但也沒講缺什麼」。"
   },
   {
     "file": "src/lib/dailyReportHelpers.js",
     "expression": "roundForSignedDisplay(value, digits) ?? 0",
     "count": 1,
-    "reason": "沒印假數字，但也沒講缺什麼：formatSignedPct 數字分支（src/lib/dailyReportHelpers.js:30-53）同樣受呼叫端 fallback 控制（收盤分析元件多採預設「—」）；晨報呼叫端 src/components/reports/MorningNoteSection.jsx:176-178 明傳空字串 fallback（formatSignedPct(row.distance, 1, '')），缺距離時靜默省略「距離 ... · 」片段，依多用途取最差分類改列「沒印假數字，但也沒講缺什麼」。"
+    "reason": "沒印假數字，但也沒講缺什麼：〔src/lib/dailyReportHelpers.js｜export function formatSignedPct(value, digits = 2, fallback = '—')〕 〔src/components/reports/MorningNoteSection.jsx｜const distance = formatSignedPct(row.distance, 1, '')〕 〔src/components/reports/MorningNoteSection.jsx｜const distanceLabel = distance ? `距離 ${distance} · ` : ''〕 formatSignedPct 數字分支（src/lib/dailyReportHelpers.js:30-53）同樣受呼叫端 fallback 控制（收盤分析元件多採預設「—」）；晨報呼叫端 src/components/reports/MorningNoteSection.jsx:176-178 明傳空字串 fallback，缺距離時靜默省略「距離 ... · 」片段，依多用途取最差分類列「沒印假數字，但也沒講缺什麼」。"
   },
   {
     "file": "src/lib/dataAdapters/twseOfficialUtils.js",

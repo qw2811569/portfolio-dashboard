@@ -561,22 +561,22 @@ describe('PD-100 F1 · real eslint.config.js + config/missing-as-zero-known.json
         INTERNAL_DOC_RE.test(entry.reason),
         `internal non-repo doc ref in ${entry.file} :: ${entry.expression}: ${entry.reason}`
       ).toBe(false)
+      const quoteMatches = [...entry.reason.matchAll(UI_QUOTE_RE)]
       if (entry.reason.startsWith('畫面已經會講')) {
-        const quoteMatches = [...entry.reason.matchAll(UI_QUOTE_RE)]
         expect(
           quoteMatches.length,
           `missing 〔file｜quote〕 in 畫面已經會講 entry ${entry.file} :: ${entry.expression}`
         ).toBeGreaterThan(0)
-        for (const [, quoteFile, quoteText] of quoteMatches) {
-          expect(
-            existsSync(path.join(REPO_ROOT, quoteFile)),
-            `quote file missing: ${quoteFile} (for ${entry.file} :: ${entry.expression})`
-          ).toBe(true)
-          expect(
-            getFileText(quoteFile).includes(quoteText),
-            `quote text not found verbatim in ${quoteFile}: ${quoteText}`
-          ).toBe(true)
-        }
+      }
+      for (const [, quoteFile, quoteText] of quoteMatches) {
+        expect(
+          existsSync(path.join(REPO_ROOT, quoteFile)),
+          `quote file missing: ${quoteFile} (for ${entry.file} :: ${entry.expression})`
+        ).toBe(true)
+        expect(
+          getFileText(quoteFile).includes(quoteText),
+          `quote text not found verbatim in ${quoteFile}: ${quoteText}`
+        ).toBe(true)
       }
       const key = `${entry.file}\0${entry.expression}`
       expect(seen.has(key), `duplicate known entry ${key}`).toBe(false)

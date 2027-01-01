@@ -16,7 +16,7 @@ describe('lib/dailyPnlAggregate', () => {
     ['null', null],
     ['empty string', ''],
     ['em-dash', '—'],
-  ])('summarizeTodayPnlCoverage treats %s todayPnl as missing', (_label, badPnl) => {
+  ])('對照：summarizeTodayPnlCoverage 遇 %s 仍視為缺報價（不變）', (_label, badPnl) => {
     const row = { code: '2330', name: '台積電' }
     if (badPnl !== undefined) row.todayPnl = badPnl
     const result = summarizeTodayPnlCoverage([row])
@@ -189,6 +189,113 @@ describe('lib/dailyPnlAggregate', () => {
       coverageUnknown: true,
       coverageNote: '沒存幾檔沒報價',
       coverageSuffix: '（沒存幾檔沒報價）',
+    })
+  })
+
+  describe('PD-93 fix-1 · legacy unquoted zero rows and total fallback chain', () => {
+    it('treats 20 legacy rows with change: null, changePct: null, todayPnl: 0 as all-missing', () => {
+      const report = {
+        totalTodayPnl: 0,
+        changes: Array.from({ length: 20 }, (_, i) => ({
+          code: String(2300 + i),
+          name: `股${i}`,
+          change: null,
+          changePct: null,
+          todayPnl: 0,
+        })),
+      }
+      const before = structuredClone(report)
+      expect(readReportTodayPnl(report)).toEqual({
+        totalTodayPnl: null,
+        pricedTodayPnlCount: 0,
+        missingTodayPnlCount: 20,
+        isUnavailable: true,
+        coverageUnknown: false,
+        coverageNote: '20 檔今日無報價，未計入',
+        coverageSuffix: '（20 檔今日無報價，未計入）',
+      })
+      expect(report).toEqual(before)
+    })
+
+    it('keeps 15 genuine flat rows and counts 5 all-null rows as missing with stored total 0', () => {
+      const changes = Array.from({ length: 20 }, (_, i) =>
+        i < 15
+          ? { code: String(2300 + i), change: 0, changePct: 0, todayPnl: 0 }
+          : { code: String(2300 + i), change: null, changePct: null, todayPnl: null }
+      )
+      expect(readReportTodayPnl({ totalTodayPnl: 0, changes })).toEqual({
+        totalTodayPnl: 0,
+        pricedTodayPnlCount: 15,
+        missingTodayPnlCount: 5,
+        isUnavailable: false,
+        coverageUnknown: false,
+        coverageNote: '5 檔今日無報價，未計入',
+        coverageSuffix: '（5 檔今日無報價，未計入）',
+      })
+    })
+
+    it('emits no annotation for 20 priced rows mixing genuine flats and movers without stored counts', () => {
+      const changes = Array.from({ length: 20 }, (_, i) =>
+        i < 6
+          ? { code: String(2300 + i), change: 0, changePct: 0, todayPnl: 0 }
+          : { code: String(2300 + i), change: 5, changePct: 0.5, todayPnl: 500 }
+      )
+      expect(readReportTodayPnl({ totalTodayPnl: 7000, changes })).toEqual({
+        totalTodayPnl: 7000,
+        pricedTodayPnlCount: 20,
+        missingTodayPnlCount: 0,
+        isUnavailable: false,
+        coverageUnknown: false,
+        coverageNote: '',
+        coverageSuffix: '',
+      })
+    })
+
+    it('keeps rows lacking change/changePct keys with todayPnl: 0 priced, and keeps producer default unchanged', () => {
+      expect(
+        readReportTodayPnl({
+          totalTodayPnl: 0,
+          changes: [{ code: '2330', todayPnl: 0 }],
+        })
+      ).toMatchObject({
+        totalTodayPnl: 0,
+        pricedTodayPnlCount: 1,
+        missingTodayPnlCount: 0,
+        isUnavailable: false,
+        coverageNote: '',
+      })
+
+      // Producer default path must remain unchanged.
+      expect(
+        summarizeTodayPnlCoverage([{ code: '2330', change: null, changePct: null, todayPnl: 0 }])
+      ).toEqual({
+        totalTodayPnl: 0,
+        pricedTodayPnlCount: 1,
+        missingTodayPnlCount: 0,
+      })
+    })
+
+    it('chains parseFormattedNumber across totalTodayPnl -> todayTotalPnl -> fallbackTotal (m3)', () => {
+      expect(
+        readReportTodayPnl({
+          totalTodayPnl: null,
+          todayTotalPnl: '1,080',
+          pricedTodayPnlCount: 2,
+          missingTodayPnlCount: 0,
+        }).totalTodayPnl
+      ).toBe(1080)
+
+      expect(
+        readReportTodayPnl(
+          {
+            totalTodayPnl: '—',
+            todayTotalPnl: '',
+            pricedTodayPnlCount: 2,
+            missingTodayPnlCount: 0,
+          },
+          { fallbackTotal: '1,080' }
+        ).totalTodayPnl
+      ).toBe(1080)
     })
   })
 })

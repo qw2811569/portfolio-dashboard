@@ -15,13 +15,17 @@ const UNKNOWN_COVERAGE_NOTE = '沒存幾檔沒報價'
  * - an empty set keeps the ordinary empty aggregate at 0.
  *
  * @param {unknown} changes
+ * @param {{ treatLegacyUnquotedZeroAsMissing?: boolean }} [options]
  * @returns {{
  *   totalTodayPnl: number | null,
  *   pricedTodayPnlCount: number,
  *   missingTodayPnlCount: number,
  * }}
  */
-export function summarizeTodayPnlCoverage(changes = []) {
+export function summarizeTodayPnlCoverage(
+  changes = [],
+  { treatLegacyUnquotedZeroAsMissing = false } = {}
+) {
   const rows = Array.isArray(changes) ? changes : []
   let subtotal = 0
   let pricedTodayPnlCount = 0
@@ -29,7 +33,19 @@ export function summarizeTodayPnlCoverage(changes = []) {
 
   for (const change of rows) {
     if (isCashHolding(change)) continue
-    const todayPnl = parseFormattedNumber(change?.todayPnl)
+    let todayPnl = parseFormattedNumber(change?.todayPnl)
+    if (
+      treatLegacyUnquotedZeroAsMissing &&
+      todayPnl === 0 &&
+      change &&
+      typeof change === 'object' &&
+      'change' in change &&
+      'changePct' in change &&
+      parseFormattedNumber(change.change) == null &&
+      parseFormattedNumber(change.changePct) == null
+    ) {
+      todayPnl = null
+    }
     if (todayPnl == null) {
       missingTodayPnlCount += 1
       continue
@@ -84,13 +100,10 @@ export function readReportTodayPnl(report, { fallbackTotal } = {}) {
   }
 
   const rec = /** @type {Record<string, any>} */ (report)
-  const rawTotal =
-    rec.totalTodayPnl !== undefined
-      ? rec.totalTodayPnl
-      : rec.todayTotalPnl !== undefined
-        ? rec.todayTotalPnl
-        : fallbackTotal
-  const storedTotal = parseFormattedNumber(rawTotal)
+  const storedTotal =
+    parseFormattedNumber(rec.totalTodayPnl) ??
+    parseFormattedNumber(rec.todayTotalPnl) ??
+    parseFormattedNumber(fallbackTotal)
   const storedPriced = parseNonNegativeCount(rec.pricedTodayPnlCount)
   const storedMissing = parseNonNegativeCount(rec.missingTodayPnlCount)
 
@@ -104,7 +117,9 @@ export function readReportTodayPnl(report, { fallbackTotal } = {}) {
     pricedTodayPnlCount = storedPriced
     missingTodayPnlCount = storedMissing
   } else if (Array.isArray(rec.changes) && rec.changes.length > 0) {
-    const recounted = summarizeTodayPnlCoverage(rec.changes)
+    const recounted = summarizeTodayPnlCoverage(rec.changes, {
+      treatLegacyUnquotedZeroAsMissing: true,
+    })
     pricedTodayPnlCount = recounted.pricedTodayPnlCount
     missingTodayPnlCount = recounted.missingTodayPnlCount
   } else {

@@ -270,7 +270,7 @@ describe('components/DailyReportSummary', () => {
       ['null', null],
       ['empty string', ''],
       ['em-dash', '—'],
-    ])('renders — when totalTodayPnl is %s and coverage fields are absent', (_label, badTotal) => {
+    ])('對照：totalTodayPnl 為 %s 且缺檔數欄時仍維持 —（不變）', (_label, badTotal) => {
       const report = buildReport()
       if (badTotal === undefined) delete report.totalTodayPnl
       else report.totalTodayPnl = badTotal
@@ -294,7 +294,7 @@ describe('components/DailyReportSummary', () => {
       expect(document.body.textContent || '').not.toContain('未計入')
     })
 
-    it('keeps genuine 0 with complete counts as +0', () => {
+    it('對照：檔數齊全且今日損益為真 0 時仍維持 +0（不變）', () => {
       render(
         <DailyReportSummary
           report={buildReport({
@@ -387,6 +387,22 @@ describe('components/DailyReportSummary', () => {
         />
       )
       expect(screen.getByText('+1,700（沒存幾檔沒報價）')).toBeInTheDocument()
+    })
+
+    it('PD-93 fix-1: renders 無法計算 for real legacy 20-row shape (change/changePct null, todayPnl: 0)', () => {
+      const report = buildReport({
+        totalTodayPnl: 0,
+        changes: Array.from({ length: 20 }, (_, i) => ({
+          code: String(2300 + i),
+          name: `股${i}`,
+          change: null,
+          changePct: null,
+          todayPnl: 0,
+        })),
+      })
+      render(<DailyReportSummary report={report} expanded={false} onToggle={vi.fn()} />)
+      expect(screen.getByText('無法計算（20 檔今日無報價，未計入）')).toBeInTheDocument()
+      expect(screen.queryByText('+0')).not.toBeInTheDocument()
     })
   })
 })

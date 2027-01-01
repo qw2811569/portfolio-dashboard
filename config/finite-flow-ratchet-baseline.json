@@ -5,7 +5,7 @@
     "directories": ["src", "api"],
     "rule": "codebase-rules/no-isfinite-number-coercion"
   },
-  "total": 206,
+  "total": 205,
   "fileCount": 89,
   "flows": [
     {
@@ -132,12 +132,6 @@
       "file": "api/_lib/cnyes-target-price.js",
       "sourceAnchor": "const firmsCount = Number(row.numEst)",
       "guardAnchor": "!Number.isFinite(firmsCount) || firmsCount <= 0",
-      "count": 1
-    },
-    {
-      "file": "api/_lib/cnyes-target-price.js",
-      "sourceAnchor": "const parsed = Number(value)",
-      "guardAnchor": "Number.isFinite(parsed) && parsed > 0",
       "count": 1
     },
     {

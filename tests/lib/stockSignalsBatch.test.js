@@ -479,3 +479,35 @@ describe('buildStockSignalsBatchRequest conviction tier instruction', () => {
     expect(systemPrompt).toContain('too-many-high-conviction')
   })
 })
+
+describe('PD-92 · buildBatchTargetContextLines non-zero day-5 window contract', () => {
+  const ROWS_5 = [
+    { date: '2026-11-12', foreign: 1_000_000, investment: 200_000, dealer: -50_000 },
+    { date: '2026-11-11', foreign: -300_000, investment: 100_000, dealer: 20_000 },
+    { date: '2026-11-10', foreign: 500_000, investment: 0, dealer: 0 },
+    { date: '2026-11-09', foreign: 200_000, investment: 50_000, dealer: 10_000 },
+    { date: '2026-11-06', foreign: -100_000, investment: 150_000, dealer: -30_000 },
+  ]
+
+  it('includes non-zero day 5 and omits 法人5日 when an interior trading day is missing', () => {
+    const complete = buildBatchTargetContextLines({
+      referenceDate: '2026-11-12',
+      dossier: { code: '2330', finmind: { institutional: ROWS_5 } },
+    })
+    expect(complete).toContain('法人5日 外資+1,300 投信+500 自營-50(截至 11/12)')
+
+    const missing1106 = buildBatchTargetContextLines({
+      referenceDate: '2026-11-12',
+      dossier: {
+        code: '2330',
+        finmind: {
+          institutional: [
+            ...ROWS_5.slice(0, 4),
+            { date: '2026-11-05', foreign: 900_000, investment: 100_000, dealer: 50_000 },
+          ],
+        },
+      },
+    })
+    expect(missing1106).not.toContain('法人5日')
+  })
+})

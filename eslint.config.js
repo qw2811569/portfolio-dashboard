@@ -109,17 +109,21 @@ export default [
     },
   },
   {
-    // Register only the finite-flow rule for src areas outside the legacy UI/lib scope above.
-    // This lets the nullable-coercion ratchet cover stores, contexts, and src root files without
-    // retro-enforcing the full component-oriented custom ruleset on those areas.
+    // Register data-boundary rules for src areas outside the legacy UI/lib scope above.
+    // This covers stores, contexts, and src root files with no-missing-as-zero and
+    // no-isfinite-number-coercion without retro-enforcing UI-only rules on those areas.
     files: ['src/*.{js,jsx}', 'src/**/*.{js,jsx}'],
     ignores: ['src/components/**', 'src/hooks/**', 'src/pages/**', 'src/lib/**'],
     plugins: {
       'codebase-rules': {
         rules: {
+          'no-missing-as-zero': noMissingAsZero,
           'no-isfinite-number-coercion': noIsfiniteNumberCoercion,
         },
       },
+    },
+    rules: {
+      'codebase-rules/no-missing-as-zero': 'error',
     },
   },
   {

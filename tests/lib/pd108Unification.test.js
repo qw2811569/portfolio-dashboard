@@ -53,7 +53,11 @@ import { buildHoldingsFilterModel } from '../../src/lib/holdingsFilters.js'
 import { HoldingsGlanceViews } from '../../src/components/holdings/HoldingsGlanceViews.jsx'
 import { computePricePositionSummary } from '../../src/components/holdings/PricePositionBar.jsx'
 import { useHoldingsStore } from '../../src/stores/holdingsStore.js'
-import { parseFormattedNumber, roundDecimal } from '../../src/lib/numericUtils.js'
+import {
+  parseFormattedNumber,
+  roundDecimal,
+  roundForSignedDisplay,
+} from '../../src/lib/numericUtils.js'
 import { summarizeClosedEventHitRate } from '../../src/lib/eventUtils.js'
 import { buildWeeklyReportTemplate } from '../../src/lib/promptTemplateCatalog.js'
 import { buildWeeklyPdfData, buildWeeklyPdfDefinition } from '../../src/lib/weeklyPdfBuilder.js'
@@ -208,6 +212,38 @@ describe('PD-108 Group A: unrounded holding metrics across all outlets (M1, M2, 
     expect(JSON.stringify(pdfDef.content)).toContain('-1')
     expect(JSON.stringify(pdfDef.content)).not.toContain('-1.5')
     expect(JSON.stringify(pdfDef.content)).not.toContain('-2')
+    // M1: roundForSignedDisplay delegates to roundDecimal so half-yuan boundaries agree everywhere.
+    expect([-1.5, -0.5, 0.5, 1.5, 2.5].map((v) => roundForSignedDisplay(v, 0))).toEqual([
+      -1, 0, 1, 2, 3,
+    ])
+    expect([-1.5, -0.5, 0.5, 1.5, 2.5].map((v) => roundDecimal(v, 0))).toEqual([-1, 0, 1, 2, 3])
+  })
+
+  it('M2: roundDecimal and roundForSignedDisplay snap IEEE-754 division tails within 1e-9 of half-step', () => {
+    const row20 = normalizeHoldingMetrics({
+      code: '2330',
+      name: '台積電',
+      type: '股票',
+      qty: 7,
+      cost: 20,
+      price: 20.15,
+    })
+    const row10368 = normalizeHoldingMetrics({
+      code: '2317',
+      name: '鴻海',
+      type: '股票',
+      qty: 7,
+      cost: 10.368,
+      price: 16.2,
+    })
+    expect(roundForSignedDisplay(getHoldingReturnPct(row20), 1)).toBe(0.8)
+    expect(roundForSignedDisplay(getHoldingReturnPct(row10368), 1)).toBe(56.3)
+    expect(
+      computePricePositionSummary({ cost: 20, currentPrice: 20.15, targetPrice: null }).text
+    ).toBe('+0.8% 超過成本')
+    expect(
+      computePricePositionSummary({ cost: 10.368, currentPrice: 16.2, targetPrice: null }).text
+    ).toBe('+56.3% 超過成本')
   })
 
   it('M3 & A3: cost 10.05/price 11 (1000 shares) and cost 20/price 20.05 (7 shares) agree across AgateView and PricePositionBar', () => {
@@ -578,11 +614,11 @@ describe('PD-108 Group C: unified daily changePct (price - prevClose) / prevClos
     const topMover = fixedNote.blocks.find((b) => b.id === 'top-movers')?.rows?.[0]
     expect(topMover?.[2]).toBe('-0.6%')
 
-    // 7. dailyAnalysisRuntime.buildMarketContextFromIndexData (-0.625 rounded to 2dp via toFixed(2) is -0.63%)
+    // 7. dailyAnalysisRuntime.buildMarketContextFromIndexData (-0.625 rounded to 2dp via roundDecimal is -0.62%)
     const indexText = buildMarketContextFromIndexData({
       msgArray: [{ n: '加權指數', z: '39.75', y: '40' }],
     })
-    expect(indexText).toContain('-0.63%')
+    expect(indexText).toContain('-0.62%')
 
     // 8. dataAdapters/twsePublicAdapter.fetchQuotes
     const origFetch = globalThis.fetch
@@ -601,7 +637,7 @@ describe('PD-108 Group C: unified daily changePct (price - prevClose) / prevClos
   })
 })
 
-describe('PD-108 Group D & A6/A7: unified day-quote projection and win/loss classification', () => {
+describe('PD-108 Group D: unified win/loss classification', () => {
   it('excludes stale-quote profitable rows identically in countWinsLosses, summarizeHoldingsGlance, holdingsFilters, and HoldingsAggregateOnlyPanel', () => {
     const holdings = [
       {

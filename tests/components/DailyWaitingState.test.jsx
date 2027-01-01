@@ -501,6 +501,57 @@ describe('components/DailyWaitingState', () => {
     )
   })
 
+  it('PD-93 fix-1 m2: keeps live 持倉浮動 when waiting report todayPnl is all-missing', () => {
+    const allMissingChanges = Array.from({ length: 20 }, (_, i) => ({
+      code: String(2300 + i),
+      name: `股${i}`,
+      change: null,
+      changePct: null,
+      todayPnl: 0,
+    }))
+    render(
+      <DailyWaitingState
+        dailyReport={{
+          ...dailyReport,
+          analysisStage: 'waiting',
+          totalTodayPnl: 0,
+          totalTodayPnlPct: 0,
+          changes: allMissingChanges,
+        }}
+        yesterdayReport={null}
+        holdings={[{ code: '2330' }]}
+        portfolioFloat={1200}
+        portfolioFloatPct={0.5}
+      />
+    )
+    const card = screen.getByTestId('daily-waiting-countdown-card')
+    expect(within(card).getByText('持倉浮動').nextSibling?.textContent).toBe('+1,200')
+    expect(screen.getByTestId('daily-waiting-portfolio-float-pct')).toHaveTextContent('+0.50%')
+    expect(screen.getByTestId('daily-waiting-portfolio-float-pct').textContent).not.toContain(
+      '未計入'
+    )
+
+    cleanup()
+    render(
+      <DailyWaitingState
+        dailyReport={{
+          ...dailyReport,
+          analysisStage: 'waiting',
+          totalTodayPnl: 0,
+          totalTodayPnlPct: 0,
+          changes: allMissingChanges,
+        }}
+        yesterdayReport={null}
+        holdings={[{ code: '2330' }]}
+      />
+    )
+    const cardNoLive = screen.getByTestId('daily-waiting-countdown-card')
+    expect(within(cardNoLive).getByText('持倉浮動').nextSibling?.textContent).toBe('—')
+    expect(screen.getByTestId('daily-waiting-portfolio-float-pct')).toHaveTextContent(
+      '20 檔今日無報價，未計入'
+    )
+  })
+
   // Charter P3 batch 2 fix #2/#3 (2026-05-24): the disabled "看之前的分析"
   // button used to be the only UI signal when no archive existed. Now:
   //   - When archive has prior dates → archive recovery block above the action

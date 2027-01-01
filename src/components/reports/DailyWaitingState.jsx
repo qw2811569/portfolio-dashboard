@@ -393,13 +393,10 @@ export function DailyWaitingState({
   const reportPortfolioFloat = hasExplicitReportFloat
     ? report.portfolioFloat
     : reportTodayPnl.totalTodayPnl
-  const reportHasFloatSource =
-    hasExplicitReportFloat || reportTodayPnl.totalTodayPnl != null || reportTodayPnl.isUnavailable
-  const usesReportPortfolioFloat = isWaitingReport && reportHasFloatSource
+  const hasUsableReportFloat = reportPortfolioFloat != null
+  const usesReportPortfolioFloat = isWaitingReport && hasUsableReportFloat
   const resolvedPortfolioFloat = isWaitingReport
-    ? usesReportPortfolioFloat
-      ? reportPortfolioFloat
-      : (portfolioFloat ?? null)
+    ? (reportPortfolioFloat ?? portfolioFloat ?? null)
     : (portfolioFloat ?? reportPortfolioFloat ?? null)
   const reportFloatPct =
     report.portfolioFloatPct ??
@@ -413,13 +410,15 @@ export function DailyWaitingState({
         ? (portfolioFloatPct ?? null)
         : (reportFloatPct ?? portfolioFloatPct ?? null)
     : (portfolioFloatPct ?? reportFloatPct ?? null)
-  const usesReportCoverageNote =
+  const usesReportMissingFallback =
     !hasExplicitReportFloat &&
-    (usesReportPortfolioFloat ||
-      (!isWaitingReport && portfolioFloat == null && reportHasFloatSource))
+    portfolioFloat == null &&
+    (hasUsableReportFloat || reportTodayPnl.isUnavailable)
+  const usesReportCoverageNote =
+    !hasExplicitReportFloat && (usesReportPortfolioFloat || usesReportMissingFallback)
   const resolvedFloatCoverageNote = usesReportCoverageNote
     ? reportTodayPnl.coverageNote || String(portfolioFloatCoverageNote || '').trim()
-    : usesReportPortfolioFloat
+    : usesReportPortfolioFloat || portfolioFloat != null
       ? ''
       : String(portfolioFloatCoverageNote || '').trim()
   const usesReportWeeklyHitRate =

@@ -1246,14 +1246,16 @@ export function normalizeDailyPrintPayload(ctx) {
         r.dataCoverage.quotedCount < r.dataCoverage.quotableCount))
   const todayPnlRead = readReportTodayPnl(r)
   const allTodayPnlMissing = todayPnlRead.isUnavailable
-  const legacyRawTotalTodayPnl =
-    !allTodayPnlMissing && isFiniteNumber(r.totalTodayPnl) ? Number(r.totalTodayPnl) : null
+  // Keep `Number(r.totalTodayPnl)` verbatim until raw-number-ratchet disposition is signed off.
   const reportTodayPnl = allTodayPnlMissing
     ? null
-    : (todayPnlRead.totalTodayPnl ?? legacyRawTotalTodayPnl)
-  const totalTodayPnl = isFixedReport
-    ? (toNullableNumber(fixedDayPnlItem?.rawValue) ?? reportTodayPnl)
-    : reportTodayPnl
+    : (todayPnlRead.totalTodayPnl ??
+      (isFiniteNumber(r.totalTodayPnl) ? Number(r.totalTodayPnl) : null))
+  const totalTodayPnl = allTodayPnlMissing
+    ? null
+    : isFixedReport
+      ? (toNullableNumber(fixedDayPnlItem?.rawValue) ?? reportTodayPnl)
+      : reportTodayPnl
   // Fixed reports copy the report's own saved return % directly without touching live holdings.
   // Legacy AI reports call the same `summarizeDayValuation` entry that daily page and home use:
   // - live dayQuote-tagged holdings (`!safeCtx.isPastArchiveExport && hasDayQuoteTags`) read
@@ -1277,10 +1279,10 @@ export function normalizeDailyPrintPayload(ctx) {
           },
         ])
       : null
-  const portfolioReturnPct = isFixedReport
-    ? toNullableNumber(fixedDayPnlItem?.rawPct)
-    : allTodayPnlMissing
-      ? null
+  const portfolioReturnPct = allTodayPnlMissing
+    ? null
+    : isFixedReport
+      ? toNullableNumber(fixedDayPnlItem?.rawPct)
       : (explicitReportReturnPct ??
         (useLiveTaggedValuation
           ? toNullableNumber(holdingAggregate.today?.todayRetPct)

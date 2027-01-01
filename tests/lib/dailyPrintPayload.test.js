@@ -369,6 +369,37 @@ describe('dailyPrintPayload · v2 handoff §3.7 bridge', () => {
       expect(formattedPayload.todayPnlCoverageNote).toBe('')
     })
 
+    it('PD-93 fix-1 m1: omits fixed-report dayPnl total and return % when all holdings lack today P&L', () => {
+      const payload = normalizeDailyPrintPayload({
+        dailyReport: {
+          id: 'fixed-all-missing',
+          date: '2026/05/07',
+          reportFormat: 'fixed',
+          pricedTodayPnlCount: 0,
+          missingTodayPnlCount: 5,
+          totalTodayPnl: 0,
+          fixedMarketNote: {
+            blocks: [
+              {
+                id: 'stats',
+                items: [{ key: 'dayPnl', rawValue: 0, rawPct: 0 }],
+              },
+            ],
+          },
+          changes: Array.from({ length: 5 }, (_, i) => ({
+            code: String(2300 + i),
+            name: `股${i}`,
+            change: null,
+            changePct: null,
+            todayPnl: 0,
+          })),
+        },
+      })
+      expect(payload.totalTodayPnl).toBeNull()
+      expect(payload.portfolioReturnPct).toBeNull()
+      expect(payload.todayPnlCoverageNote).toBe('5 檔今日無報價，未計入')
+    })
+
     it('sets `expiresAtMs = createdAtMs + 15min` so the print page can drop stale entries', () => {
       const payload = normalizeDailyPrintPayload({ dailyReport: SAMPLE_REPORT })
       expect(payload.expiresAtMs - payload.createdAtMs).toBe(PRINT_PAYLOAD_TTL_MS)

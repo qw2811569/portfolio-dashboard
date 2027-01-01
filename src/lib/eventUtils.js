@@ -15,6 +15,30 @@ export function isClosedEvent(event) {
   return CLOSED_EVENT_STATUSES.has(event?.status)
 }
 
+/**
+ * Summarize closed-event prediction accuracy.
+ * Uses `isClosedEvent` for closure and counts only events with an explicit boolean
+ * `correct` verdict (`true` or `false`), so missing/`undefined`/`null` verdicts are
+ * never counted as misses.
+ *
+ * @param {unknown} events
+ * @returns {{ hits: number, total: number }}
+ */
+export function summarizeClosedEventHitRate(events = []) {
+  const closed = (Array.isArray(events) ? events : []).filter(isClosedEvent)
+  let hits = 0
+  let total = 0
+  for (const event of closed) {
+    if (event?.correct === true) {
+      hits += 1
+      total += 1
+    } else if (event?.correct === false) {
+      total += 1
+    }
+  }
+  return { hits, total }
+}
+
 export function countPendingEventsForToday(newsEvents = [], today = todayStorageDate()) {
   if (!Array.isArray(newsEvents) || newsEvents.length === 0) return 0
   return newsEvents.filter((event) => {

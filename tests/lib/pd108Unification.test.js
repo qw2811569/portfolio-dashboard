@@ -29,6 +29,8 @@ import { HoldingsGlanceViews } from '../../src/components/holdings/HoldingsGlanc
 import { computePricePositionSummary } from '../../src/components/holdings/PricePositionBar.jsx'
 import { useHoldingsStore } from '../../src/stores/holdingsStore.js'
 import { roundDecimal } from '../../src/lib/numericUtils.js'
+import { summarizeClosedEventHitRate } from '../../src/lib/eventUtils.js'
+import { buildWeeklyReportTemplate } from '../../src/lib/promptTemplateCatalog.js'
 
 const FIXED_DAY = '2026-12-23'
 const FIXED_FETCHED_AT = '2026-12-23T14:00:00+08:00'
@@ -308,5 +310,27 @@ describe('PD-108 Group A: unrounded holding metrics across all outlets (M1, M2, 
 
     // Sanity check getter directly on comma-string raw row
     expect(getHoldingMarketValue(rawHoldings[5])).toBeCloseTo(1001 * 1050.25, 8)
+  })
+})
+
+describe('PD-108 Group B: unified closed-event hit rate (M4)', () => {
+  it('counts only closed/past events with explicit boolean correct (ignores undefined/null/non-boolean)', () => {
+    const events = [
+      { status: 'closed', pred: 'up', correct: true },
+      { status: 'past', pred: 'down', correct: false },
+      { status: 'closed', pred: 'up' }, // correct: undefined must NOT count as miss
+      { status: 'closed', pred: 'down', correct: null },
+      { status: 'closed', pred: 'up', correct: 'true' },
+      { status: 'tracking', pred: 'up', correct: true },
+      { status: 'pending', pred: 'down', correct: false },
+    ]
+    expect(summarizeClosedEventHitRate(events)).toEqual({ hits: 1, total: 2 })
+
+    const weekly = buildWeeklyReportTemplate({
+      portfolioName: '主組合',
+      today: '2026/12/23',
+      newsEvents: events,
+    })
+    expect(weekly).toContain('事件預測命中率：50%（1/2）')
   })
 })

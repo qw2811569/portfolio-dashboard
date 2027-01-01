@@ -26,6 +26,7 @@ import {
 } from './_lib/snapshot-walkback.js'
 import { formatTaipeiClockHHMM, getTaipeiClock } from '../src/lib/datetime.js'
 import { valueHoldingsFromCloseSnapshot } from '../src/lib/closeSnapshotValuation.js'
+import { isClosedEvent, summarizeClosedEventHitRate } from '../src/lib/eventUtils.js'
 import { isSkippedClosePriceInstrument } from '../src/lib/instrumentTypes.js'
 import { resolveLastTradingDayKey } from '../src/lib/market.js'
 import {
@@ -525,10 +526,10 @@ async function handler(req, res) {
     }
 
     if (events && Array.isArray(events)) {
-      const past = events.filter((event) => event.status === 'past')
-      const pending = events.filter((event) => event.status === 'pending')
-      const hits = past.filter((event) => event.correct === true).length
-      const total = past.filter((event) => event.correct !== null).length
+      const safeEvents = events.filter(Boolean)
+      const past = safeEvents.filter(isClosedEvent)
+      const pending = safeEvents.filter((event) => !isClosedEvent(event))
+      const { hits, total } = summarizeClosedEventHitRate(safeEvents)
 
       html += '<h2>事件預測</h2>'
       html += `<p>命中率：${total > 0 ? `${Math.round((hits / total) * 100)}%（${hits}/${total}）` : '尚無'}</p>`
@@ -536,7 +537,8 @@ async function handler(req, res) {
       if (past.length > 0) {
         html += '<h3>已驗證</h3><ul>'
         past.forEach((event) => {
-          html += `<li>[${event.correct ? '✓' : '✗'}] ${esc(event.date)} ${esc(event.title)} — ${event.pred === 'up' ? '看漲' : event.pred === 'down' ? '看跌' : '中性'} | ${esc(event.actualNote || '—')}</li>`
+          const verdict = event.correct === true ? '✓' : event.correct === false ? '✗' : '未判'
+          html += `<li>[${verdict}] ${esc(event.date)} ${esc(event.title)} — ${event.pred === 'up' ? '看漲' : event.pred === 'down' ? '看跌' : '中性'} | ${esc(event.actualNote || '—')}</li>`
         })
         html += '</ul>'
       }

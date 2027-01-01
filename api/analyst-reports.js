@@ -815,14 +815,13 @@ export function hasHealthyRssSource(rssSourceHealth) {
 // When every RSS query fails (or throws), only an actual positive target price (report or aggregate)
 // proves the refresh succeeded — never trust an empty answer from other sources without RSS corroboration.
 export function assertAnalystSourcesAvailable(payload, code = '') {
-  if (!payload?.rssSourceHealth) return payload
-  if (hasHealthyRssSource(payload.rssSourceHealth)) return payload
+  if (hasHealthyRssSource(payload?.rssSourceHealth)) return payload
   if (hasUsableTargetPrice(payload)) return payload
   const stockCode = String(code || payload?.query?.code || '').trim() || 'unknown'
   const error = new Error(`[analyst-reports] ${stockCode} all target-price sources failed`)
   error.code = ALL_TARGET_SOURCES_FAILED_CODE
   error.status = 503
-  error.rssSourceHealth = payload.rssSourceHealth
+  error.rssSourceHealth = payload?.rssSourceHealth ?? null
   throw error
 }
 

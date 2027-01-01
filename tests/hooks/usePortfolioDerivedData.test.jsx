@@ -3576,7 +3576,84 @@ describe('wave-1 wiring: runtimeTaipeiClock threads valuationClock into totals, 
       }
     })
 
-    it('parses formatted qty "1,080" as 1080', () => {
+    it('handles numeric code, whitespace-padded code, and same-portfolio duplicate-code rows independently (PD-96 M1)', () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2026-12-24T07:00:00Z'))
+      try {
+        for (const rawCode of [2330, ' 2330 ']) {
+          const { result } = buildTwoPortfolioOverview({
+            code: rawCode,
+            name: '台積電',
+            cost: 900,
+            price: 1000,
+          })
+          const dup = result.current.overviewDuplicateHoldings.find((item) => item.code === '2330')
+          expect(dup).toBeDefined()
+          expect(dup.invalidQtyCount).toBe(1)
+          expect(dup.totalValue).toBe(500000)
+          expect(dup.portfolios.find((p) => p.id === 'me')?.qty).toBeNull()
+        }
+
+        // Same portfolio holds two rows for 2330: row 0 missing qty, row 1 valid 200 shares.
+        // Row 1 MUST still be counted (200*1000 + 500*1000 = 700,000) with invalidQtyCount === 1.
+        const helpers = stubHelpers()
+        helpers.applyMarketQuotesToHoldings = applyMarketQuotesToHoldings
+        helpers.getTaipeiClock = vi.fn(() => ({
+          marketDate: '2026-12-24',
+          minutes: 900,
+          isWeekend: false,
+        }))
+        const twoRowMe = [
+          { code: ' 2330 ', name: '台積電', cost: 900, price: 1000 },
+          { code: '2330', name: '台積電', qty: 200, cost: 910, price: 1000 },
+        ]
+        const other = [{ code: '2330', name: '台積電', qty: 500, cost: 920, price: 1000 }]
+        const { result } = renderHook(() =>
+          usePortfolioDerivedData(
+            defaultProps({
+              holdings: twoRowMe,
+              activePortfolioId: 'me',
+              viewMode: 'overview',
+              portfolioReadings: {
+                activePortfolioId: 'me',
+                byPortfolio: {
+                  me: buildPortfolioReading('me', twoRowMe),
+                  second: buildPortfolioReading('second', other),
+                },
+              },
+              marketPriceCache: {
+                marketDate: '2026-12-24',
+                prices: { 2330: { price: 1000, change: 10, asOf: '2026-12-24' } },
+              },
+              marketPriceSync: { marketDate: '2026-12-24', serverToday: '2026-12-24' },
+              portfolioSummaries: [
+                { id: 'me', name: '甲組合' },
+                { id: 'second', name: '乙組合' },
+              ],
+              helpers,
+            })
+          )
+        )
+        const dup = result.current.overviewDuplicateHoldings.find((item) => item.code === '2330')
+        expect(dup).toBeDefined()
+        expect(dup.invalidQtyCount).toBe(1)
+        expect(dup.totalValue).toBe(700000)
+        const meLegs = dup.portfolios.filter((p) => p.id === 'me')
+        expect(meLegs.map((leg) => leg.qty)).toEqual([null, 200])
+
+        const view = render(
+          h(DuplicateHoldings, { holdings: result.current.overviewDuplicateHoldings })
+        )
+        expect(view.container.textContent).toContain('甲組合 · 股數讀不到 · —')
+        expect(view.container.textContent).toContain('甲組合 · 200 股')
+        expect(view.container.textContent).toContain('合計已知市值 700,000（1 檔股數讀不到未計入）')
+        view.unmount()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('parses formatted qty "1,080" as 1080（原本就對、不能弄壞）', () => {
       vi.useFakeTimers({ toFake: ['Date'] })
       vi.setSystemTime(new Date('2026-12-24T07:00:00Z'))
       try {

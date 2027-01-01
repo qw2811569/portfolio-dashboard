@@ -624,11 +624,11 @@ export function DuplicateHoldings({ holdings }) {
           h(
             'div',
             { style: { display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 4 } },
-            item.portfolios.map((portfolio) =>
+            item.portfolios.map((portfolio, legIndex) =>
               h(
                 'span',
                 {
-                  key: `${item.code}-${portfolio.id}`,
+                  key: `${item.code}-${portfolio.id}-${legIndex}`,
                   style: {
                     // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
                     fontSize: 11,

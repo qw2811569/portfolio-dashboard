@@ -1413,21 +1413,27 @@ export function usePortfolioDerivedData({
         : Array.isArray(projection.holdings)
           ? projection.holdings
           : []
-      const rawUnreadableQtyCodes = rawHoldingsSource
-        .filter(
-          (item) => item && typeof item === 'object' && parseFormattedNumber(item.qty) == null
-        )
-        .map((item) => item.code)
-        .filter(Boolean)
+      // Mirror normalizeHoldingRow's row admission and code trimming so each normalized row
+      // keeps its own raw unreadable-qty status even for numeric/padded codes or same-code rows.
+      const validRawHoldings = rawHoldingsSource.filter(
+        (item) => item && typeof item === 'object' && String(item.code || '').trim() !== ''
+      )
+      const quotedHoldings = applyMarketQuotesToHoldings(
+        Array.isArray(holdingsValue) ? holdingsValue : projection.holdings,
+        marketPriceCache?.prices
+      )
+      const rawUnreadableQtyByRowIndex = quotedHoldings.map((item, rowIndex) => {
+        const rawRow = validRawHoldings[rowIndex]
+        const sameNormalizedCode =
+          rawRow && String(rawRow.code || '').trim() === String(item?.code || '').trim()
+        return Boolean(sameNormalizedCode && parseFormattedNumber(rawRow.qty) == null)
+      })
       const eventsValue = useLiveState ? currentNewsEvents : projection.newsEvents
       const notesValue = useLiveState ? portfolioNotes : projection.notes
 
       return {
-        holdings: applyMarketQuotesToHoldings(
-          Array.isArray(holdingsValue) ? holdingsValue : projection.holdings,
-          marketPriceCache?.prices
-        ),
-        rawUnreadableQtyCodes,
+        holdings: quotedHoldings,
+        rawUnreadableQtyByRowIndex,
         newsEvents: normalizeNewsEvents(
           Array.isArray(eventsValue) ? eventsValue : projection.newsEvents
         ),
@@ -1453,7 +1459,7 @@ export function usePortfolioDerivedData({
       return {
         ...portfolio,
         holdings: snapshot.holdings,
-        rawUnreadableQtyCodes: snapshot.rawUnreadableQtyCodes,
+        rawUnreadableQtyByRowIndex: snapshot.rawUnreadableQtyByRowIndex,
         newsEvents: snapshot.newsEvents,
         notes: snapshot.notes,
         pendingEvents,
@@ -1632,10 +1638,13 @@ export function usePortfolioDerivedData({
     overviewPortfolios.forEach((portfolio) => {
       if (isAggregateOnlyOverviewPortfolio(portfolio)) return
       const leftOut = new Set((portfolio.unpricedHoldings || []).map((item) => item.code))
-      const unreadableQty = new Set(portfolio.rawUnreadableQtyCodes || [])
-      ;(portfolio.holdings || []).forEach((item) => {
-        const existing = byCode.get(item.code) || {
-          code: item.code,
+      const unreadableByRow = Array.isArray(portfolio.rawUnreadableQtyByRowIndex)
+        ? portfolio.rawUnreadableQtyByRowIndex
+        : []
+      ;(portfolio.holdings || []).forEach((item, rowIndex) => {
+        const normalizedCode = String(item?.code || '').trim()
+        const existing = byCode.get(normalizedCode) || {
+          code: normalizedCode,
           name: item.name,
           totalValue: null,
           missingPriceCount: 0,
@@ -1644,9 +1653,9 @@ export function usePortfolioDerivedData({
           portfolios: [],
         }
         const hasUnreadableQty =
-          unreadableQty.has(item.code) || parseFormattedNumber(item.qty) == null
+          Boolean(unreadableByRow[rowIndex]) || parseFormattedNumber(item.qty) == null
         const metric = getHoldingDisplayMetric(
-          leftOut.has(item.code) ? { ...item, integrityIssue: 'missing-price' } : item
+          leftOut.has(normalizedCode) ? { ...item, integrityIssue: 'missing-price' } : item
         )
         const qtyNum = hasUnreadableQty ? null : parseFormattedNumber(item.qty)
         const holdingValue = hasUnreadableQty ? null : metric.value
@@ -1670,7 +1679,7 @@ export function usePortfolioDerivedData({
           hasMissingPrice: metric.hasMissingPrice,
           hasInvalidQty: hasUnreadableQty,
         })
-        byCode.set(item.code, existing)
+        byCode.set(normalizedCode, existing)
       })
     })
     return Array.from(byCode.values())

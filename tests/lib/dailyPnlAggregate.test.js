@@ -387,4 +387,38 @@ describe('lib/dailyPnlAggregate', () => {
       expect(legacy).toEqual(before)
     })
   })
+
+  describe('PD-93 fix-3 · readReportTodayPnl delegates recounting to withTodayPnlCoverage', () => {
+    it.each([
+      [
+        'complete counts',
+        { totalTodayPnl: 1200, pricedTodayPnlCount: 15, missingTodayPnlCount: 5 },
+      ],
+      [
+        'missing counts with changes',
+        { totalTodayPnl: 1700, changes: makeChanges(20, 5, { pricedValue: 110 }) },
+      ],
+      [
+        'legacy 20-row fake-zero',
+        {
+          totalTodayPnl: 0,
+          changes: Array.from({ length: 20 }, (_, i) => ({
+            code: String(2300 + i),
+            name: `股${i}`,
+            change: null,
+            changePct: null,
+            todayPnl: 0,
+          })),
+        },
+      ],
+      ['missing counts without changes', { totalTodayPnl: 2000 }],
+    ])(
+      'readReportTodayPnl(report) matches readReportTodayPnl(withTodayPnlCoverage(report)) for %s',
+      (_label, report) => {
+        const before = structuredClone(report)
+        expect(readReportTodayPnl(report)).toEqual(readReportTodayPnl(withTodayPnlCoverage(report)))
+        expect(report).toEqual(before)
+      }
+    )
+  })
 })

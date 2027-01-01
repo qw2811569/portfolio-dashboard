@@ -115,13 +115,10 @@ export function withTodayPnlCoverage(report) {
 /**
  * Read-only single authority for a stored daily report's today P&L and quote coverage.
  *
- * 1. If both `pricedTodayPnlCount` and `missingTodayPnlCount` are readable non-negative counts,
- *    use them verbatim.
- * 2. Otherwise, if `report.changes` is non-empty, recount coverage via `summarizeTodayPnlCoverage`
- *    while keeping the stored total untouched (never re-summed). If all rows lack quotes, return
- *    `isUnavailable: true` and `totalTodayPnl: null` regardless of what the stored total holds.
- * 3. If counts are unreadable and `report.changes` is absent or empty, return `coverageUnknown: true`
- *    with `coverageNote: '沒存幾檔沒報價'` when a stored total is readable.
+ * Delegates recounting and legacy fake-zero normalization to `withTodayPnlCoverage(report)`:
+ * if both counts are readable, uses them verbatim (keeping the stored total untouched, or
+ * returning `isUnavailable: true` and `null` when all rows lack quotes); otherwise marks
+ * `coverageUnknown: true` with `'沒存幾檔沒報價'` when a stored total is readable.
  *
  * Never mutates `report`.
  *
@@ -150,7 +147,7 @@ export function readReportTodayPnl(report, { fallbackTotal } = {}) {
     }
   }
 
-  const rec = /** @type {Record<string, any>} */ (report)
+  const rec = /** @type {Record<string, any>} */ (withTodayPnlCoverage(report))
   const storedTotal =
     parseFormattedNumber(rec.totalTodayPnl) ??
     parseFormattedNumber(rec.todayTotalPnl) ??
@@ -158,24 +155,9 @@ export function readReportTodayPnl(report, { fallbackTotal } = {}) {
   const storedPriced = parseNonNegativeCount(rec.pricedTodayPnlCount)
   const storedMissing = parseNonNegativeCount(rec.missingTodayPnlCount)
 
-  /** @type {number | null} */
-  let pricedTodayPnlCount = null
-  /** @type {number | null} */
-  let missingTodayPnlCount = null
-  let coverageUnknown = false
-
-  if (storedPriced != null && storedMissing != null) {
-    pricedTodayPnlCount = storedPriced
-    missingTodayPnlCount = storedMissing
-  } else if (Array.isArray(rec.changes) && rec.changes.length > 0) {
-    const recounted = summarizeTodayPnlCoverage(rec.changes, {
-      treatLegacyUnquotedZeroAsMissing: true,
-    })
-    pricedTodayPnlCount = recounted.pricedTodayPnlCount
-    missingTodayPnlCount = recounted.missingTodayPnlCount
-  } else {
-    coverageUnknown = true
-  }
+  const coverageUnknown = storedPriced == null || storedMissing == null
+  const pricedTodayPnlCount = coverageUnknown ? null : storedPriced
+  const missingTodayPnlCount = coverageUnknown ? null : storedMissing
 
   const isUnavailable =
     !coverageUnknown && pricedTodayPnlCount === 0 && (missingTodayPnlCount ?? 0) > 0

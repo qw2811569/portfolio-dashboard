@@ -11,6 +11,7 @@ import {
   FIXED_DAY,
   FIXED_NOW_RUN1,
   FIXED_NOW_RUN2,
+  assertAnalysisHistoryTreeConsistent,
   createIsolatedDataRoot,
   readJsonInRoot,
   readWriteLog,
@@ -157,6 +158,7 @@ describe('PD-101 S3: generate-daily-analysis dead-PID running marker recovery vi
       nowIso: FIXED_NOW_RUN2,
     })
     expect(run2.code).toBe(0)
+    assertAnalysisHistoryTreeConsistent(killed.dataRoot)
     expect(
       readJsonInRoot(killed.dataRoot, 'last-success-generate-daily-analysis.json')
     ).toMatchObject({
@@ -228,6 +230,7 @@ describe('PD-101 S3: generate-daily-analysis dead-PID running marker recovery vi
       nowIso: '2026-12-30T22:26:00+08:00',
     })
     expect(legacyExpired.code).toBe(0)
+    assertAnalysisHistoryTreeConsistent(legacyExpiredRoot.dataRoot)
   }, 30_000)
 
   it('[原本就對、不能弄壞] source failure (missing close-price) then recovery converges to baseline tree', async () => {
@@ -267,6 +270,7 @@ describe('PD-101 S3: generate-daily-analysis dead-PID running marker recovery vi
       nowIso: FIXED_NOW_RUN2,
     })
     expect(recoverRun.code).toBe(0)
+    assertAnalysisHistoryTreeConsistent(scenario.dataRoot)
     expect(
       snapshotDataTree(scenario.dataRoot, { normalizeAnalysisHistoryKeys: true })
     ).toEqual(baselineTree)

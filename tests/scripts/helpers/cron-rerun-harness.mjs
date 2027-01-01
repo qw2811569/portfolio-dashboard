@@ -154,7 +154,7 @@ const TIMESTAMP_KEYS = new Set([
 const TIMESTAMP_EMBEDDED_MANIFEST_PATH_RE =
   /^snapshot\/(?:localStorage-checkpoint|benchmark)\/\d{4}-\d{2}-\d{2}\.json$/
 const ANALYSIS_HISTORY_FILE_RE =
-  /^analysis-history__(\d{4})__(\d{2})__(\d{2})-(\d+)\.json$/
+  /^analysis-history__(?:(\d{4})__(\d{2})__(\d{2})|(\d{4})-(\d{2})-(\d{2}))-(.+)\.json$/
 const DATED_TXT_MARKER_RE = /^last-success\/daily-snapshot\/(\d{4}-\d{2}-\d{2})\.txt$/
 
 function normalizeSlashDate(value) {
@@ -162,6 +162,105 @@ function normalizeSlashDate(value) {
     .trim()
     .match(/^(\d{4})[/-](\d{2})[/-](\d{2})$/)
   return match ? `${match[1]}/${match[2]}/${match[3]}` : ''
+}
+
+function collectNonTempDataEntries(dataRoot, ignorePaths = []) {
+  const ignoreSet = new Set(ignorePaths)
+  const rawEntries = []
+
+  function walk(dir) {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name)
+      const rel = path.relative(dataRoot, full).replace(/\\/g, '/')
+      if (entry.isDirectory()) {
+        if (rel === 'cron-locks' || entry.name.endsWith('.tmp')) continue
+        walk(full)
+        continue
+      }
+      if (
+        entry.name.endsWith('.tmp') ||
+        entry.name.endsWith('.lock') ||
+        entry.name.endsWith('.reclaim') ||
+        entry.name.endsWith('.gcsmeta') ||
+        entry.name.endsWith('.tombstone')
+      ) {
+        continue
+      }
+      if (ignoreSet.has(rel)) continue
+      rawEntries.push({ rel, full })
+    }
+  }
+
+  walk(dataRoot)
+  rawEntries.sort((left, right) => left.rel.localeCompare(right.rel))
+  return rawEntries
+}
+
+/**
+ * Bidirectionally verify that every analysis-history report file on disk
+ * (both slash-flattened `YYYY__MM__DD-ID.json` and hyphen `YYYY-MM-DD-ID.json`
+ * formats, with any non-empty ID) matches its payload (date, id) AND matches
+ * `analysis-history-index.json` 1-to-1. A missing index file is treated as an
+ * empty index so any unindexed report file on disk throws.
+ */
+export function assertAnalysisHistoryTreeConsistent(dataRoot) {
+  const rawEntries = collectNonTempDataEntries(dataRoot)
+  const diskReports = []
+  const diskDateIdSet = new Set()
+
+  for (const { rel, full } of rawEntries) {
+    const match = rel.match(ANALYSIS_HISTORY_FILE_RE)
+    if (!match) continue
+    const year = match[1] || match[4]
+    const month = match[2] || match[5]
+    const day = match[3] || match[6]
+    const fileId = String(match[7] || '').trim()
+    const fileDate = `${year}/${month}/${day}`
+    const prefix = `analysis-history__${year}__${month}__${day}-`
+    const parsed = JSON.parse(readFileSync(full, 'utf8'))
+    const payloadDate = normalizeSlashDate(parsed?.date || parsed?.marketDate)
+    const payloadId = String(parsed?.id ?? '').trim()
+    if (payloadDate !== fileDate) {
+      throw new Error(
+        `analysis-history filename date (${fileDate}) does not match payload date (${payloadDate}) in ${rel}`
+      )
+    }
+    if (!fileId || payloadId !== fileId) {
+      throw new Error(
+        `analysis-history filename id (${fileId}) does not match payload.id (${parsed?.id}) in ${rel}`
+      )
+    }
+    const pair = `${fileDate}|${fileId}`
+    diskDateIdSet.add(pair)
+    diskReports.push({ rel, fileDate, fileId, prefix })
+  }
+
+  const indexEntry = rawEntries.find((item) => item.rel === 'analysis-history-index.json')
+  const indexJson = indexEntry ? JSON.parse(readFileSync(indexEntry.full, 'utf8')) : { reports: [] }
+  const indexReports = Array.isArray(indexJson?.reports) ? indexJson.reports : []
+  const indexDateIdSet = new Set()
+
+  for (const report of indexReports) {
+    const rid = String(report?.id ?? '').trim()
+    const rdate = normalizeSlashDate(report?.date || report?.marketDate)
+    const pair = `${rdate}|${rid}`
+    if (!rid || !rdate || !diskDateIdSet.has(pair)) {
+      throw new Error(
+        `analysis-history-index.json references (${rdate}, id=${rid}) without matching file on disk`
+      )
+    }
+    indexDateIdSet.add(pair)
+  }
+
+  for (const pair of diskDateIdSet) {
+    if (!indexDateIdSet.has(pair)) {
+      throw new Error(
+        `analysis-history file (${pair}) exists on disk without a matching entry in analysis-history-index.json`
+      )
+    }
+  }
+
+  return { diskReports, diskDateIdSet, indexDateIdSet }
 }
 
 function stripVolatileValue(value, key = '', { reportIdAliases = null } = {}) {
@@ -207,91 +306,22 @@ export function snapshotDataTree(
   dataRoot,
   { ignorePaths = [], normalizeAnalysisHistoryKeys = false } = {}
 ) {
-  const ignoreSet = new Set(ignorePaths)
-  const rawEntries = []
-
-  function walk(dir) {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name)
-      const rel = path.relative(dataRoot, full).replace(/\\/g, '/')
-      if (entry.isDirectory()) {
-        if (rel === 'cron-locks' || entry.name.endsWith('.tmp')) continue
-        walk(full)
-        continue
-      }
-      if (
-        entry.name.endsWith('.tmp') ||
-        entry.name.endsWith('.lock') ||
-        entry.name.endsWith('.reclaim') ||
-        entry.name.endsWith('.gcsmeta') ||
-        entry.name.endsWith('.tombstone')
-      ) {
-        continue
-      }
-      if (ignoreSet.has(rel)) continue
-      rawEntries.push({ rel, full })
-    }
-  }
-
-  walk(dataRoot)
-  rawEntries.sort((left, right) => left.rel.localeCompare(right.rel))
+  const rawEntries = collectNonTempDataEntries(dataRoot, ignorePaths)
 
   // Build deterministic unique aliases for generated analysis-history report IDs
-  // while asserting bidirectional (date, id) consistency between disk files and index.
+  // after verifying bidirectional (date, id) consistency between disk files and index.
   const reportIdAliases = normalizeAnalysisHistoryKeys ? new Map() : null
   const fileKeyAliases = new Map()
-  const diskDateIdSet = new Set()
 
   if (normalizeAnalysisHistoryKeys) {
+    const { diskReports } = assertAnalysisHistoryTreeConsistent(dataRoot)
     const slotCountByPrefix = new Map()
-    for (const { rel, full } of rawEntries) {
-      const match = rel.match(ANALYSIS_HISTORY_FILE_RE)
-      if (!match) continue
-      const [, year, month, day, fileId] = match
-      const fileDate = `${year}/${month}/${day}`
-      const prefix = `analysis-history__${year}__${month}__${day}-`
-      const parsed = JSON.parse(readFileSync(full, 'utf8'))
-      const payloadDate = normalizeSlashDate(parsed?.date || parsed?.marketDate)
-      if (payloadDate !== fileDate) {
-        throw new Error(
-          `analysis-history filename date (${fileDate}) does not match payload date (${payloadDate}) in ${rel}`
-        )
-      }
-      if (String(parsed?.id) !== fileId) {
-        throw new Error(
-          `analysis-history filename id (${fileId}) does not match payload.id (${parsed?.id}) in ${rel}`
-        )
-      }
-      diskDateIdSet.add(`${fileDate}|${fileId}`)
+    for (const { rel, fileId, prefix } of diskReports) {
       const slot = slotCountByPrefix.get(prefix) || 0
       slotCountByPrefix.set(prefix, slot + 1)
       const alias = `<REPORT_ID:${prefix}${slot}>`
       reportIdAliases.set(fileId, alias)
       fileKeyAliases.set(rel, `${prefix}#${slot}.json`)
-    }
-
-    const indexEntry = rawEntries.find((item) => item.rel === 'analysis-history-index.json')
-    if (indexEntry) {
-      const indexJson = JSON.parse(readFileSync(indexEntry.full, 'utf8'))
-      const indexDateIdSet = new Set()
-      for (const report of Array.isArray(indexJson?.reports) ? indexJson.reports : []) {
-        const rid = String(report?.id ?? '').trim()
-        const rdate = normalizeSlashDate(report?.date || report?.marketDate)
-        const pair = `${rdate}|${rid}`
-        if (!rid || !rdate || !diskDateIdSet.has(pair)) {
-          throw new Error(
-            `analysis-history-index.json references (${rdate}, id=${rid}) without matching file on disk`
-          )
-        }
-        indexDateIdSet.add(pair)
-      }
-      for (const pair of diskDateIdSet) {
-        if (!indexDateIdSet.has(pair)) {
-          throw new Error(
-            `analysis-history file (${pair}) exists on disk without a matching entry in analysis-history-index.json`
-          )
-        }
-      }
     }
   }
 

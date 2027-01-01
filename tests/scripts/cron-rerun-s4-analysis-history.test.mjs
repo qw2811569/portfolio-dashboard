@@ -15,6 +15,7 @@ import {
   FIXED_DAY,
   FIXED_NOW_RUN1,
   FIXED_NOW_RUN2,
+  assertAnalysisHistoryTreeConsistent,
   createIsolatedDataRoot,
   readJsonInRoot,
   readWriteLog,
@@ -168,6 +169,7 @@ describe('PD-101 S4: scheduled rerun adopts unindexed analysis-history report wi
       nowIso: FIXED_NOW_RUN2,
     })
     expect(run2.code).toBe(0)
+    assertAnalysisHistoryTreeConsistent(killed.dataRoot)
 
     const filesAfterRerun = listReportFilesForDay(killed.dataRoot)
     expect(filesAfterRerun).toEqual([firstFileName])
@@ -218,6 +220,7 @@ describe('PD-101 S4: scheduled rerun adopts unindexed analysis-history report wi
       nowIso: FIXED_NOW_RUN2,
     })
     expect(run2.code).toBe(0)
+    assertAnalysisHistoryTreeConsistent(killed.dataRoot)
     expect(listReportFilesForDay(killed.dataRoot)).toEqual([firstFileName])
     expect(
       readJsonInRoot(killed.dataRoot, 'analysis-history-index.json').reports.map((item) => item.id)
@@ -345,9 +348,94 @@ describe('PD-101 S4: scheduled rerun adopts unindexed analysis-history report wi
       nowIso: FIXED_NOW_RUN2,
     })
     expect(recovered.code).toBe(0)
+    assertAnalysisHistoryTreeConsistent(scenario.dataRoot)
     expect(listReportFilesForDay(scenario.dataRoot)).toHaveLength(1)
     expect(snapshotDataTree(scenario.dataRoot, { normalizeAnalysisHistoryKeys: true })).toEqual(
       snapshotDataTree(baseline.dataRoot, { normalizeAnalysisHistoryKeys: true })
     )
   }, 30_000)
+})
+
+describe('assertAnalysisHistoryTreeConsistent (6-case bidirectional matrix)', () => {
+  it('passes when date and id match (slash and hyphen spellings, including non-numeric ids)', () => {
+    const slashCtx = createIsolatedDataRoot('pd-s4-consistent-slash-')
+    tempBases.push(slashCtx.base)
+    const slashReport = { id: '1798612200000', date: '2026/12/30' }
+    writeJsonInRoot(slashCtx.dataRoot, 'analysis-history__2026__12__30-1798612200000.json', slashReport)
+    writeJsonInRoot(slashCtx.dataRoot, 'analysis-history-index.json', {
+      schemaVersion: 1,
+      syncedAt: FIXED_NOW_RUN1,
+      reports: [slashReport],
+    })
+    expect(() => assertAnalysisHistoryTreeConsistent(slashCtx.dataRoot)).not.toThrow()
+
+    const hyphenCtx = createIsolatedDataRoot('pd-s4-consistent-hyphen-')
+    tempBases.push(hyphenCtx.base)
+    const hyphenReport = { id: 'run-abc-1', date: '2026-12-30' }
+    writeJsonInRoot(hyphenCtx.dataRoot, 'analysis-history__2026-12-30-run-abc-1.json', hyphenReport)
+    writeJsonInRoot(hyphenCtx.dataRoot, 'analysis-history-index.json', {
+      schemaVersion: 1,
+      syncedAt: FIXED_NOW_RUN1,
+      reports: [hyphenReport],
+    })
+    expect(() => assertAnalysisHistoryTreeConsistent(hyphenCtx.dataRoot)).not.toThrow()
+  })
+
+  it('throws on mismatched index date, empty index, missing index, and hyphen-dated file with empty index', () => {
+    // 1. Same id, different date in index.
+    const dateMismatch = createIsolatedDataRoot('pd-s4-mismatch-date-')
+    tempBases.push(dateMismatch.base)
+    writeJsonInRoot(dateMismatch.dataRoot, 'analysis-history__2026__12__30-1001.json', {
+      id: 1001,
+      date: '2026/12/30',
+    })
+    writeJsonInRoot(dateMismatch.dataRoot, 'analysis-history-index.json', {
+      schemaVersion: 1,
+      reports: [{ id: 1001, date: '2026/12/29' }],
+    })
+    expect(() => assertAnalysisHistoryTreeConsistent(dateMismatch.dataRoot)).toThrow(
+      /without matching file on disk/
+    )
+
+    // 2. Report on disk, empty index array.
+    const emptyIndex = createIsolatedDataRoot('pd-s4-empty-index-')
+    tempBases.push(emptyIndex.base)
+    writeJsonInRoot(emptyIndex.dataRoot, 'analysis-history__2026__12__30-1001.json', {
+      id: 1001,
+      date: '2026/12/30',
+    })
+    writeJsonInRoot(emptyIndex.dataRoot, 'analysis-history-index.json', {
+      schemaVersion: 1,
+      reports: [],
+    })
+    expect(() => assertAnalysisHistoryTreeConsistent(emptyIndex.dataRoot)).toThrow(
+      /without a matching entry in analysis-history-index\.json/
+    )
+
+    // 3. Report on disk, missing index file entirely.
+    const missingIndex = createIsolatedDataRoot('pd-s4-missing-index-')
+    tempBases.push(missingIndex.base)
+    writeJsonInRoot(missingIndex.dataRoot, 'analysis-history__2026__12__30-1001.json', {
+      id: 1001,
+      date: '2026/12/30',
+    })
+    expect(() => assertAnalysisHistoryTreeConsistent(missingIndex.dataRoot)).toThrow(
+      /without a matching entry in analysis-history-index\.json/
+    )
+
+    // 4. Hyphen-dated report on disk, empty index array.
+    const hyphenEmpty = createIsolatedDataRoot('pd-s4-hyphen-empty-')
+    tempBases.push(hyphenEmpty.base)
+    writeJsonInRoot(hyphenEmpty.dataRoot, 'analysis-history__2026-12-30-abc-1.json', {
+      id: 'abc-1',
+      date: '2026-12-30',
+    })
+    writeJsonInRoot(hyphenEmpty.dataRoot, 'analysis-history-index.json', {
+      schemaVersion: 1,
+      reports: [],
+    })
+    expect(() => assertAnalysisHistoryTreeConsistent(hyphenEmpty.dataRoot)).toThrow(
+      /without a matching entry in analysis-history-index\.json/
+    )
+  })
 })

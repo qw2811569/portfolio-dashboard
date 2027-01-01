@@ -572,10 +572,14 @@ export function formatQuoteCoverage(coveredCount, expectedCount) {
   return `${covered}/${expected} 檔有報價`
 }
 
-/** 「3 檔沒有當天報價，沒算在裡面」. Empty when nothing was left out. */
-export function formatLeftOutNote(leftOutCount) {
-  const count = toNullableNumber(leftOutCount)
-  return count != null && count > 0 ? `${count} 檔沒有當天報價，沒算在裡面` : ''
+/** 「3 檔沒有當天報價，沒算在裡面」or「2 檔股數讀不到，沒算在裡面」. Empty when nothing was left out. */
+export function formatLeftOutNote(leftOutCount, invalidQtyCount = 0) {
+  const missing = toNullableNumber(leftOutCount)
+  const invalidQty = toNullableNumber(invalidQtyCount)
+  const parts = []
+  if (missing != null && missing > 0) parts.push(`${missing} 檔沒有當天報價`)
+  if (invalidQty != null && invalidQty > 0) parts.push(`${invalidQty} 檔股數讀不到`)
+  return parts.length > 0 ? `${parts.join('、')}，沒算在裡面` : ''
 }
 
 /** 「1 檔股數讀不到，沒算在裡面」. Empty when every row has a valid qty. */

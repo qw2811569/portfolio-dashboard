@@ -43,9 +43,9 @@ export const MISSING_COST_PROMPT_NOTE = '【此持股缺少成本資料·損益�
 export const INVALID_QTY_PROMPT_NOTE = '【此持股股數無法判讀·市值與損益無法計算】'
 
 /**
- * Distinguish an unreadable `qty` field (e.g. `'—'`, `'12%'`, `''`, `null`) from a legitimate
- * `0`, negative number, or absent `qty` property (which keeps the legacy 0 default for sold rows).
- * Boolean `qty` keeps its existing `invalid-numeric-field` path.
+ * Distinguish an unreadable `qty` field (e.g. `'—'`, `'12%'`, `''`, `null`, booleans, or a
+ * `missing-price` row whose `qty` property is absent) from a legitimate `0`, negative number,
+ * or absent `qty` property on a legacy cleared row (which keeps the legacy 0 default).
  *
  * @param {unknown} obj a holding or dossier position
  * @returns {boolean}
@@ -54,8 +54,9 @@ export function isInvalidQtyLike(obj) {
   if (!obj || typeof obj !== 'object') return false
   const row = /** @type {{ integrityIssue?: string, qty?: unknown }} */ (obj)
   if (row.integrityIssue === 'invalid-qty') return true
-  if (!Object.prototype.hasOwnProperty.call(row, 'qty') || row.qty === undefined) return false
-  if (typeof row.qty === 'boolean') return false
+  if (!Object.prototype.hasOwnProperty.call(row, 'qty') || row.qty === undefined) {
+    return row.integrityIssue === 'missing-price'
+  }
   return parseFormattedNumber(row.qty) == null
 }
 

@@ -25,6 +25,8 @@ import { buildValuationSlice } from './holdingDetailDossier.js'
 import {
   formatUnitCostForText,
   hasMissingHoldingCost,
+  INVALID_QTY_PROMPT_NOTE,
+  isInvalidQtyLike,
   isMissingPriceLike,
   isZeroCostHolding,
   MISSING_COST_PROMPT_NOTE,
@@ -490,30 +492,50 @@ export function buildDailyHoldingDossierContext(
     referenceDate,
   })
 
+  const invalidQty = isInvalidQtyLike(position)
+  const parsedPositionQty = invalidQty ? null : parseFormattedNumber(position?.qty)
+  const qtyText = invalidQty
+    ? '股數讀不到'
+    : parsedPositionQty != null
+      ? String(parsedPositionQty)
+      : '0'
+
   if (compact) {
+    const hasUsablePrice = parseFormattedNumber(position?.price) > 0
     const closeInfo = blind
       ? '收盤:N/A(盲測)'
-      : `收盤:${position.price}(${formatPct(change?.changePct, 2, '無漲跌資料')})`
+      : hasUsablePrice
+        ? `收盤:${position.price}(${formatPct(change?.changePct, 2, '無漲跌資料')})`
+        : '收盤:無收盤價'
     // ROOT (missing-price boundary): a held position with no resolvable price has null
     // value/pnl/pct (PART A); the old `|| 0` interpolation fabricated 市值:0 / 損益:0 into the
     // AI prompt. Emit one structural honest note instead of any number-shaped value/pnl.
-    const snapshotLine = isMissingPriceLike(position)
+    const snapshotLine = invalidQty
       ? [
-          `數量:${position.qty || 0}`,
-          '收盤:無收盤價',
+          `數量:${qtyText}`,
+          closeInfo,
           `成本:${formatHoldingCostForPrompt(position)}`,
-          MISSING_PRICE_PROMPT_NOTE,
-          hasMissingHoldingCost(position) ? MISSING_COST_PROMPT_NOTE : '',
+          INVALID_QTY_PROMPT_NOTE,
         ]
           .filter(Boolean)
           .join(' | ')
-      : [
-          `數量:${position.qty || 0}`,
-          closeInfo,
-          `成本:${formatHoldingCostForPrompt(position)}`,
-          `市值:${toNullableNumber(position.value) ?? '—'}`,
-          `損益:${formatHoldingPnlForPrompt(position, '')}`,
-        ].join(' | ')
+      : isMissingPriceLike(position)
+        ? [
+            `數量:${qtyText}`,
+            '收盤:無收盤價',
+            `成本:${formatHoldingCostForPrompt(position)}`,
+            MISSING_PRICE_PROMPT_NOTE,
+            hasMissingHoldingCost(position) ? MISSING_COST_PROMPT_NOTE : '',
+          ]
+            .filter(Boolean)
+            .join(' | ')
+        : [
+            `數量:${qtyText}`,
+            closeInfo,
+            `成本:${formatHoldingCostForPrompt(position)}`,
+            `市值:${toNullableNumber(position.value) ?? '—'}`,
+            `損益:${formatHoldingPnlForPrompt(position, '')}`,
+          ].join(' | ')
     const lines = [
       `<holding code="${dossier.code}" name="${dossier.name}" strategy="${compactPromptText(dossier?.stockMeta?.strategy || position?.type || '未知', 12)}">`,
       `snapshot=${snapshotLine}`,
@@ -543,12 +565,17 @@ export function buildDailyHoldingDossierContext(
 
   // ROOT (missing-price boundary): structural guard — no resolvable price → emit one honest
   // note rather than interpolating fabricated 市值/未實現損益 (null rendered as "null" or 0).
-  const snapshotBlock = isMissingPriceLike(position)
-    ? `持股數量: ${position.qty}
+  const snapshotBlock = invalidQty
+    ? `持股數量: ${qtyText}
+${priceInfo}
+成本: ${formatHoldingCostForPrompt(position)}
+${INVALID_QTY_PROMPT_NOTE}`
+    : isMissingPriceLike(position)
+      ? `持股數量: ${qtyText}
 收盤價: 無收盤價（資料缺失）
 成本: ${formatHoldingCostForPrompt(position)}
 ${MISSING_PRICE_PROMPT_NOTE}${hasMissingHoldingCost(position) ? `\n${MISSING_COST_PROMPT_NOTE}` : ''}`
-    : `持股數量: ${position.qty}
+      : `持股數量: ${qtyText}
 ${priceInfo}
 成本: ${formatHoldingCostForPrompt(position)}
 市值: ${toNullableNumber(position.value) ?? '—'}

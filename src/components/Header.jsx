@@ -182,11 +182,16 @@ export default function Header(props) {
   const activePortfolioLabel = displayPortfolioName(
     activePortfolioSummary || { id: activePortfolioId }
   )
-  const contextLeftOutNote = formatLeftOutNote(
+  const contextLeftOutNote =
     viewMode === OVERVIEW_VIEW_MODE
-      ? safePortfolioSummaries.reduce((sum, item) => sum + (item.missingPriceCount || 0), 0)
-      : activePortfolioSummary?.missingPriceCount
-  )
+      ? formatLeftOutNote(
+          safePortfolioSummaries.reduce((sum, item) => sum + (item.missingPriceCount || 0), 0),
+          safePortfolioSummaries.reduce((sum, item) => sum + (item.invalidQtyCount || 0), 0)
+        )
+      : formatLeftOutNote(
+          activePortfolioSummary?.missingPriceCount,
+          activePortfolioSummary?.invalidQtyCount
+        )
   const navigateToTab = (nextTab) => {
     if (!nextTab) return
     if (nextTab === 'overview' && typeof openOverview === 'function') {
@@ -1510,8 +1515,8 @@ export default function Header(props) {
                   // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
                   { style: { fontSize: 12, color: C.textMute, marginTop: 4 } },
                   `${portfolio.holdingCount} 檔 · 近期事件 ${Array.isArray(portfolio.pendingEvents) ? portfolio.pendingEvents.filter((event) => event?.recordType !== 'news').length : 0} 件 · 報酬 ${formatPortfolioReturnPct(portfolio)}`,
-                  portfolio.missingPriceCount > 0
-                    ? `（${formatLeftOutNote(portfolio.missingPriceCount)}）`
+                  formatLeftOutNote(portfolio.missingPriceCount, portfolio.invalidQtyCount)
+                    ? `（${formatLeftOutNote(portfolio.missingPriceCount, portfolio.invalidQtyCount)}）`
                     : null
                 )
               ),

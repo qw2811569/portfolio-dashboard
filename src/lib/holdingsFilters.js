@@ -812,6 +812,10 @@ function buildRetailPortfolioContext({
   )
   const displayMetricByCode = new Map()
   let totalValue = 0
+  let coveredCount = 0
+  let excludedCount = 0
+  let invalidQtyCount = 0
+  let missingPriceCount = 0
 
   for (const holding of safeHoldings) {
     const code = String(holding?.code || '').trim()
@@ -820,6 +824,11 @@ function buildRetailPortfolioContext({
     displayMetricByCode.set(code, metric)
     if (Number.isFinite(metric.value)) {
       totalValue += Math.max(0, metric.value)
+      coveredCount += 1
+    } else {
+      excludedCount += 1
+      if (metric.hasInvalidQty) invalidQtyCount += 1
+      else if (metric.hasMissingPrice) missingPriceCount += 1
     }
   }
 
@@ -832,18 +841,34 @@ function buildRetailPortfolioContext({
     const dossier = dossierByCode.get(code) || null
     const metric = displayMetricByCode.get(code) || getHoldingDisplayMetric(holding)
     const value = Number.isFinite(metric.value) ? Math.max(0, metric.value) : null
-    const weight = totalValue > 0 && value != null ? value / totalValue : 0
+    const weight = totalValue > 0 && value != null ? value / totalValue : null
     const sectorLabel = resolveHoldingSectorLabel(holding, dossier)
 
     weightsByCode.set(code, weight)
-    sectorWeights.set(sectorLabel, (sectorWeights.get(sectorLabel) || 0) + weight)
+    if (weight != null) {
+      sectorWeights.set(sectorLabel, (sectorWeights.get(sectorLabel) || 0) + weight)
+    }
   }
+
+  const coverageParts = []
+  if (invalidQtyCount > 0) coverageParts.push(`${invalidQtyCount} 檔股數讀不到`)
+  if (missingPriceCount > 0) coverageParts.push(`${missingPriceCount} 檔缺收盤價`)
+  const otherExcluded = excludedCount - invalidQtyCount - missingPriceCount
+  if (otherExcluded > 0) coverageParts.push(`${otherExcluded} 檔缺市值`)
 
   return {
     now: taipeiTodayStart() || new Date(),
     totalValue,
     weightsByCode,
     sectorWeights,
+    concentrationCoverage: {
+      coveredCount,
+      excludedCount,
+      invalidQtyCount,
+      missingPriceCount,
+      note:
+        excludedCount > 0 ? `集中度少算 ${excludedCount} 檔（${coverageParts.join('、')}）` : '',
+    },
     dossierByCode,
     eventContextByCode: buildHoldingEventContextMap(newsEvents),
   }
@@ -1413,6 +1438,7 @@ export function buildHoldingsFilterModel({
       sectorLabel: resolveHoldingSectorLabel(holding, dossier),
       eventWindowKeys: resolveHoldingEventWindowKeys(eventContext),
       pnlKey: resolveHoldingPnlBucket(holding, dossier, { metricMode, dailyReport }),
+      weight: portfolioContext.weightsByCode.get(code) ?? null,
       riskFlags: retailIntent.riskFlags,
       aiSignalKey,
       convictionKey,
@@ -1434,6 +1460,7 @@ export function buildHoldingsFilterModel({
 
   return {
     rows,
+    concentrationCoverage: portfolioContext.concentrationCoverage,
     primaryChips: HOLDINGS_FILTER_PRIMARY_ORDER.map((key) => ({
       key,
       label: HOLDINGS_FILTER_PRIMARY_META[key]?.label || HOLDINGS_FILTER_PRIMARY_META.all.label,

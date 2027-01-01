@@ -155,8 +155,11 @@ function selectBudgetedEntries({
       retainedCount: 0,
     })
     const fallbackSource = ranked[0] ? `${zeroNote}${noteJoiner}${ranked[0].text}` : zeroNote
+    // Zero-complete-entries note can be shorter than the k=1 note, which would let ranked[0] fit
+    // intact while claiming 0 complete entries; cap at length - 1 so entry 1 is always truncated.
+    const fallbackLimit = ranked[0] ? Math.min(budget, fallbackSource.length - 1) : maxChars
     return {
-      text: truncatePromptText(fallbackSource, maxChars),
+      text: truncatePromptText(fallbackSource, fallbackLimit),
       truncated: true,
       retainedKeys: [],
       omittedKeys: normalizedEntries.map((entry) => entry.key),

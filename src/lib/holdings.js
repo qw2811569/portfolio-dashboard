@@ -319,6 +319,46 @@ function normalizeCodeKey(code) {
 }
 
 /**
+ * Compute the unrounded weighted average unit cost after adding a buy trade.
+ *
+ * - Preserves `null` when an existing held position (`existingQty > 0`) has an unknown cost basis.
+ * - Returns `null` when inputs are unreadable or total quantity after the buy is `<= 0`.
+ * - Does not round: persisted holding writes round to 4dp via `roundMoney`, while multi-trade
+ *   intermediate previews keep full precision.
+ *
+ * @param {{
+ *   existingQty?: unknown,
+ *   existingCost?: unknown,
+ *   buyQty: unknown,
+ *   buyPrice: unknown,
+ *   fee?: unknown,
+ *   tax?: unknown,
+ * }} input
+ * @returns {number | null}
+ */
+export function calculateBuyWeightedAverageCost({
+  existingQty = 0,
+  existingCost = null,
+  buyQty,
+  buyPrice,
+  fee = 0,
+  tax = 0,
+}) {
+  const prevQty = parseFormattedNumber(existingQty) ?? 0
+  const addedQty = parseFormattedNumber(buyQty)
+  const unitPrice = parseFormattedNumber(buyPrice)
+  if (addedQty == null || addedQty <= 0 || unitPrice == null || unitPrice < 0) return null
+  const nextQty = prevQty + addedQty
+  if (!(nextQty > 0)) return null
+  const prevCost = parseFormattedNumber(existingCost)
+  if (prevQty > 0 && prevCost == null) return null
+  const safeFee = Math.max(0, parseFormattedNumber(fee) ?? 0)
+  const safeTax = Math.max(0, parseFormattedNumber(tax) ?? 0)
+  const buyCostBasis = unitPrice * addedQty + safeFee + safeTax
+  return ((prevCost ?? 0) * prevQty + buyCostBasis) / nextQty
+}
+
+/**
  * Apply a trade entry to holdings (buy/sell)
  */
 export function applyTradeEntryToHoldings(rows, trade, quotes = null) {
@@ -338,8 +378,6 @@ export function applyTradeEntryToHoldings(rows, trade, quotes = null) {
   }
   const fee = Math.max(0, parseFormattedNumber(trade.fee) ?? 0)
   const tax = Math.max(0, parseFormattedNumber(trade.tax) ?? 0)
-  const buyCostBasis = price * qty + fee + tax
-  const buyUnitCost = buyCostBasis / qty
 
   const arr = [...(Array.isArray(rows) ? rows : [])]
   const tradeCodeKey = normalizeCodeKey(trade.code)
@@ -353,14 +391,17 @@ export function applyTradeEntryToHoldings(rows, trade, quotes = null) {
       const nq = existingQty + qty
       if (nq === 0) return normalizeHoldings(arr, quotes)
 
-      const existingCost = parseFormattedNumber(h.cost)
       // A known-cost buy cannot make an older held position's unknown cost basis knowable.
       // Keep the combined basis nullable so normalization also preserves the missing-cost
       // integrity state; only an actually empty prior position may take the new buy's cost.
-      const hasUnknownExistingCost = existingQty > 0 && existingCost == null
-      const nc = hasUnknownExistingCost
-        ? null
-        : ((existingCost ?? 0) * existingQty + buyCostBasis) / nq
+      const nc = calculateBuyWeightedAverageCost({
+        existingQty,
+        existingCost: h.cost,
+        buyQty: qty,
+        buyPrice: price,
+        fee,
+        tax,
+      })
 
       arr[idx] = {
         ...h,
@@ -369,12 +410,20 @@ export function applyTradeEntryToHoldings(rows, trade, quotes = null) {
         cost: nc == null ? null : roundMoney(nc),
       }
     } else {
+      const buyUnitCost = calculateBuyWeightedAverageCost({
+        existingQty: 0,
+        existingCost: null,
+        buyQty: qty,
+        buyPrice: price,
+        fee,
+        tax,
+      })
       arr.push({
         code: trade.code,
         name: trade.name,
         qty,
         price,
-        cost: roundMoney(buyUnitCost),
+        cost: buyUnitCost == null ? null : roundMoney(buyUnitCost),
         type: inferHoldingTypeFromTrade(trade),
       })
     }

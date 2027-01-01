@@ -38,6 +38,11 @@ import {
 } from '../../src/lib/fixedClosingReport.js'
 import { buildFixedMarketNote } from '../../src/lib/fixedMarketNote.js'
 import { confirmDailyReports } from '../../api/cron/confirm-daily-report.js'
+import {
+  applyTradeEntryToHoldings,
+  calculateBuyWeightedAverageCost,
+} from '../../src/lib/holdings.js'
+import { previewTradeApply } from '../../src/lib/tradeApply.js'
 import { rankTodayPriorities } from '../../src/lib/todayPriorityRanking.js'
 
 describe('PD-98 Rule 1: holding market value canonicalization', () => {
@@ -552,5 +557,83 @@ describe('PD-98 Rule 7: reverse-previous-close change pct canonicalization', () 
     })
     expect(ranked.items[0]?.kind).toBe('daily-move')
     expect(ranked.items[0]?.evidence).toContain('6.00%')
+  })
+})
+
+describe('PD-98 Rule 8: buy weighted-average cost canonicalization', () => {
+  it('computes unrounded weighted average cost, keeps persisted 4dp parity, and shares formula with previewTradeApply', () => {
+    // 3 shares costing 100 total -> unrounded 33.333333..., persisted 33.3333
+    expect(
+      calculateBuyWeightedAverageCost({
+        existingQty: 0,
+        existingCost: null,
+        buyQty: 3,
+        buyPrice: 33.33,
+        fee: 0.01,
+        tax: 0,
+      })
+    ).toBeCloseTo(100 / 3, 10)
+
+    // Boundaries: 1 share + 0.4 price, cost 0, missing cost, missing qty, "1,080", warrant
+    expect(
+      calculateBuyWeightedAverageCost({ existingQty: 0, existingCost: null, buyQty: 1, buyPrice: 0.4 })
+    ).toBeCloseTo(0.4, 10)
+    expect(
+      calculateBuyWeightedAverageCost({ existingQty: 100, existingCost: 0, buyQty: 100, buyPrice: 10 })
+    ).toBe(5)
+    expect(
+      calculateBuyWeightedAverageCost({
+        existingQty: 100,
+        existingCost: null,
+        buyQty: 100,
+        buyPrice: 10,
+      })
+    ).toBeNull()
+    expect(
+      calculateBuyWeightedAverageCost({ existingQty: 0, existingCost: null, buyQty: null, buyPrice: 10 })
+    ).toBeNull()
+    expect(
+      calculateBuyWeightedAverageCost({
+        existingQty: '1,080',
+        existingCost: '1,000',
+        buyQty: '1,080',
+        buyPrice: '1,080',
+        fee: '1,080',
+      })
+    ).toBeCloseTo((1080 * 1000 + 1080 * 1080 + 1080) / 2160, 10)
+    expect(
+      calculateBuyWeightedAverageCost({
+        existingQty: 500,
+        existingCost: 0.4,
+        buyQty: 500,
+        buyPrice: 0.6,
+        fee: 20,
+      })
+    ).toBeCloseTo(0.52, 10)
+
+    // Rule 4 parity: identical trade batch produces exact same stored 4dp average cost
+    const initialHoldings = [
+      { code: '2330', name: '台積電', qty: 1, cost: 33.3333, price: 40, type: '股票' },
+    ]
+    const trades = [
+      { code: '2330', name: '台積電', action: '買進', qty: 2, price: 33.33, fee: 0.01, tax: 0, date: '2026-12-23' },
+      { code: '2317', name: '鴻海', action: '買進', qty: 3, price: 33.33, fee: 0.01, tax: 0, date: '2026-12-23' },
+    ]
+    const applied = trades.reduce((rows, trade) => applyTradeEntryToHoldings(rows, trade), initialHoldings)
+    expect(applied.find((h) => h.code === '2330')?.cost).toBe(
+      Math.round(((33.3333 * 1 + (33.33 * 2 + 0.01)) / 3) * 10000) / 10000
+    )
+    expect(applied.find((h) => h.code === '2317')?.cost).toBe(33.3333)
+
+    // previewTradeApply uses unrounded intermediate cost for same-batch buy then sell realized P&L
+    const preview = previewTradeApply({
+      holdings: [],
+      trades: [
+        { code: '2317', name: '鴻海', action: '買進', qty: 3, price: 33.33, fee: 0.01, tax: 0, date: '2026-12-23', time: '09:05' },
+        { code: '2317', name: '鴻海', action: '賣出', qty: 3, price: 40, fee: 0, tax: 0, date: '2026-12-23', time: '10:05' },
+      ],
+    })
+    // Unrounded buy cost = 100/3, sell 3 at 40 => realized = 3 * (40 - 100/3) = 20 (exact, not 19.9999...)
+    expect(preview.realizedPnl).toBe(20)
   })
 })

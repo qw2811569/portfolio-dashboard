@@ -38,7 +38,7 @@ const ALLOWED_REASON_PREFIXES = [
   '不確定',
 ]
 
-const UI_QUOTE_RE = /〔([^｜〕]+)｜([^〕]+)〕/u
+const UI_QUOTE_RE = /〔([^｜〕]+)｜([^〕]+)〕/gu
 const INTERNAL_DOC_RE = /report-F-\d|list-564|table-564|fix-\d/iu
 
 async function lintSource({ filePath, source, overrideConfig }) {
@@ -562,20 +562,21 @@ describe('PD-100 F1 · real eslint.config.js + config/missing-as-zero-known.json
         `internal non-repo doc ref in ${entry.file} :: ${entry.expression}: ${entry.reason}`
       ).toBe(false)
       if (entry.reason.startsWith('畫面已經會講')) {
-        const quoteMatch = entry.reason.match(UI_QUOTE_RE)
+        const quoteMatches = [...entry.reason.matchAll(UI_QUOTE_RE)]
         expect(
-          quoteMatch,
+          quoteMatches.length,
           `missing 〔file｜quote〕 in 畫面已經會講 entry ${entry.file} :: ${entry.expression}`
-        ).not.toBeNull()
-        const [, quoteFile, quoteText] = quoteMatch
-        expect(
-          existsSync(path.join(REPO_ROOT, quoteFile)),
-          `quote file missing: ${quoteFile} (for ${entry.file} :: ${entry.expression})`
-        ).toBe(true)
-        expect(
-          getFileText(quoteFile).includes(quoteText),
-          `quote text not found verbatim in ${quoteFile}: ${quoteText}`
-        ).toBe(true)
+        ).toBeGreaterThan(0)
+        for (const [, quoteFile, quoteText] of quoteMatches) {
+          expect(
+            existsSync(path.join(REPO_ROOT, quoteFile)),
+            `quote file missing: ${quoteFile} (for ${entry.file} :: ${entry.expression})`
+          ).toBe(true)
+          expect(
+            getFileText(quoteFile).includes(quoteText),
+            `quote text not found verbatim in ${quoteFile}: ${quoteText}`
+          ).toBe(true)
+        }
       }
       const key = `${entry.file}\0${entry.expression}`
       expect(seen.has(key), `duplicate known entry ${key}`).toBe(false)

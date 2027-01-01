@@ -1191,18 +1191,11 @@ const isExplicitNonFinancialExpression = (context, node) => {
  * or via a financial getter / converter call with a financial argument.
  * @param {Rule.RuleContext} context
  * @param {import('estree').Node | null | undefined} node
- * @param {Set<string>} sameFileNullableHelpers
  * @param {boolean} [allowGenericValueName]
  * @param {Set<object>} [seen]
  * @returns {boolean}
  */
-const isFinancialExpression = (
-  context,
-  node,
-  sameFileNullableHelpers,
-  allowGenericValueName = true,
-  seen = new Set()
-) => {
+const isFinancialExpression = (context, node, allowGenericValueName = true, seen = new Set()) => {
   const unwrapped = unwrapChain(node)
   if (!unwrapped) return false
   if (isCssMarginMemberAccess(unwrapped)) return false
@@ -1225,15 +1218,7 @@ const isFinancialExpression = (
       const write = findLatestWrite(context, unwrapped, pos)
       if (write) {
         if (isExplicitNonFinancialExpression(context, write.value)) return false
-        if (
-          isFinancialExpression(
-            context,
-            write.value,
-            sameFileNullableHelpers,
-            allowGenericValueName,
-            seen
-          )
-        ) {
+        if (isFinancialExpression(context, write.value, allowGenericValueName, seen)) {
           return true
         }
       }
@@ -1249,13 +1234,7 @@ const isFinancialExpression = (
     if (calleeName && CROSS_FILE_CONVERTER_HELPERS.has(calleeName)) {
       const arg0 = unwrapped.arguments[0]
       if (!arg0) return false
-      return isFinancialExpression(
-        context,
-        arg0,
-        sameFileNullableHelpers,
-        allowGenericValueName,
-        seen
-      )
+      return isFinancialExpression(context, arg0, allowGenericValueName, seen)
     }
     return isFinancialMapOrGetterCall(unwrapped)
   }
@@ -1265,7 +1244,7 @@ const isFinancialExpression = (
     (unwrapped.operator === '||' || unwrapped.operator === '??')
   ) {
     return flattenLogicalChain(unwrapped).some((part) =>
-      isFinancialExpression(context, part, sameFileNullableHelpers, allowGenericValueName, seen)
+      isFinancialExpression(context, part, allowGenericValueName, seen)
     )
   }
 
@@ -1290,10 +1269,7 @@ const isFinancialExpression = (
  * @returns {boolean}
  */
 const isInNonFinancialContext = (context, node, operand, fileIndex) => {
-  if (
-    operand &&
-    isFinancialExpression(context, operand, fileIndex.sameFileNullableHelpers, false)
-  ) {
+  if (operand && isFinancialExpression(context, operand, false)) {
     return false
   }
 
@@ -1349,7 +1325,7 @@ const isNullOrUndefinedNode = (node) => {
 }
 
 /**
- * Match `typeof <expr> === 'number'` or `typeof <expr> === 'undefined'` (and negated forms).
+ * Match `typeof <expr> === 'number'` (and negated forms).
  * @param {import('estree').Node | null | undefined} node
  * @returns {GuardCheck | null}
  */
@@ -1423,7 +1399,7 @@ const matchZeroComparison = (node) => {
 }
 
 /**
- * Match `Number.isFinite(<expr>)` or `isFinite(<expr>)`.
+ * Match `Number.isFinite(<expr>)`.
  * @param {import('estree').Node | null | undefined} node
  * @returns {GuardCheck | null}
  */
@@ -1672,7 +1648,7 @@ export default {
         if (
           arg0 &&
           !isExplicitNonFinancialExpression(context, arg0) &&
-          isFinancialExpression(context, arg0, fileIndex.sameFileNullableHelpers, true)
+          isFinancialExpression(context, arg0, true)
         ) {
           return true
         }
@@ -1722,9 +1698,7 @@ export default {
               reportFinancialZero(node)
               return
             }
-            if (
-              isFinancialExpression(context, unwrapped, fileIndex.sameFileNullableHelpers, true)
-            ) {
+            if (isFinancialExpression(context, unwrapped, true)) {
               reportFinancialZero(node)
               return
             }
@@ -1794,11 +1768,11 @@ export default {
           const hasFinancialTarget = nullOrCmp.some(
             (c) =>
               !isExplicitNonFinancialExpression(context, c.target) &&
-              isFinancialExpression(context, c.target, fileIndex.sameFileNullableHelpers, false)
+              isFinancialExpression(context, c.target, false)
           )
           const hasFinancialBranch =
             !isExplicitNonFinancialExpression(context, valueBranch) &&
-            isFinancialExpression(context, valueBranch, fileIndex.sameFileNullableHelpers, false)
+            isFinancialExpression(context, valueBranch, false)
           if (
             (hasFinancialTarget || hasFinancialBranch) &&
             !isInNonFinancialContext(

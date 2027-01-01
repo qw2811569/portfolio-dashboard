@@ -7,7 +7,12 @@ import {
 } from './dailyPnlAggregate.js'
 import { hasDayQuote, summarizeDayValuation } from './dayValuation.js'
 import { isMissingPriceLike } from './holdingDisplayMetrics.js'
-import { roundDecimal, roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
+import {
+  parseFormattedNumber,
+  roundDecimal,
+  roundForSignedDisplay,
+  toNullableNumber,
+} from './numericUtils.js'
 import { collectStopLossTriggered, isStopLossTriggered } from './stopLossState.js'
 
 export { normalizeHoldingCode }
@@ -83,7 +88,7 @@ function expectsTodayPnl(holding = {}, dailyChange = null) {
 
 function pickNullableNumber(row, keys = []) {
   for (const key of keys) {
-    const candidate = toNullableNumber(row?.[key])
+    const candidate = parseFormattedNumber(row?.[key])
     if (candidate != null) return candidate
   }
   return null

@@ -338,9 +338,7 @@ describe('lib/promptBudget', () => {
           )
           expect(budgeted.text).not.toContain('...(已截斷)')
         } else {
-          expect(budgeted.text).toContain(
-            `已省略較小部位${expectedOmitted}檔，僅保留0檔完整內容`
-          )
+          expect(budgeted.text).toContain(`已省略較小部位${expectedOmitted}檔，僅保留0檔完整內容`)
         }
         const byKey = new Map(entries.map((entry) => [entry.key, entry.text]))
         for (const key of budgeted.retainedKeys) {

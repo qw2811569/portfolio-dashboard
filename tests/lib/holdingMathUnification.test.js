@@ -109,7 +109,7 @@ describe('PD-98 Rule 1: holding market value canonicalization', () => {
       { code: '2330', qty: 1, cost: 0, price: 10.4 },
       { code: '2317', qty: '1,080', cost: null, price: 10 },
       { code: '2454', qty: 10, cost: 100, price: 200, value: 0, pnl: -1000 },
-      { code: '030001', type: '權證', qty: 500, cost: 0.3, price: 0.4 },
+      { code: 'W001', type: '權證', qty: 500, cost: 0.3, price: 0.4 },
     ])
     expect(agg.totalValue).toBeCloseTo(10.4 + 10800 + 0 + 200, 10)
 
@@ -226,7 +226,7 @@ describe('PD-98 Rule 1: holding market value canonicalization', () => {
     const conc = buildConcentrationRiskContext({
       holdings: [
         { code: '2330', name: '台積電', industry: '半導體', qty: '1,080', price: 10 }, // 10,800
-        { code: '2317', name: '權證', type: '權證', industry: '權證', qty: 1080, price: 10 }, // 10,800 (no *1000 distortion)
+        { code: 'W001', name: '合成權證', type: '權證', industry: '權證', qty: 1080, price: 10 }, // 10,800 (no *1000 distortion)
       ],
     })
     expect(conc).toContain('半導體 50%')
@@ -296,22 +296,27 @@ describe('PD-98 Rule 2: holding unrealized P&L canonicalization', () => {
         { code: '2330', name: '台積電', qty: 1, cost: 10, price: 10, type: '股票' },
         { code: '2317', name: '鴻海', qty: 1, cost: 0, price: 10, type: '股票' },
         { code: '2454', name: '聯發科', qty: 1, cost: null, price: 10, type: '股票' },
-        { code: '030001', name: '權證', qty: 500, cost: 0.4, price: 0.4, type: '權證' },
-        { code: '2308', name: '台達電', qty: '1,080', cost: '1,000', price: 1000, type: '股票' },
+        { code: 'W001', name: '合成權證', qty: 500, cost: 0.4, price: 0.4, type: '權證' },
       ],
       priceMap: {
         2330: { price: 10.4, yesterday: 10, change: 0.4, changePct: 4 },
         2317: { price: 10.4, yesterday: 10, change: 0.4, changePct: 4 },
         2454: { price: 10.4, yesterday: 10, change: 0.4, changePct: 4 },
-        '030001': { price: 0.45, yesterday: 0.4, change: 0.05, changePct: 12.5 },
-        2308: { price: 1080, yesterday: 1000, change: 80, changePct: 8 },
+        W001: { price: 0.45, yesterday: 0.4, change: 0.05, changePct: 12.5 },
       },
     })
     expect(changes.find((c) => c.code === '2330')?.totalPnl).toBe(0)
     expect(changes.find((c) => c.code === '2317')?.totalPnl).toBe(10)
     expect(changes.find((c) => c.code === '2454')?.totalPnl).toBeNull()
-    expect(changes.find((c) => c.code === '030001')?.totalPnl).toBe(25)
-    expect(changes.find((c) => c.code === '2308')?.totalPnl).toBe(86400)
+    expect(changes.find((c) => c.code === 'W001')?.totalPnl).toBe(25)
+
+    const commaChanges = buildDailyChanges({
+      holdings: [
+        { code: '2330', name: '台積電', qty: '1,080', cost: '1,000', price: 1000, type: '股票' },
+      ],
+      priceMap: { 2330: { price: 1080, yesterday: 1000, change: 80, changePct: 8 } },
+    })
+    expect(commaChanges[0]?.totalPnl).toBe(86400)
 
     // HoldingsAggregateOnlyPanel sums unrounded unrealized P&L
     const agg = computeHoldingsAggregate([
@@ -373,19 +378,19 @@ describe('PD-98 Rule 3: single-holding return pct canonicalization', () => {
         { code: '2330', name: '台積電', qty: 1, cost: 3, price: 3, type: '股票' },
         { code: '2317', name: '鴻海', qty: 1, cost: 0, price: 3, type: '股票' },
         { code: '2454', name: '聯發科', qty: 1, cost: null, price: 3, type: '股票' },
-        { code: '030001', name: '權證', qty: 500, cost: 0.4, price: 0.4, type: '權證' },
+        { code: 'W001', name: '合成權證', qty: 500, cost: 0.4, price: 0.4, type: '權證' },
       ],
       priceMap: {
         2330: { price: 4, yesterday: 3.6, change: 0.4, changePct: 11.11 },
         2317: { price: 4, yesterday: 3.6, change: 0.4, changePct: 11.11 },
         2454: { price: 4, yesterday: 3.6, change: 0.4, changePct: 11.11 },
-        '030001': { price: 0.45, yesterday: 0.4, change: 0.05, changePct: 12.5 },
+        W001: { price: 0.45, yesterday: 0.4, change: 0.05, changePct: 12.5 },
       },
     })
     expect(changes.find((c) => c.code === '2330')?.totalPct).toBe(33.33)
     expect(changes.find((c) => c.code === '2317')?.totalPct).toBeNull()
     expect(changes.find((c) => c.code === '2454')?.totalPct).toBeNull()
-    expect(changes.find((c) => c.code === '030001')?.totalPct).toBe(12.5)
+    expect(changes.find((c) => c.code === 'W001')?.totalPct).toBe(12.5)
 
     // PricePositionBar keeps unrounded gainPct and rounds only display copy
     const summary = computePricePositionSummary({ cost: 3, currentPrice: 4, targetPrice: null })
@@ -417,10 +422,16 @@ describe('PD-98 Rule 4: holding cost basis canonicalization', () => {
       { code: '2330', qty: 1, cost: 10.4, price: 11 },
       { code: '2317', qty: '1,080', cost: '1,000', price: 1050 },
       { code: '2454', qty: 100, cost: 0, price: 10 }, // zero-cost excluded from return denominator
-      { code: '2308', qty: 100, cost: null, price: 10 }, // missing-cost excluded
-      { code: '030001', type: '權證', qty: 500, cost: 0.4, price: 0.5 },
+      { code: 'W001', type: '權證', qty: 500, cost: 0.4, price: 0.5 },
     ])
     expect(agg.totalCost).toBeCloseTo(10.4 + 1080000 + 200, 10)
+    // Missing-cost row is excluded from totalCost
+    expect(
+      computeHoldingsAggregate([
+        { code: '2330', qty: 100, cost: null, price: 10 },
+        { code: '2317', qty: 10, cost: 100, price: 110 },
+      ]).totalCost
+    ).toBe(1000)
   })
 })
 
@@ -431,8 +442,7 @@ describe('PD-98 Rule 5: portfolio return pct canonicalization', () => {
       { code: '2330', qty: 1, cost: 10, price: 10.4 },
       { code: '2317', qty: '1,080', cost: '1,000', price: '1,080' },
       { code: '2454', qty: 100, cost: 0, price: 50 }, // zero-cost excluded from return basis
-      { code: '2308', qty: 100, cost: null, price: 50 }, // missing-cost excluded
-      { code: '030001', type: '權證', qty: 500, cost: 0.4, price: 0.5 },
+      { code: 'W001', type: '權證', qty: 500, cost: 0.4, price: 0.5 },
     ]
     // Independent hand-calculated expected return (never derived from canonical under test):
     // costed subset = 2330 (cost 10, pnl +0.4) + 2317 (cost 1,080,000, pnl +86,400) + warrant (cost 200, pnl +50)
@@ -442,6 +452,12 @@ describe('PD-98 Rule 5: portfolio return pct canonicalization', () => {
     const panelAgg = computeHoldingsAggregate(rows)
     expect(canonical.retPct).toBeCloseTo(expectedRetPct, 8)
     expect(panelAgg.totalReturnPct).toBeCloseTo(expectedRetPct, 8)
+    // Missing-cost row excluded from return basis
+    const withMissingCost = [
+      { code: '2330', qty: 10, cost: 100, price: 120 },
+      { code: '2317', qty: 100, cost: null, price: 50 },
+    ]
+    expect(computeHoldingsAggregate(withMissingCost).totalReturnPct).toBeCloseTo(20, 8)
 
     // Missing qty / all-zero-cost / empty stay null
     expect(

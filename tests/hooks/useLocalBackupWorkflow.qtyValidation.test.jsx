@@ -542,10 +542,7 @@ describe('PD-70 item #6 · backup import qty validation', () => {
       app: 'portfolio-dashboard',
       storage: {
         'pf-schema-version': 3,
-        'pf-me-holdings-v2': [
-          { qty: 10 },
-          { code: '2330', name: '台積電', qty: 100, cost: 900 },
-        ],
+        'pf-me-holdings-v2': [{ qty: 10 }, { code: '2330', name: '台積電', qty: 100, cost: 900 }],
       },
     })
     expect(partialCodelessAllowed.normalizedStorage['pf-me-holdings-v2']).toHaveLength(2)

@@ -165,6 +165,10 @@ describe('buildBatchTargetContextLines', () => {
           revenue: [{ revenueMonth: '2026/04', revenueYoY: 25.6, revenueMoM: 3.1 }],
           institutional: [
             { date: '2026-05-11', foreign: 800_000, investment: 250_000, dealer: -50_000 },
+            { date: '2026-05-08', foreign: 0, investment: 0, dealer: 0 },
+            { date: '2026-05-07', foreign: 0, investment: 0, dealer: 0 },
+            { date: '2026-05-06', foreign: 0, investment: 0, dealer: 0 },
+            { date: '2026-05-05', foreign: 0, investment: 0, dealer: 0 },
           ],
           valuation: [{ date: '2026-05-11', per: 18.2, pbr: 4.5, dividendYield: 1.6 }],
         },
@@ -203,7 +207,13 @@ describe('buildBatchTargetContextLines', () => {
         code: '2330',
         finmind: {
           revenue: [{ revenueMonth: '2026/05', revenueYoY: -0.04, revenueMoM: -0.04 }],
-          institutional: [{ date: '2026-05-11', foreign: -300, investment: -300, dealer: -300 }],
+          institutional: [
+            { date: '2026-05-11', foreign: -300, investment: -300, dealer: -300 },
+            { date: '2026-05-08', foreign: 0, investment: 0, dealer: 0 },
+            { date: '2026-05-07', foreign: 0, investment: 0, dealer: 0 },
+            { date: '2026-05-06', foreign: 0, investment: 0, dealer: 0 },
+            { date: '2026-05-05', foreign: 0, investment: 0, dealer: 0 },
+          ],
         },
       },
     })
@@ -385,7 +395,10 @@ describe('buildBatchTargetContextLines', () => {
           finmind: {
             institutional: [
               { date: '2026-05-11', foreign: 1_000_000, investment: 500_000, dealer: 200_000 },
-              { date: '2026-05-10', foreign: -300_000, investment: 100_000, dealer: -50_000 },
+              { date: '2026-05-08', foreign: -300_000, investment: 100_000, dealer: -50_000 },
+              { date: '2026-05-07', foreign: 0, investment: 0, dealer: 0 },
+              { date: '2026-05-06', foreign: 0, investment: 0, dealer: 0 },
+              { date: '2026-05-05', foreign: 0, investment: 0, dealer: 0 },
             ],
           },
         },
@@ -395,20 +408,21 @@ describe('buildBatchTargetContextLines', () => {
       expect(text).toContain('自營+150')
     })
 
-    it('mixes real numbers with null gracefully (null is no-op, real numbers still count)', () => {
+    it('treats any null actor day in the 5-day window as incomplete (PD-92)', () => {
       const text = buildBatchTargetContextLines({
         dossier: {
           finmind: {
             institutional: [
               { date: '2026-05-11', foreign: 1_000_000, investment: null, dealer: 200_000 },
-              { date: '2026-05-10', foreign: null, investment: 50_000, dealer: null },
+              { date: '2026-05-08', foreign: null, investment: 50_000, dealer: null },
+              { date: '2026-05-07', foreign: 0, investment: 0, dealer: 0 },
+              { date: '2026-05-06', foreign: 0, investment: 0, dealer: 0 },
+              { date: '2026-05-05', foreign: 0, investment: 0, dealer: 0 },
             ],
           },
         },
       })
-      expect(text).toContain('外資+1,000')
-      expect(text).toContain('投信+50')
-      expect(text).toContain('自營+200')
+      expect(text).not.toContain('法人5日')
     })
 
     // Audit Phase 2A R2 (Codex P2 #2) — `investmentTrust` / `trust`
@@ -420,7 +434,10 @@ describe('buildBatchTargetContextLines', () => {
           finmind: {
             institutional: [
               { date: '2026-05-11', foreign: 100_000, investmentTrust: 50_000, dealer: 25_000 },
-              { date: '2026-05-10', foreign: 200_000, investmentTrust: 75_000, dealer: 30_000 },
+              { date: '2026-05-08', foreign: 200_000, investmentTrust: 75_000, dealer: 30_000 },
+              { date: '2026-05-07', foreign: 0, investmentTrust: 0, dealer: 0 },
+              { date: '2026-05-06', foreign: 0, investmentTrust: 0, dealer: 0 },
+              { date: '2026-05-05', foreign: 0, investmentTrust: 0, dealer: 0 },
             ],
           },
         },
@@ -436,6 +453,10 @@ describe('buildBatchTargetContextLines', () => {
           finmind: {
             institutional: [
               { date: '2026-05-11', foreign: 100_000, trust: 60_000, dealer: 25_000 },
+              { date: '2026-05-08', foreign: 0, trust: 0, dealer: 0 },
+              { date: '2026-05-07', foreign: 0, trust: 0, dealer: 0 },
+              { date: '2026-05-06', foreign: 0, trust: 0, dealer: 0 },
+              { date: '2026-05-05', foreign: 0, trust: 0, dealer: 0 },
             ],
           },
         },

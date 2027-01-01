@@ -15,6 +15,10 @@ import { API_ENDPOINTS } from '../lib/apiEndpoints.js'
 import { summarizeTodayPnlCoverage } from '../lib/dailyPnlAggregate.js'
 import { formatHoldingDisplayValue, getHoldingDisplayMetric } from '../lib/holdingDisplayMetrics.js'
 import { roundForSignedDisplay, toNullableNumber } from '../lib/numericUtils.js'
+import {
+  INSTITUTIONAL_WINDOW_DAYS,
+  sumInstitutionalNetShares,
+} from '../lib/institutionalUnits.js'
 import { formatTaipeiClockHHMM, getTaipeiClock } from '../lib/datetime.js'
 import { APP_STATUS_MESSAGES } from '../lib/appMessages.js'
 import {
@@ -1154,21 +1158,16 @@ export function useDailyAnalysisWorkflow({
               const latestRevenue = fm.revenue?.[0]
               const latestValuation = fm.valuation?.[0]
               const latestBalance = fm.balanceSheet?.[0]
-              const institutional5d = (fm.institutional || []).slice(0, 5)
-              // Audit Phase 2A (Qwen F1) — `d.foreign || 0` (and the
-              // `Number(...) || 0` mirror below) accepted boolean `true → 1`
-              // as fake institutional flow and collapsed `null` (no
-              // published data) into `0`. Route through canonical
-              // `toNullableNumber` helper so booleans + null + empty
-              // collapse to null, then default to 0 via `?? 0` for the
-              // accumulator. Real 0 (no transaction) still survives.
-              const foreignSum = institutional5d.reduce(
-                (s, d) => s + (toNullableNumber(d.foreign) ?? 0),
-                0
+              const institutionalRows = fm.institutional || []
+              const foreignSum = sumInstitutionalNetShares(
+                institutionalRows,
+                'foreign',
+                INSTITUTIONAL_WINDOW_DAYS
               )
-              const trustSum = institutional5d.reduce(
-                (s, d) => s + (toNullableNumber(d.investment ?? d.investmentTrust ?? d.trust) ?? 0),
-                0
+              const trustSum = sumInstitutionalNetShares(
+                institutionalRows,
+                'investment',
+                INSTITUTIONAL_WINDOW_DAYS
               )
               const institutionalStreak = computeInstitutionalStreak(fm.institutional || [])
               const marginArr = fm.margin || []

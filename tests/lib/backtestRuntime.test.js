@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   BACKTEST_DATES,
+  buildBacktestDossier,
   comparePrediction,
   feedbackToKnowledge,
   normalizeMarginRows,
@@ -245,5 +246,106 @@ describe('summarizeBacktestBatch · accuracy excludes unevaluable unknown rounds
     expect(summary.correctCount).toBe(2)
     // 2/3 = 66.67, NOT the old 2/4 = 50 that counted the unknown round as wrong.
     expect(summary.accuracy).toBe(66.67)
+  })
+})
+
+describe('PD-92 · buildBacktestDossier 5 trading-day institutional window', () => {
+  const RAW_ROWS_5 = [
+    {
+      code: '2330',
+      date: '2026-11-12',
+      Foreign_Investor_buy_sell: 1_000_000,
+      Investment_Trust_buy_sell: 200_000,
+      Dealer_self_buy_sell: -50_000,
+    },
+    {
+      code: '2330',
+      date: '2026-11-11',
+      Foreign_Investor_buy_sell: -300_000,
+      Investment_Trust_buy_sell: 100_000,
+      Dealer_self_buy_sell: 20_000,
+    },
+    {
+      code: '2330',
+      date: '2026-11-10',
+      Foreign_Investor_buy_sell: 500_000,
+      Investment_Trust_buy_sell: 0,
+      Dealer_self_buy_sell: 0,
+    },
+    {
+      code: '2330',
+      date: '2026-11-09',
+      Foreign_Investor_buy_sell: 200_000,
+      Investment_Trust_buy_sell: 50_000,
+      Dealer_self_buy_sell: 10_000,
+    },
+    {
+      code: '2330',
+      date: '2026-11-06',
+      Foreign_Investor_buy_sell: -100_000,
+      Investment_Trust_buy_sell: 150_000,
+      Dealer_self_buy_sell: -30_000,
+    },
+  ]
+
+  function makeDeps(institutionalRows) {
+    return {
+      finmindRawMethods: {
+        valuation: async () => [],
+        institutional: async () => institutionalRows,
+        margin: async () => [],
+        revenue: async () => [],
+      },
+    }
+  }
+
+  it('computes exact 5-day lots when all 5 trading days are present (test 1)', async () => {
+    const dossier = await buildBacktestDossier('2330', '2026-11-12', makeDeps(RAW_ROWS_5))
+    expect(dossier.signals.institutional5d).toEqual({
+      foreign: 1300,
+      investmentTrust: 500,
+      dealer: -50,
+    })
+  })
+
+  it('sets all institutional5d fields to null when an interior day is missing even with day 6 (test 2)', async () => {
+    const missing1106 = [
+      ...RAW_ROWS_5.slice(0, 4),
+      {
+        code: '2330',
+        date: '2026-11-05',
+        Foreign_Investor_buy_sell: 900_000,
+        Investment_Trust_buy_sell: 100_000,
+        Dealer_self_buy_sell: 50_000,
+      },
+    ]
+    const dossier = await buildBacktestDossier('2330', '2026-11-12', makeDeps(missing1106))
+    expect(dossier.signals.institutional5d).toEqual({
+      foreign: null,
+      investmentTrust: null,
+      dealer: null,
+    })
+  })
+
+  it('nulls foreign only when one row lacks foreign while investmentTrust and dealer remain finite (test 3)', async () => {
+    const rows = RAW_ROWS_5.map((row, idx) =>
+      idx === 2 ? { ...row, Foreign_Investor_buy_sell: null } : row
+    )
+    const dossier = await buildBacktestDossier('2330', '2026-11-12', makeDeps(rows))
+    expect(dossier.signals.institutional5d).toEqual({
+      foreign: null,
+      investmentTrust: 500,
+      dealer: -50,
+    })
+  })
+
+  it('returns identical institutional5d regardless of input row order (test 7)', async () => {
+    const ordered = await buildBacktestDossier('2330', '2026-11-12', makeDeps(RAW_ROWS_5))
+    const shuffled = await buildBacktestDossier(
+      '2330',
+      '2026-11-12',
+      makeDeps([RAW_ROWS_5[2], RAW_ROWS_5[4], RAW_ROWS_5[0], RAW_ROWS_5[3], RAW_ROWS_5[1]])
+    )
+    expect(shuffled.signals.institutional5d).toEqual(ordered.signals.institutional5d)
   })
 })

@@ -9,7 +9,7 @@ import {
   fetchCustomFinMindRawDataset,
   fetchFinMindRawDataset,
 } from './dataAdapters/finmindAdapter.js'
-import { sumInstitutionalLots } from './institutionalUnits.js'
+import { INSTITUTIONAL_WINDOW_DAYS, sumInstitutionalLots } from './institutionalUnits.js'
 
 /**
  * @typedef {{
@@ -61,7 +61,7 @@ import { sumInstitutionalLots } from './institutionalUnits.js'
  *   revenueMoM?: number | string,
  * }} BacktestRawRevenueRow
  *
- * @typedef {{ date: string, foreign: number, investmentTrust: number, dealer: number }} BacktestInstitutionalRow
+ * @typedef {{ date: string, foreign: number | null, investmentTrust: number | null, dealer: number | null }} BacktestInstitutionalRow
  * @typedef {{ date: string, marginPurchase: number, shortSale: number, marginBalance: number | null, shortBalance: number | null }} BacktestMarginRow
  * @typedef {{ date: string, per: number, pbr: number, dividendYield: number }} BacktestValuationRow
  * @typedef {{ date?: string | null, revenueMonth: string, revenue: number, revenueYoY: number, revenueMoM: number }} BacktestRevenueRow
@@ -69,9 +69,9 @@ import { sumInstitutionalLots } from './institutionalUnits.js'
  *   per?: number | null,
  *   pbr?: number | null,
  *   institutional5d: {
- *     foreign: number,
- *     investmentTrust: number,
- *     dealer: number,
+ *     foreign: number | null,
+ *     investmentTrust: number | null,
+ *     dealer: number | null,
  *   },
  *   revenueYoY?: number | null,
  *   revenueMoM?: number | null,
@@ -227,6 +227,14 @@ export function pickRowNumber(...candidates) {
   return 0
 }
 
+function pickNullableRowNumber(...candidates) {
+  for (const candidate of candidates) {
+    const value = toNullableNumber(candidate)
+    if (value != null) return value
+  }
+  return null
+}
+
 /**
  * @param {ReadonlyArray<BacktestRawInstitutionalRow>} rows
  * @returns {Array<BacktestInstitutionalRow>}
@@ -235,9 +243,13 @@ function normalizeInstitutionalRows(rows = []) {
   return rows
     .map((row) => ({
       date: row.date,
-      foreign: pickRowNumber(row.buy_sell_balance, row.Foreign_Investor_buy_sell),
-      investmentTrust: pickRowNumber(row.Investment_Trust_buy_sell, row.Investment_Trust),
-      dealer: pickRowNumber(row.Dealer_self_buy_sell, row.Dealer_Hedging_buy_sell, row.Dealer),
+      foreign: pickNullableRowNumber(row.buy_sell_balance, row.Foreign_Investor_buy_sell),
+      investmentTrust: pickNullableRowNumber(row.Investment_Trust_buy_sell, row.Investment_Trust),
+      dealer: pickNullableRowNumber(
+        row.Dealer_self_buy_sell,
+        row.Dealer_Hedging_buy_sell,
+        row.Dealer
+      ),
     }))
     .sort((a, b) => String(b.date).localeCompare(String(a.date)))
 }
@@ -344,7 +356,6 @@ export async function buildBacktestDossier(code, date, deps = {}) {
   const latestRevenue = revenue[0] || null
   const latestValuation = valuation[0] || null
   const latestMargin = margin[0] || null
-  const last5Institutional = institutional.slice(0, 5)
 
   return {
     code: String(code),
@@ -361,11 +372,15 @@ export async function buildBacktestDossier(code, date, deps = {}) {
       pbr: latestValuation?.pbr ?? null,
       // 股 → 張 via the canonical helper (deep-scan R1 / Qwen #554 F1): the raw FinMind
       // institutional net is in 股; the thesis text below shows these as 5日 flow, so they
-      // must be 張 to match the rest of the app. null = no data (rendered NA, not fake 0).
+      // must be 張 to match the rest of the app. null = incomplete 5d window or missing data.
       institutional5d: {
-        foreign: sumInstitutionalLots(last5Institutional, 'foreign'),
-        investmentTrust: sumInstitutionalLots(last5Institutional, 'investment'),
-        dealer: sumInstitutionalLots(last5Institutional, 'dealer'),
+        foreign: sumInstitutionalLots(institutional, 'foreign', INSTITUTIONAL_WINDOW_DAYS),
+        investmentTrust: sumInstitutionalLots(
+          institutional,
+          'investment',
+          INSTITUTIONAL_WINDOW_DAYS
+        ),
+        dealer: sumInstitutionalLots(institutional, 'dealer', INSTITUTIONAL_WINDOW_DAYS),
       },
       // ROOT-A: `(toNullableNumber(x) ?? 0)` re-collapsed a missing balance to 0 and
       // fabricated a −margin delta. Only compute when BOTH balances are real, else null.

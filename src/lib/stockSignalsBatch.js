@@ -1,7 +1,7 @@
 // @ts-check
 import { STOCK_SIGNAL_CONVICTION_HIGH_LIMIT, STOCK_SIGNAL_LABELS } from './stockSignalContract.js'
 import { roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
-import { sumInstitutionalLots } from './institutionalUnits.js'
+import { INSTITUTIONAL_WINDOW_DAYS, sumInstitutionalLots } from './institutionalUnits.js'
 import { normalizeUntrustedPromptSlices } from './promptInjectionGuard.js'
 import { readTargetEligibility } from './targetEligibility.js'
 import { summarizeQualifiedTargetsForPrompt } from './targetConsensus.js'
@@ -327,10 +327,8 @@ export function buildBatchTargetContextLines({
   const instSeries = resolveDatedDailySeries(finmind.institutional, {
     ...asOfOptions,
     dateSelection: 'max',
-    windowSize: 5,
   })
-  const institutional5d = instSeries ? instSeries.rows.slice(0, 5) : []
-  if (institutional5d.length > 0 && instSeries) {
+  if (instSeries && instSeries.rows.length > 0) {
     // Audit Phase 2A (Qwen F2) — `Number(row?.foreign) || 0` accepted
     // boolean `true → 1` as fake institutional flow and collapsed `null`
     // (no published data) into `0`. Route through canonical helper so
@@ -341,9 +339,9 @@ export function buildBatchTargetContextLines({
     // `investmentTrust` only. Walk the alias chain so `投信` count
     // matches the F1 path in useDailyAnalysisWorkflow.js.
     const sums = {
-      foreign: sumInstitutionalLots(institutional5d, 'foreign'),
-      investment: sumInstitutionalLots(institutional5d, 'investment'),
-      dealer: sumInstitutionalLots(institutional5d, 'dealer'),
+      foreign: sumInstitutionalLots(instSeries.rows, 'foreign', INSTITUTIONAL_WINDOW_DAYS),
+      investment: sumInstitutionalLots(instSeries.rows, 'investment', INSTITUTIONAL_WINDOW_DAYS),
+      dealer: sumInstitutionalLots(instSeries.rows, 'dealer', INSTITUTIONAL_WINDOW_DAYS),
     }
     // null = no published data for that actor across the window → 'NA', NOT '+0'.
     // A fabricated 0 would tell the AI net flow was flat when it is simply absent

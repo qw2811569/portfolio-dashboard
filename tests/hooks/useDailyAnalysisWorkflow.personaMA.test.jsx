@@ -415,4 +415,115 @@ describe('useDailyAnalysisWorkflow persona MA integration', () => {
     expect(finalReport.aiInsight).toContain('強空頭趨勢')
     expect(finalReport.aiInsight).not.toContain('**6770 力積電**')
   })
+
+  it('PD-92: passes exact 5 trading-day sums when complete and null when an interior day is missing', async () => {
+    vi.stubEnv('VITE_ENABLE_STOCK_SIGNALS_CONTRACT', '1')
+    vi.stubEnv('VITE_DAILY_STOCK_SIGNALS_SOURCE', 'main')
+    vi.stubGlobal('location', { hostname: 'localhost' })
+
+    finmindAdapterMocks.fetchAdjustedPriceHistory.mockResolvedValue(
+      makePriceRows([...Array(40).fill(110), ...Array(20).fill(80)])
+    )
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url, options = {}) => {
+        if (String(url).includes('/api/twse')) {
+          return { json: async () => ({ msgArray: [] }) }
+        }
+        if (String(url).includes('/api/analyze')) {
+          const body = JSON.parse(String(options?.body || '{}'))
+          if (body.userPrompt?.includes('今日分析：')) {
+            return { ok: true, json: async () => ({ content: [{ text: buildBrainResponse() }] }) }
+          }
+          return {
+            ok: true,
+            json: async () => ({ content: [{ text: '## 今日總結\nPD-92 測試。' }] }),
+          }
+        }
+        return { ok: true, json: async () => ({}) }
+      })
+    )
+
+    // 2026-06-19 is Dragon Boat Festival (market closed); use the 5 trading days ending 2026-06-18.
+    const completeRows = [
+      { date: '2026-06-18', foreign: 100_000, investment: 20_000, dealer: 0 },
+      { date: '2026-06-17', foreign: 50_000, investment: 10_000, dealer: 0 },
+      { date: '2026-06-16', foreign: -20_000, investment: 5_000, dealer: 0 },
+      { date: '2026-06-15', foreign: 30_000, investment: 15_000, dealer: 0 },
+      { date: '2026-06-12', foreign: 40_000, investment: 10_000, dealer: 0 },
+    ]
+    const missing0616Rows = [
+      completeRows[0],
+      completeRows[1],
+      completeRows[3],
+      completeRows[4],
+      { date: '2026-06-11', foreign: 900_000, investment: 500_000, dealer: 0 },
+    ]
+
+    const holdingComplete = {
+      code: 3013,
+      name: '欣興',
+      cost: 100,
+      qty: 1,
+      price: 75,
+      pnl: -25,
+      pct: -25,
+      value: 75,
+    }
+    const dossierComplete = createDossier({ code: 3013, name: '欣興', price: 75 })
+    dossierComplete.finmind.institutional = completeRows
+
+    const runComplete = renderHook(() =>
+      useDailyAnalysisWorkflow(
+        createWorkflowOptions({
+          holdings: [holdingComplete],
+          dossierByCode: new Map([[3013, dossierComplete]]),
+          setDailyReport: vi.fn(),
+        })
+      )
+    )
+
+    await act(async () => {
+      await runComplete.result.current.runDailyAnalysis({ triggerSource: 'manual' })
+      await flushAsyncEffects()
+    })
+
+    const completeSignals = personaEngineMocks.scoreByPersona.mock.calls.find(
+      ([, signals]) => signals?.price === 75
+    )?.[1]
+    expect(completeSignals).toMatchObject({
+      foreignBuy: 200_000,
+      trustBuy: 60_000,
+      foreignShort5d: 200_000,
+    })
+
+    personaEngineMocks.scoreByPersona.mockReset()
+    const dossierIncomplete = createDossier({ code: 3013, name: '欣興', price: 75 })
+    dossierIncomplete.finmind.institutional = missing0616Rows
+
+    const runIncomplete = renderHook(() =>
+      useDailyAnalysisWorkflow(
+        createWorkflowOptions({
+          holdings: [holdingComplete],
+          dossierByCode: new Map([[3013, dossierIncomplete]]),
+          setDailyReport: vi.fn(),
+        })
+      )
+    )
+
+    await act(async () => {
+      await runIncomplete.result.current.runDailyAnalysis({ triggerSource: 'manual' })
+      await flushAsyncEffects()
+    })
+
+    const incompleteSignals = personaEngineMocks.scoreByPersona.mock.calls.find(
+      ([, signals]) => signals?.price === 75
+    )?.[1]
+
+    expect(incompleteSignals).toBeDefined()
+    expect(incompleteSignals.foreignBuy).toBeNull()
+    expect(incompleteSignals.trustBuy).toBeNull()
+    expect(incompleteSignals.foreignShort5d).toBeNull()
+  })
 })

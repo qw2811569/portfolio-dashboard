@@ -2512,7 +2512,10 @@ OK
               // realistic 股 magnitudes so the 股→張 ÷1000 is exercised, not rounded to ~0.
               institutional: [
                 { date: '2026-05-11', foreign: 800_000, investment: 200_000, dealer: -50_000 },
-                { date: '2026-05-09', foreign: -100_000, investment: 50_000, dealer: 10_000 },
+                { date: '2026-05-08', foreign: -100_000, investment: 50_000, dealer: 10_000 },
+                { date: '2026-05-07', foreign: 0, investment: 0, dealer: 0 },
+                { date: '2026-05-06', foreign: 0, investment: 0, dealer: 0 },
+                { date: '2026-05-05', foreign: 0, investment: 0, dealer: 0 },
               ],
             },
             targets: [],

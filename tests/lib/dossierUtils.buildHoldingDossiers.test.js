@@ -462,6 +462,10 @@ describe('dossierUtils - buildHoldingDossiers', () => {
         finmind: {
           institutional: [
             { date: '2026-04-17', foreign: 6_824_000, investment: 80_000, dealer: -20_000 },
+            { date: '2026-04-16', foreign: 0, investment: 0, dealer: 0 },
+            { date: '2026-04-15', foreign: 0, investment: 0, dealer: 0 },
+            { date: '2026-04-14', foreign: 0, investment: 0, dealer: 0 },
+            { date: '2026-04-13', foreign: 0, investment: 0, dealer: 0 },
           ],
           valuation: [{ date: '2026-04-17', per: 24.3, pbr: 7.12 }],
           margin: [
@@ -558,8 +562,11 @@ describe('dossierUtils - buildHoldingDossiers', () => {
     it('formats FinMind chip context institutional flow as lots, not raw shares', () => {
       const text = buildFinMindChipContext({
         institutional: [
-          { date: '2026-05-10', foreign: 6_824_000, investmentTrust: 120_000, dealer: -44_000 },
-          { date: '2026-05-09', foreign: -300_000, trust: 80_000, dealer: 20_000 },
+          { date: '2026-05-08', foreign: 6_824_000, investmentTrust: 120_000, dealer: -44_000 },
+          { date: '2026-05-07', foreign: -300_000, trust: 80_000, dealer: 20_000 },
+          { date: '2026-05-06', foreign: 0, investmentTrust: 0, dealer: 0 },
+          { date: '2026-05-05', foreign: 0, investmentTrust: 0, dealer: 0 },
+          { date: '2026-05-04', foreign: 0, investmentTrust: 0, dealer: 0 },
         ],
       })
 

@@ -15,8 +15,10 @@ import { describe, expect, it } from 'vitest'
 import { runSupervisor } from '../../../../scripts/compute-holdings-price-index.mjs'
 import { runWorker } from '../../../../api/_lib/hpi-runner/worker.js'
 import { runPortfolio } from '../../../../api/_lib/hpi-runner/runner.js'
+import { chainContains } from '../../../../api/_lib/hpi-runner/receipt.js'
 import { composeEnvelope } from '../../../../api/_lib/hpi-runner/envelope.js'
 import { reduceGeneration } from '../../../../api/_lib/hpi-runner/head.js'
+import { getManifestVersionKey } from '../../../../api/_lib/corporate-action-manifests-store.js'
 import { CALC_VERSION, POLICY_HASH, build } from '../../../../api/_lib/holdings-price-index-record.js'
 import * as store from '../../../../api/_lib/holdings-price-index-store.js'
 import { hashRecord } from '../../../../api/_lib/jcs.js'
@@ -70,11 +72,31 @@ function decemberSources() {
     certificateFor: async (input) => {
       const result = await base.deps.certificateFor(input)
       if (!result?.certificate) return result
+      const cert = result.certificate
+      const periodStart = '2026-12-01'
+      const periodEnd = '2027-01-31'
+      const sources = ['finmind', 'official'].map((source) => {
+        const sourceKey = getManifestVersionKey(
+          {
+            market: cert.market,
+            code: cert.code,
+            periodStart,
+            periodEnd,
+            source,
+          },
+          1
+        )
+        return {
+          sourceKey,
+          sourceRecordHash: hashRecord(['synthetic-manifest', sourceKey]),
+        }
+      })
       return {
         certificate: {
-          ...result.certificate,
-          periodStart: '2026-12-01',
-          periodEnd: '2027-01-31',
+          ...cert,
+          periodStart,
+          periodEnd,
+          sources,
         },
         corporateActions: [],
       }
@@ -561,15 +583,20 @@ describe('hpi-runner · repair scan predecessor chain bound (PD-94)', () => {
     expect(gcs.read(store.planKey('shadow', PID, olderActivePlan.planHash)).status).toBe('done')
   })
 
-  it('chains within 64 predecessors (exact boundary 64 and short chain 3) behave identically to before', async () => {
-    for (const count of [3, 64]) {
+  it.each([
+    ['shadow', 'shadow', 3],
+    ['shadow', 'shadow', 64],
+    ['promote', 'canonical', 64],
+  ])(
+    '%s (%s) with %i predecessors (within 64): behaves identically to before and retires depth-%i ancestor',
+    async (cliMode, storeMode, count) => {
       const gcs = createFakeGcs()
       const sources = decemberSources()
       // Put the single active ancestor at the farthest depth (depth = count, i.e. plans[0]).
       const { plans } = await seedChain({
         gcs,
         sources,
-        storeMode: 'shadow',
+        storeMode,
         predecessorCount: count,
         observedDates: [D0, D1],
         activePredecessorDepths: [count],
@@ -579,7 +606,7 @@ describe('hpi-runner · repair scan predecessor chain bound (PD-94)', () => {
       const { exitCode, lines } = await supervise({
         gcs,
         sources,
-        cliMode: 'shadow',
+        cliMode,
         targetDate: D2,
         nowIso: DEC31_CLOCK,
       })
@@ -597,8 +624,34 @@ describe('hpi-runner · repair scan predecessor chain bound (PD-94)', () => {
           reason: null,
         }),
       ])
-      expect(gcs.read(store.planKey('shadow', PID, oldest.planHash)).status).toBe('done')
+      expect(gcs.read(store.planKey(storeMode, PID, oldest.planHash)).status).toBe('done')
     }
+  )
+
+  it('chainContains boundary: returns true at distance 64 and false at distance 65', async () => {
+    /** @type {any[]} */
+    const nodes = []
+    for (let i = 0; i <= 65; i += 1) {
+      const planHash = hashRecord(['chain-contains-boundary', i])
+      nodes.push({
+        planHash,
+        revisionOf: i === 0 ? null : { oldPlanHash: nodes[i - 1].planHash },
+        supersedes: null,
+      })
+    }
+    const byHash = new Map(nodes.map((node) => [node.planHash, node]))
+    let reads = 0
+    const read = async (h) => {
+      reads += 1
+      return byHash.get(h) ?? null
+    }
+    // nodes[65] → nodes[1] is exact distance 64 (within default bound 64).
+    expect(await chainContains(nodes[65], nodes[1].planHash, read)).toBe(true)
+    expect(reads).toBe(63)
+    // nodes[65] → nodes[0] is distance 65 (beyond default bound 64).
+    reads = 0
+    expect(await chainContains(nodes[65], nodes[0].planHash, read)).toBe(false)
+    expect(reads).toBe(64)
   })
 
   it.each([

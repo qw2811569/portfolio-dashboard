@@ -1412,8 +1412,13 @@ async function fetchOfficialFirstDataset(
   }
 }
 
+function isNonTradingMarketDate(date) {
+  const { status } = classifyMarketDate(date)
+  return status === 'closed' || status === 'settlement-only'
+}
+
 function needsShareholdingRecovery(date, todayTpe) {
-  return date <= todayTpe && classifyMarketDate(date).status !== 'closed'
+  return date <= todayTpe && !isNonTradingMarketDate(date)
 }
 
 // Fresh requests (including the nightly warmer) never stitch day-cache rows.
@@ -1434,8 +1439,9 @@ async function resolveFreshShareholdingRange(
 ) {
   const byDate = new Map(officialRows.map((row) => [row.date, row]))
   const gaps = [...dates].filter((date) => !byDate.has(date))
-  // Keep closed weekday gaps observable (settlement data can appear later),
-  // but don't spend quota or fail the nightly job on confirmed closures.
+  // Keep closed and settlement-only weekday gaps observable (settlement data
+  // can still be published on official endpoints), but don't spend FinMind
+  // quota or fail the nightly job when those non-trading days have no data.
   const needed = gaps.filter((date) => needsShareholdingRecovery(date, publishedThrough))
   if (officialRows.length && !gaps.length) return null
   if (
@@ -1454,8 +1460,9 @@ async function resolveFreshShareholdingRange(
     for (const row of fullData) byDate.set(row.date, row)
   } else if (needed.length) {
     // One bounded query per stock, including when holes are non-contiguous.
-    // An intervening official row must never be overwritten.
-    const pending = new Set(needed)
+    // An intervening official row must never be overwritten. If FinMind
+    // returns a published row for a settlement-only day inside that span, keep it.
+    const pending = new Set(gaps.filter((date) => date <= publishedThrough))
     try {
       const rows = await fetchShareholdingFromFinMind(stockCode, {
         startDate: needed[0],

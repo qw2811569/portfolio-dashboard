@@ -343,4 +343,86 @@ describe('PD-70 item #6 · backup import qty validation', () => {
     expect(validated.normalizedStorage['pf-me-holdings-v2']).toHaveLength(3)
     expect(validated.normalizedStorage['pf-p-other-holdings-v2']).toHaveLength(2)
   })
+
+  it.each([
+    ['string', 'not-an-array'],
+    ['object', { code: '2330', qty: 100 }],
+    ['null', null],
+    ['array containing non-object row', [{ code: '2330', qty: 100 }, 'bad-row']],
+  ])(
+    'rejects backup import when holdings field is %s and leaves existing storage untouched',
+    async (_label, badHoldings) => {
+      const before = memoryStorage.dump()
+      const flashSaved = vi.fn()
+      const { result } = renderHook(() =>
+        useLocalBackupWorkflow({
+          requestConfirmation: async () => true,
+          flashSaved,
+        })
+      )
+
+      const file = makeBackupFile({
+        version: 1,
+        app: 'portfolio-dashboard',
+        storage: {
+          'pf-schema-version': 3,
+          'pf-me-holdings-v2': badHoldings,
+        },
+      })
+
+      await act(async () => {
+        await result.current.importLocalBackup({ target: { files: [file], value: 'backup.json' } })
+      })
+
+      expect(flashSaved).toHaveBeenCalled()
+      expect(String(flashSaved.mock.calls.at(-1)?.[0] || '')).toContain(
+        '備份檔 schema 不符合匯入格式'
+      )
+      expect(memoryStorage.dump()).toEqual(before)
+    }
+  )
+
+  it('rejects non-array holdings in legacy backup keys (pf-holdings-v2 and data.holdings) and allows empty array or absent holdings key', () => {
+    expect(() =>
+      validateBackupImportPayload({
+        version: 1,
+        app: 'portfolio-dashboard',
+        storage: {
+          'pf-schema-version': 3,
+          'pf-holdings-v2': 'not-an-array',
+        },
+      })
+    ).toThrow('備份檔 schema 不符合匯入格式')
+
+    expect(() =>
+      validateBackupImportPayload({
+        version: 1,
+        app: 'portfolio-dashboard',
+        data: {
+          'pf-schema-version': 3,
+          holdings: null,
+        },
+      })
+    ).toThrow('備份檔 schema 不符合匯入格式')
+
+    const emptyHoldings = validateBackupImportPayload({
+      version: 1,
+      app: 'portfolio-dashboard',
+      storage: {
+        'pf-schema-version': 3,
+        'pf-me-holdings-v2': [],
+      },
+    })
+    expect(emptyHoldings.normalizedStorage['pf-me-holdings-v2']).toEqual([])
+
+    const withoutHoldings = validateBackupImportPayload({
+      version: 1,
+      app: 'portfolio-dashboard',
+      storage: {
+        'pf-schema-version': 3,
+        'pf-me-notes-v1': { customNotes: 'only-notes' },
+      },
+    })
+    expect(withoutHoldings.normalizedStorage['pf-me-holdings-v2']).toBeUndefined()
+  })
 })

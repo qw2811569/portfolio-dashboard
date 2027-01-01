@@ -425,4 +425,66 @@ describe('PD-70 item #6 · backup import qty validation', () => {
     })
     expect(withoutHoldings.normalizedStorage['pf-me-holdings-v2']).toBeUndefined()
   })
+
+  it('prefers canonical holdings key over legacy alias regardless of key order, and keeps legacy-only imports working', async () => {
+    const validRow = [{ code: '2330', name: '台積電', qty: 100, cost: 900 }]
+
+    const canonicalFirst = validateBackupImportPayload({
+      version: 1,
+      app: 'portfolio-dashboard',
+      storage: {
+        'pf-schema-version': 3,
+        'pf-me-holdings-v2': validRow,
+        'pf-holdings-v2': [],
+      },
+    })
+    expect(canonicalFirst.normalizedStorage['pf-me-holdings-v2']).toEqual(validRow)
+
+    const legacyFirst = validateBackupImportPayload({
+      version: 1,
+      app: 'portfolio-dashboard',
+      storage: {
+        'pf-schema-version': 3,
+        'pf-holdings-v2': [],
+        'pf-me-holdings-v2': validRow,
+      },
+    })
+    expect(legacyFirst.normalizedStorage['pf-me-holdings-v2']).toEqual(validRow)
+
+    const legacyOnly = validateBackupImportPayload({
+      version: 1,
+      app: 'portfolio-dashboard',
+      storage: {
+        'pf-schema-version': 3,
+        'pf-holdings-v2': validRow,
+      },
+    })
+    expect(legacyOnly.normalizedStorage['pf-me-holdings-v2']).toEqual(validRow)
+
+    const before = memoryStorage.dump()
+    const flashSaved = vi.fn()
+    const { result } = renderHook(() =>
+      useLocalBackupWorkflow({
+        requestConfirmation: async () => true,
+        flashSaved,
+      })
+    )
+
+    const badCases = [
+      { 'pf-schema-version': 3, 'pf-me-holdings-v2': null, 'pf-holdings-v2': [] },
+      { 'pf-schema-version': 3, 'pf-holdings-v2': [], 'pf-me-holdings-v2': null },
+      { 'pf-schema-version': 3, 'pf-me-holdings-v2': 'corrupt', 'pf-holdings-v2': [] },
+      { 'pf-schema-version': 3, 'pf-holdings-v2': [], 'pf-me-holdings-v2': 'corrupt' },
+    ]
+    for (const storage of badCases) {
+      const file = makeBackupFile({ version: 1, app: 'portfolio-dashboard', storage })
+      await act(async () => {
+        await result.current.importLocalBackup({ target: { files: [file], value: 'backup.json' } })
+      })
+      expect(String(flashSaved.mock.calls.at(-1)?.[0] || '')).toContain(
+        '備份檔 schema 不符合匯入格式'
+      )
+      expect(memoryStorage.dump()).toEqual(before)
+    }
+  })
 })

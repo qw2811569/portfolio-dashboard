@@ -1325,4 +1325,198 @@ describe('api/research', () => {
     expect(round2Prompt).not.toContain('股數 0')
     expect(round2Prompt).not.toContain('+—%')
   })
+
+  it('PD-96 B4: single research prompt sends 損益未知 (not +0) when pnl is blank despite price & cost', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-24T07:00:00Z'))
+    try {
+      for (const rawPnl of [undefined, null, '', '—']) {
+        callAiText.mockResolvedValueOnce('single pass 結論')
+        const target = {
+          code: '2330',
+          name: '台積電',
+          price: 950,
+          cost: 900,
+          qty: 1000,
+          ...(rawPnl !== undefined ? { pnl: rawPnl, pct: rawPnl } : {}),
+        }
+        const req = {
+          method: 'POST',
+          body: {
+            mode: 'single',
+            target,
+            persist: false,
+          },
+        }
+        const res = createMockResponse()
+        await handler(req, res)
+        expect(res.statusCode).toBe(200)
+        const prompt = String(callAiText.mock.calls.at(-1)?.[0]?.user || '')
+        expect(prompt).toContain('股票：台積電(2330) | 現價：950 | 成本：900 | 損益未知')
+        expect(prompt).not.toContain('損益：+0')
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('PD-96 B7/M4/M5: portfolio local-fast ranks cost*qty first, genuine 0 ahead of all-missing, and merges omission note inside dossier section', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-24T07:00:00Z'))
+    try {
+      // 21 holdings:
+      // - index 0: 2454 (held qty=10, all 3 missing value/price/cost -> weight null -> must be dropped #21)
+      // - index 1: 2317 (genuine 0 qty=0, value=0, price=100 -> weight 0 -> must survive ahead of 2454!)
+      // - index 2..19: T001..T018 mid-size priced holdings
+      // - index 20: 2330 (no value/price, only cost='1,080' * qty=1000 = 1,080,000 -> must rank #1!)
+      const holdings = [
+        { code: '2454', name: '聯發科', qty: 10 },
+        { code: '2317', name: '鴻海', qty: 0, cost: 100, price: 100, value: 0 },
+        ...Array.from({ length: 18 }, (_, i) => {
+          const id = `T${String(i + 1).padStart(3, '0')}`
+          return {
+            code: id,
+            name: `測試股${i + 1}`,
+            qty: 100,
+            cost: 50,
+            price: 50 + i,
+            value: (50 + i) * 100,
+          }
+        }),
+        { code: '2330', name: '台積電', qty: 1000, cost: '1,080', price: null, value: '' },
+      ]
+      callAiText
+        .mockResolvedValueOnce(
+          JSON.stringify(
+            holdings.map((h) => ({
+              code: h.code,
+              name: h.name,
+              thesisStatus: 'ok',
+              actionBias: 'hold',
+              validationPoint: 'rev',
+              confidence: 7,
+            }))
+          )
+        )
+        .mockResolvedValueOnce('系統診斷')
+        .mockResolvedValueOnce('規則建議')
+
+      const req = {
+        method: 'POST',
+        body: {
+          mode: 'portfolio',
+          holdings,
+          holdingDossiers: holdings.map((h) => ({
+            code: h.code,
+            name: h.name,
+            position: { type: '股票', qty: h.qty, cost: h.cost, price: h.price, value: h.value },
+          })),
+          persist: false,
+        },
+      }
+      const res = createMockResponse()
+      await handler(req, res)
+
+      expect(res.statusCode).toBe(200)
+      const round1Prompt = String(callAiText.mock.calls[0]?.[0]?.user || '')
+      // Extract ONLY the holding dossier block so the fixed JSON example ("2330") cannot fool assertions.
+      const startMarker = '持股清單 dossier：'
+      const endMarker = '請依照輸入持股順序'
+      const startIdx = round1Prompt.indexOf(startMarker)
+      const endIdx = round1Prompt.indexOf(endMarker)
+      expect(startIdx).toBeGreaterThanOrEqual(0)
+      expect(endIdx).toBeGreaterThan(startIdx)
+      const dossierSection = round1Prompt.slice(startIdx + startMarker.length, endIdx)
+
+      expect(dossierSection).toContain('【台積電(2330)】')
+      expect(dossierSection).toContain('【鴻海(2317)】')
+      expect(dossierSection).not.toContain('【聯發科(2454)】')
+      // 2330 (cost*qty=1,080,000) ranks before T018 (6,700), which ranks before 2317 (genuine 0)
+      expect(dossierSection.indexOf('【台積電(2330)】')).toBeLessThan(
+        dossierSection.indexOf('【測試股18(T018)】')
+      )
+      expect(dossierSection.indexOf('【測試股18(T018)】')).toBeLessThan(
+        dossierSection.indexOf('【鴻海(2317)】')
+      )
+      // Single unified omission note from promptBudget.js (no duplicate second note, no 0檔 lie)
+      expect(dossierSection).toContain('已省略較小部位1檔，僅保留最大部位20檔')
+      expect(dossierSection).not.toContain('已省略較小部位0檔')
+      expect(dossierSection).not.toContain('另有 1 檔沒列出')
+      expect(dossierSection).not.toContain('市值:1080000')
+      expect(dossierSection).not.toContain('市值: 1080000')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('PD-96 M4: unpriced held stock (qty>0, price=0, no cost/value) ranks after genuine 0 and is omitted at 21 stocks', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-24T07:00:00Z'))
+    try {
+      // index 0: 2454 has qty=10, price=0 (no-quote sentinel), no cost, no value -> weight null -> omitted!
+      // index 1: 2317 has genuine qty=0, price=100, value=0 -> weight 0 -> ranks AHEAD of 2454!
+      // index 2..20: 2330 + T001..T018 with positive market values
+      const holdings = [
+        { code: '2454', name: '聯發科', qty: 10, price: 0 },
+        { code: '2317', name: '鴻海', qty: 0, cost: 100, price: 100, value: 0 },
+        { code: '2330', name: '台積電', qty: 100, cost: 900, price: 1000, value: 100000 },
+        ...Array.from({ length: 18 }, (_, i) => {
+          const id = `T${String(i + 1).padStart(3, '0')}`
+          return {
+            code: id,
+            name: `測試股${i + 1}`,
+            qty: 100,
+            cost: 50,
+            price: 50 + i,
+            value: (50 + i) * 100,
+          }
+        }),
+      ]
+      callAiText
+        .mockResolvedValueOnce(
+          JSON.stringify(
+            holdings.map((h) => ({
+              code: h.code,
+              name: h.name,
+              thesisStatus: 'ok',
+              actionBias: 'hold',
+              validationPoint: 'rev',
+              confidence: 7,
+            }))
+          )
+        )
+        .mockResolvedValueOnce('系統診斷')
+        .mockResolvedValueOnce('規則建議')
+
+      const req = {
+        method: 'POST',
+        body: {
+          mode: 'portfolio',
+          holdings,
+          holdingDossiers: holdings.map((h) => ({
+            code: h.code,
+            name: h.name,
+            position: { type: '股票', qty: h.qty, cost: h.cost, price: h.price, value: h.value },
+          })),
+          persist: false,
+        },
+      }
+      const res = createMockResponse()
+      await handler(req, res)
+
+      expect(res.statusCode).toBe(200)
+      const round1Prompt = String(callAiText.mock.calls[0]?.[0]?.user || '')
+      const startMarker = '持股清單 dossier：'
+      const endMarker = '請依照輸入持股順序'
+      const dossierSection = round1Prompt.slice(
+        round1Prompt.indexOf(startMarker) + startMarker.length,
+        round1Prompt.indexOf(endMarker)
+      )
+      expect(dossierSection).toContain('【鴻海(2317)】')
+      expect(dossierSection).not.toContain('【聯發科(2454)】')
+      expect(dossierSection).toContain('已省略較小部位1檔，僅保留最大部位20檔')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

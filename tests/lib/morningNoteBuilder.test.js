@@ -103,6 +103,22 @@ describe('buildHoldingStatus', () => {
     expect(result[0].conviction).toBeNull()
     expect(result[0].pillarSummary).toBe('')
   })
+
+  it('PD-96 B2 sibling: parses formatted stopLoss "1,080" and rejects unreadable strings', () => {
+    const holdings = [{ code: '2330', name: '台積電', price: 1200, cost: 1000, qty: 1000 }]
+    const formatted = buildHoldingStatus(holdings, [
+      { stockId: '2330', conviction: 'high', stopLoss: '1,080', pillars: [] },
+    ])
+    expect(formatted[0].stopLoss).toBe(1080)
+    expect(formatted[0].stopLossDistance).toBeCloseTo(10, 1)
+
+    for (const bad of [undefined, null, '', '—', 0]) {
+      const res = buildHoldingStatus(holdings, [
+        { stockId: '2330', conviction: 'high', stopLoss: bad, pillars: [] },
+      ])
+      expect(res[0].stopLossDistance).toBeNull()
+    }
+  })
 })
 
 describe('buildInstitutionalSummary', () => {

@@ -37,12 +37,15 @@ import { buildKnowledgeDataAvailability } from '../src/lib/knowledgeAvailability
 import {
   buildBudgetedBrainContext,
   buildBudgetedHoldingSummary,
+  comparePromptWeightDesc,
   formatRecentLessons,
+  resolveHoldingPromptWeight,
 } from '../src/lib/promptBudget.js'
 import { evaluateBrainProposal } from '../src/lib/researchProposalRuntime.js'
 import {
   buildResearchEventPromptSummary,
   buildResearchHistoryPromptSummary,
+  UNKNOWN_RESEARCH_PNL_LABEL,
 } from '../src/lib/researchPromptSummary.js'
 import { buildFinMindChipContext } from '../src/lib/dossierUtils.js'
 import {
@@ -221,6 +224,27 @@ function formatPromptCost(value) {
 // model does not read the research run's date as the price's date (#1105).
 const PRICE_BASIS_PROMPT_NOTE = '【部位價格由請求端提供·截至日未知】'
 
+function resolveResearchHoldingPromptWeight(stock, dossier = null, holdingRow = null) {
+  return resolveHoldingPromptWeight({
+    value:
+      parseFormattedNumber(stock?.value) ??
+      parseFormattedNumber(holdingRow?.value) ??
+      dossier?.position?.value,
+    price:
+      parseFormattedNumber(stock?.price) ??
+      parseFormattedNumber(holdingRow?.price) ??
+      dossier?.position?.price,
+    cost:
+      parseFormattedNumber(stock?.cost) ??
+      parseFormattedNumber(holdingRow?.cost) ??
+      dossier?.position?.cost,
+    qty:
+      parseFormattedNumber(holdingRow?.qty) ??
+      parseFormattedNumber(stock?.qty) ??
+      dossier?.position?.qty,
+  })
+}
+
 export function formatPromptHoldingQty(position) {
   if (isInvalidQtyLike(position)) return '股數 讀不到'
   const qty = parseFormattedNumber(position?.qty)
@@ -250,12 +274,16 @@ export function formatDossierPositionLine(position) {
   if (isZeroCostHolding(safePosition)) {
     return `持倉：${safePosition.type || '股票'} | 現價 ${formatPromptNumber(safePosition.price)} 成本 ${formatPromptCost(safePosition.cost)} | ${ZERO_COST_PROMPT_NOTE} | ${qtyText} | ${PRICE_BASIS_PROMPT_NOTE}`
   }
+  const priceNum = parseFormattedNumber(safePosition.price)
+  const costNum = parseFormattedNumber(safePosition.cost)
+  const priceText = priceNum == null ? '資料缺失' : formatPromptNumber(priceNum)
+  const costText = costNum == null ? '資料缺失' : formatPromptCost(costNum)
   const pctNum = parseFormattedNumber(safePosition.pct)
   const pctText =
     pctNum == null
       ? '累計 無法計算'
       : `累計 ${pctNum >= 0 ? '+' : ''}${formatPromptNumber(pctNum, 2)}%`
-  return `持倉：${safePosition.type || '股票'} | 現價 ${formatPromptNumber(safePosition.price)} 成本 ${formatPromptCost(safePosition.cost)} | ${pctText} | ${qtyText} | ${PRICE_BASIS_PROMPT_NOTE}`
+  return `持倉：${safePosition.type || '股票'} | 現價 ${priceText} 成本 ${costText} | ${pctText} | ${qtyText} | ${PRICE_BASIS_PROMPT_NOTE}`
 }
 
 export function formatRound2HoldingLine(s, holdingRow) {
@@ -281,15 +309,23 @@ export function formatStockPnlSummary(s) {
   }
   if (missingCost)
     return `現價：${s.price} | 成本：資料缺失 | 損益：資料缺失 | ${MISSING_COST_PROMPT_NOTE} | ${PRICE_BASIS_PROMPT_NOTE}`
+  const priceNum = parseFormattedNumber(s?.price)
+  const costNum = parseFormattedNumber(s?.cost)
+  const priceText = priceNum == null ? '資料缺失' : String(priceNum)
+  const costText = costNum == null ? '資料缺失' : formatUnitCostForText(costNum)
+  const pnlNum = parseFormattedNumber(s?.pnl)
+  const pctNum = parseFormattedNumber(s?.pct)
   // SWEEP-44: explicit zero cost basis — 損益 is known, but the return % is undefined; don't
   // emit `(0%)`/`(null%)` which reads as breakeven for a pure-profit gifted holding.
   if (isZeroCostHolding(s))
-    return `現價：${s.price} | 成本：${formatUnitCostForText(s.cost)} | 損益：${s.pnl >= 0 ? '+' : ''}${s.pnl} | ${ZERO_COST_PROMPT_NOTE} | ${PRICE_BASIS_PROMPT_NOTE}`
-  if (s.pnl == null)
-    return `現價：${s.price} | 成本：${formatUnitCostForText(s.cost)} | 損益：無法計算 | ${PRICE_BASIS_PROMPT_NOTE}`
-  if (s.pct == null)
-    return `現價：${s.price} | 成本：${formatUnitCostForText(s.cost)} | 損益：${s.pnl >= 0 ? '+' : ''}${s.pnl} | ${PRICE_BASIS_PROMPT_NOTE}`
-  return `現價：${s.price} | 成本：${formatUnitCostForText(s.cost)} | 損益：${s.pnl >= 0 ? '+' : ''}${s.pnl}(${s.pct}%) | ${PRICE_BASIS_PROMPT_NOTE}`
+    return `現價：${priceText} | 成本：${costText} | ${
+      pnlNum == null ? UNKNOWN_RESEARCH_PNL_LABEL : `損益：${pnlNum >= 0 ? '+' : ''}${pnlNum}`
+    } | ${ZERO_COST_PROMPT_NOTE} | ${PRICE_BASIS_PROMPT_NOTE}`
+  if (pnlNum == null)
+    return `現價：${priceText} | 成本：${costText} | ${UNKNOWN_RESEARCH_PNL_LABEL} | ${PRICE_BASIS_PROMPT_NOTE}`
+  if (pctNum == null)
+    return `現價：${priceText} | 成本：${costText} | 損益：${pnlNum >= 0 ? '+' : ''}${pnlNum} | ${PRICE_BASIS_PROMPT_NOTE}`
+  return `現價：${priceText} | 成本：${costText} | 損益：${pnlNum >= 0 ? '+' : ''}${pnlNum}(${pctNum}%) | ${PRICE_BASIS_PROMPT_NOTE}`
 }
 
 export function formatFreshnessLabel(status) {
@@ -967,11 +1003,7 @@ async function handler(req, res) {
             code: s.code,
             name: s.name,
             text: buildResearchDossierContext(dossier),
-            weight:
-              // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-              Number(holdingRow?.qty || dossier?.position?.qty || 0) *
-              // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-              Number(s.price || dossier?.position?.price || 0),
+            weight: resolveResearchHoldingPromptWeight(s, dossier, holdingRow),
           },
         ],
         { maxChars: 3000, maxEntries: 1 }
@@ -1154,8 +1186,36 @@ ${TYPE_AWARE_FRAMEWORK_GUIDE}`,
       let stockSummaries = []
       let stockSummaryText = '目前沒有持股摘要。'
 
+      const holdingRowByCode = new Map(
+        (Array.isArray(holdings) ? holdings : []).map((row) => [row.code, row])
+      )
+      const weightForStock = (stock) =>
+        resolveResearchHoldingPromptWeight(
+          stock,
+          dossierByCode.get(stock.code) || null,
+          holdingRowByCode.get(stock.code) || null
+        )
+
+      const selectTopResearchStocks = (list, limit = 20) => {
+        if (list.length <= limit) return { selected: list, omittedCount: 0 }
+        const ranked = list
+          .map((s, index) => ({
+            stock: s,
+            index,
+            weight: weightForStock(s),
+          }))
+          .sort((a, b) => comparePromptWeightDesc(a.weight, b.weight) || a.index - b.index)
+        return {
+          selected: ranked.slice(0, limit).map((item) => item.stock),
+          omittedCount: list.length - limit,
+        }
+      }
+
       if (portfolioRoundMode === 'local-fast') {
-        const scanStocks = researchUniverseStocks.slice(0, 20)
+        const { selected: scanStocks, omittedCount: scanOmittedCount } = selectTopResearchStocks(
+          researchUniverseStocks,
+          20
+        )
         const portfolioScanContext =
           buildBudgetedHoldingSummary(
             scanStocks.map((s) => {
@@ -1164,12 +1224,16 @@ ${TYPE_AWARE_FRAMEWORK_GUIDE}`,
                 key: s.code,
                 code: s.code,
                 name: s.name,
-                // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-                weight: Number(s?.value) || Number(s?.price || 0) * Number(s?.qty || 0),
+                weight: weightForStock(s),
                 text: buildResearchDossierContext(dossier, { compact: true }),
               }
             }),
-            { maxChars: 12000, maxEntries: 25, joiner: '\n\n' }
+            {
+              maxChars: 12000,
+              maxEntries: 25,
+              joiner: '\n\n',
+              extraOmittedCount: scanOmittedCount,
+            }
           ).text || '目前沒有持股摘要。'
         // 多股一次 select（涵蓋這輪掃到的全部 codes）＋固定總預算，不再逐檔各打一次
         // selectSharedResearchForCode 塞進每檔 dossier text 再一起被上面 12000 字/25
@@ -1214,7 +1278,9 @@ ${portfolioScanContext}${sharedResearchScanSection}
             )
             .join('\n\n') || '目前沒有持股摘要。'
       } else {
-        for (const s of researchUniverseStocks.slice(0, 20)) {
+        const { selected: multiRoundStocks, omittedCount: multiRoundOmittedCount } =
+          selectTopResearchStocks(researchUniverseStocks, 20)
+        for (const s of multiRoundStocks) {
           const m = meta?.[s.code] || {}
           const dossier = dossierByCode.get(s.code) || null
           const dossierContext = buildResearchDossierContext(dossier, {
@@ -1244,13 +1310,15 @@ ${dossierContext}
               key: item.code,
               code: item.code,
               name: item.name,
-              weight:
-                Number(item?.stock?.value) ||
-                // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-                Number(item?.stock?.price || 0) * Number(item?.stock?.qty || 0),
+              weight: weightForStock(item.stock),
               text: `${item.name}(${item.code})[${item.meta.industry || ''}/${item.meta.position || ''}]: ${item.summary}`,
             })),
-            { maxChars: 3000, maxEntries: 5, joiner: '\n\n' }
+            {
+              maxChars: 3000,
+              maxEntries: 5,
+              joiner: '\n\n',
+              extraOmittedCount: multiRoundOmittedCount,
+            }
           ).text || '目前沒有持股摘要。'
       }
 

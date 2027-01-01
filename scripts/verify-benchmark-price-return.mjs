@@ -326,6 +326,12 @@ export async function reconcileAlerts({
 
   for (const outcome of outcomes) {
     const { date, verdict } = outcome
+    // A raw price fetch outage means this run could not verify `date` — do not
+    // count it toward consecutive abnormal runs (`badScheduledRuns`), open alerts,
+    // or overwrite existing alert state for `date`.
+    if (verdict.verdict === 'source_unverifiable' && verdict.reason === 'fetch_failed') {
+      continue
+    }
     const entry = {
       lastVerdict: null,
       badScheduledRuns: 0,
@@ -563,7 +569,14 @@ export async function runBenchmarkLaneVerification({
     failures.push({ date: null, stage: 'receipt', error: error?.message || String(error) })
   }
 
-  const ok = failures.length === 0 && !counts.mismatch
+  const hasRawFetchFailure =
+    Boolean(raw.error) ||
+    outcomes.some(
+      (outcome) =>
+        outcome.verdict.verdict === 'source_unverifiable' &&
+        outcome.verdict.reason === 'fetch_failed'
+    )
+  const ok = failures.length === 0 && !counts.mismatch && !hasRawFetchFailure
   return { ok, runId, receipt, failures, alertFailed: alertResult.failed }
 }
 

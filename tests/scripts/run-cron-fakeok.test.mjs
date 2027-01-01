@@ -12,6 +12,20 @@ import {
   writeTrackedStocksSnapshot,
 } from '../../api/_lib/tracked-stocks.js'
 import { clearCache } from '../../api/_lib/cache.js'
+import {
+  benchmarkSnapshotStore,
+  getBenchmarkSnapshotStoreKey,
+} from '../../api/_lib/benchmark-snapshot-store.js'
+import {
+  buildPriceReturnLaneForTarget,
+  normalizeBenchmarkSnapshot,
+} from '../../api/_lib/benchmark-snapshots.js'
+import { mergeBenchmarkSnapshotForWrite } from '../../api/_lib/benchmark-price-return-writer.js'
+import {
+  BENCHMARK_VERIFY_STATE_KEY,
+  benchmarkVerifyStore,
+  getBenchmarkVerdictKey,
+} from '../../api/_lib/benchmark-verify-store.js'
 
 const DAY = '2026-12-30'
 const HOLIDAY = '2027-01-01'
@@ -282,5 +296,180 @@ describe('PD-102 T1: collect-daily-events ex-rights & cursor honesty', () => {
     })
     expect(exitCode).toBe(0)
     expect(reports).toEqual([`collect-daily-events ${HOLIDAY} skipped`])
+  })
+})
+
+describe('PD-102 T2: benchmark-lane-verify raw fetch & alert-state honesty', () => {
+  const now = new Date('2026-12-30T23:05:00+08:00')
+  const holidayNow = new Date('2027-01-01T23:05:00+08:00')
+  const rows = [
+    { date: '2026-12-28', close: 100 },
+    { date: '2026-12-29', close: 102 },
+    { date: '2026-12-30', close: 103 },
+    { date: '2026-12-31', close: 104 },
+  ]
+  let root = ''
+
+  async function seedBenchmarkAndState(targetRoot) {
+    vi.stubEnv('STORAGE_LOCAL_DATA_DIR', targetRoot)
+    const incoming = normalizeBenchmarkSnapshot({
+      schemaVersion: 1,
+      date: DAY,
+      basis: 'total-return',
+      inputBasis: 'adjusted',
+      close: 102,
+      prevClose: 100,
+      returnPct: 2,
+      fetchedAt: '2026-12-30T14:10:00.000Z',
+    })
+    const { lane } = buildPriceReturnLaneForTarget({
+      rows,
+      target: '2026-12-29',
+      previous: '2026-12-28',
+    })
+    const payload = mergeBenchmarkSnapshotForWrite({
+      incoming,
+      lane,
+      observation: { target: '2026-12-29', previous: '2026-12-28' },
+      isCurrentDate: true,
+      identity: { releaseSha: 'a'.repeat(40), calendarFingerprint: null },
+      attemptAt: '2026-12-30T14:10:00.000Z',
+    }).payload
+    await benchmarkSnapshotStore.writeIfVersion(getBenchmarkSnapshotStoreKey(DAY), payload, null)
+    await benchmarkVerifyStore.writeIfVersion(
+      BENCHMARK_VERIFY_STATE_KEY,
+      {
+        schemaVersion: 1,
+        entries: {
+          [DAY]: {
+            lastVerdict: 'missing_lane',
+            badScheduledRuns: 1,
+            lastCountedScheduledSlot: '2026-12-29',
+            alertOpen: false,
+            pendingResolve: false,
+          },
+        },
+      },
+      null
+    )
+  }
+
+  function installFinmindPriceFetch({ fail = false } = {}) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input) => {
+        const url = String(input || '')
+        if (url.includes('api.finmindtrade.com')) {
+          if (fail) return jsonResponse({ status: 503, msg: 'down' }, 503)
+          return jsonResponse({
+            status: 200,
+            msg: 'success',
+            data: rows.map((row) => ({ ...row, stock_id: '0050' })),
+          })
+        }
+        return jsonResponse({}, 503)
+      })
+    )
+  }
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'pd102-t2-'))
+    vi.stubEnv('PD_STORAGE_LOCAL_ONLY', '1')
+    vi.stubEnv('STORAGE_LOCAL_DATA_DIR', root)
+    vi.stubEnv('CRON_LOCK_DIR', '')
+    vi.stubEnv('TELEGRAM_BOT_TOKEN', '')
+    vi.stubEnv('TELEGRAM_CHAT_ID', '')
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(now)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+    fs.rmSync(root, { recursive: true, force: true })
+  })
+
+  it('exits 3 without cron-runs or badScheduledRuns inflation when FinMind raw fetch fails, and retry matches single run', async () => {
+    const cleanRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pd102-t2-clean-'))
+    try {
+      await seedBenchmarkAndState(cleanRoot)
+      installFinmindPriceFetch({ fail: false })
+      expect(await runCron(['benchmark-lane-verify'], { now, execute: executeJob })).toBe(0)
+      const cleanState = readJson(
+        cleanRoot,
+        'benchmark-verify/snapshot__benchmark-verify__state.json'
+      )
+      const cleanVerdict = stripTimestamps(
+        readJson(cleanRoot, 'benchmark-verify/snapshot__benchmark-verdict__2026-12-30.json')
+      )
+
+      await seedBenchmarkAndState(root)
+      installFinmindPriceFetch({ fail: true })
+      const firstExit = await runCron(['benchmark-lane-verify'], { now, execute: executeJob })
+      expect(firstExit).toBe(3)
+      expect(
+        fs.existsSync(path.join(root, 'cron-runs/benchmark-lane-verify', `${DAY}.json`))
+      ).toBe(false)
+      const stateAfterFail = readJson(
+        root,
+        'benchmark-verify/snapshot__benchmark-verify__state.json'
+      )
+      expect(stateAfterFail.entries[DAY]).toMatchObject({
+        lastVerdict: 'missing_lane',
+        badScheduledRuns: 1,
+        lastCountedScheduledSlot: '2026-12-29',
+        alertOpen: false,
+      })
+      const verdictAfterFail = readJson(
+        root,
+        'benchmark-verify/snapshot__benchmark-verdict__2026-12-30.json'
+      )
+      expect(verdictAfterFail).toMatchObject({
+        verdict: 'source_unverifiable',
+        reason: 'fetch_failed',
+      })
+
+      // Same-day retry after FinMind recovers
+      const retryNow = new Date('2026-12-30T23:20:00+08:00')
+      vi.setSystemTime(retryNow)
+      installFinmindPriceFetch({ fail: false })
+      const secondExit = await runCron(['benchmark-lane-verify'], {
+        now: retryNow,
+        execute: executeJob,
+      })
+      expect(secondExit).toBe(0)
+      expect(
+        fs.existsSync(path.join(root, 'cron-runs/benchmark-lane-verify', `${DAY}.json`))
+      ).toBe(true)
+      const stateAfterRetry = readJson(
+        root,
+        'benchmark-verify/snapshot__benchmark-verify__state.json'
+      )
+      expect(stateAfterRetry).toEqual(cleanState)
+      const verdictAfterRetry = stripTimestamps(
+        readJson(root, 'benchmark-verify/snapshot__benchmark-verdict__2026-12-30.json')
+      )
+      expect({ ...verdictAfterRetry, runId: 'normalized' }).toEqual({
+        ...cleanVerdict,
+        runId: 'normalized',
+      })
+    } finally {
+      fs.rmSync(cleanRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('succeeds (exit 0) on 2027-01-01 market holiday when raw prices are reachable', async () => {
+    vi.setSystemTime(holidayNow)
+    installFinmindPriceFetch({ fail: false })
+    const exitCode = await runCron(['benchmark-lane-verify'], {
+      now: holidayNow,
+      execute: executeJob,
+    })
+    expect(exitCode).toBe(0)
+    expect(
+      fs.existsSync(path.join(root, 'cron-runs/benchmark-lane-verify', `${HOLIDAY}.json`))
+    ).toBe(true)
+    expect(getBenchmarkVerdictKey(HOLIDAY)).toContain(HOLIDAY)
   })
 })

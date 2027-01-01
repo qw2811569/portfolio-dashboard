@@ -10,7 +10,11 @@ import {
   pairDailyChanges,
   resolveRowExactTodayPnl,
 } from './dailyPnlAggregate.js'
-import { hasDayQuote, summarizeDayValuation } from './dayValuation.js'
+import {
+  applyCurrentDayQuoteToHolding,
+  hasDayQuote,
+  summarizeDayValuation,
+} from './dayValuation.js'
 import { isInvalidQtyLike, isMissingPriceLike } from './holdingDisplayMetrics.js'
 import {
   parseFormattedNumber,
@@ -155,14 +159,15 @@ export function resolveHoldingGlanceMetric(
   const mode = isDailyMode(metricMode)
     ? HOLDINGS_GLANCE_METRIC_MODES.TODAY
     : HOLDINGS_GLANCE_METRIC_MODES.CUMULATIVE
-  const code = normalizeHoldingCode(holding?.code)
+  const effectiveHolding = applyCurrentDayQuoteToHolding(holding)
+  const code = normalizeHoldingCode(effectiveHolding?.code)
 
   // C1 (ROOT-A consumer honesty): a missing-price holding is normalized to
   // price=0 / value=0 / pnl=-cost / pct=-100. This resolver is the single chokepoint
   // feeding the table P&L hero, SpectrumView, and AgateView — surface it as missing here
   // (null metric + hasData=false) so none of them render a fabricated total wipeout.
   // (The resolver contract for resolveHoldingPrice itself is intentionally unchanged.)
-  if (isMissingPriceLike(holding)) {
+  if (isMissingPriceLike(effectiveHolding)) {
     return {
       mode,
       code,
@@ -176,7 +181,7 @@ export function resolveHoldingGlanceMetric(
     }
   }
 
-  const marketValue = resolveHoldingMarketValue(holding)
+  const marketValue = resolveHoldingMarketValue(effectiveHolding)
 
   if (mode === HOLDINGS_GLANCE_METRIC_MODES.TODAY) {
     const hasPreMatched = Boolean(
@@ -184,12 +189,12 @@ export function resolveHoldingGlanceMetric(
     )
     const dailyChange = hasPreMatched
       ? options.dailyChange
-      : (pairDailyChanges([holding], dailyReport?.changes).paired[0]?.change ?? null)
+      : (pairDailyChanges([effectiveHolding], dailyReport?.changes).paired[0]?.change ?? null)
     const canUseHoldingFallback = !hasDailyChangeRows(dailyReport)
     const storedPnl =
       pickNullableNumber(dailyChange, ['todayPnl', 'dayPnl', 'dailyPnl', 'pnlToday']) ??
       (canUseHoldingFallback
-        ? pickNullableNumber(holding, ['todayPnl', 'dayPnl', 'dailyPnl', 'pnlToday'])
+        ? pickNullableNumber(effectiveHolding, ['todayPnl', 'dayPnl', 'dailyPnl', 'pnlToday'])
         : null)
     const pnl =
       dailyChange != null
@@ -197,14 +202,14 @@ export function resolveHoldingGlanceMetric(
             storedTodayPnl: storedPnl,
           })
         : canUseHoldingFallback
-          ? resolveRowExactTodayPnl(holding, {
+          ? resolveRowExactTodayPnl(effectiveHolding, {
               storedTodayPnl: storedPnl,
             })
           : null
     const pct =
       pickNullableNumber(dailyChange, ['changePct', 'todayPct', 'dailyPct']) ??
       (canUseHoldingFallback
-        ? pickNullableNumber(holding, ['todayPct', 'dailyPct', 'changePct'])
+        ? pickNullableNumber(effectiveHolding, ['todayPct', 'dailyPct', 'changePct'])
         : null)
 
     return {
@@ -224,8 +229,8 @@ export function resolveHoldingGlanceMetric(
     }
   }
 
-  const pnl = getHoldingUnrealizedPnl(holding)
-  const pct = getHoldingReturnPct(holding)
+  const pnl = getHoldingUnrealizedPnl(effectiveHolding)
+  const pct = getHoldingReturnPct(effectiveHolding)
 
   return {
     mode,
@@ -272,10 +277,10 @@ export function collectDangerHoldings(holdings = []) {
 
 /**
  * Single canonical win/loss/flat/uncomputed classifier for a holding row.
- * Excludes missing-price, invalid-qty, and (in cumulative mode, or when
- * `requireDayQuoteInTodayMode` is true) stale-quote rows so `countWinsLosses`,
- * `summarizeHoldingsGlance`, `holdingsFilters`, and `HoldingsAggregateOnlyPanel`
- * all share one win/loss rule.
+ * Projects onto active same-day quote first (`applyCurrentDayQuoteToHolding`), then excludes
+ * invalid-qty, missing-price, and (in cumulative mode) stale-quote rows so `countWinsLosses`,
+ * `summarizeHoldingsGlance`, `holdingsFilters`, and `HoldingsAggregateOnlyPanel` all share
+ * one win/loss rule. In `today` mode, all four surfaces follow the already-selected daily report.
  *
  * @param {any} holding
  * @param {{
@@ -284,18 +289,17 @@ export function collectDangerHoldings(holdings = []) {
  *   dailyChange?: Record<string, any> | null,
  *   pnl?: number | null,
  *   hasExplicitPnl?: boolean,
- *   requireDayQuoteInTodayMode?: boolean,
  * }} [options]
  * @returns {'win' | 'loss' | 'flat' | 'uncomputed'}
  */
 export function classifyHoldingWinLoss(holding, options = {}) {
+  const effectiveHolding = applyCurrentDayQuoteToHolding(holding)
   const metricMode = options?.metricMode ?? HOLDINGS_GLANCE_METRIC_MODES.CUMULATIVE
   const dailyMode = isDailyMode(metricMode)
-  const requireDayQuote = dailyMode ? Boolean(options?.requireDayQuoteInTodayMode) : true
   if (
-    isInvalidQtyLike(holding) ||
-    isMissingPriceLike(holding) ||
-    (requireDayQuote && !hasDayQuote(holding))
+    isInvalidQtyLike(effectiveHolding) ||
+    isMissingPriceLike(effectiveHolding) ||
+    (!dailyMode && !hasDayQuote(effectiveHolding))
   ) {
     return 'uncomputed'
   }
@@ -307,7 +311,7 @@ export function classifyHoldingWinLoss(holding, options = {}) {
       ? { dailyChange: options.dailyChange }
       : null
     const metric = resolveHoldingGlanceMetric(
-      holding,
+      effectiveHolding,
       options?.dailyReport ?? null,
       metricMode,
       metricOptions
@@ -355,7 +359,10 @@ function buildHoldingGlanceEntries({
   const totalValue =
     rawTotal != null && rawTotal > 0
       ? rawTotal
-      : safeHoldings.reduce((sum, holding) => sum + getHoldingMarketValue(holding), 0)
+      : safeHoldings.reduce(
+          (sum, holding) => sum + getHoldingMarketValue(applyCurrentDayQuoteToHolding(holding)),
+          0
+        )
   const dailyMode = isDailyMode(metricMode)
   const pairedChanges = dailyMode
     ? pairDailyChanges(safeHoldings, dailyReport?.changes).paired
@@ -453,7 +460,9 @@ export function summarizeHoldingsGlance(
   }
 
   const isFullyCovered = expectedCount > 0 && coveredCount === expectedCount
-  const missingPriceCount = rows.filter((row) => isMissingPriceLike(row.holding)).length
+  const missingPriceCount = rows.filter((row) =>
+    isMissingPriceLike(applyCurrentDayQuoteToHolding(row.holding))
+  ).length
   let wins = 0
   let losses = 0
   for (const row of rows) {

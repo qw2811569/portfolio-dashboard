@@ -224,6 +224,27 @@ function formatPromptCost(value) {
 // model does not read the research run's date as the price's date (#1105).
 const PRICE_BASIS_PROMPT_NOTE = '【部位價格由請求端提供·截至日未知】'
 
+function resolveResearchHoldingPromptWeight(stock, dossier = null, holdingRow = null) {
+  return resolveHoldingPromptWeight({
+    value:
+      parseFormattedNumber(stock?.value) ??
+      parseFormattedNumber(holdingRow?.value) ??
+      dossier?.position?.value,
+    price:
+      parseFormattedNumber(stock?.price) ??
+      parseFormattedNumber(holdingRow?.price) ??
+      dossier?.position?.price,
+    cost:
+      parseFormattedNumber(stock?.cost) ??
+      parseFormattedNumber(holdingRow?.cost) ??
+      dossier?.position?.cost,
+    qty:
+      parseFormattedNumber(holdingRow?.qty) ??
+      parseFormattedNumber(stock?.qty) ??
+      dossier?.position?.qty,
+  })
+}
+
 export function formatPromptHoldingQty(position) {
   if (isInvalidQtyLike(position)) return '股數 讀不到'
   const qty = parseFormattedNumber(position?.qty)
@@ -982,12 +1003,7 @@ async function handler(req, res) {
             code: s.code,
             name: s.name,
             text: buildResearchDossierContext(dossier),
-            weight: resolveHoldingPromptWeight({
-              value: s?.value ?? dossier?.position?.value,
-              price: parseFormattedNumber(s?.price) ?? dossier?.position?.price,
-              cost: parseFormattedNumber(s?.cost) ?? dossier?.position?.cost,
-              qty: parseFormattedNumber(holdingRow?.qty) ?? dossier?.position?.qty ?? s?.qty,
-            }),
+            weight: resolveResearchHoldingPromptWeight(s, dossier, holdingRow),
           },
         ],
         { maxChars: 3000, maxEntries: 1 }
@@ -1170,22 +1186,24 @@ ${TYPE_AWARE_FRAMEWORK_GUIDE}`,
       let stockSummaries = []
       let stockSummaryText = '目前沒有持股摘要。'
 
+      const holdingRowByCode = new Map(
+        (Array.isArray(holdings) ? holdings : []).map((row) => [row.code, row])
+      )
+      const weightForStock = (stock) =>
+        resolveResearchHoldingPromptWeight(
+          stock,
+          dossierByCode.get(stock.code) || null,
+          holdingRowByCode.get(stock.code) || null
+        )
+
       const selectTopResearchStocks = (list, limit = 20) => {
         if (list.length <= limit) return { selected: list, omittedCount: 0 }
         const ranked = list
-          .map((s, index) => {
-            const dossier = dossierByCode.get(s.code) || null
-            return {
-              stock: s,
-              index,
-              weight: resolveHoldingPromptWeight({
-                value: s?.value ?? dossier?.position?.value,
-                price: parseFormattedNumber(s?.price) ?? dossier?.position?.price,
-                cost: parseFormattedNumber(s?.cost) ?? dossier?.position?.cost,
-                qty: parseFormattedNumber(s?.qty) ?? dossier?.position?.qty,
-              }),
-            }
-          })
+          .map((s, index) => ({
+            stock: s,
+            index,
+            weight: weightForStock(s),
+          }))
           .sort((a, b) => comparePromptWeightDesc(a.weight, b.weight) || a.index - b.index)
         return {
           selected: ranked.slice(0, limit).map((item) => item.stock),
@@ -1206,12 +1224,7 @@ ${TYPE_AWARE_FRAMEWORK_GUIDE}`,
                 key: s.code,
                 code: s.code,
                 name: s.name,
-                weight: resolveHoldingPromptWeight({
-                  value: s?.value ?? dossier?.position?.value,
-                  price: parseFormattedNumber(s?.price) ?? dossier?.position?.price,
-                  cost: parseFormattedNumber(s?.cost) ?? dossier?.position?.cost,
-                  qty: parseFormattedNumber(s?.qty) ?? dossier?.position?.qty,
-                }),
+                weight: weightForStock(s),
                 text: buildResearchDossierContext(dossier, { compact: true }),
               }
             }),
@@ -1297,12 +1310,7 @@ ${dossierContext}
               key: item.code,
               code: item.code,
               name: item.name,
-              weight: resolveHoldingPromptWeight({
-                value: item?.stock?.value,
-                price: item?.stock?.price,
-                cost: item?.stock?.cost,
-                qty: item?.stock?.qty,
-              }),
+              weight: weightForStock(item.stock),
               text: `${item.name}(${item.code})[${item.meta.industry || ''}/${item.meta.position || ''}]: ${item.summary}`,
             })),
             {

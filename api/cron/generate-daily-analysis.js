@@ -2359,6 +2359,15 @@ function buildReversalContext({ holdings = [], reversalConditions = {} } = {}) {
     .join('\n')}`
 }
 
+function resolveDailyDossierPromptWeight(dossier, change = null) {
+  return resolveHoldingPromptWeight({
+    value: dossier?.position?.value,
+    price: parseFormattedNumber(change?.price) ?? dossier?.position?.price,
+    cost: dossier?.position?.cost,
+    qty: dossier?.position?.qty,
+  })
+}
+
 function buildHoldingPrompt({
   dossiers = [],
   changes = [],
@@ -2382,12 +2391,7 @@ function buildHoldingPrompt({
       key: dossier.code,
       code: dossier.code,
       name: dossier.name,
-      weight: resolveHoldingPromptWeight({
-        value: dossier?.position?.value,
-        price: parseFormattedNumber(change?.price) ?? dossier?.position?.price,
-        cost: dossier?.position?.cost,
-        qty: dossier?.position?.qty,
-      }),
+      weight: resolveDailyDossierPromptWeight(dossier, change),
       text,
     }
   })
@@ -2404,12 +2408,7 @@ function buildCoverageContext({ dossiers = [], changes = [] } = {}) {
         key: dossier.code,
         code: dossier.code,
         name: dossier.name,
-        weight: resolveHoldingPromptWeight({
-          value: dossier?.position?.value,
-          price: parseFormattedNumber(change?.price) ?? dossier?.position?.price,
-          cost: dossier?.position?.cost,
-          qty: dossier?.position?.qty,
-        }),
+        weight: resolveDailyDossierPromptWeight(dossier, change),
         text: [
           dossier?.freshness?.fundamentals ? `財報:${dossier.freshness.fundamentals}` : '',
           dossier?.freshness?.targets ? `目標價:${dossier.freshness.targets}` : '',
@@ -2839,12 +2838,7 @@ export async function generateDailyAnalysisForPortfolio(
   const orderedCodes = dailyDossiers
     .map((dossier) => ({
       code: dossier.code,
-      weight: resolveHoldingPromptWeight({
-        value: dossier?.position?.value,
-        price: dossier?.position?.price,
-        cost: dossier?.position?.cost,
-        qty: dossier?.position?.qty,
-      }),
+      weight: resolveDailyDossierPromptWeight(dossier),
     }))
     .sort(
       (left, right) =>

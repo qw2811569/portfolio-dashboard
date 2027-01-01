@@ -1616,7 +1616,7 @@ describe('PD-63: A-1 audit timeout, A-2 same-day ordering, A-3 warrant precision
       expect(preview.trades[1].realized).toBeCloseTo((960 - expectedCost) * 500, 2)
     })
 
-    it('preserves preview.after and persisted tradeLog entries with no extra stored fields (origin/main oracle)', () => {
+    it('對照：preview.after 與寫入的交易日誌（含買進未填手續費）與 origin/main 一致（不變）', () => {
       const trades = [
         {
           code: '2330',
@@ -1689,7 +1689,7 @@ describe('PD-63: A-1 audit timeout, A-2 same-day ordering, A-3 warrant precision
         now: new Date('2026-05-07T02:00:00.000Z'),
       })
       expect(entries).toHaveLength(3)
-      expect(entries).toEqual([
+      expect(entries).toStrictEqual([
         {
           id: 17781192000000,
           loggedAt: '2026-05-07T02:00:00.000Z',

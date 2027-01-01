@@ -354,19 +354,21 @@ function buildDashboardRiskLine(allHoldings = [], holdingDossiers = []) {
         code: String(holding.code || holding.stockCode || '').trim(),
         name: holding.name || holding.displayName || holding.code || '這檔',
         pct: metric.pct,
+        thresholdPct: metric.thresholdPct,
       }
     })
-    .filter((item) => Number.isFinite(item.pct))
+    .filter((item) => Number.isFinite(item.thresholdPct))
     .sort((a, b) => a.pct - b.pct)[0]
 
-  if (riskHolding && riskHolding.pct < 0) {
+  if (riskHolding && riskHolding.thresholdPct < 0) {
     const dossier = dossierByCode.get(riskHolding.code.toUpperCase())
     const invalidation = String(
       dossier?.thesis?.invalidation || dossier?.thesis?.invalidationCondition || ''
     ).trim()
+    const pctText = `${riskHolding.thresholdPct.toFixed(2)}%`
     return invalidation
-      ? `${riskHolding.name}從買進到現在 ${riskHolding.pct.toFixed(2)}% · 破壞條件：${invalidation}`
-      : `${riskHolding.name}從買進到現在 ${riskHolding.pct.toFixed(2)}% · 還沒寫破壞條件，先確認買進理由。`
+      ? `${riskHolding.name}從買進到現在 ${pctText} · 破壞條件：${invalidation}`
+      : `${riskHolding.name}從買進到現在 ${pctText} · 還沒寫破壞條件，先確認買進理由。`
   }
 
   const largestHolding = holdings

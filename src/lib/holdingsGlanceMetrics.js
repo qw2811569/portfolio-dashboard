@@ -1,6 +1,5 @@
 // @ts-check
 import {
-  getHoldingMarketValue,
   getHoldingReturnPct,
   getHoldingUnrealizedPnl,
   resolveHoldingMarketValue as resolveCanonicalHoldingMarketValue,
@@ -352,10 +351,12 @@ function buildHoldingGlanceEntries({
 } = {}) {
   const safeHoldings = Array.isArray(holdings) ? holdings : []
   const rawTotal = toNullableNumber(portfolioTotalValue)
-  const totalValue =
-    rawTotal != null && rawTotal > 0
-      ? rawTotal
-      : safeHoldings.reduce((sum, holding) => sum + getHoldingMarketValue(holding), 0)
+  let derivedTotal = 0
+  for (const holding of safeHoldings) {
+    const mv = resolveHoldingMarketValue(holding)
+    if (mv != null && mv > 0) derivedTotal += mv
+  }
+  const totalValue = rawTotal != null && rawTotal > 0 ? rawTotal : derivedTotal
   const dailyMode = isDailyMode(metricMode)
   const pairedChanges = dailyMode
     ? pairDailyChanges(safeHoldings, dailyReport?.changes).paired

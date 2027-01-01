@@ -431,6 +431,13 @@ async function handler(req, res) {
         agg.missingCostCount > 0 ? `${agg.missingCostCount} 檔缺成本未計入損益／報酬` : '',
       ].filter(Boolean)
       const missingNote = missingParts.length > 0 ? `（另有 ${missingParts.join('；')}）` : ''
+      const noValuedParts = [
+        noClose.length > 0 ? `${noClose.length} 檔在截至日無收盤價未計入` : '',
+        notCovered.length > 0 ? `${notCovered.length} 檔此來源不涵蓋未估值` : '',
+        invalidQty.length > 0 ? `${invalidQty.length} 檔股數讀不到未計入` : '',
+        agg.missingCostCount > 0 ? `其中 ${agg.missingCostCount} 檔也缺成本` : '',
+      ].filter(Boolean)
+      const noValuedNote = noValuedParts.length > 0 ? `（${noValuedParts.join('；')}）` : ''
 
       const hasNoValuedHoldings =
         isUnpricedAggregate(agg) ||
@@ -439,8 +446,9 @@ async function handler(req, res) {
       html += '<h2>投資組合總覽</h2>'
       // A8 / SWEEP-41: when zero holdings could be valued (all missing-price or all invalid-qty),
       // cost / market value / P&L / return are unknown — render '—', never a fabricated 0.
+      // Preserve dual missing-price + missing-cost wording (`其中 N 檔也缺成本`).
       html += hasNoValuedHoldings
-        ? `<p>總成本：— | 總市值：— | 損益：—（—）${missingNote}</p>`
+        ? `<p>總成本：— | 總市值：— | 損益：—（—）${noValuedNote}</p>`
         : `<p>總成本：${money(agg.costBasis)} | 總市值：${money(agg.pricedValue)} | 損益：${signed(agg.pnl)}（${retText}）${missingNote}</p>`
       html += `<p>持股數：${rows.length} 檔</p>`
       if (noClose.length > 0) {

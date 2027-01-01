@@ -299,6 +299,12 @@ describe('PD-108 Group A: unrounded holding metrics across all outlets (M1, M2, 
     expect(resolveHoldingMarketValue(numericPartner)).toBe(1000)
     expect(getHoldingUnrealizedPnl(numericPartner)).toBe(50)
     expect(getHoldingReturnPct(numericPartner)).toBe(5)
+    expect(computeHoldingsAggregate([numericPartner])).toMatchObject({
+      totalValue: 1000,
+      totalPnl: 50,
+      profitableCount: 1,
+      flatCount: 0,
+    })
 
     const stringPartner = { value: '1,200', pnl: '1,000', pct: '5' }
     expect(resolveHoldingMarketValue(stringPartner)).toBe(1200)

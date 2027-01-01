@@ -118,6 +118,7 @@ import {
   normalizeHoldings,
   resolveHoldingPrice,
 } from '../../src/lib/holdings.js'
+import { getHoldingDisplayMetric } from '../../src/lib/holdingDisplayMetrics.js'
 import { isSkippedTargetPriceInstrumentType } from '../../src/lib/instrumentTypes.js'
 import { buildKnowledgeDataAvailability } from '../../src/lib/knowledgeAvailability.js'
 import {
@@ -2396,14 +2397,14 @@ function buildBrainContext(strategyBrain = null) {
 
 function buildReversalContext({ holdings = [], reversalConditions = {} } = {}) {
   const losers = holdings
-    .map((holding) => ({ holding, pct: getHoldingReturnPct(holding) }))
-    .filter(({ pct }) => Number.isFinite(pct) && pct < 0)
+    .map((holding) => ({ holding, thresholdPct: getHoldingDisplayMetric(holding).thresholdPct }))
+    .filter(({ thresholdPct }) => Number.isFinite(thresholdPct) && thresholdPct < 0)
   if (losers.length === 0) return ''
   return `\n反轉追蹤持股：\n${losers
     .slice(0, REVERSAL_CONTEXT_MAX_ENTRIES)
-    .map(({ holding, pct }) => {
+    .map(({ holding, thresholdPct }) => {
       const reversal = reversalConditions?.[holding.code]
-      return `${holding.name}(${holding.code}) ${pct.toFixed(2)}% | 反轉條件：${reversal?.signal || '未設定'} | 停損：${reversal?.stopLoss || '未設定'}`
+      return `${holding.name}(${holding.code}) ${thresholdPct.toFixed(2)}% | 反轉條件：${reversal?.signal || '未設定'} | 停損：${reversal?.stopLoss || '未設定'}`
     })
     .join('\n')}`
 }

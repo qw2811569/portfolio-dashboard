@@ -18,6 +18,7 @@ import {
   subscribePortfolioListsSync,
 } from '../../lib/portfolioListsSync.js'
 import { isHostSyncedPortfolio, readMeLists } from '../../lib/portfolioListsLocal.js'
+import { isBuyTradeMissingFee } from '../../lib/tradeApply.js'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
 import { isUndoneTradeRow } from '../../lib/portfolioListsMerge.js'
 import {
@@ -415,6 +416,8 @@ function normalizeLogItem({
   const undoneAt = isUndoneTradeRow(safeTrade) ? String(safeTrade.undoneAt || '').trim() : ''
   const isUndone =
     isUndoneTradeRow(safeTrade) || Boolean(loggedAt && undoneLoggedAts?.has?.(loggedAt))
+  const hasPatchId = Boolean(String(safeTrade.patchId || '').trim())
+  const missingBuyFee = !isUndone && !hasPatchId && isBuyTradeMissingFee(safeTrade)
   const financing =
     safeTrade.financing === '融資' || safeTrade.financing === '融券' ? safeTrade.financing : ''
   const id =
@@ -437,6 +440,7 @@ function normalizeLogItem({
     loggedAt,
     undoneAt,
     isUndone,
+    missingBuyFee,
     financing,
     date,
     dateFull,
@@ -1029,6 +1033,11 @@ function LogDetail({ item }) {
           {item.realizedCost != null
             ? `當時均價 ${formatPriceWithCurrency(item.realizedCost)}，${SALE_COST_NOTE}。`
             : `${SALE_COST_NOTE}。`}
+        </p>
+      ) : null}
+      {!isAuditEvent && item.missingBuyFee ? (
+        <p className="trade-log-realized-note" data-testid="trade-log-buy-missing-fee-note">
+          沒填手續費，均價沒算進去
         </p>
       ) : null}
 

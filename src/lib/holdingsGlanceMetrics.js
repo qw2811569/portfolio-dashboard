@@ -1,8 +1,8 @@
 // @ts-check
 import { getHoldingMarketValue, getHoldingReturnPct, getHoldingUnrealizedPnl } from './holdings.js'
 import {
-  createDailyChangeMatcher,
   normalizeHoldingCode,
+  pairDailyChanges,
   resolveRowExactTodayPnl,
 } from './dailyPnlAggregate.js'
 import { hasDayQuote, summarizeDayValuation } from './dayValuation.js'
@@ -178,7 +178,7 @@ export function resolveHoldingGlanceMetric(
     )
     const dailyChange = hasPreMatched
       ? options.dailyChange
-      : createDailyChangeMatcher(dailyReport?.changes).take(holding)
+      : (pairDailyChanges([holding], dailyReport?.changes).paired[0]?.change ?? null)
     const canUseHoldingFallback = !hasDailyChangeRows(dailyReport)
     const storedPnl =
       pickNullableNumber(dailyChange, ['todayPnl', 'dayPnl', 'dailyPnl', 'pnlToday']) ??
@@ -270,15 +270,17 @@ export function countWinsLosses(
   dailyReport = null
 ) {
   const counts = { wins: 0, losses: 0 }
-  const changeMatcher = isDailyMode(metricMode)
-    ? createDailyChangeMatcher(dailyReport?.changes)
+  const safeHoldings = Array.isArray(holdings) ? holdings : []
+  const dailyMode = isDailyMode(metricMode)
+  const pairedChanges = dailyMode
+    ? pairDailyChanges(safeHoldings, dailyReport?.changes).paired
     : null
-  for (const holding of Array.isArray(holdings) ? holdings : []) {
+  for (let i = 0; i < safeHoldings.length; i += 1) {
     const metric = resolveHoldingGlanceMetric(
-      holding,
+      safeHoldings[i],
       dailyReport,
       metricMode,
-      changeMatcher ? { dailyChange: changeMatcher.take(holding) } : null
+      pairedChanges ? { dailyChange: pairedChanges[i]?.change ?? null } : null
     )
     if (Number(metric.pnl) > 0) counts.wins += 1
     else if (Number(metric.pnl) < 0) counts.losses += 1
@@ -299,20 +301,21 @@ function buildHoldingGlanceEntries({
     rawTotal != null && rawTotal > 0
       ? rawTotal
       : safeHoldings.reduce((sum, holding) => sum + getHoldingMarketValue(holding), 0)
-  const changeMatcher = isDailyMode(metricMode)
-    ? createDailyChangeMatcher(dailyReport?.changes)
+  const dailyMode = isDailyMode(metricMode)
+  const pairedChanges = dailyMode
+    ? pairDailyChanges(safeHoldings, dailyReport?.changes).paired
     : null
 
   return safeHoldings
-    .map((holding) => {
+    .map((holding, index) => {
       const code = normalizeHoldingCode(holding?.code)
       const dossier = dossierByCode instanceof Map ? dossierByCode.get(code) || null : null
-      const dailyChange = changeMatcher ? changeMatcher.take(holding) : null
+      const dailyChange = pairedChanges ? (pairedChanges[index]?.change ?? null) : null
       const metric = resolveHoldingGlanceMetric(
         holding,
         dailyReport,
         metricMode,
-        changeMatcher ? { dailyChange } : null
+        pairedChanges ? { dailyChange } : null
       )
       const marketValue = metric.marketValue
       const weightPct = totalValue > 0 && marketValue > 0 ? (marketValue / totalValue) * 100 : 0

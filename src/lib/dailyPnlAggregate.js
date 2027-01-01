@@ -18,48 +18,72 @@ export function normalizeHoldingCode(value) {
 }
 
 /**
- * Pair holdings 1-to-1 with their own daily-change rows (matching `(code, qty)` first when
- * duplicate codes exist, then FIFO) so duplicate-code holdings never collapse onto the first
- * change row.
+ * Pair every holding row 1-to-1 with its daily-change row in two passes per code:
+ *   1. Match every holding whose `(code, qty)` exactly matches an unused change row.
+ *   2. Match remaining holdings for that code in order against remaining unused change rows.
  *
+ * Resolving all exact-qty matches before FIFO fallback guarantees an earlier holding never steals
+ * a later holding's exact-qty change row and keeps exact matches independent of holding order.
+ *
+ * @param {Array<Record<string, any>> | null | undefined} holdings
  * @param {Array<Record<string, any>> | null | undefined} changes
  * @returns {{
- *   take: (holding?: Record<string, any> | null) => Record<string, any> | null,
- *   remaining: () => Array<Record<string, any>>,
+ *   paired: Array<{ holding: Record<string, any>, change: Record<string, any> | null }>,
+ *   unmatchedChanges: Array<Record<string, any>>,
  * }}
  */
-export function createDailyChangeMatcher(changes) {
-  /** @type {Map<string, Array<Record<string, any>>>} */
-  const queuesByCode = new Map()
-  for (const change of Array.isArray(changes) ? changes : []) {
-    const code = normalizeHoldingCode(change?.code)
+export function pairDailyChanges(holdings, changes) {
+  const safeHoldings = Array.isArray(holdings) ? holdings : []
+  const safeChanges = Array.isArray(changes) ? changes : []
+  /** @type {Array<Record<string, any> | null>} */
+  const matched = new Array(safeHoldings.length).fill(null)
+  const usedChangeIdx = new Set()
+
+  /** @type {Map<string, number[]>} */
+  const changeIndicesByCode = new Map()
+  for (let ci = 0; ci < safeChanges.length; ci += 1) {
+    const code = normalizeHoldingCode(safeChanges[ci]?.code)
     if (!code) continue
-    const queue = queuesByCode.get(code) || []
-    queue.push(change)
-    queuesByCode.set(code, queue)
+    const list = changeIndicesByCode.get(code) || []
+    list.push(ci)
+    changeIndicesByCode.set(code, list)
   }
+
+  // Pass 1: match all exact (code, qty) pairs first across every holding
+  for (let hi = 0; hi < safeHoldings.length; hi += 1) {
+    const holding = safeHoldings[hi]
+    const code = normalizeHoldingCode(holding?.code)
+    if (!code) continue
+    const holdingQty = parseFormattedNumber(holding?.qty)
+    if (holdingQty == null) continue
+    const candidates = changeIndicesByCode.get(code)
+    if (!candidates) continue
+    const matchCi = candidates.find(
+      (ci) => !usedChangeIdx.has(ci) && parseFormattedNumber(safeChanges[ci]?.qty) === holdingQty
+    )
+    if (matchCi !== undefined) {
+      matched[hi] = safeChanges[matchCi]
+      usedChangeIdx.add(matchCi)
+    }
+  }
+
+  // Pass 2: pair remaining holdings in order against unused change rows of the same code
+  for (let hi = 0; hi < safeHoldings.length; hi += 1) {
+    if (matched[hi] != null) continue
+    const code = normalizeHoldingCode(safeHoldings[hi]?.code)
+    if (!code) continue
+    const candidates = changeIndicesByCode.get(code)
+    if (!candidates) continue
+    const matchCi = candidates.find((ci) => !usedChangeIdx.has(ci))
+    if (matchCi !== undefined) {
+      matched[hi] = safeChanges[matchCi]
+      usedChangeIdx.add(matchCi)
+    }
+  }
+
   return {
-    take(holding = {}) {
-      const code = normalizeHoldingCode(holding?.code)
-      if (!code) return null
-      const queue = queuesByCode.get(code)
-      if (!queue || queue.length === 0) return null
-      if (queue.length === 1) return queue.shift() || null
-      const holdingQty = parseFormattedNumber(holding?.qty)
-      if (holdingQty != null) {
-        const qtyIndex = queue.findIndex((c) => parseFormattedNumber(c?.qty) === holdingQty)
-        if (qtyIndex >= 0) return queue.splice(qtyIndex, 1)[0] || null
-      }
-      return queue.shift() || null
-    },
-    remaining() {
-      /** @type {Array<Record<string, any>>} */
-      const leftovers = []
-      for (const queue of queuesByCode.values()) {
-        for (const change of queue) leftovers.push(change)
-      }
-      return leftovers
-    },
+    paired: safeHoldings.map((holding, hi) => ({ holding, change: matched[hi] })),
+    unmatchedChanges: safeChanges.filter((_, ci) => !usedChangeIdx.has(ci)),
   }
 }
 

@@ -13,7 +13,7 @@ import {
   quoteDayWord,
   summarizeDayValuation,
 } from '../../lib/dayValuation.js'
-import { createDailyChangeMatcher } from '../../lib/dailyPnlAggregate.js'
+import { pairDailyChanges } from '../../lib/dailyPnlAggregate.js'
 import { resolveHoldingGlanceMetric } from '../../lib/holdingsGlanceMetrics.js'
 import {
   calculateHoldingCostBasis,
@@ -71,7 +71,9 @@ export function computeHoldingsAggregate(holdings, options = {}) {
   const metricMode = options?.metricMode || 'cumulative'
   const useTodayMetrics = isTodayMode(metricMode)
   const dailyReport = options?.dailyReport || null
-  const changeMatcher = useTodayMetrics ? createDailyChangeMatcher(dailyReport?.changes) : null
+  const pairedDailyChanges = useTodayMetrics
+    ? pairDailyChanges(safeHoldings, dailyReport?.changes).paired
+    : null
   let totalValue = 0
   let totalCost = 0
   let totalPnl = 0
@@ -90,7 +92,8 @@ export function computeHoldingsAggregate(holdings, options = {}) {
   let flatCount = 0
   let uncomputedCount = 0
   let quotedCount = 0
-  for (const h0 of safeHoldings) {
+  for (let holdingIndex = 0; holdingIndex < safeHoldings.length; holdingIndex += 1) {
+    const h0 = safeHoldings[holdingIndex]
     if (isInvalidQtyLike(h0)) {
       invalidQtyCount += 1
       uncomputedCount += 1
@@ -109,7 +112,9 @@ export function computeHoldingsAggregate(holdings, options = {}) {
     const resolvedCost = calculateHoldingCostBasis(cost, qty)
     const metric = useTodayMetrics
       ? resolveHoldingGlanceMetric(h0, dailyReport, 'today', {
-          dailyChange: changeMatcher ? changeMatcher.take(h0) : null,
+          dailyChange: pairedDailyChanges
+            ? (pairedDailyChanges[holdingIndex]?.change ?? null)
+            : null,
         })
       : resolveHoldingGlanceMetric(h0, dailyReport, 'cumulative')
     const metricPnl = parseFormattedNumber(metric?.pnl)

@@ -508,14 +508,25 @@ describe('PD-98 wiring canary: Rule 6 holding day P&L & Rule 7 reverse-prev-clos
     expect(topMoverRow?.[3]).toBe('+3,333')
     expect(topMoverRow?.[2]).toBe('+19.3%')
 
-    // 5. dailyPrintPayload (buildRollCallRows -> buildThemeSections, buildIndustryAllocation, buildRollCallGroupTotals)
+    // 5. dailyPrintPayload (buildRollCallRows -> buildThemeSections, buildIndustryAllocation [pre-paired + 3-arg + unmatched], buildRollCallGroupTotals)
     const printHolding = { code: '2330', name: '台積電', industry: '半導體', qty: 1, price: 11 }
     const reportStub = { changes: [row] }
     const builtRows = buildRollCallRows([printHolding], [row])
     expect(buildThemeSections(builtRows, reportStub)[0]?.groupContribution).toBe(DAY_PNL_SENTINEL)
-    expect(buildIndustryAllocation([printHolding], [row], 11, builtRows)[0]?.todayPnl).toBe(
-      DAY_PNL_SENTINEL
-    )
+    // Pre-paired path (used by normalizeDailyPrintPayload): reads exactTodayPnl directly from rollCallRows
+    expect(
+      buildIndustryAllocation(
+        [printHolding],
+        { rollCallRows: builtRows, unmatchedChanges: [] },
+        11
+      )[0]?.todayPnl
+    ).toBe(DAY_PNL_SENTINEL)
+    // 3-arg path: delegates once through buildRollCallRowsWithUnmatched -> same single loop
+    expect(buildIndustryAllocation([printHolding], [row], 11)[0]?.todayPnl).toBe(DAY_PNL_SENTINEL)
+    // Unmatched change routed to 其他 via resolveRowExactTodayPnl -> calculateHoldingDayPnl
+    expect(
+      buildIndustryAllocation([], { rollCallRows: [], unmatchedChanges: [row] }, 11)[0]?.todayPnl
+    ).toBe(DAY_PNL_SENTINEL)
     expect(buildRollCallGroupTotals(builtRows).ai_semi).toBe(DAY_PNL_SENTINEL)
 
     // 6. holdingsGlanceMetrics (resolveHoldingGlanceMetric + summarizeHoldingsGlance)

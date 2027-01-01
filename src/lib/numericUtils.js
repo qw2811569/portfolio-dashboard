@@ -116,13 +116,16 @@ export function booleanSortKey(value) {
 }
 
 /**
- * Round a finite numeric value to `digits` decimal places after stripping IEEE-754 binary
- * representation noise (e.g. `7.4999999999999964 → 7.5 → 8`, `2562.4999999999995 → 2562.5 → 25.63`,
- * `-207.50000000000003 → -207.5 → -207`).
+ * Round a finite numeric value to `digits` decimal places.
  *
- * Preserves JavaScript `Math.round` half-toward-+Infinity direction on both positive and negative
- * halves and normalizes `-0` to `0`. Use ONLY at final output boundaries (display, AI text,
- * persisted fields), never during intermediate summation.
+ * When `digits === 0` (whole-NTD P&L/value), prices have at most 2dp and average costs have at most
+ * 4dp, so any true amount not landing on an exact half-yuan is at least `1e-4` away from `floor + 0.5`;
+ * anything within `1e-6` of `floor + 0.5` is IEEE-754 noise (e.g. `7.4999999999999964 → 7.5 → 8`)
+ * and snaps to `floor + 1` (preserving JS `Math.round` half-toward-+Infinity direction).
+ *
+ * When `digits !== 0` (return % / realized P&L / average cost), division removes any minimum spacing
+ * from half-units, so keep the exact legacy `Math.round(x * factor) / factor` behavior.
+ * Normalizes `-0` to `0`. Use ONLY at final output boundaries, never during intermediate summation.
  *
  * @param {unknown} value
  * @param {number} [digits=0]
@@ -133,10 +136,15 @@ export function roundDecimal(value, digits = 0) {
   if (number == null) return null
   const factor = 10 ** digits
   const scaled = number * factor
-  const floor = Math.floor(scaled)
-  // 價格最多兩位、成本最多四位小數，真的金額離半元不是 0 就至少萬分之一；百萬分之一以內只會是浮點誤差。
-  const rounded =
-    (Math.abs(scaled - (floor + 0.5)) < 1e-6 ? floor + 1 : Math.round(scaled)) / factor
+  // 整數元的最小間距是萬分之一，離半元百萬分之一以內只會是浮點誤差；
+  // 百分比和均價是除出來的，沒有最小間距，分不出來，照舊用 Math.round(x * f) / f。
+  let rounded
+  if (digits === 0) {
+    const floor = Math.floor(scaled)
+    rounded = Math.abs(scaled - (floor + 0.5)) < 1e-6 ? floor + 1 : Math.round(scaled)
+  } else {
+    rounded = Math.round(scaled) / factor
+  }
   return rounded === 0 ? 0 : rounded
 }
 

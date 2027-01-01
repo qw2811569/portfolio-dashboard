@@ -1198,7 +1198,7 @@ ${TYPE_AWARE_FRAMEWORK_GUIDE}`,
           researchUniverseStocks,
           20
         )
-        const basePortfolioScanContext =
+        const portfolioScanContext =
           buildBudgetedHoldingSummary(
             scanStocks.map((s) => {
               const dossier = dossierByCode.get(s.code) || null
@@ -1215,12 +1215,13 @@ ${TYPE_AWARE_FRAMEWORK_GUIDE}`,
                 text: buildResearchDossierContext(dossier, { compact: true }),
               }
             }),
-            { maxChars: 12000, maxEntries: 25, joiner: '\n\n' }
+            {
+              maxChars: 12000,
+              maxEntries: 25,
+              joiner: '\n\n',
+              extraOmittedCount: scanOmittedCount,
+            }
           ).text || '目前沒有持股摘要。'
-        const portfolioScanContext =
-          scanOmittedCount > 0
-            ? `${basePortfolioScanContext}\n\n（另有 ${scanOmittedCount} 檔沒列出）`
-            : basePortfolioScanContext
         // 多股一次 select（涵蓋這輪掃到的全部 codes）＋固定總預算，不再逐檔各打一次
         // selectSharedResearchForCode 塞進每檔 dossier text 再一起被上面 12000 字/25
         // 檔的 buildBudgetedHoldingSummary 依權重砍——那樣 receipt 記的是「選了什麼」
@@ -1290,7 +1291,7 @@ ${dossierContext}
           )
           stockSummaries.push({ code: s.code, name: s.name, summary, meta: m, stock: s })
         }
-        const baseStockSummaryText =
+        stockSummaryText =
           buildBudgetedHoldingSummary(
             stockSummaries.map((item) => ({
               key: item.code,
@@ -1304,12 +1305,13 @@ ${dossierContext}
               }),
               text: `${item.name}(${item.code})[${item.meta.industry || ''}/${item.meta.position || ''}]: ${item.summary}`,
             })),
-            { maxChars: 3000, maxEntries: 5, joiner: '\n\n' }
+            {
+              maxChars: 3000,
+              maxEntries: 5,
+              joiner: '\n\n',
+              extraOmittedCount: multiRoundOmittedCount,
+            }
           ).text || '目前沒有持股摘要。'
-        stockSummaryText =
-          multiRoundOmittedCount > 0
-            ? `${baseStockSummaryText}\n\n（另有 ${multiRoundOmittedCount} 檔沒列出）`
-            : baseStockSummaryText
       }
 
       console.debug('[research] portfolio prompt ready', {

@@ -274,5 +274,29 @@ describe('lib/promptBudget', () => {
       expect(budgeted.omittedKeys).toEqual(['missing'])
       expect(comparePromptWeightDesc(0, null)).toBeLessThan(0)
     })
+
+    it('PD-96 M5: computes final omission count after char truncation and merges outer+inner omissions into one note', () => {
+      // 4 entries with maxEntries=25 (so count cap omits 0), but maxChars=260 cuts 2 entries,
+      // plus extraOmittedCount=2 from an outer 20-stock cap -> single honest note reports 4 omitted!
+      const entries = Array.from({ length: 4 }, (_, index) => ({
+        key: `T00${index + 1}`,
+        code: `T00${index + 1}`,
+        name: `測試股${index + 1}`,
+        weight: 400 - index * 100,
+        text: `測試股${index + 1}：${'基本面重點說明'.repeat(12)}`,
+      }))
+      const budgeted = buildBudgetedHoldingSummary(entries, {
+        maxChars: 300,
+        maxEntries: 25,
+        extraOmittedCount: 2,
+      })
+      expect(budgeted.truncated).toBe(true)
+      const finalOmitted = budgeted.omittedKeys.length + 2
+      expect(budgeted.omittedKeys.length).toBeGreaterThan(0)
+      expect(budgeted.text).toContain(
+        `已省略較小部位${finalOmitted}檔，僅保留最大部位${budgeted.retainedKeys.length}檔`
+      )
+      expect(budgeted.text).not.toContain('已省略較小部位0檔')
+    })
   })
 })

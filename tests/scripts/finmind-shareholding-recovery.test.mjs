@@ -441,3 +441,107 @@ it('keeps complete listed cron reads official-only', async () => {
   expect(calls.tpex).toEqual([])
   expect(calls.finmind).toEqual([])
 })
+
+async function cronOn(day, runNow, stockCode = code) {
+  vi.setSystemTime(runNow)
+  const { buildTrackedStocksSnapshot, writeTrackedStocksSnapshot } =
+    await import('../../api/_lib/tracked-stocks.js')
+  const stocks = [{ code: stockCode, name: '測試', type: '股票' }]
+  const snapshot = buildTrackedStocksSnapshot({ portfolioId: 'me', stocks, now: runNow })
+  await writeTrackedStocksSnapshot('me', snapshot)
+  const warmer = await import('../../api/cron/warm-finmind-dataset.js')
+  const run = vi.spyOn(warmer, 'runWarmer')
+  run.mockClear()
+  const exit = await runCron([job, '--date', day], { now: runNow })
+  const receipt = path.join(root, 'cron-runs', job, day + '.json')
+  return { exit, receipt, result: run.mock.results[0] ? await run.mock.results[0].value : null }
+}
+
+it('does not degrade or spend FinMind quota when 2026-02-12 settlement-only week has no data', async () => {
+  vi.setSystemTime(new Date('2026-02-13T22:00:00+08:00'))
+  const calls = providers({
+    gaps: ['2026-02-12', '2026-02-13'],
+    fail: ['2026-02-12', '2026-02-13'],
+  })
+  const live = await requestRange({ start_date: '2026-02-09', end_date: '2026-02-13' })
+  expect(live.errors).toEqual([])
+  expect(live.degraded).not.toBe(true)
+  expect(live.provenance.freshness).toBe('live')
+  expect(live.rangeCoverage.missingDays).toEqual(['2026-02-12', '2026-02-13'])
+  expect(calls.finmind).toEqual([])
+  expect(calls.tpex).toContain('2026-02-12')
+  expect(calls.tpex).toContain('2026-02-13')
+
+  const postHolidayCalls = providers({
+    gaps: ['2026-02-12', '2026-02-13', '2026-02-16', '2026-02-17', '2026-02-18', '2026-02-19', '2026-02-20'],
+    fail: ['2026-02-12', '2026-02-13'],
+  })
+  const { exit, receipt, result } = await cronOn(
+    '2026-02-23',
+    new Date('2026-02-23T22:00:00+08:00')
+  )
+  expect(exit).toBe(0)
+  expect(result).toMatchObject({ warmed: 1, degraded: false, incomplete: [] })
+  expect(read(receipt).ok).toBe(true)
+  expect(postHolidayCalls.finmind).toEqual([])
+})
+
+it('handles 2027-02-03 through 2027-02-11 without degrading on missing settlement-only days', async () => {
+  const skipRun = await cronOn('2027-02-03', new Date('2027-02-03T22:00:00+08:00'))
+  expect(skipRun.exit).toBe(0)
+  expect(skipRun.result).toBeNull()
+
+  vi.setSystemTime(new Date('2027-02-03T22:00:00+08:00'))
+  const midCalls = providers({
+    gaps: ['2027-02-02', '2027-02-03'],
+    fail: ['2027-02-02', '2027-02-03'],
+  })
+  const mid = await requestRange({ start_date: '2027-01-29', end_date: '2027-02-03' })
+  expect(mid.errors).toEqual([])
+  expect(mid.degraded).not.toBe(true)
+  expect(mid.provenance.freshness).toBe('live')
+  expect(midCalls.finmind).toEqual([])
+
+  const reopenCalls = providers({
+    gaps: ['2027-02-02', '2027-02-03', '2027-02-04', '2027-02-05', '2027-02-08', '2027-02-09', '2027-02-10'],
+    fail: ['2027-02-02', '2027-02-03'],
+  })
+  const { exit, receipt, result } = await cronOn(
+    '2027-02-11',
+    new Date('2027-02-11T22:00:00+08:00')
+  )
+  expect(exit).toBe(0)
+  expect(result).toMatchObject({ warmed: 1, degraded: false, incomplete: [] })
+  expect(read(receipt).ok).toBe(true)
+  expect(reopenCalls.finmind).toEqual([])
+})
+
+it('still collects and caches shareholding rows published on settlement-only days', async () => {
+  const reopenCalls = providers({
+    gaps: ['2027-02-04', '2027-02-05', '2027-02-08', '2027-02-09', '2027-02-10'],
+  })
+  const { exit, receipt, result } = await cronOn(
+    '2027-02-11',
+    new Date('2027-02-11T22:00:00+08:00')
+  )
+  expect(exit).toBe(0)
+  expect(result).toMatchObject({ warmed: 1, degraded: false })
+  expect(read(receipt).ok).toBe(true)
+  expect(reopenCalls.tpex).toContain('2027-02-02')
+  expect(reopenCalls.tpex).toContain('2027-02-03')
+  expect(read(dayFile('2027-02-02')).row.foreignShareRatio).toBe(2)
+  expect(read(dayFile('2027-02-03')).row.foreignShareRatio).toBe(2)
+})
+
+it('keeps a settlement-only row returned inside an already-needed FinMind recovery span', async () => {
+  vi.setSystemTime(new Date('2027-02-11T22:00:00+08:00'))
+  const calls = providers({
+    gaps: ['2027-02-01', '2027-02-02', '2027-02-03', '2027-02-04', '2027-02-05', '2027-02-08', '2027-02-09', '2027-02-10', '2027-02-11'],
+    fill: ['2027-02-01', '2027-02-03', '2027-02-11'],
+  })
+  const result = await requestRange({ start_date: '2027-01-29', end_date: '2027-02-11' })
+  expect(calls.finmind).toEqual([[code, '2027-02-01', '2027-02-11']])
+  expect(result.errors).toEqual([])
+  expect(result.data.map((row) => row.date)).toContain('2027-02-03')
+  expect(read(dayFile('2027-02-03')).row.foreignShareRatio).toBe(3)
+})

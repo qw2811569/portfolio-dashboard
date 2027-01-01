@@ -101,7 +101,7 @@
     },
     {
       "file": "api/_lib/cron-lock.js",
-      "sourceHash": "449340a150511cf839c2d76351504d61a9d2ccb00fa47f94216b68d81912352a"
+      "sourceHash": "48e59d6caf6337cc1e2942f6dc5d4f2cbbe37ec2adb348f13658b6266fa74251"
     },
     {
       "file": "api/_lib/finmind-errors.js",
@@ -2172,7 +2172,7 @@
       "sourceHash": "9237ba1d52657ee9833d197124ced55d62e4023cc536fc5984b00c35f1ce4664"
     }
   ],
-  "sourceManifestHash": "bfc8b1656a6a3eaefdbea5fb40f8e8cc003e435df00d948186b14e2a0ffbb4b2",
+  "sourceManifestHash": "6fc17fb5a3d85503d53a332697fb5d575a54771ff5ea892e08f73d64f9f4f7d7",
   "status": "M3_KILLED",
   "killed": [
     {

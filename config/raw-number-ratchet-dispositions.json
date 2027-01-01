@@ -117242,7 +117242,7 @@
       ]
     },
     {
-      "eventId": "2b678a888e44e38a4d96a2e64d3af066d4e84515de7e393810701d3a3d42c322",
+      "eventId": "85a2ea2117e0f2b1efb30cb70a3914d9e0e1e412674c2e5c4da795091c95436a",
       "censusId": "24f162a70a70abec7921812cda448112544c36fec29967fc86cdee5f1ece1f04",
       "action": "revalidate",
       "priorEvent": "a6485c21cf4514916941452032dd3b34c488825bb69fa0760e54424cd5cfe31a",
@@ -117269,7 +117269,7 @@
           },
           {
             "file": "api/_lib/cron-lock.js",
-            "hash": "449340a150511cf839c2d76351504d61a9d2ccb00fa47f94216b68d81912352a"
+            "hash": "48e59d6caf6337cc1e2942f6dc5d4f2cbbe37ec2adb348f13658b6266fa74251"
           },
           {
             "file": "api/_lib/finmind-errors.js",
@@ -117940,7 +117940,7 @@
       "cross_model_review": {
         "reviewerModel": "gpt-6.3-astra",
         "implementerModel": "gemini",
-        "subjectManifestHash": "f101562b17ea106600c3ff93de8b9ac350b31e833da20456cdd4041b2fb196f6",
+        "subjectManifestHash": "9603c5d326ec4fb341bc75064f75835a91a87311456d1709f7e2a44ec53b29b0",
         "verdict": "ACCEPT",
         "evidenceRef": "docs/audits/raw-number-pd96-20270102-review.md"
       },
@@ -125764,7 +125764,7 @@
       ]
     },
     {
-      "eventId": "533d9d8b370e48ae4d46b3ccb35184cf22aa5e48756c50dd7a32e0d89706a8f3",
+      "eventId": "439f0b74c03362148ced13e4071956f11b6a129add501cdeba1a2bf2a4e227c2",
       "censusId": "88d7bba892e09bd1388ec82aed699a0390ad5f0e1ec9788797abd2bf3c8ec9d4",
       "action": "revalidate",
       "priorEvent": "18891090969b6bfd5dd683056f2d1ea51e615e087eb607a4724629a61d669f90",
@@ -125791,7 +125791,7 @@
           },
           {
             "file": "api/_lib/cron-lock.js",
-            "hash": "449340a150511cf839c2d76351504d61a9d2ccb00fa47f94216b68d81912352a"
+            "hash": "48e59d6caf6337cc1e2942f6dc5d4f2cbbe37ec2adb348f13658b6266fa74251"
           },
           {
             "file": "api/_lib/finmind-errors.js",
@@ -126472,7 +126472,7 @@
       "cross_model_review": {
         "reviewerModel": "gpt-6.3-astra",
         "implementerModel": "gemini",
-        "subjectManifestHash": "b487b5c682623cfc314d794ae0c54f140c433ccf1c5ff28a937b2c94c91d1b46",
+        "subjectManifestHash": "16b8697b8ff11339dd3adda594ff21cb4a99c5c75b7ff4093b3c15e912e511b4",
         "verdict": "ACCEPT",
         "evidenceRef": "docs/audits/raw-number-pd96-20270102-review.md"
       },
@@ -126494,7 +126494,7 @@
       ]
     },
     {
-      "eventId": "433e88de1a861a4f3c3f149e1bf48c7490357a9a1b2d885348fcd5c9f6f5172f",
+      "eventId": "57e6d0d4c0ff4105fe611118d35d08cce2711bd069175c5cd006f0b4f78cc5b6",
       "censusId": "8f49d0784488456c2d56a3dab54732443b438071bc1cdcd2bab2ee14b5e8a746",
       "action": "revalidate",
       "priorEvent": "85f7bd904544cbcc2bfeeb76a2b05287695b3a6979f13eda8cb1a1012571a6e2",
@@ -126649,7 +126649,7 @@
           },
           {
             "file": "tests/fixtures/raw-number-wave3/market-change-pct.json",
-            "hash": "c93217bad0f966095981c372480fa3f1a29b3e6cd06e1b9a81fe2d0f98908a1c"
+            "hash": "df87b45c7c2a49f45290b5f53fca42136bb035a5f4f1a1ad031439cc052d3a62"
           },
           {
             "file": "tests/fixtures/raw-number-wave3/market-quote-consumer.mjs",
@@ -126724,14 +126724,14 @@
       "cross_model_review": {
         "reviewerModel": "gpt-6.3-astra",
         "implementerModel": "gemini",
-        "subjectManifestHash": "2ea67b07b4813eb702c1521d40220e46d0b40e53ba8dcd66c131db31dd2136c3",
+        "subjectManifestHash": "dd59a4ecbd9586b7f53fb878a2496ebb45a0be876e7d63975c219181e52c92fa",
         "verdict": "ACCEPT",
         "evidenceRef": "docs/audits/raw-number-pd96-20270102-review.md"
       },
       "override": []
     },
     {
-      "eventId": "6d793e3320ae03c609e6cd77f7c7f81878ecceff9e3bc4054ceb14a1c026d6d7",
+      "eventId": "937787a9845a79c809b4732140721336648e9cc3448d9d41237552ba389bcd24",
       "censusId": "924a6da92d3662af4524be61995e3669a11c5286d1efbfa1f1da240aa422cc6c",
       "action": "revalidate",
       "priorEvent": "f6a5d924bfa63f23e9e3fc5a5a176eab9ed94789c3d2c7ac4f86f7d94fdad2d6",
@@ -126758,7 +126758,7 @@
           },
           {
             "file": "api/_lib/cron-lock.js",
-            "hash": "449340a150511cf839c2d76351504d61a9d2ccb00fa47f94216b68d81912352a"
+            "hash": "48e59d6caf6337cc1e2942f6dc5d4f2cbbe37ec2adb348f13658b6266fa74251"
           },
           {
             "file": "api/_lib/finmind-errors.js",
@@ -127424,7 +127424,7 @@
       "cross_model_review": {
         "reviewerModel": "gpt-6.3-astra",
         "implementerModel": "gemini",
-        "subjectManifestHash": "c3e5086a673e93d6e9eeadc0b0485d4f1bd89c0468a6478875156046107c263f",
+        "subjectManifestHash": "bb147ea4f1d08ee895d65dd1758100f0333004a4fc46c7371cdffec0d451db45",
         "verdict": "ACCEPT",
         "evidenceRef": "docs/audits/raw-number-pd96-20270102-review.md"
       },
@@ -128127,7 +128127,7 @@
       "override": []
     },
     {
-      "eventId": "0842f001b447cb69968f5620a6c1cff0700964c5567466822b27ba029825e956",
+      "eventId": "577d5829ea603029b649123fc12e4ac172a19d65d4b5e2fa9e1a2a54da0fd2aa",
       "censusId": "a621f6c1e4560e4f0934f3c2d909494f8158885bd28ee3af6c54db83597691af",
       "action": "revalidate",
       "priorEvent": "22301a489de92dba5f34ec16e5fa9593ca44b0cfaf4afe31646de8cddd8dd737",
@@ -128154,7 +128154,7 @@
           },
           {
             "file": "api/_lib/cron-lock.js",
-            "hash": "449340a150511cf839c2d76351504d61a9d2ccb00fa47f94216b68d81912352a"
+            "hash": "48e59d6caf6337cc1e2942f6dc5d4f2cbbe37ec2adb348f13658b6266fa74251"
           },
           {
             "file": "api/_lib/finmind-errors.js",
@@ -128835,7 +128835,7 @@
       "cross_model_review": {
         "reviewerModel": "gpt-6.3-astra",
         "implementerModel": "gemini",
-        "subjectManifestHash": "94b89aa70a4cc34beadea25112618170d59c18734b1d5ad55481191e69b20275",
+        "subjectManifestHash": "6336b0eff260365c3a8a214e9fce5ee1cb99a42f0b3c40559a232926dee2e7fe",
         "verdict": "ACCEPT",
         "evidenceRef": "docs/audits/raw-number-pd96-20270102-review.md"
       },
@@ -139177,7 +139177,7 @@
       "override": []
     },
     {
-      "eventId": "53e9e45747cc16bfa20bd7146223411a52ca759f5be0660b5946da27f2e544b3",
+      "eventId": "a33d17338f8b46b5f8a489d8cbc4bdc6c568e34ee5c2c72b830509203cb6854b",
       "censusId": "f0a788e916b880cae77eb6477053f6c5aee0f9de7751bd43b3c8fc2293b90a7c",
       "action": "revalidate",
       "priorEvent": "8887f433f4ef252c002b182a5856ac934aeb4dac2b92c495c2b07a08e6deeaca",
@@ -139332,7 +139332,7 @@
           },
           {
             "file": "tests/fixtures/raw-number-wave3/market-change.json",
-            "hash": "2283fc628f157256e7ee8f73c3df96fb0b439d36a730555f9ea919527433efb3"
+            "hash": "7ab37063fdb7eb3b3f800a860ece8e500c3662b5e52e9f960bff1d25cf6bfe76"
           },
           {
             "file": "tests/fixtures/raw-number-wave3/market-quote-consumer.mjs",
@@ -139407,7 +139407,7 @@
       "cross_model_review": {
         "reviewerModel": "gpt-6.3-astra",
         "implementerModel": "gemini",
-        "subjectManifestHash": "e29ed56901d984e01d56816141134bc37f4ade1d6321bf1135037d26cb427735",
+        "subjectManifestHash": "0296e5922ce5abf2f3582c7695f06b7400ff4cd0ef7c35d8422d54bcd05790ff",
         "verdict": "ACCEPT",
         "evidenceRef": "docs/audits/raw-number-pd96-20270102-review.md"
       },
@@ -140628,7 +140628,7 @@
       ]
     },
     {
-      "eventId": "474c56438842aac810c6fbb829c7ff005fdc540a79c48d07268eac45a5621626",
+      "eventId": "d04bce5e33133a40400c4a192e1e4c4c369e6bf72c705485dd4858a184800ebd",
       "censusId": "fac5ffada93c1a6964f0105cc491ea58b203f234792c62049860ac5b79dd34a1",
       "action": "revalidate",
       "priorEvent": "a7a49b811652857c900b5a2aaf0f642a8a6a0c2899fda7b330aada20993a82c0",
@@ -140655,7 +140655,7 @@
           },
           {
             "file": "api/_lib/cron-lock.js",
-            "hash": "449340a150511cf839c2d76351504d61a9d2ccb00fa47f94216b68d81912352a"
+            "hash": "48e59d6caf6337cc1e2942f6dc5d4f2cbbe37ec2adb348f13658b6266fa74251"
           },
           {
             "file": "api/_lib/finmind-errors.js",
@@ -141341,7 +141341,7 @@
       "cross_model_review": {
         "reviewerModel": "gpt-6.3-astra",
         "implementerModel": "gemini",
-        "subjectManifestHash": "8fcf8b8a43a9abd81d2298ed3dd5cdad9c6a7e047687e66ecf64a556817d6c59",
+        "subjectManifestHash": "34d2c8e4821ef493639565b250d988a51858c375e5b36015bde7e90a2277b6b4",
         "verdict": "ACCEPT",
         "evidenceRef": "docs/audits/raw-number-pd96-20270102-review.md"
       },

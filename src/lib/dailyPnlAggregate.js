@@ -1,5 +1,5 @@
 // @ts-check
-import { isCashHolding } from './dayValuation.js'
+import { calculateHoldingDayPnl, isCashHolding } from './dayValuation.js'
 import { parseFormattedNumber, parseNonNegativeCount } from './numericUtils.js'
 
 const MISSING_QUOTE_NOTE_SUFFIX = '檔今日無報價，未計入'
@@ -63,12 +63,24 @@ export function summarizeTodayPnlCoverage(
       missingTodayPnlCount += 1
       continue
     }
-    subtotal += todayPnl
+    const rawChange = parseFormattedNumber(change?.change)
+    const rawQty = parseFormattedNumber(change?.qty)
+    const exactTodayPnl =
+      rawChange != null && rawQty != null ? calculateHoldingDayPnl(rawChange, rawQty) : todayPnl
+    subtotal += exactTodayPnl ?? todayPnl
     pricedTodayPnlCount += 1
   }
 
+  const roundedSubtotal = Math.round(subtotal)
   return {
-    totalTodayPnl: pricedTodayPnlCount > 0 ? subtotal : missingTodayPnlCount > 0 ? null : 0,
+    totalTodayPnl:
+      pricedTodayPnlCount > 0
+        ? roundedSubtotal === 0
+          ? 0
+          : roundedSubtotal
+        : missingTodayPnlCount > 0
+          ? null
+          : 0,
     pricedTodayPnlCount,
     missingTodayPnlCount,
   }

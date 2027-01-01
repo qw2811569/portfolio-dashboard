@@ -1,5 +1,5 @@
 // @ts-check
-import { hasDayQuote, quoteDayWord } from './dayValuation.js'
+import { calculateHoldingDayPnl, hasDayQuote, quoteDayWord } from './dayValuation.js'
 import { resolveOperationalTarget } from './targetConsensus.js'
 import { readTargetEligibility, targetCompositionLabel } from './targetEligibility.js'
 /**
@@ -189,10 +189,11 @@ function computeStopLossAmount(holding) {
 }
 
 function computeDailyImpactAmount(holding, dailyPct) {
-  const qty = toNullableNumber(holding?.qty)
-  const change = toNullableNumber(holding?.dayQuote?.change ?? holding?.change)
+  const qty = parseFormattedNumber(holding?.qty)
+  const change = parseFormattedNumber(holding?.dayQuote?.change ?? holding?.change)
   if (qty != null && qty > 0 && change != null) {
-    return Math.abs(change * qty)
+    const dayPnl = calculateHoldingDayPnl(change, qty)
+    if (dayPnl != null) return Math.abs(dayPnl)
   }
   const todayPnl = toNullableNumber(holding?.todayPnl)
   if (todayPnl != null) {

@@ -32,6 +32,7 @@ import { inferAnalysisStatus, normalizeAnalysisStatus } from './analysisStatus.j
 import { LEADER_DIMENSION_KEYS, summarizeLeaderDimensions } from './analysisFramework.js'
 import { getDailyPromptNewsKey } from './dailyPromptEventSelector.js'
 import { inferRowKind } from './dailyReportContract.js'
+import { calculateHoldingDayPnl } from './dayValuation.js'
 import { normalizeEventType } from './eventTypeMeta.js'
 import { buildValuationSlice } from './holdingDetailDossier.js'
 import {
@@ -454,6 +455,8 @@ export function buildDailyChanges({
       const qty = invalidQty ? null : (parseFormattedNumber(holding.qty) ?? 0)
       const cost = parseFormattedNumber(holding.cost)
       const hasMissingCost = !invalidQty && qty > 0 && cost == null
+      const rawTodayPnl = invalidQty || change == null ? null : calculateHoldingDayPnl(change, qty)
+      const roundedTodayPnl = rawTodayPnl == null ? null : Math.round(rawTodayPnl)
       const rawLiveTotalPnl =
         invalidQty || hasMissingCost || usableMarketPrice == null
           ? null
@@ -480,7 +483,7 @@ export function buildDailyChanges({
         cost: holding.cost,
         qty: holding.qty,
         ...(invalidQty ? { integrityIssue: 'invalid-qty' } : {}),
-        todayPnl: invalidQty || change == null ? null : Math.round(change * qty),
+        todayPnl: roundedTodayPnl === 0 ? 0 : roundedTodayPnl,
         totalPnl:
           invalidQty || hasMissingCost
             ? null

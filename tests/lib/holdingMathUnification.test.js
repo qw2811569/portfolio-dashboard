@@ -18,6 +18,25 @@ import {
   pickTopHolding,
   sumHoldingsMarketValue,
 } from '../../src/lib/dailyPrintPayload.js'
+import {
+  buildQuoteDayReport,
+  calculateHoldingDayPnl,
+  summarizeDayValuation,
+  tagDayQuotes,
+} from '../../src/lib/dayValuation.js'
+import {
+  readReportTodayPnl,
+  summarizeTodayPnlCoverage,
+  withTodayPnlCoverage,
+} from '../../src/lib/dailyPnlAggregate.js'
+import {
+  buildFixedClosingChanges,
+  buildFixedClosingContentFingerprint,
+  buildFixedClosingReport,
+  compareFixedClosingReports,
+} from '../../src/lib/fixedClosingReport.js'
+import { buildFixedMarketNote } from '../../src/lib/fixedMarketNote.js'
+import { confirmDailyReports } from '../../api/cron/confirm-daily-report.js'
 import { rankTodayPriorities } from '../../src/lib/todayPriorityRanking.js'
 
 describe('PD-98 Rule 1: holding market value canonicalization', () => {
@@ -325,5 +344,159 @@ describe('PD-98 Rule 5: portfolio return pct canonicalization', () => {
     // Missing qty / all-zero-cost / empty stay null
     expect(computeHoldingsAggregate([{ code: '2330', qty: null, cost: 10, price: 12 }]).totalReturnPct).toBeNull()
     expect(computeHoldingsAggregate([{ code: '2330', qty: 10, cost: 0, price: 12 }]).totalReturnPct).toBeNull()
+  })
+})
+
+describe('PD-98 Rule 6: holding day P&L canonicalization & unrounded-sum consistency', () => {
+  it('computes unrounded day P&L via calculateHoldingDayPnl across all callers and boundaries', () => {
+    expect(calculateHoldingDayPnl(0.4, 1)).toBeCloseTo(0.4, 10)
+    expect(calculateHoldingDayPnl(0, 1000)).toBe(0)
+    expect(calculateHoldingDayPnl(null, 1000)).toBeNull()
+    expect(calculateHoldingDayPnl(10, null)).toBeNull()
+    expect(calculateHoldingDayPnl('10', '1,080')).toBe(10800)
+    expect(calculateHoldingDayPnl(0.05, 500)).toBeCloseTo(25, 10) // warrant
+
+    const fractionalHoldings = [
+      { code: '2330', name: '台積電', qty: 1, cost: 10, price: 10.4, type: '股票' },
+      { code: '2317', name: '鴻海', qty: 1, cost: 10, price: 10.4, type: '股票' },
+      { code: '2454', name: '聯發科', qty: 1, cost: 10, price: 10.4, type: '股票' },
+    ]
+    const fractionalPriceMap = {
+      2330: { price: 10.4, yesterday: 10, change: 0.4, changePct: 4, asOf: '2026-12-23' },
+      2317: { price: 10.4, yesterday: 10, change: 0.4, changePct: 4, asOf: '2026-12-23' },
+      2454: { price: 10.4, yesterday: 10, change: 0.4, changePct: 4, asOf: '2026-12-23' },
+    }
+
+    // dayValuation: summarizeDayValuation + buildQuoteDayReport
+    const tagged = tagDayQuotes(fractionalHoldings, {
+      marketDate: '2026-12-23',
+      prices: fractionalPriceMap,
+    })
+    const valuation = summarizeDayValuation(tagged)
+    expect(valuation.today.todayTotalPnl).toBe(1) // Math.round(0.4 * 3) = 1
+    const quoteReport = buildQuoteDayReport(tagged)
+    expect(quoteReport?.changes.map((c) => c.todayPnl)).toEqual([0.4, 0.4, 0.4])
+
+    // dailyAnalysisRuntime + dailyPnlAggregate: saved row is integer 0, totalTodayPnl is rounded unrounded sum 1
+    const changes = buildDailyChanges({
+      holdings: fractionalHoldings,
+      priceMap: fractionalPriceMap,
+    })
+    expect(changes.map((c) => c.todayPnl)).toEqual([0, 0, 0])
+    const coverage = summarizeTodayPnlCoverage(changes)
+    expect(coverage.totalTodayPnl).toBe(1)
+    expect(coverage.pricedTodayPnlCount).toBe(3)
+
+    // fixedClosingReport: saved row is integer 0, totalTodayPnl is 1
+    const closePrices = {
+      2330: { close: 10.4, previousClose: 10, change: 0.4, asOf: '2026-12-23' },
+      2317: { close: 10.4, previousClose: 10, change: 0.4, asOf: '2026-12-23' },
+      2454: { close: 10.4, previousClose: 10, change: 0.4, asOf: '2026-12-23' },
+    }
+    const fixedChanges = buildFixedClosingChanges(fractionalHoldings, closePrices, '2026-12-23')
+    expect(fixedChanges.changes.map((c) => c.todayPnl)).toEqual([0, 0, 0])
+    expect(fixedChanges.totalTodayPnl).toBe(1)
+
+    // fixedMarketNote top-movers sorts and formats from canonical dayPnl
+    const note = buildFixedMarketNote({
+      kind: 'closing',
+      dataDate: '2026-12-23',
+      holdings: [
+        { code: '2330', name: '台積電', qty: '1,080', cost: 10, price: 11, type: '股票' },
+        { code: '2317', name: '鴻海', qty: 1, cost: 10, price: 10.4, type: '股票' },
+      ],
+      closePrices: {
+        2330: { close: 11, previousClose: 10, change: 1, asOf: '2026-12-23' },
+        2317: { close: 10.4, previousClose: 10, change: 0.4, asOf: '2026-12-23' },
+      },
+    })
+    const topMovers = note.blocks.find((b) => b.id === 'top-movers')
+    expect(topMovers?.rows?.[0]?.[0]).toBe('台積電')
+    expect(topMovers?.rows?.[0]?.[3]).toBe('+1,080')
+  })
+
+  it('Rule 2 consistency: row-sum (0) differing from unrounded-sum totalTodayPnl (1) passes fingerprint, confirm-daily-report, readReportTodayPnl, and print payload', async () => {
+    const holdings = [
+      { code: '2330', name: '台積電', qty: 1, cost: 10, type: '股票' },
+      { code: '2317', name: '鴻海', qty: 1, cost: 10, type: '股票' },
+      { code: '2454', name: '聯發科', qty: 1, cost: 10, type: '股票' },
+    ]
+    const closePrices = {
+      2330: { close: 10.4, previousClose: 10, change: 0.4, asOf: '2026-12-23' },
+      2317: { close: 10.4, previousClose: 10, change: 0.4, asOf: '2026-12-23' },
+      2454: { close: 10.4, previousClose: 10, change: 0.4, asOf: '2026-12-23' },
+    }
+    const prelim = buildFixedClosingReport({
+      dataDate: '2026-12-23',
+      holdings,
+      closePrices,
+      chips: null,
+      chipsDate: null,
+      analysisStage: 't0-preliminary',
+      analysisStatus: 'partial',
+      id: 1001,
+    })
+    const prelimAgain = buildFixedClosingReport({
+      dataDate: '2026-12-23',
+      holdings,
+      closePrices,
+      chips: null,
+      chipsDate: null,
+      analysisStage: 't0-preliminary',
+      analysisStatus: 'partial',
+      id: 1002,
+    })
+
+    // Row sum is 0, totalTodayPnl is 1 (differs by 1 NTD due to unrounded summation)
+    expect(prelim.changes.reduce((s, r) => s + (r.todayPnl ?? 0), 0)).toBe(0)
+    expect(prelim.totalTodayPnl).toBe(1)
+
+    // Fingerprint is deterministic and treats rerun as 'same'
+    expect(buildFixedClosingContentFingerprint(prelim)).toBe(
+      buildFixedClosingContentFingerprint(prelimAgain)
+    )
+    expect(compareFixedClosingReports(prelim, prelimAgain)).toBe('same')
+
+    // readReportTodayPnl & withTodayPnlCoverage preserve totalTodayPnl = 1 without re-summing rows
+    expect(readReportTodayPnl(prelim).totalTodayPnl).toBe(1)
+    expect(withTodayPnlCoverage(prelim).totalTodayPnl).toBe(1)
+
+    // dailyPrintPayload preserves totalTodayPnl = 1
+    const printPayload = buildDailyPrintPayload({ dailyReport: prelim, holdings: [] })
+    expect(printPayload.totalTodayPnl).toBe(1)
+
+    // confirmDailyReports upgrades t0 -> t1 cleanly when chips arrive
+    const written = []
+    const chips = {
+      2330: { verdict: '外資買超', reason: '買超', status: 'ok' },
+      2317: { verdict: '投信買超', reason: '買超', status: 'ok' },
+      2454: { verdict: '中性', reason: '觀望', status: 'ok' },
+    }
+    const summary = await confirmDailyReports({
+      portfolioIds: ['me'],
+      now: new Date('2026-12-23T22:55:00+08:00'),
+      loadDailyReport: async () => prelim,
+      loadFixedData: async () => ({
+        ok: true,
+        dataDate: '2026-12-23',
+        closeDate: '2026-12-23',
+        closeIsStale: false,
+        complianceMode: 'retail',
+        holdings,
+        holdingsSource: 'test',
+        closePrices,
+        chips,
+        chipsDate: '2026-12-23',
+      }),
+      writeDailyReport: async (_pid, nextReport) => {
+        written.push(nextReport)
+      },
+      logger: { info() {}, warn() {}, error() {} },
+    })
+    expect(summary.upgraded).toBe(1)
+    expect(written).toHaveLength(1)
+    expect(written[0].analysisStage).toBe('t1-confirmed')
+    expect(written[0].totalTodayPnl).toBe(1)
+    expect(written[0].changes.reduce((s, r) => s + (r.todayPnl ?? 0), 0)).toBe(0)
   })
 })

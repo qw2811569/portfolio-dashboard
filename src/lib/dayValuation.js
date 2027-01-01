@@ -364,6 +364,23 @@ function priceWithDayQuote(row) {
 }
 
 /**
+ * Unrounded single-holding daily P&L (`change * qty`).
+ * Returns `null` when either `change` or `qty` cannot be parsed as a finite number.
+ * Does not round — callers sum unrounded values and round only at final output.
+ *
+ * @param {unknown} change
+ * @param {unknown} qty
+ * @returns {number | null}
+ */
+export function calculateHoldingDayPnl(change, qty) {
+  const parsedChange = parseFormattedNumber(change)
+  const parsedQty = parseFormattedNumber(qty)
+  if (parsedChange == null || parsedQty == null) return null
+  const result = parsedChange * parsedQty
+  return result === 0 ? 0 : result
+}
+
+/**
  * Total up rows tagged by `tagDayQuotes`. Rows without a tag keep the price they carry.
  *
  * `missingPriceCount` / `unpricedHoldings` count every holding left out of the total, so the
@@ -406,7 +423,8 @@ export function summarizeDayValuation(rows) {
     if (quote?.change == null || quote.price == null) continue
 
     const qty = parseFormattedNumber(row.qty) ?? 0
-    const move = quote.change * qty
+    const move = calculateHoldingDayPnl(quote.change, qty)
+    if (move == null) continue
     todayCount += 1
     todayPnl += move
     priorCloseValue += Math.max(0, quote.price * qty - move)
@@ -456,7 +474,7 @@ export function summarizeDayValuation(rows) {
       invalidQtyHoldings: invalidQtyRows,
       isFullyCovered:
         quotableCount > 0 && todayCount === quotableCount && invalidQtyRows.length === 0,
-      todayTotalPnl: hasToday ? Math.round(todayPnl) : null,
+      todayTotalPnl: hasToday ? (Math.round(todayPnl) === 0 ? 0 : Math.round(todayPnl)) : null,
       todayRetPct: hasToday && priorCloseValue > 0 ? (todayPnl / priorCloseValue) * 100 : null,
       todayTopContributor: topContributor,
       todayTopDrag: topDrag,
@@ -496,7 +514,7 @@ export function buildQuoteDayReport(rows) {
         price,
         change,
         changePct: previousClose > 0 ? (change / previousClose) * 100 : null,
-        todayPnl: change * (parseFormattedNumber(row.qty) ?? 0),
+        todayPnl: calculateHoldingDayPnl(change, row.qty),
       }
     }),
   }

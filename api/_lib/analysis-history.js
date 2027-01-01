@@ -896,11 +896,9 @@ export async function adoptUnindexedAnalysisHistoryReport(
     if (normalizeAnalysisHistoryStage(candidate.analysisStage) !== targetStage) continue
     if (normalizeAnalysisHistoryFormat(candidate.reportFormat) !== targetFormat) continue
 
-    const keyIdMatch = key.match(/-([^/-]+)\.json$/)
-    const fileId = keyIdMatch ? keyIdMatch[1] : ''
     const expectedSlashKey = getAnalysisHistoryKey(targetDate, candidateId)
     const expectedHyphenKey = getAnalysisHistoryKey(targetDate.replace(/\//g, '-'), candidateId)
-    if (fileId !== candidateId || (key !== expectedSlashKey && key !== expectedHyphenKey)) {
+    if (key !== expectedSlashKey && key !== expectedHyphenKey) {
       options?.logger?.warn?.(
         `[analysis-history] unindexed report skipped (${key}): storage key does not match payload id=${candidateId}`
       )

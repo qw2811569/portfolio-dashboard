@@ -240,7 +240,7 @@ describe('normalizeFinancialStatementRows cumulative decumulation', () => {
         ],
       ],
       [
-        'single Dec row only (real 2025Q4 production failure)',
+        'single Dec row only (incomplete quarter)',
         [{ revenueYear: 2025, revenueMonth: 12, revenue: 100_000 }],
       ],
       [

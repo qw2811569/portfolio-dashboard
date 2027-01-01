@@ -1,12 +1,15 @@
+import { spawnSync } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import {
   CHIPS_GROUP_POLICIES,
   buildFinmindReconcileInput,
   isChipsCorrectnessGateComplete,
   renderReportMarkdown,
+  resolveChipsCorrectnessCliExitCode,
   runChipsCorrectnessCron,
 } from '../../scripts/chips-correctness-cron.mjs'
 import { countTradingDaysBetween, isTradingDay } from '../../src/lib/market.js'
@@ -1446,5 +1449,94 @@ describe('runChipsCorrectnessCron · reconcile wiring', () => {
     expect(d.markFailure).toHaveBeenCalledTimes(1)
     expect(d.markFailure.mock.calls[0][0]).toMatchObject({ reason: 'reconcile_no_candidates' })
     expect(d.markSuccess).not.toHaveBeenCalled()
+  })
+})
+
+describe('PD-102 CLI exit code (resolveChipsCorrectnessCliExitCode + direct execution)', () => {
+  it('returns 0 only for complete runs and market_closed_day skips, and 1 otherwise', () => {
+    expect(
+      resolveChipsCorrectnessCliExitCode({ ran: true, status: 'live', skipReason: null })
+    ).toBe(0)
+    expect(
+      resolveChipsCorrectnessCliExitCode({
+        ran: false,
+        status: 'skipped',
+        skipReason: 'market_closed_day',
+      })
+    ).toBe(0)
+    expect(
+      resolveChipsCorrectnessCliExitCode({
+        ran: false,
+        status: 'skipped',
+        skipReason: 'no_today_snapshot',
+      })
+    ).toBe(1)
+    expect(
+      resolveChipsCorrectnessCliExitCode({ ran: false, status: 'live', skipReason: 'cold_start' })
+    ).toBe(1)
+    expect(
+      resolveChipsCorrectnessCliExitCode({ ran: true, status: 'degraded', skipReason: null })
+    ).toBe(1)
+    expect(resolveChipsCorrectnessCliExitCode(null)).toBe(1)
+  })
+
+  it('direct CLI exits 1 on incomplete trading day and 0 on market holiday', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'pd-chips-gate-cli-'))
+    const scriptPath = path.resolve('scripts/chips-correctness-cron.mjs')
+    const runWithFixedClock = async (fixedIso, fileName) => {
+      const preloadPath = path.join(dir, fileName)
+      const preloadSource = [
+        'const fixedMs = Date.parse(' + JSON.stringify(fixedIso) + ')',
+        'const RealDate = Date',
+        'class FixedDate extends RealDate {',
+        '  constructor(...args) {',
+        '    if (args.length === 0) super(fixedMs)',
+        '    else super(...args)',
+        '  }',
+        '  static now() { return fixedMs }',
+        '}',
+        'globalThis.Date = FixedDate',
+      ].join('\n')
+      await writeFile(preloadPath, preloadSource, 'utf8')
+      return spawnSync(
+        process.execPath,
+        ['--import', pathToFileURL(preloadPath).href, scriptPath],
+        {
+          cwd: dir,
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            STORAGE_LOCAL_DATA_DIR: dir,
+            PD_STORAGE_LOCAL_ONLY: '1',
+            BLOB_READ_WRITE_TOKEN: '',
+            R2_ENDPOINT: '',
+            FINMIND_TOKEN: '',
+          },
+        }
+      )
+    }
+
+    try {
+      const tradingDayRun = await runWithFixedClock(
+        '2026-12-30T22:45:00+08:00',
+        'clock-trading.mjs'
+      )
+      expect(tradingDayRun.status).toBe(1)
+      expect(tradingDayRun.stdout).toContain('skip=no_today_snapshot')
+      const marker = JSON.parse(
+        await readFile(path.join(dir, 'last-success-chips-correctness-gate.json'), 'utf8')
+      )
+      expect(marker).toMatchObject({
+        job: 'chips-correctness-gate',
+        lastAttemptStatus: 'failed',
+        reason: 'no_today_snapshot',
+      })
+
+      const holidayRun = await runWithFixedClock('2027-01-01T22:45:00+08:00', 'clock-holiday.mjs')
+      expect(holidayRun.status).toBe(0)
+      expect(holidayRun.stdout).toContain('skip=market_closed_day')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

@@ -82,6 +82,17 @@ export function isChipsCorrectnessGateComplete(report) {
   return Boolean(report?.ran && report?.status !== 'degraded')
 }
 
+/**
+ * CLI exit code for direct execution of `scripts/chips-correctness-cron.mjs`:
+ * closed-market skips exit 0; all other runs follow `isChipsCorrectnessGateComplete`.
+ *
+ * @param {{ ran?: boolean, status?: string, skipReason?: string | null } | null | undefined} report
+ */
+export function resolveChipsCorrectnessCliExitCode(report) {
+  if (report?.skipReason === MARKET_CLOSED_DAY_REASON) return 0
+  return isChipsCorrectnessGateComplete(report) ? 0 : 1
+}
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 async function atomicWriteFile(file, content) {
@@ -670,11 +681,23 @@ export async function runChipsCorrectnessCron(options = {}) {
       : reconcileStats?.candidateCodes === 0
         ? 'reconcile_no_candidates'
         : 'reconcile_zero_checked'
-    const degradedTag = NOTHING_TO_CHECK_REASONS.has(gate.mutation.reason)
-      ? ` reportStatus=degraded(${gate.mutation.reason})`
+    // Compute the downgrade classification once so the info log, report status
+    // mutation, warning log and failure marker all share the same reason/message.
+    const downgrade = NOTHING_TO_CHECK_REASONS.has(gate.mutation.reason)
+      ? {
+          reason: gate.mutation.reason,
+          message: `chips newest snapshot unusable: ${gate.mutation.reason}`,
+          warn: `[chips-correctness] newest snapshot ${newestSnapshotDate} left nothing to check (${gate.mutation.reason})`,
+        }
       : reconcileUnchecked
-        ? ` reportStatus=degraded(${reconcileFailureReason})`
-        : ''
+        ? {
+            reason: reconcileFailureReason,
+            message: reconcileStats?.error
+              ? `chips FinMind reconcile failed: ${reconcileStats.error}`
+              : 'chips FinMind reconcile checked 0 stocks',
+            warn: `[chips-correctness] FinMind cross-source reconcile checked 0 stocks (${reconcileFailureReason})`,
+          }
+        : null
     logger.info?.(
       `[chips-correctness] ran=${report.ran} dryRun=${dryRun} reconcileDryRun=${reconcileDryRun} realMutations=${report.realMutationCount} ` +
         `reconcileChecked=${gate.reconcile?.checkedCount ?? 0} reconcileMismatch=${gate.reconcile?.mismatchCount ?? 0} ` +
@@ -683,45 +706,27 @@ export async function runChipsCorrectnessCron(options = {}) {
         // The baseline read's own status is the INPUT; the run can still be
         // downgraded below. Printing only the input would leave the log saying
         // `live` while the artifact says `degraded`.
-        degradedTag
+        `${downgrade ? ` reportStatus=degraded(${downgrade.reason})` : ''}`
     )
-    // A snapshot dated today passes the date invariant but can still leave the
-    // detector with nothing to judge: no stocks at all, none of the tracked ones, or
-    // rows that carry no usable number. All three produce a run with no verdict
-    // about anything, and a green marker would tell server-health the chips signal
-    // was checked today. Report degraded and mark failure so it surfaces — the
-    // names differ because they point at different places (the collector, the
-    // request, the upstream feeds).
-    if (NOTHING_TO_CHECK_REASONS.has(gate.mutation.reason)) {
+    if (downgrade) {
       report.status = 'degraded'
-      logger.warn?.(
-        `[chips-correctness] newest snapshot ${newestSnapshotDate} left nothing to check (${gate.mutation.reason})`
-      )
-    } else if (reconcileUnchecked) {
-      report.status = 'degraded'
-      logger.warn?.(
-        `[chips-correctness] FinMind cross-source reconcile checked 0 stocks (${reconcileFailureReason})`
-      )
+      logger.warn?.(downgrade.warn)
     }
 
     await writeArtifact(report)
 
     if (!isChipsCorrectnessGateComplete(report)) {
-      let reason = report.skipReason || 'gate_incomplete'
-      let message = `chips correctness gate incomplete: ${reason}`
-      if (NOTHING_TO_CHECK_REASONS.has(gate.mutation.reason)) {
-        reason = gate.mutation.reason
-        message = `chips newest snapshot unusable: ${gate.mutation.reason}`
-      } else if (reconcileUnchecked) {
-        reason = reconcileFailureReason
-        message = reconcileStats?.error
-          ? `chips FinMind reconcile failed: ${reconcileStats.error}`
-          : 'chips FinMind reconcile checked 0 stocks'
-      } else if (report.status === 'degraded') {
-        reason = 'baseline_degraded'
-        message = 'chips baseline reads degraded'
-      }
-      await markFailure(Object.assign(new Error(message), { reason, report }))
+      const failure =
+        downgrade ??
+        (report.status === 'degraded'
+          ? { reason: 'baseline_degraded', message: 'chips baseline reads degraded' }
+          : {
+              reason: report.skipReason || 'gate_incomplete',
+              message: `chips correctness gate incomplete: ${report.skipReason || 'gate_incomplete'}`,
+            })
+      await markFailure(
+        Object.assign(new Error(failure.message), { reason: failure.reason, report })
+      )
       return report
     }
 
@@ -782,7 +787,7 @@ if (isMainModule(import.meta.url)) {
   runChipsCorrectnessCron({ reconcileDryRun: false, mutationDryRun: true })
     .then((r) => {
       console.log(`[chips-correctness] done: ran=${r.ran} skip=${r.skipReason ?? '—'}`)
-      process.exit(0)
+      process.exit(resolveChipsCorrectnessCliExitCode(r))
     })
     .catch((err) => {
       console.error('[chips-correctness] fatal:', err)

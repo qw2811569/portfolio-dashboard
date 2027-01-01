@@ -6,6 +6,64 @@ const MISSING_QUOTE_NOTE_SUFFIX = '檔今日無報價，未計入'
 const UNKNOWN_COVERAGE_NOTE = '沒存幾檔沒報價'
 
 /**
+ * Canonical holding code normalization (`trim().toUpperCase()`).
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function normalizeHoldingCode(value) {
+  return String(value || '')
+    .trim()
+    .toUpperCase()
+}
+
+/**
+ * Pair holdings 1-to-1 with their own daily-change rows (matching `(code, qty)` first when
+ * duplicate codes exist, then FIFO) so duplicate-code holdings never collapse onto the first
+ * change row.
+ *
+ * @param {Array<Record<string, any>> | null | undefined} changes
+ * @returns {{
+ *   take: (holding?: Record<string, any> | null) => Record<string, any> | null,
+ *   remaining: () => Array<Record<string, any>>,
+ * }}
+ */
+export function createDailyChangeMatcher(changes) {
+  /** @type {Map<string, Array<Record<string, any>>>} */
+  const queuesByCode = new Map()
+  for (const change of Array.isArray(changes) ? changes : []) {
+    const code = normalizeHoldingCode(change?.code)
+    if (!code) continue
+    const queue = queuesByCode.get(code) || []
+    queue.push(change)
+    queuesByCode.set(code, queue)
+  }
+  return {
+    take(holding = {}) {
+      const code = normalizeHoldingCode(holding?.code)
+      if (!code) return null
+      const queue = queuesByCode.get(code)
+      if (!queue || queue.length === 0) return null
+      if (queue.length === 1) return queue.shift() || null
+      const holdingQty = parseFormattedNumber(holding?.qty)
+      if (holdingQty != null) {
+        const qtyIndex = queue.findIndex((c) => parseFormattedNumber(c?.qty) === holdingQty)
+        if (qtyIndex >= 0) return queue.splice(qtyIndex, 1)[0] || null
+      }
+      return queue.shift() || null
+    },
+    remaining() {
+      /** @type {Array<Record<string, any>>} */
+      const leftovers = []
+      for (const queue of queuesByCode.values()) {
+        for (const change of queue) leftovers.push(change)
+      }
+      return leftovers
+    },
+  }
+}
+
+/**
  * Return true when a legacy daily-report change row stores `todayPnl: 0` while both
  * `change` and `changePct` keys exist and are unreadable (unquoted fake-zero).
  *

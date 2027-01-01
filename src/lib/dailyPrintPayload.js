@@ -19,6 +19,7 @@ import { hasDayQuote, summarizeDayValuation } from './dayValuation.js'
 import { getHoldingUnrealizedPnl } from './holdings.js'
 import { STOCK_META } from '../seedData.js'
 import {
+  createDailyChangeMatcher,
   readReportTodayPnl,
   resolveRowExactTodayPnl,
   sumExactTodayPnl,
@@ -382,54 +383,6 @@ function holdingCumulativePnl(holding) {
 }
 
 /**
- * Pair holdings 1-to-1 with their own change rows (matching `(code, qty)` first when duplicate
- * codes exist, then FIFO) so duplicate-code holdings never collapse onto the first change row.
- *
- * @param {Array<Record<string, any>> | null | undefined} changes
- */
-function createChangeMatcher(changes) {
-  /** @type {Map<string, Array<Record<string, any>>>} */
-  const queuesByCode = new Map()
-  for (const change of safeArray(changes)) {
-    const code = String(change?.code || '').trim()
-    if (!code) continue
-    const queue = queuesByCode.get(code) || []
-    queue.push(change)
-    queuesByCode.set(code, queue)
-  }
-  return {
-    /**
-     * @param {Record<string, any> | null | undefined} holding
-     * @returns {Record<string, any> | null}
-     */
-    take(holding) {
-      const code = String(holding?.code || '').trim()
-      if (!code) return null
-      const queue = queuesByCode.get(code)
-      if (!queue || queue.length === 0) return null
-      if (queue.length === 1) return queue.shift() || null
-      const holdingQty = parseFormattedNumber(holding?.qty)
-      if (holdingQty != null) {
-        const qtyIndex = queue.findIndex((c) => parseFormattedNumber(c?.qty) === holdingQty)
-        if (qtyIndex >= 0) return queue.splice(qtyIndex, 1)[0] || null
-      }
-      return queue.shift() || null
-    },
-    /**
-     * @returns {Array<Record<string, any>>}
-     */
-    remaining() {
-      /** @type {Array<Record<string, any>>} */
-      const leftovers = []
-      for (const queue of queuesByCode.values()) {
-        for (const change of queue) leftovers.push(change)
-      }
-      return leftovers
-    },
-  }
-}
-
-/**
  * Read the unrounded exact today P&L carried on a roll-call row (falling back to `todayPnl` only
  * when a caller constructed a minimal row without `exactTodayPnl`).
  *
@@ -533,7 +486,7 @@ function countRollCallMissingReasons(rows) {
  * @returns {Array<RollCallRow>}
  */
 export function buildRollCallRows(holdings, changes) {
-  const changeMatcher = createChangeMatcher(changes)
+  const changeMatcher = createDailyChangeMatcher(changes)
   return safeArray(holdings)
     .map((holding) => {
       const code = String(holding?.code || '').trim()
@@ -952,7 +905,7 @@ export function buildIndustryAllocation(holdings, changes, portfolioTotal, rollC
   /** @type {Map<string, { industry: string, value: number, count: number, pricedCount: number, exactPnls: number[] }>} */
   const buckets = new Map()
   const missingPriceCodes = new Set()
-  const changeMatcher = createChangeMatcher(changes)
+  const changeMatcher = createDailyChangeMatcher(changes)
   const hasPrebuiltRows = Array.isArray(rollCallRows)
   let rollCallIndex = 0
   for (const h of safeArray(holdings)) {

@@ -30,6 +30,7 @@ import {
 import {
   buildIndustryAllocation,
   buildRollCallGroupTotals,
+  buildRollCallRows,
   buildThemeSections,
   normalizeDailyPrintPayload,
   pickTopHolding,
@@ -61,7 +62,11 @@ import {
   calculateBuyWeightedAverageCost,
   normalizeHoldingMetrics,
 } from '../../src/lib/holdings.js'
-import { formatSignedMoney, summarizeHoldingsGlance } from '../../src/lib/holdingsGlanceMetrics.js'
+import {
+  buildHoldingGlanceRows,
+  formatSignedMoney,
+  summarizeHoldingsGlance,
+} from '../../src/lib/holdingsGlanceMetrics.js'
 import { firstFiniteNumber } from '../../src/lib/numberSelection.js'
 import { roundDecimal } from '../../src/lib/numericUtils.js'
 import { buildResearchDossiers, buildResearchStocks } from '../../src/lib/researchRuntime.js'
@@ -856,6 +861,46 @@ describe('PD-98 Rule 6: holding day P&L canonicalization & unrounded-sum consist
       metricMode: 'today',
     })
     expect(legacyAgg.totalPnl).toBe(1)
+
+    // Case C (Fix-3): reversed-order duplicate-code rows MUST pair by qty first across BOTH
+    // PDF (buildRollCallRows / buildIndustryAllocation) and holdings page (buildHoldingGlanceRows)
+    const revHoldings = [
+      {
+        code: ' 2330 ',
+        name: '台積電',
+        industry: '半導體',
+        qty: 1,
+        cost: 10,
+        price: 11,
+        type: '股票',
+      },
+      {
+        code: '2330',
+        name: '台積電',
+        industry: '半導體',
+        qty: 2,
+        cost: 10,
+        price: 11,
+        type: '股票',
+      },
+    ]
+    const revChanges = [
+      { code: '2330', name: '台積電', qty: 2, price: 11, change: 1, changePct: 10, todayPnl: 2 },
+      { code: ' 2330 ', name: '台積電', qty: 1, price: 11, change: 1, changePct: 10, todayPnl: 1 },
+    ]
+    const revRollCall = buildRollCallRows(revHoldings, revChanges)
+    expect(revRollCall.map((r) => r.exactTodayPnl)).toEqual([1, 2])
+    expect(revRollCall.map((r) => r.todayPnl)).toEqual([1, 2])
+
+    const revGlanceRows = buildHoldingGlanceRows({
+      holdings: revHoldings,
+      dailyReport: { changes: revChanges },
+      metricMode: 'today',
+    })
+    const rowQty1 = revGlanceRows.find((r) => r.holding.qty === 1)
+    const rowQty2 = revGlanceRows.find((r) => r.holding.qty === 2)
+    expect(rowQty1?.metric.pnl).toBe(1)
+    expect(rowQty2?.metric.pnl).toBe(2)
   })
 
   it('Fix-2 Major 2: three 1-share -0.5 rows (-1.5 total) display -1 consistently across PDF, holdings page, and aggregate-only panel while keeping sub-1-yuan 2dp format', () => {

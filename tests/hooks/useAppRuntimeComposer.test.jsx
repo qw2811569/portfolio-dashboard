@@ -275,7 +275,7 @@ describe('hooks/useAppRuntimeComposer.js', () => {
         activePriceSyncAt: null,
         lastUpdate: null,
       },
-      pnl: { displayedTotalPnl: 10, displayedRetPct: 2.5 },
+      pnl: { portfolioHeadlineEnvelope: null },
       portfolio: {
         activePortfolioId: 'me',
         switchPortfolio: vi.fn(),
@@ -809,12 +809,12 @@ describe('hooks/useAppRuntimeComposer.js', () => {
 })
 
 describe('QD header shadow isolation', () => {
-  it('isolates envelope while retaining exact legacy display values', () => {
+  it('forwards portfolioHeadlineEnvelope and omits removed legacy display props', () => {
     const envelope = { money: null, percent: null, asOf: null, state: 'incomplete' }
     const props = composeAppHeaderProps({
       theme: {},
       sync: {},
-      pnl: { displayedTotalPnl: 12, displayedRetPct: 3, portfolioHeadlineEnvelope: envelope },
+      pnl: { portfolioHeadlineEnvelope: envelope },
       portfolio: {},
       overview: {},
       notes: {},
@@ -823,9 +823,9 @@ describe('QD header shadow isolation', () => {
       constants: {},
     })
     expect(props.shadow.portfolioHeadlineEnvelope).toBe(envelope)
-    expect(props.displayedTotalPnl).toBe(12)
-    expect(props.displayedRetPct).toBe(3)
     expect(props.portfolioHeadlineEnvelope).toBe(envelope)
+    expect('displayedTotalPnl' in props).toBe(false)
+    expect('displayedRetPct' in props).toBe(false)
   })
 })
 

@@ -20,7 +20,7 @@ describe('hooks/useAppRuntimeHeaderProps', () => {
         activePriceSyncAt: null,
         lastUpdate: null,
       },
-      pnl: { displayedTotalPnl: 12, displayedRetPct: 1.5 },
+      pnl: { portfolioHeadlineEnvelope: null },
       portfolio: {
         activePortfolioId: 'me',
         switchPortfolio: vi.fn(),

@@ -6,6 +6,7 @@ import {
   isMissingPriceLike,
 } from './holdingDisplayMetrics.js'
 import { readDayValuation } from './dayValuation.js'
+import { formatAsOfMonthDay } from './asOfPresentation.js'
 import {
   getSessionCloseTimestampMs,
   normalizeTradingDayKey,
@@ -283,6 +284,127 @@ function describeValuation(result, aggregate, asOf, priceComplete) {
   }
 }
 
+/**
+ * Canonical cross-portfolio aggregation for overview P&L and return %.
+ *
+ * Single source of truth shared by `buildPortfolioHeadlineDisplay` (Header) and
+ * `usePortfolioDerivedData` (`overviewTotalPnl` -> OverviewPanel).
+ *
+ * - Empty portfolios (no holdings) and unquoted portfolios (0 quoted holdings) do not contribute
+ *   a quote date or amounts to the sum.
+ * - When active dated portfolios do not share the same quote date (`differentDates`), refuses to
+ *   sum: `money = null`, `percent = null`, `moneyReason = 'different-dates'`, and returns the
+ *   sorted unique real quote dates in `quoteDates`.
+ * - Return % uses matched costed basis (`(costedPnl / costBasis) * 100`) only when `costBasis > 0`.
+ *
+ * @param {Array<{
+ *   quoteDay?: string | null,
+ *   money?: number | null,
+ *   costBasis?: number | null,
+ *   costedPnl?: number | null,
+ *   isEmpty?: boolean,
+ *   isUnquoted?: boolean,
+ *   moneyComplete?: boolean,
+ *   percentComplete?: boolean,
+ * }>} items
+ * @param {{ complete?: boolean }} [options]
+ */
+export function aggregateOverviewTotals(items = [], { complete = true } = {}) {
+  const list = Array.isArray(items) ? items : []
+  const dated = list.filter((item) => !item?.isEmpty && !item?.isUnquoted)
+  const normalizedDates = dated.map((item) => normalizeTradingDayKey(item?.quoteDay))
+  const quoteDates = [...new Set(normalizedDates.filter(Boolean))].sort()
+  // At least two distinct valid trading dates are required for different-dates; null is not a date.
+  const differentDates = quoteDates.length >= 2
+  const sameDay = dated.length > 0 && !differentDates && normalizedDates.every(Boolean)
+
+  const canSumMoney =
+    complete &&
+    sameDay &&
+    dated.every((item) => item.moneyComplete !== false && Number.isFinite(item.money))
+  const canSumPercent =
+    complete &&
+    sameDay &&
+    dated.every(
+      (item) =>
+        item.percentComplete !== false &&
+        Number.isFinite(item.costBasis) &&
+        Number.isFinite(item.costedPnl)
+    )
+
+  const rawMoney = canSumMoney ? dated.reduce((sum, item) => sum + item.money, 0) : null
+  const costBasis = canSumPercent ? dated.reduce((sum, item) => sum + item.costBasis, 0) : null
+  const costedPnl = canSumPercent ? dated.reduce((sum, item) => sum + item.costedPnl, 0) : null
+  const rawPercent = canSumPercent && costBasis > 0 ? (costedPnl / costBasis) * 100 : null
+  const money = Number.isFinite(rawMoney) ? rawMoney : null
+  const percent = Number.isFinite(rawPercent) ? rawPercent : null
+  const priceAsOf = complete && sameDay ? normalizedDates[0] : null
+
+  const moneyReason = !complete
+    ? 'incomplete-component'
+    : differentDates
+      ? 'different-dates'
+      : !canSumMoney
+        ? 'incomplete-component'
+        : money === null
+          ? 'nonfinite'
+          : null
+
+  const percentReason = !complete
+    ? 'incomplete-component'
+    : differentDates
+      ? 'different-dates'
+      : !canSumPercent
+        ? 'incomplete-component'
+        : !Number.isFinite(costBasis) || !Number.isFinite(costedPnl)
+          ? 'nonfinite'
+          : costBasis <= 0
+            ? 'no-return-basis'
+            : percent === null
+              ? 'nonfinite'
+              : null
+
+  return {
+    dated,
+    sameDay,
+    differentDates,
+    quoteDates,
+    priceAsOf,
+    moneyComplete: canSumMoney && money !== null,
+    percentComplete: canSumPercent && Number.isFinite(costBasis) && Number.isFinite(costedPnl),
+    money,
+    costBasis,
+    costedPnl,
+    percent,
+    moneyReason,
+    percentReason,
+  }
+}
+
+/**
+ * User-facing explanation when overview portfolios do not share a single quote date.
+ * Uses only real data dates (`M/D`, sorted and deduplicated), never `new Date()`,
+ * and never exposes any holding code or share quantity.
+ *
+ * @param {unknown} quoteDates
+ * @returns {string}
+ */
+export function formatDifferentQuoteDatesReason(quoteDates = []) {
+  const days = [
+    ...new Set(
+      (Array.isArray(quoteDates) ? quoteDates : [])
+        .map((day) => normalizeTradingDayKey(day))
+        .filter(Boolean)
+    ),
+  ]
+    .sort()
+    .map((day) => formatAsOfMonthDay(day))
+    .filter(Boolean)
+  return days.length >= 2
+    ? `各組合的報價不是同一天（${days.join('、')}），先不合計`
+    : '各組合的報價不是同一天，先不合計'
+}
+
 export function buildPortfolioHeadlineDisplay({
   readings,
   activePortfolioId,
@@ -348,45 +470,41 @@ export function buildPortfolioHeadlineDisplay({
     components.length > 0 &&
     (dated.length > 0 || components.every((item) => item.state === 'empty')) &&
     components.every((item) => item.priceComplete || item.quoteCoverage)
-  const sameDay = new Set(dated.map((item) => item.priceAsOf)).size === 1
-  const moneyComplete = complete && sameDay && dated.every((item) => item.moneyCoverage.complete)
-  const percentComplete =
-    complete && sameDay && dated.every((item) => item.percentCoverage.complete)
-  const money = moneyComplete ? dated.reduce((sum, item) => sum + item.money, 0) : null
-  const costBasis = percentComplete ? dated.reduce((sum, item) => sum + item.costBasis, 0) : null
-  const costedPnl = percentComplete ? dated.reduce((sum, item) => sum + item.costedPnl, 0) : null
-  const percent = costBasis > 0 ? (costedPnl / costBasis) * 100 : null
-  const finiteMoney = Number.isFinite(money) ? money : null
-  const finitePercent = Number.isFinite(percent) ? percent : null
+  const totals = aggregateOverviewTotals(
+    components.map((item) => ({
+      quoteDay: item.priceAsOf,
+      money: item.money,
+      costBasis: item.costBasis,
+      costedPnl: item.costedPnl,
+      isEmpty: item.state === 'empty',
+      isUnquoted: unquoted(item),
+      moneyComplete: item.moneyCoverage.complete,
+      percentComplete: item.percentCoverage.complete,
+    })),
+    { complete }
+  )
+  const { sameDay, quoteDates } = totals
+  const finiteMoney = totals.money
+  const finitePercent = totals.percent
   return finish(
     {
       scope: 'overview',
       portfolioId: null,
       components,
+      quoteDates,
       priceComplete:
         complete &&
         (sameDay || dated.length === 0) &&
         components.every((item) => item.priceComplete),
       quoteCoverage: complete && sameDay ? quoteCoverage : null,
-      priceAsOf: complete && sameDay ? dated[0].priceAsOf : null,
+      priceAsOf: totals.priceAsOf,
       money: finiteMoney,
       percent: finitePercent,
-      moneyCoverage: coverage(
-        moneyComplete && finiteMoney !== null,
-        !moneyComplete ? 'incomplete-component' : finiteMoney === null ? 'nonfinite' : null
-      ),
+      moneyCoverage: coverage(totals.moneyComplete, totals.moneyReason),
       percentCoverage: {
         ...coverage(
-          percentComplete && Number.isFinite(costBasis) && Number.isFinite(costedPnl),
-          !percentComplete
-            ? 'incomplete-component'
-            : !Number.isFinite(costBasis) || !Number.isFinite(costedPnl)
-              ? 'nonfinite'
-              : costBasis <= 0
-                ? 'no-return-basis'
-                : finitePercent === null
-                  ? 'nonfinite'
-                  : null,
+          totals.percentComplete,
+          totals.percentReason,
           components.reduce((sum, item) => sum + item.percentCoverage.excludedCount, 0)
         ),
         zeroCostCount: components.reduce(
@@ -416,7 +534,7 @@ export function buildPortfolioHeadlineDisplay({
                 : components.some((item) => item.state === 'unconfirmed')
                   ? 'unconfirmed'
                   : 'incomplete'
-            : !sameDay
+            : totals.differentDates
               ? 'different-dates'
               : finiteMoney !== null || finitePercent !== null
                 ? 'available'

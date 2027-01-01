@@ -7,7 +7,7 @@ import {
   isCashHolding,
   quoteDayWord,
 } from './dayValuation.js'
-import { isInvalidQtyLike } from './holdingDisplayMetrics.js'
+import { countDistinctHoldingCodes, isInvalidQtyLike } from './holdingDisplayMetrics.js'
 import { resolveOperationalTarget } from './targetConsensus.js'
 import { readTargetEligibility, targetCompositionLabel } from './targetEligibility.js'
 /**
@@ -602,13 +602,15 @@ export function rankTodayPriority({
   const urgentCandidates = []
   /** @type {Array<PriorityItem>} */
   const staleCandidates = []
-  let missingDailyMoveCount = 0
-  for (const holding of Array.isArray(holdings) ? holdings : []) {
+  const safeHoldings = Array.isArray(holdings) ? holdings : []
+  const missingDailyMoveCount = countDistinctHoldingCodes(
+    safeHoldings,
+    (holding) =>
+      Boolean(normalizeCode(holding?.code)) && hasMissingDailyMoveData(holding, { allQuotesStale })
+  )
+  for (const holding of safeHoldings) {
     const code = normalizeCode(holding?.code)
     if (!code) continue
-    if (hasMissingDailyMoveData(holding, { allQuotesStale })) {
-      missingDailyMoveCount += 1
-    }
     const dossier = dossierByCode.get(code) || {}
     const weight = positionWeight(holding, totalVal)
     const urgent = [

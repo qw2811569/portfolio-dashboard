@@ -9,7 +9,11 @@ import {
   HOLDINGS_GLANCE_METRIC_MODES,
   resolveHoldingGlanceMetric,
 } from './holdingsGlanceMetrics.js'
-import { getHoldingDisplayMetric, isMissingPriceLike } from './holdingDisplayMetrics.js'
+import {
+  countDistinctHoldingCodes,
+  getHoldingDisplayMetric,
+  isMissingPriceLike,
+} from './holdingDisplayMetrics.js'
 import { getInstrumentTypeLabel } from './instrumentTypes.js'
 import { getRelevantCases } from './knowledgeBase.js'
 import { inferRowKind } from './dailyReportContract.js'
@@ -812,10 +816,11 @@ function buildRetailPortfolioContext({
   )
   const displayMetricByHolding = new Map()
   let totalValue = 0
-  let coveredCount = 0
-  let excludedCount = 0
-  let invalidQtyCount = 0
-  let missingPriceCount = 0
+  const coveredRows = []
+  const excludedRows = []
+  const invalidQtyRows = []
+  const missingPriceRows = []
+  const otherExcludedRows = []
 
   for (const holding of safeHoldings) {
     const code = String(holding?.code || '').trim()
@@ -824,13 +829,20 @@ function buildRetailPortfolioContext({
     displayMetricByHolding.set(holding, metric)
     if (Number.isFinite(metric.value)) {
       totalValue += Math.max(0, metric.value)
-      coveredCount += 1
+      coveredRows.push(holding)
     } else {
-      excludedCount += 1
-      if (metric.hasInvalidQty) invalidQtyCount += 1
-      else if (metric.hasMissingPrice) missingPriceCount += 1
+      excludedRows.push(holding)
+      if (metric.hasInvalidQty) invalidQtyRows.push(holding)
+      else if (metric.hasMissingPrice) missingPriceRows.push(holding)
+      else otherExcludedRows.push(holding)
     }
   }
+
+  const coveredCount = countDistinctHoldingCodes(coveredRows)
+  const excludedCount = countDistinctHoldingCodes(excludedRows)
+  const invalidQtyCount = countDistinctHoldingCodes(invalidQtyRows)
+  const missingPriceCount = countDistinctHoldingCodes(missingPriceRows)
+  const otherExcluded = countDistinctHoldingCodes(otherExcludedRows)
 
   const weightsByHolding = new Map()
   const weightsByCode = new Map()
@@ -858,7 +870,6 @@ function buildRetailPortfolioContext({
   const coverageParts = []
   if (invalidQtyCount > 0) coverageParts.push(`${invalidQtyCount} 檔股數讀不到`)
   if (missingPriceCount > 0) coverageParts.push(`${missingPriceCount} 檔缺收盤價`)
-  const otherExcluded = excludedCount - invalidQtyCount - missingPriceCount
   if (otherExcluded > 0) coverageParts.push(`${otherExcluded} 檔缺市值`)
 
   return {

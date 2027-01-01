@@ -61,6 +61,33 @@ export function isInvalidQtyLike(obj) {
 }
 
 /**
+ * Count distinct holdings in `rows` by normalized stock code (`trim().toUpperCase()`),
+ * so a single stock split across multiple storage rows is counted as 1 stock instead of 2.
+ * Matching rows without a non-empty code still count individually so malformed rows are not dropped.
+ *
+ * @param {ReadonlyArray<unknown> | null | undefined} rows
+ * @param {((row: any) => boolean) | null} [predicate]
+ * @returns {number}
+ */
+export function countDistinctHoldingCodes(rows, predicate = null) {
+  if (!Array.isArray(rows) || rows.length === 0) return 0
+  const seenCodes = new Set()
+  let anonymousCount = 0
+  for (const row of rows) {
+    if (typeof predicate === 'function' && !predicate(row)) continue
+    const code = String(/** @type {any} */ (row)?.code ?? '')
+      .trim()
+      .toUpperCase()
+    if (code) {
+      seenCodes.add(code)
+    } else {
+      anonymousCount += 1
+    }
+  }
+  return seenCodes.size + anonymousCount
+}
+
+/**
  * SWEEP-44: note for a zero/missing cost-basis holding (gifted/stock-dividend shares) in an AI
  * prompt / export. Market value + P&L are known; the RETURN % is undefined (gain ÷ 0), so we say
  * so rather than emit a fabricated +0.00% breakeven. Distinct from MISSING_PRICE (data gap).

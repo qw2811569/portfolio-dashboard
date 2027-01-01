@@ -155,6 +155,34 @@ describe('PD-107 Group A · unreadable qty & snapshot cost basis', () => {
       }
     )
 
+    it('dailyPrintPayload preserves value=0, pricedCount=1, weightPct=0 for confirmed 0-share and legacy cleared rows', () => {
+      const holdings = [
+        { code: '2330', name: '台積電', industry: '半導體', qty: 0, price: 10, cost: 8 },
+        { code: '2454', name: '聯發科', industry: 'IC設計', price: 10, cost: 8 },
+        {
+          code: '2308',
+          name: '台達電',
+          industry: '電源',
+          qty: 0,
+          price: 10,
+          cost: 8,
+          dayQuote: { current: true, price: 10, day: '2026-12-30' },
+        },
+        { code: '2317', name: '鴻海', industry: '電子代工', qty: 100, price: 200, cost: 150 },
+      ]
+      const payload = normalizeDailyPrintPayload({
+        dailyReport: { id: 'pd107-m1', date: '2026/12/30', changes: [] },
+        holdings,
+        totalVal: 20000,
+      })
+      for (const industry of ['半導體', 'IC設計', '電源']) {
+        const row = payload.industryAllocation.find((item) => item.industry === industry)
+        expect(row).toMatchObject({ value: 0, pricedCount: 1, weightPct: 0 })
+      }
+      const normal = payload.industryAllocation.find((item) => item.industry === '電子代工')
+      expect(normal).toMatchObject({ value: 20000, pricedCount: 1, weightPct: 100 })
+    })
+
     it.each(INVALID_QTY_CASES)(
       'dossierUtils.buildDailyHoldingDossierContext emits unreadable qty note instead of 數量:0 for $label',
       ({ row }) => {

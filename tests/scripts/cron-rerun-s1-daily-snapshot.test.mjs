@@ -20,6 +20,22 @@ import {
 
 const tempBases = []
 
+const SILENT_DROP_LOG_FILE = 'silent-drop-log__2026-12__2026-12-30.json'
+
+function summarizeSilentDrops(dataRoot) {
+  const full = path.join(dataRoot, SILENT_DROP_LOG_FILE)
+  if (!existsSync(full)) return []
+  const payload = JSON.parse(readFileSync(full, 'utf8'))
+  return (Array.isArray(payload?.entries) ? payload.entries : []).map((entry) => ({
+    context: entry.context ?? null,
+    source: entry.source ?? null,
+    reason: entry.reason ?? null,
+    code: entry.code ?? null,
+    dataset: entry.dataset ?? null,
+    status: entry.status ?? null,
+  }))
+}
+
 function seedDailySnapshotInputs(dataRoot, { includeClosePrice = true } = {}) {
   writeJsonInRoot(dataRoot, 'holdings.json', [
     { code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950 },
@@ -90,8 +106,13 @@ describe('PD-101 S1: daily-snapshot real run-cron crash/rerun & source-failure h
       nowIso: FIXED_NOW_RUN1,
     })
     expect(baselineRun.code).toBe(0)
+    const baselineDrops = summarizeSilentDrops(baseline.dataRoot)
+    // `logs/daily-snapshot-2026-12.jsonl` and `silent-drop-log__2026-12__2026-12-30.json`
+    // are append-only audit logs: a failed first attempt legitimately appends its own
+    // failure/fetch-drop records before the second attempt succeeds, so exclude only these
+    // two exact paths from whole-tree equality and assert their entries explicitly below.
     const baselineTree = snapshotDataTree(baseline.dataRoot, {
-      ignorePaths: ['logs/daily-snapshot-2026-12.jsonl'],
+      ignorePaths: ['logs/daily-snapshot-2026-12.jsonl', SILENT_DROP_LOG_FILE],
     })
 
     const scenario = createSeededRoot()
@@ -102,6 +123,33 @@ describe('PD-101 S1: daily-snapshot real run-cron crash/rerun & source-failure h
       env: { TEST_BENCHMARK_MODE: 'fail' },
     })
     expect(failRun.code).toBe(3)
+    const dropsAfterFail = summarizeSilentDrops(scenario.dataRoot)
+    // First failed run hits the two FinMind benchmark datasets first (Promise.allSettled),
+    // then proceeds to the normal offline-fixture TWSE drop prefix/tail (baselineDrops).
+    // Assert exact reason/dataset/code for the extra entries and exact equality for the rest.
+    const expectedBenchmarkFailDrops = [
+      {
+        context: 'finmind-governor.queryFinMindDataset',
+        source: null,
+        reason: 'upstream_error',
+        code: '0050',
+        dataset: 'TaiwanStockPrice',
+        status: null,
+      },
+      {
+        context: 'finmind-governor.queryFinMindDataset',
+        source: null,
+        reason: 'upstream_error',
+        code: '0050',
+        dataset: 'TaiwanStockPriceAdj',
+        status: null,
+      },
+    ]
+    const failBenchmarkDrops = dropsAfterFail
+      .slice(0, expectedBenchmarkFailDrops.length)
+      .sort((a, b) => String(a.dataset || '').localeCompare(String(b.dataset || '')))
+    expect(failBenchmarkDrops).toEqual(expectedBenchmarkFailDrops)
+    expect(dropsAfterFail.slice(expectedBenchmarkFailDrops.length)).toEqual(baselineDrops)
 
     // Failure markers must agree with jobs.mjs exit 3.
     expect(readJsonInRoot(scenario.dataRoot, 'last-success-daily-snapshot.json')).toMatchObject({
@@ -177,9 +225,14 @@ describe('PD-101 S1: daily-snapshot real run-cron crash/rerun & source-failure h
     expect(logAfterRecover[0].status).toBe('failed')
     expect(logAfterRecover[1].status).toBe('success')
 
+    // Silent-drop log must contain ONLY the first failed run's drops followed by the
+    // exact recovery run's baseline drops (no duplicates, no missing entries).
+    const dropsAfterRecover = summarizeSilentDrops(scenario.dataRoot)
+    expect(dropsAfterRecover).toEqual([...dropsAfterFail, ...baselineDrops])
+
     expect(
       snapshotDataTree(scenario.dataRoot, {
-        ignorePaths: ['logs/daily-snapshot-2026-12.jsonl'],
+        ignorePaths: ['logs/daily-snapshot-2026-12.jsonl', SILENT_DROP_LOG_FILE],
       })
     ).toEqual(baselineTree)
   }, 90_000)
@@ -238,7 +291,13 @@ describe('PD-101 S1: daily-snapshot real run-cron crash/rerun & source-failure h
       entry.rel.includes(`localStorage-checkpoint/${FIXED_DAY}.json`)
     )
     expect(checkpointWrite).toBeTruthy()
-    const baselineTree = snapshotDataTree(baseline.dataRoot)
+    const baselineDrops = summarizeSilentDrops(baseline.dataRoot)
+    // Exclude only this specific append-only fetch-drop audit file from tree equality and
+    // assert its exact entry-by-entry match below (SIGKILL before resolveSnapshotQuotes
+    // adds zero extra drops, so rerun drops must equal baseline drops).
+    const baselineTree = snapshotDataTree(baseline.dataRoot, {
+      ignorePaths: [SILENT_DROP_LOG_FILE],
+    })
 
     // Same-day twice must short-circuit via cron-runs and leave identical tree.
     const secondSameDay = await runCronChild({
@@ -248,7 +307,10 @@ describe('PD-101 S1: daily-snapshot real run-cron crash/rerun & source-failure h
     })
     expect(secondSameDay.code).toBe(0)
     expect(secondSameDay.stdout).toContain('already done')
-    expect(snapshotDataTree(baseline.dataRoot)).toEqual(baselineTree)
+    expect(summarizeSilentDrops(baseline.dataRoot)).toEqual(baselineDrops)
+    expect(snapshotDataTree(baseline.dataRoot, { ignorePaths: [SILENT_DROP_LOG_FILE] })).toEqual(
+      baselineTree
+    )
 
     // SIGKILL right after checkpoint write, then rerun.
     const killed = createSeededRoot()
@@ -261,6 +323,7 @@ describe('PD-101 S1: daily-snapshot real run-cron crash/rerun & source-failure h
     expect(run1.signal).toBe('SIGKILL')
     expect(run1.killInfo?.writeCount).toBe(checkpointWrite.writeCount)
     expect(run1.killInfo?.rel).toBe(`snapshot/localStorage-checkpoint/${FIXED_DAY}.json`)
+    expect(summarizeSilentDrops(killed.dataRoot)).toEqual([])
 
     const run2 = await runCronChild({
       job: 'daily-snapshot',
@@ -268,7 +331,10 @@ describe('PD-101 S1: daily-snapshot real run-cron crash/rerun & source-failure h
       nowIso: FIXED_NOW_RUN2,
     })
     expect(run2.code).toBe(0)
-    expect(snapshotDataTree(killed.dataRoot)).toEqual(baselineTree)
+    expect(summarizeSilentDrops(killed.dataRoot)).toEqual(baselineDrops)
+    expect(snapshotDataTree(killed.dataRoot, { ignorePaths: [SILENT_DROP_LOG_FILE] })).toEqual(
+      baselineTree
+    )
   }, 90_000)
 
   it('server-health reports unhealthy with reason when benchmark failed (both missing manifest and degraded manifest) and passes with restore-rehearsal-valid manifest after recovery', async () => {

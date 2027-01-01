@@ -2247,9 +2247,9 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
       expect(
         document.querySelector('[data-print-bind="p8-editor-reflection"]').textContent
       ).not.toContain('+0')
-      expect(document.querySelector('[data-print-list="roll-call-rows"]').textContent).not.toContain(
-        '+0'
-      )
+      expect(
+        document.querySelector('[data-print-list="roll-call-rows"]').textContent
+      ).not.toContain('+0')
       document.querySelectorAll('[data-print-list="theme-section"]').forEach((el) => {
         expect(el.textContent).not.toContain('+0')
       })
@@ -2270,7 +2270,14 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
       const changes = holdings.map((h, i) =>
         i < 15
           ? { code: h.code, name: h.name, price: 100, change: 0, changePct: 0, todayPnl: 0 }
-          : { code: h.code, name: h.name, price: 100, change: null, changePct: null, todayPnl: null }
+          : {
+              code: h.code,
+              name: h.name,
+              price: 100,
+              change: null,
+              changePct: null,
+              todayPnl: null,
+            }
       )
       const payload = normalizeDailyPrintPayload({
         dailyReport: {

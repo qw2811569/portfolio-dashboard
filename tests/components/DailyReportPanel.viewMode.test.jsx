@@ -478,8 +478,22 @@ describe('components/DailyReportPanel viewMode', () => {
       totalTodayPnl: 1700,
       changes: Array.from({ length: 20 }, (_, i) =>
         i < 15
-          ? { code: String(2300 + i), name: `股${i}`, price: 100, change: 1, changePct: 1, todayPnl: 110 }
-          : { code: String(2300 + i), name: `股${i}`, price: 100, change: null, changePct: null, todayPnl: 0 }
+          ? {
+              code: String(2300 + i),
+              name: `股${i}`,
+              price: 100,
+              change: 1,
+              changePct: 1,
+              todayPnl: 110,
+            }
+          : {
+              code: String(2300 + i),
+              name: `股${i}`,
+              price: 100,
+              change: null,
+              changePct: null,
+              todayPnl: 0,
+            }
       ),
       stockSignalMeta: {
         contractEnabled: true,
@@ -530,7 +544,9 @@ describe('components/DailyReportPanel viewMode', () => {
 
     const text = container.textContent || ''
     expect(text).toContain('+1,700（5 檔今日無報價，未計入）')
-    const expandedCard = screen.getByText('持倉今日變化').closest('[data-testid="aggregate-daily-summary"]')
+    const expandedCard = screen
+      .getByText('持倉今日變化')
+      .closest('[data-testid="aggregate-daily-summary"]')
     expect(expandedCard).toBeTruthy()
     expect(expandedCard?.textContent).toContain('組合今日損益 +1,700（5 檔今日無報價，未計入）')
     expect(text).not.toContain('2300')
@@ -604,7 +620,9 @@ describe('components/DailyReportPanel viewMode', () => {
 
     const text = container.textContent || ''
     expect(text).toContain('無法計算（20 檔今日無報價，未計入）')
-    const expandedCard = screen.getByText('持倉今日變化').closest('[data-testid="aggregate-daily-summary"]')
+    const expandedCard = screen
+      .getByText('持倉今日變化')
+      .closest('[data-testid="aggregate-daily-summary"]')
     expect(expandedCard).toBeTruthy()
     expect(expandedCard?.textContent).toContain('組合今日損益 —（20 檔今日無報價，未計入）')
     expect(expandedCard?.textContent).not.toContain('組合今日損益 +0')

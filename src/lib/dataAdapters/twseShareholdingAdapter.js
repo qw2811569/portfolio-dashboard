@@ -14,6 +14,7 @@ import {
 } from '../../../api/_lib/snapshot-walkback.js'
 import { isTradingDay } from '../market.js'
 import { toNullableNumber } from '../numericUtils.js'
+import { isoToRocYear, rocYmdToIso } from '../rocDate.js'
 
 const TWSE_SHAREHOLDING_URL = 'https://www.twse.com.tw/fund/MI_QFIIS'
 const TPEX_SHAREHOLDING_URL = 'https://www.tpex.org.tw/web/stock/3insti/qfii/qfii_result.php'
@@ -169,22 +170,22 @@ function normalizeOfficialDate(value = '') {
 
   const rocTextMatch = raw.match(/民國\s*(\d{2,3})\D+(\d{1,2})\D+(\d{1,2})/)
   if (rocTextMatch) {
-    return toIsoDate(Number(rocTextMatch[1]) + 1911, rocTextMatch[2], rocTextMatch[3])
+    return rocYmdToIso(Number(rocTextMatch[1]), rocTextMatch[2], rocTextMatch[3])
   }
 
   const compact = raw.replace(/[/-]/g, '')
   if (/^\d{8}$/.test(compact)) {
     const year = Number(compact.slice(0, 4))
     if (year > 1911) return toIsoDate(year, compact.slice(4, 6), compact.slice(6, 8))
-    return toIsoDate(Number(compact.slice(0, 3)) + 1911, compact.slice(3, 5), compact.slice(5, 7))
+    return rocYmdToIso(Number(compact.slice(0, 3)), compact.slice(3, 5), compact.slice(5, 7))
   }
 
   if (/^\d{7}$/.test(compact)) {
-    return toIsoDate(Number(compact.slice(0, 3)) + 1911, compact.slice(3, 5), compact.slice(5, 7))
+    return rocYmdToIso(Number(compact.slice(0, 3)), compact.slice(3, 5), compact.slice(5, 7))
   }
 
   const slashMatch = raw.match(/^(\d{2,3})\/(\d{1,2})\/(\d{1,2})$/)
-  if (slashMatch) return toIsoDate(Number(slashMatch[1]) + 1911, slashMatch[2], slashMatch[3])
+  if (slashMatch) return rocYmdToIso(Number(slashMatch[1]), slashMatch[2], slashMatch[3])
 
   return null
 }
@@ -209,12 +210,17 @@ function toTwseQueryDate(value = '') {
 function toTpexQueryDate(value = '') {
   const isoDate = normalizeOfficialDate(value)
   if (!isoDate) return ''
-  const year = Number(isoDate.slice(0, 4)) - 1911
+  const year = isoToRocYear(Number(isoDate.slice(0, 4)))
+  if (year == null) return ''
   return `${year}/${isoDate.slice(5, 7)}/${isoDate.slice(8, 10)}`
 }
 
 function resolveQueryDate({ startDate = '', endDate = '' } = {}) {
-  return normalizeOfficialDate(endDate) || normalizeOfficialDate(startDate) || formatTaipeiToday()
+  const rawEnd = sanitizeText(endDate)
+  const rawStart = sanitizeText(startDate)
+  const resolved = normalizeOfficialDate(rawEnd) || normalizeOfficialDate(rawStart)
+  if (resolved) return resolved
+  return rawEnd || rawStart ? '' : formatTaipeiToday()
 }
 
 function isWithinRequestedRange(date, { startDate = '', endDate = '' } = {}) {

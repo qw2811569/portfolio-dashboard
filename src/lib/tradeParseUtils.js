@@ -5,6 +5,7 @@ import { toSlashDate } from './eventUtils.js'
 // concatenation). Codex repro: a malformed OCR target update array reached
 // the dossier via `useTradeCaptureRuntime → upsertTargetReport`.
 import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
+import { rocYmdToIso } from './rocDate.js'
 import { parseTargetReportDay } from './targetEligibility.js'
 import { describeNotFilled, isNotFilledNote, isUnsureStatus } from './tradeFillStatus.js'
 import { readHeaderUnit, readQuantityUnit } from './tradeTableHeader.js'
@@ -167,7 +168,10 @@ function latestDateNotAfter(month, day, today) {
 
 // 26/12/22 is 2026 and 99/12/22 is 民國 99 (2010): whichever has already come. Neither: not a date.
 function resolveShortYear(year, month, day, today) {
-  const candidates = [2000 + year, 1911 + year].map((full) => normalizeDateParts(full, month, day))
+  const candidates = [
+    normalizeDateParts(2000 + year, month, day),
+    rocYmdToIso(year, month, day)?.replace(/-/g, '/') ?? null,
+  ]
   return candidates.find((date) => date && date >= '2000/01/01' && date <= today) ?? null
 }
 
@@ -218,7 +222,7 @@ function normalizeDateCandidate(value, today) {
         : null
     }
     if (rocYear >= 1 && rocYear <= 300) {
-      return normalizeDateParts(rocYear + 1911, rocMonth, rocDay)
+      return rocYmdToIso(rocYear, rocMonth, rocDay)?.replace(/-/g, '/') ?? null
     }
   }
 
@@ -235,10 +239,11 @@ function normalizeDateCandidate(value, today) {
   if (compactRocYear) {
     const rocYear = Number(compactRocYear[1])
     if (rocYear >= 1 && rocYear <= 300) {
-      return normalizeDateParts(
-        rocYear + 1911,
-        Number(compactRocYear[2]),
-        Number(compactRocYear[3])
+      return (
+        rocYmdToIso(rocYear, Number(compactRocYear[2]), Number(compactRocYear[3]))?.replace(
+          /-/g,
+          '/'
+        ) ?? null
       )
     }
   }

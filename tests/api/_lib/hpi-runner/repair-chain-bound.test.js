@@ -588,7 +588,7 @@ describe('hpi-runner · repair scan predecessor chain bound (PD-94)', () => {
     ['shadow', 'shadow', 64],
     ['promote', 'canonical', 64],
   ])(
-    '%s (%s) with %i predecessors (within 64): behaves identically to before and retires depth-%i ancestor',
+    '%s (%s) with %i predecessors (within 64): behaves identically to before and retires the farthest ancestor',
     async (cliMode, storeMode, count) => {
       const gcs = createFakeGcs()
       const sources = decemberSources()

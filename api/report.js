@@ -26,9 +26,14 @@ import {
 } from './_lib/snapshot-walkback.js'
 import { formatTaipeiClockHHMM, getTaipeiClock } from '../src/lib/datetime.js'
 import { valueHoldingsFromCloseSnapshot } from '../src/lib/closeSnapshotValuation.js'
+import { isClosedEvent, summarizeClosedEventHitRate } from '../src/lib/eventUtils.js'
 import { isSkippedClosePriceInstrument } from '../src/lib/instrumentTypes.js'
 import { resolveLastTradingDayKey } from '../src/lib/market.js'
-import { parseFormattedNumber, toNullableNumber } from '../src/lib/numericUtils.js'
+import {
+  parseFormattedNumber,
+  roundForSignedDisplay,
+  toNullableNumber,
+} from '../src/lib/numericUtils.js'
 import { readReportTodayPnl } from '../src/lib/dailyPnlAggregate.js'
 import { FIXED_NO_AI_COPY, isFixedFormatDailyReport } from '../src/lib/fixedClosingReport.js'
 import { renderFixedMarketNotePlainText } from '../src/lib/fixedMarketNote.js'
@@ -404,7 +409,11 @@ async function handler(req, res) {
       const agg = priced.aggregate
       const money = (v) => formatHoldingDisplayValue(v, (n) => Math.round(n).toLocaleString())
       const signed = (v, suffix = '') =>
-        formatHoldingDisplayValue(v, (n) => `${n >= 0 ? '+' : ''}${n}${suffix}`)
+        formatHoldingDisplayValue(v, (n) => {
+          const rounded = roundForSignedDisplay(n, suffix === '%' ? 2 : 0)
+          if (rounded == null) return '—'
+          return `${rounded >= 0 ? '+' : ''}${rounded}${suffix}`
+        })
       const retText =
         agg.retPct == null ? '—' : `${agg.retPct >= 0 ? '+' : ''}${agg.retPct.toFixed(2)}%`
       const noClose = priced.excluded.filter((item) => item.reason === 'no-close')
@@ -461,10 +470,10 @@ async function handler(req, res) {
       const winners = withPct.filter(({ m }) => m.pnl > 0).sort((a, b) => b.m.pct - a.m.pct)
       const losers = withPct.filter(({ m }) => m.pnl < 0).sort((a, b) => a.m.pct - b.m.pct)
       if (winners.length > 0) {
-        html += `<p><strong>獲利排行：</strong>${winners.map(({ holding, m }) => `${esc(holding.name)}(+${m.pct}%)`).join('、')}</p>`
+        html += `<p><strong>獲利排行：</strong>${winners.map(({ holding, m }) => `${esc(holding.name)}(${signed(m.pct, '%')})`).join('、')}</p>`
       }
       if (losers.length > 0) {
-        html += `<p><strong>虧損排行：</strong>${losers.map(({ holding, m }) => `${esc(holding.name)}(${m.pct}%)`).join('、')}</p>`
+        html += `<p><strong>虧損排行：</strong>${losers.map(({ holding, m }) => `${esc(holding.name)}(${signed(m.pct, '%')})`).join('、')}</p>`
       }
     } else if (rawHoldings.length > 0) {
       // No provable valuation date, or nothing the close universe covers: identity + the owner's
@@ -517,10 +526,10 @@ async function handler(req, res) {
     }
 
     if (events && Array.isArray(events)) {
-      const past = events.filter((event) => event.status === 'past')
-      const pending = events.filter((event) => event.status === 'pending')
-      const hits = past.filter((event) => event.correct === true).length
-      const total = past.filter((event) => event.correct !== null).length
+      const safeEvents = events.filter(Boolean)
+      const past = safeEvents.filter(isClosedEvent)
+      const pending = safeEvents.filter((event) => !isClosedEvent(event))
+      const { hits, total } = summarizeClosedEventHitRate(safeEvents)
 
       html += '<h2>事件預測</h2>'
       html += `<p>命中率：${total > 0 ? `${Math.round((hits / total) * 100)}%（${hits}/${total}）` : '尚無'}</p>`
@@ -528,7 +537,8 @@ async function handler(req, res) {
       if (past.length > 0) {
         html += '<h3>已驗證</h3><ul>'
         past.forEach((event) => {
-          html += `<li>[${event.correct ? '✓' : '✗'}] ${esc(event.date)} ${esc(event.title)} — ${event.pred === 'up' ? '看漲' : event.pred === 'down' ? '看跌' : '中性'} | ${esc(event.actualNote || '—')}</li>`
+          const verdict = event.correct === true ? '✓' : event.correct === false ? '✗' : '未判'
+          html += `<li>[${verdict}] ${esc(event.date)} ${esc(event.title)} — ${event.pred === 'up' ? '看漲' : event.pred === 'down' ? '看跌' : '中性'} | ${esc(event.actualNote || '—')}</li>`
         })
         html += '</ul>'
       }

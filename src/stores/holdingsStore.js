@@ -8,7 +8,11 @@ import { create } from 'zustand'
 // B6b-3: single canonical missing-price definition shared with useHoldings — a structurally
 // missing holding ({qty>0, price:null}) with no integrityIssue metadata must count the same on
 // both surfaces, so this selector and the hook can never diverge on "N 檔缺價".
-import { aggregateHoldingMetrics, isMissingPriceLike } from '../lib/holdingDisplayMetrics.js'
+import {
+  aggregateHoldingMetrics,
+  getHoldingDisplayMetric,
+  isMissingPriceLike,
+} from '../lib/holdingDisplayMetrics.js'
 import {
   calculateHoldingCostBasis,
   calculateUnrealizedPnlFromValueAndCost,
@@ -119,7 +123,15 @@ export const useHoldingsStore = create((set, get) => ({
 
   getHoldingsSummary: () => {
     const { holdings } = get()
-    const totalValue = holdings.reduce((sum, h) => sum + (h.value || 0), 0)
+    const resolveStoreHoldingValue = (h) => {
+      const explicitPrice = parseFormattedNumber(h?.price)
+      if (explicitPrice != null && explicitPrice > 0 && parseFormattedNumber(h?.qty) != null) {
+        const computed = getHoldingDisplayMetric(h).value
+        if (computed != null) return computed
+      }
+      return h.value || 0
+    }
+    const totalValue = holdings.reduce((sum, h) => sum + resolveStoreHoldingValue(h), 0)
     let totalCost = 0
     let totalPnl = 0
     let knownPnlCount = 0
@@ -133,12 +145,16 @@ export const useHoldingsStore = create((set, get) => ({
         continue
       }
       const basis = calculateHoldingCostBasis(cost ?? 0, qty)
-      const val = parseFormattedNumber(h?.value) ?? 0
+      const explicitPrice = parseFormattedNumber(h?.price)
+      const computedVal =
+        explicitPrice != null && explicitPrice > 0 && parseFormattedNumber(h?.qty) != null
+          ? getHoldingDisplayMetric(h).value
+          : null
+      const val = computedVal != null ? computedVal : (parseFormattedNumber(h?.value) ?? 0)
       const rowPnl = calculateUnrealizedPnlFromValueAndCost(val, basis) ?? 0
       totalCost += basis
       totalPnl += rowPnl
       knownPnlCount += 1
-      const explicitPrice = parseFormattedNumber(h?.price)
       const resolvedPrice =
         explicitPrice != null && explicitPrice > 0
           ? explicitPrice

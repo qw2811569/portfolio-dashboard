@@ -8,6 +8,7 @@
 
 import { API_ENDPOINTS } from './apiEndpoints.js'
 import { normalizeTradingDayKey } from './datetime.js'
+import { calculateChangePctFromPriceAndPrevClose } from './dayValuation.js'
 import { normalizePriceRow, verifiedOfficialRow } from './priceEnvelope.js'
 
 const SUCCESS_STATUSES = new Set(['resolved', 'walkback-resolved'])
@@ -267,7 +268,7 @@ export function overlayOfficialClose({
     quotes[code] = { ...quotes[code], price: close, officialClose: true }
     quotes[code].yesterday = previousClose
     quotes[code].change = close - previousClose
-    quotes[code].changePct = ((close - previousClose) / previousClose) * 100
+    quotes[code].changePct = calculateChangePctFromPriceAndPrevClose(close, previousClose)
     result.overrides += 1
   }
   return result
@@ -354,7 +355,7 @@ export function buildOfficialCloseQuotes({
         price: close,
         yesterday: previousClose,
         change: close - previousClose,
-        changePct: ((close - previousClose) / previousClose) * 100,
+        changePct: calculateChangePctFromPriceAndPrevClose(close, previousClose),
         officialClose: true,
       }
       result.overrides += 1
@@ -366,7 +367,7 @@ export function buildOfficialCloseQuotes({
       price: close,
       yesterday: previousClose,
       change: close - previousClose,
-      changePct: ((close - previousClose) / previousClose) * 100,
+      changePct: calculateChangePctFromPriceAndPrevClose(close, previousClose),
       officialClose: true,
       officialRescue: true,
     }

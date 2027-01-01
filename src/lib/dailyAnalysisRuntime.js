@@ -38,7 +38,10 @@ import { LEADER_DIMENSION_KEYS, summarizeLeaderDimensions } from './analysisFram
 import { getDailyPromptNewsKey } from './dailyPromptEventSelector.js'
 import { parseTodayPnl } from './dailyPnlAggregate.js'
 import { inferRowKind } from './dailyReportContract.js'
-import { calculateHoldingDayPnl } from './dayValuation.js'
+import {
+  calculateChangePctFromPriceAndPrevClose,
+  calculateHoldingDayPnl,
+} from './dayValuation.js'
 import { normalizeEventType } from './eventTypeMeta.js'
 import { buildValuationSlice } from './holdingDetailDossier.js'
 import {
@@ -527,7 +530,8 @@ export function buildMarketContextFromIndexData(indexData) {
     // SWEEP-45: the index change % is UNDEFINED (null) when there is no 昨收 baseline (or no price) —
     // the old `: 0` fabricated a flat +0.00% that was fed to the daily AI as if the market were
     // genuinely unchanged, poisoning every relative-strength judgement on a data-gap day.
-    const changePct = price > 0 && yesterday > 0 ? ((price - yesterday) / yesterday) * 100 : null
+    const changePct =
+      price > 0 && yesterday > 0 ? calculateChangePctFromPriceAndPrevClose(price, yesterday) : null
     return { name: item.n, price, yesterday, changePct }
   })
   const taiex = indices.find((item) => item.name?.includes('加權'))

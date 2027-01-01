@@ -100,7 +100,11 @@ import {
 } from '../../src/lib/fixedClosingReport.js'
 import { formatTaipeiClockHHMM, formatTaipeiDate, getTaipeiClock } from '../../src/lib/datetime.js'
 import { buildOfficialCloseQuotes } from '../../src/lib/officialCloseOverlay.js'
-import { filterOutBuiltInSeedEvents, isClosedEvent } from '../../src/lib/eventUtils.js'
+import {
+  filterOutBuiltInSeedEvents,
+  isClosedEvent,
+  summarizeClosedEventHitRate,
+} from '../../src/lib/eventUtils.js'
 import {
   FINMIND_DAILY_CONFIRMATION_DATASET_KEYS,
   FINMIND_MONTHLY_AVAILABILITY_DATASET_KEYS,
@@ -2896,9 +2900,7 @@ export async function generateDailyAnalysisForPortfolio(
     portfolios: state.portfolios,
     activePortfolioId: portfolioId,
   })
-  const historicalEvents = state.newsEvents.filter(isClosedEvent)
-  const hits = historicalEvents.filter((event) => event.correct === true).length
-  const total = historicalEvents.filter((event) => event.correct !== null).length
+  const { hits, total } = summarizeClosedEventHitRate(state.newsEvents)
   const accuracyDebriefContext = buildAccuracyDebriefContext(history)
   // 台北曆日，不用 UTC——跟 shared-research.js 內部 validate/cutoff 用的「今天」對齊
   // （這支 cron 本來就已經 import 了 formatTaipeiDate，UTC 是 R4 沒對齊留下的殘留，

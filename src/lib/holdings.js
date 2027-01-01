@@ -104,8 +104,28 @@ function isMissingCostForGetter(item) {
   return qty > 0 && parseFormattedNumber(item?.cost) == null
 }
 
+function resolveDirectHoldingPrice(item, overridePrice = null) {
+  if (overridePrice != null) {
+    const candidate = parseFormattedNumber(overridePrice)
+    if (candidate != null && candidate > 0) return candidate
+  }
+  const storedPrice = parseFormattedNumber(item?.price)
+  if (storedPrice != null && storedPrice > 0) return storedPrice
+  return null
+}
+
+function canRecomputeHoldingMetrics(item, overridePrice = null) {
+  return (
+    resolveDirectHoldingPrice(item, overridePrice) != null &&
+    parseFormattedNumber(item?.qty) != null &&
+    parseFormattedNumber(item?.cost) != null
+  )
+}
+
 /**
  * Get unrealized P&L for a holding. Returns null for a missing-price held position.
+ * Always recomputes unrounded when price, qty, and cost are readable; falls back to
+ * stored pnl only when one of those inputs is unreadable.
  */
 export function getHoldingUnrealizedPnl(item, overridePrice = null) {
   if (!item || typeof item !== 'object') return 0
@@ -115,7 +135,11 @@ export function getHoldingUnrealizedPnl(item, overridePrice = null) {
   if (isMissingPriceForGetter(item, price)) return null
   if (isMissingCostForGetter(item)) return null
 
-  // Use pre-calculated pnl if available
+  if (canRecomputeHoldingMetrics(item, overridePrice)) {
+    return calculateHoldingUnrealizedPnl(price, item?.qty, item?.cost)
+  }
+
+  // Fall back to pre-calculated pnl only when price, qty, or cost is unreadable
   if (typeof item.pnl === 'number') return item.pnl
 
   return calculateHoldingUnrealizedPnl(price, item?.qty, item?.cost)
@@ -123,6 +147,8 @@ export function getHoldingUnrealizedPnl(item, overridePrice = null) {
 
 /**
  * Get return percentage for a holding. Returns null for a missing-price held position.
+ * Always recomputes unrounded when price, qty, and cost are readable; falls back to
+ * stored pct only when one of those inputs is unreadable.
  */
 export function getHoldingReturnPct(item, overridePrice = null) {
   if (!item || typeof item !== 'object') return 0
@@ -132,7 +158,11 @@ export function getHoldingReturnPct(item, overridePrice = null) {
   if (isMissingPriceForGetter(item, price)) return null
   if (isMissingCostForGetter(item)) return null
 
-  // Use pre-calculated pct if available
+  if (canRecomputeHoldingMetrics(item, overridePrice)) {
+    return calculateHoldingReturnPct(price, item?.qty, item?.cost)
+  }
+
+  // Fall back to pre-calculated pct only when price, qty, or cost is unreadable
   if (typeof item.pct === 'number') return item.pct
 
   return calculateHoldingReturnPct(price, item?.qty, item?.cost)
@@ -628,7 +658,11 @@ export function groupHoldingsByStrategy(holdings, stockMeta = {}) {
       continue
     }
 
-    const value = Number(holding?.value) || getHoldingMarketValue(holding)
+    const canRecomputeValue =
+      resolveDirectHoldingPrice(holding) != null && parseFormattedNumber(holding?.qty) != null
+    const value = canRecomputeValue
+      ? getHoldingMarketValue(holding)
+      : Number(holding?.value) || getHoldingMarketValue(holding)
     if (!Number.isFinite(value) || value <= 0) continue
 
     const bucket = normalizeStrategyBucket(resolveHoldingStrategy(holding, stockMeta), holding)

@@ -1,6 +1,10 @@
 import { applyAccuracyGatePrompt } from './accuracyGate.js'
 import { collectPortfolioStockIdentities } from './aggregateOnlyView.js'
-import { filterAggregateOnlyEvents } from './eventUtils.js'
+import {
+  filterAggregateOnlyEvents,
+  isClosedEvent as canonicalIsClosedEvent,
+  summarizeClosedEventHitRate,
+} from './eventUtils.js'
 import { isViewModeEnabled } from './viewModeContract.js'
 // TODO(W5): migrate to `selectDailyReportForSurface('prompt-template', ctx)`
 // from `./dailyReportSurfaceSelection.js`. The intent is defined and ready;
@@ -299,7 +303,7 @@ export function buildWeeklyReportTemplate({
   totalVal = 0,
   totalPnl = 0,
   retPct = null,
-  isClosedEvent = () => false,
+  isClosedEvent = canonicalIsClosedEvent,
   resolveHoldingPrice = () => 0,
   getHoldingUnrealizedPnl = () => 0,
   getHoldingReturnPct = () => 0,
@@ -317,8 +321,7 @@ export function buildWeeklyReportTemplate({
       )
   const pastEvents = visibleNewsEvents.filter(isClosedEvent)
   const pendingEvents = visibleNewsEvents.filter((event) => !isClosedEvent(event))
-  const hits = pastEvents.filter((event) => event.correct === true).length
-  const total = pastEvents.filter((event) => event.correct !== null).length
+  const { hits, total } = summarizeClosedEventHitRate(visibleNewsEvents)
   const latestAnalysis = showHoldingsRows
     ? selectLatestDailyReport({
         history: analysisHistory,

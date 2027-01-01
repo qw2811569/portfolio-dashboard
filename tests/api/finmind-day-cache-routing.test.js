@@ -2634,4 +2634,135 @@ describe('api/finmind · day-cache routing (Wave 6.2.1)', () => {
       ).rejects.toMatchObject({ code: 'ENOENT' })
     })
   })
+
+  describe('PD-96 B6: TWSE and TPEx official price fallback share positive-close guard', () => {
+    it('skips TWSE rows with missing/null/empty/dash/zero close and parses "1,080" as 1080', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2026-05-20T07:00:00Z'))
+      try {
+        global.fetch = vi.fn(async (input) => {
+          const url = String(input)
+          if (url.includes('twse.com.tw')) {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                stat: 'OK',
+                data: [
+                  ['115/05/11', '0', '0', '--', '--', '--', '--', '0.00', '0'],
+                  ['115/05/12', '0', '0', '—', '—', '—', '—', '—', '0'],
+                  ['115/05/13', '0', '0', '', '', '', '', '', '0'],
+                  ['115/05/14', '0', '0', null, null, null, null, null, '0'],
+                  ['115/05/15', '0', '0', '0', '0', '0', '0', '0', '0'],
+                  ['115/05/18', '1,000', '1,080,000', '1,070', '1,090', '1,060'], // missing close col
+                  [
+                    '115/05/19',
+                    '10,000',
+                    '10,800,000',
+                    '1,070',
+                    '1,090',
+                    '1,060',
+                    '1,080',
+                    '0.00',
+                    '50',
+                  ],
+                ],
+              }),
+            }
+          }
+          throw new Error(`unexpected fetch: ${url}`)
+        })
+
+        const { default: handler } = await import('../../api/finmind.js?_t=' + randomUUID())
+        const res = createMockResponse()
+        await handler(
+          {
+            method: 'GET',
+            query: {
+              dataset: 'price',
+              code: '2330',
+              start_date: '2026-05-11',
+              end_date: '2026-05-19',
+              cache_ok: '1',
+              market: 'listed',
+            },
+          },
+          res
+        )
+
+        expect(res.statusCode).toBe(200)
+        expect(res.payload?.source).toBe('twse-stock-day')
+        expect(res.payload?.data).toHaveLength(1)
+        expect(res.payload?.data?.[0]).toEqual({
+          date: '2026-05-19',
+          code: '2330',
+          open: 1070,
+          high: 1090,
+          low: 1060,
+          close: 1080,
+          spread: 0,
+          volume: 10000,
+        })
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('applies the same guard to TPEx rows (skips missing/null/empty/dash/zero, parses "1,080")', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2026-05-20T07:00:00Z'))
+      try {
+        global.fetch = vi.fn(async (input) => {
+          const url = String(input)
+          if (url.includes('tpex.org.tw')) {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                stat: 'ok',
+                tables: [
+                  {
+                    fields: ['日 期', '成交仟股', '成交仟元', '開盤', '最高', '最低', '收盤'],
+                    data: [
+                      ['115/05/11', '0', '0', '--', '--', '--', '--'],
+                      ['115/05/12', '0', '0', '—', '—', '—', '—'],
+                      ['115/05/13', '0', '0', '', '', '', ''],
+                      ['115/05/14', '0', '0', null, null, null, null],
+                      ['115/05/15', '0', '0', '0', '0', '0', '0'],
+                      ['115/05/18', '10', '10,800', '1,070', '1,090', '1,060'], // missing close col
+                      ['115/05/19', '10', '10,800', '1,070', '1,090', '1,060', '1,080'],
+                    ],
+                  },
+                ],
+              }),
+            }
+          }
+          throw new Error(`unexpected fetch: ${url}`)
+        })
+
+        const { default: handler } = await import('../../api/finmind.js?_t=' + randomUUID())
+        const res = createMockResponse()
+        await handler(
+          {
+            method: 'GET',
+            query: {
+              dataset: 'price',
+              code: '2317',
+              start_date: '2026-05-11',
+              end_date: '2026-05-19',
+              cache_ok: '1',
+              market: 'otc',
+            },
+          },
+          res
+        )
+
+        expect(res.statusCode).toBe(200)
+        expect(res.payload?.source).toBe('tpex-stock-day')
+        expect(res.payload?.data).toEqual([{ date: '2026-05-19', code: '2317', close: 1080 }])
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
 })

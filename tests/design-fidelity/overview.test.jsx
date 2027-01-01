@@ -372,3 +372,64 @@ describe('Overview · DESIGN-LOCK 契約 5 · 總覽 headline 不做跨組合今
     expect(container.textContent).toContain('台積電法說會')
   })
 })
+
+describe('Overview · DESIGN-LOCK 契約 7 · 各組合報價日不同時說明原因', () => {
+  it('shows — for 總損益 and real data dates next to the summary grid when portfolio quote days differ', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-01-09T15:00:00+08:00'))
+    try {
+      const { container } = render(
+        <OverviewPanel
+          portfolioCount={2}
+          totalValue={100000}
+          totalPnl={null}
+          pnlReason="different-dates"
+          quoteDates={['2026-01-04', '2026-01-05']}
+          portfolios={[
+            {
+              id: 'me',
+              name: '我',
+              holdingCount: 1,
+              totalPnl: 100,
+              retPct: 5,
+              quoteDay: '2026-01-05',
+              quotableCount: 1,
+              quotedCount: 1,
+              holdings: [{ code: '2330', name: '台積電', qty: 1, cost: 100, price: 200 }],
+              notes: {},
+            },
+            {
+              id: '9990',
+              name: '示範乙',
+              holdingCount: 1,
+              totalPnl: 50,
+              retPct: 10,
+              quoteDay: '2026-01-04',
+              quotableCount: 1,
+              quotedCount: 1,
+              holdings: [{ code: '2317', name: '鴻海', qty: 888, cost: 50, price: 100 }],
+              notes: {},
+            },
+          ]}
+          activePortfolioId="me"
+          duplicateHoldings={[]}
+          pendingItems={[]}
+          watchlistCount={0}
+          missingTargetCount={0}
+          onExit={() => {}}
+          onSwitch={() => {}}
+        />
+      )
+      const grid = container.querySelector('[data-testid="overview-summary-metrics-grid"]')
+      expect(grid?.textContent).toContain('總損益')
+      expect(grid?.textContent).toContain('—')
+      const note = container.querySelector('[data-testid="overview-different-dates-note"]')
+      expect(note?.textContent).toBe('各組合的報價不是同一天（1/4、1/5），先不合計')
+      expect(note?.textContent).not.toContain('1/9')
+      expect(note?.textContent).not.toContain('2317')
+      expect(note?.textContent).not.toContain('888')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

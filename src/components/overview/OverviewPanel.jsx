@@ -3,6 +3,11 @@ import { displayPortfolioName } from '../../lib/portfolioDisplay.js'
 import { formatPortfolioReturnPct, isUnpricedAggregate } from '../../lib/holdingDisplayMetrics.js'
 import { formatLeftOutNote } from '../../lib/dayValuation.js'
 import {
+  aggregateOverviewTotals,
+  formatDifferentQuoteDatesReason,
+} from '../../lib/portfolioHeadlineEnvelope.js'
+import { normalizeTradingDayKey } from '../../lib/datetime.js'
+import {
   parseFormattedNumber,
   roundForSignedDisplay,
   toNullableNumber,
@@ -98,10 +103,21 @@ function formatTotalValue(value) {
 function sumQuoteCoverage(portfolios) {
   const rows = portfolios.filter((portfolio) => Number.isFinite(portfolio?.quotableCount))
   if (rows.length === 0) return null
+  const uniqueDays = [
+    ...new Set(
+      rows
+        .filter((portfolio) => (portfolio.quotedCount || 0) > 0 || portfolio.fallbackQuoteDay)
+        .map((portfolio) => normalizeTradingDayKey(portfolio.quoteDay))
+        .filter(Boolean)
+    ),
+  ]
   return {
     coveredCount: rows.reduce((sum, portfolio) => sum + (portfolio.quotedCount || 0), 0),
     expectedCount: rows.reduce((sum, portfolio) => sum + portfolio.quotableCount, 0),
-    day: rows.find((portfolio) => portfolio.quoteDay)?.quoteDay || null,
+    day:
+      uniqueDays.length > 1
+        ? null
+        : uniqueDays[0] || rows.find((portfolio) => portfolio.quoteDay)?.quoteDay || null,
   }
 }
 
@@ -147,6 +163,8 @@ export function OverviewHeader({
   portfolioCount,
   totalValue,
   totalPnl,
+  pnlReason = null,
+  quoteDates = [],
   // SWEEP-41: true when no portfolio has any priced value — overview total P&L is unknown, not 0.
   allUnpriced = false,
   missingCostCount = 0,
@@ -387,10 +405,29 @@ export function OverviewHeader({
           }),
           h(MetricCard, {
             label: '總損益',
-            value: allUnpriced || totalPnl == null ? '—' : formatSignedWholeNumber(totalPnl),
-            tone: allUnpriced || totalPnl == null ? 'muted' : totalPnl >= 0 ? 'up' : 'down',
+            value:
+              allUnpriced || totalPnl == null || pnlReason === 'different-dates'
+                ? '—'
+                : formatSignedWholeNumber(totalPnl),
+            tone:
+              allUnpriced || totalPnl == null || pnlReason === 'different-dates'
+                ? 'muted'
+                : totalPnl >= 0
+                  ? 'up'
+                  : 'down',
           })
         ),
+        pnlReason === 'different-dates'
+          ? h(
+              'div',
+              {
+                'data-testid': 'overview-different-dates-note',
+                className: 'text-xs',
+                style: { color: C.textMute, marginTop: 4 },
+              },
+              formatDifferentQuoteDatesReason(quoteDates)
+            )
+          : null,
         missingCostCount > 0
           ? h(
               'div',
@@ -788,6 +825,8 @@ export function OverviewPanel({
   portfolioCount,
   totalValue,
   totalPnl,
+  pnlReason = null,
+  quoteDates = [],
   portfolios,
   tradeLog = [],
   activePortfolioId,
@@ -855,13 +894,35 @@ export function OverviewPanel({
     (sum, portfolio) => sum + (portfolio?.invalidQtyCount || 0),
     0
   )
+  const derivedTotals = aggregateOverviewTotals(
+    portfolioList.map((portfolio) => {
+      const isEmpty = Array.isArray(portfolio?.holdings)
+        ? portfolio.holdings.length === 0
+        : (portfolio?.holdingCount ?? 0) === 0
+      const hasFallbackDay = Boolean(portfolio?.fallbackQuoteDay)
+      const isUnquoted = !isEmpty && portfolio?.totalPnl == null && !hasFallbackDay
+      return {
+        quoteDay: portfolio?.quoteDay ?? null,
+        money: portfolio?.totalPnl ?? null,
+        isEmpty,
+        isUnquoted,
+        moneyComplete: portfolio?.totalPnl != null,
+      }
+    })
+  )
+  const effectivePnlReason = pnlReason ?? (derivedTotals.differentDates ? 'different-dates' : null)
+  const effectiveQuoteDates =
+    Array.isArray(quoteDates) && quoteDates.length > 0 ? quoteDates : derivedTotals.quoteDates
+  const effectiveTotalPnl = effectivePnlReason === 'different-dates' ? null : totalPnl
   return h(
     'div',
     null,
     h(OverviewHeader, {
       portfolioCount,
       totalValue,
-      totalPnl,
+      totalPnl: effectiveTotalPnl,
+      pnlReason: effectivePnlReason,
+      quoteDates: effectiveQuoteDates,
       allUnpriced: overviewAllUnpriced,
       missingCostCount: totalMissingCostCount,
       invalidQtyCount: totalInvalidQtyCount,

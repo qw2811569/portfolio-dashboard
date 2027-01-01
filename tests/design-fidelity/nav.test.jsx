@@ -464,9 +464,17 @@ describe('Nav · 契約 4 · 品牌列印同源收盤損益', () => {
       expect(screen.queryByTestId('header-portfolio-pnl-money')).toBeNull()
       rerender(show(certified(), { portfolioSwitching: true }))
       expect(screen.getByTestId('header-portfolio-pnl-state')).toHaveTextContent('正在讀取組合資料')
-      for (const [state, text] of [
-        ['different-dates', '各組合資料日期不一，無法合計'],
-        ['incomplete', '有組合資料不完整，無法合計'],
+      for (const [state, text, extra] of [
+        ['different-dates', '各組合的報價不是同一天，先不合計', {}],
+        [
+          'different-dates',
+          '各組合的報價不是同一天（1/4、1/5），先不合計',
+          {
+            quoteDates: ['2026-01-05', '2026-01-04'],
+            moneyCoverage: { complete: false, reason: 'different-dates' },
+          },
+        ],
+        ['incomplete', '有組合資料不完整，無法合計', {}],
       ]) {
         rerender(
           show(
@@ -476,12 +484,40 @@ describe('Nav · 契約 4 · 品牌列印同源收盤損益', () => {
               priceComplete: false,
               money: null,
               percent: null,
+              ...extra,
             }),
             { viewMode: 'overview' }
           )
         )
         expect(screen.getByTestId('header-portfolio-pnl-state')).toHaveTextContent(text)
         expect(screen.getByTestId('header-portfolio-pnl')).toHaveTextContent('多組合合計')
+      }
+      // Fake clock on 2026-01-09: real data dates (1/4, 1/5) must be shown, never today (1/9),
+      // and aggregate-only compliance mode must never leak codes or share counts.
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2026-01-09T15:00:00+08:00'))
+      try {
+        rerender(
+          show(
+            certified({
+              scope: 'overview',
+              state: 'different-dates',
+              priceComplete: false,
+              money: null,
+              percent: null,
+              quoteDates: ['2026-01-04', '2026-01-05'],
+              moneyCoverage: { complete: false, reason: 'different-dates' },
+            }),
+            { viewMode: 'overview', complianceViewMode: 'insider-compressed' }
+          )
+        )
+        const stateText = screen.getByTestId('header-portfolio-pnl-state').textContent || ''
+        expect(stateText).toBe('各組合的報價不是同一天（1/4、1/5），先不合計')
+        expect(stateText).not.toContain('1/9')
+        expect(stateText).not.toMatch(/\b\d{4}\b/)
+        expect(stateText).not.toContain('股')
+      } finally {
+        vi.useRealTimers()
       }
     }
   )

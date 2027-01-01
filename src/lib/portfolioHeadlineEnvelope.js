@@ -6,6 +6,7 @@ import {
   isMissingPriceLike,
 } from './holdingDisplayMetrics.js'
 import { readDayValuation } from './dayValuation.js'
+import { formatAsOfMonthDay } from './asOfPresentation.js'
 import {
   getSessionCloseTimestampMs,
   normalizeTradingDayKey,
@@ -378,6 +379,30 @@ export function aggregateOverviewTotals(items = [], { complete = true } = {}) {
     moneyReason,
     percentReason,
   }
+}
+
+/**
+ * User-facing explanation when overview portfolios do not share a single quote date.
+ * Uses only real data dates (`M/D`, sorted and deduplicated), never `new Date()`,
+ * and never exposes any holding code or share quantity.
+ *
+ * @param {unknown} quoteDates
+ * @returns {string}
+ */
+export function formatDifferentQuoteDatesReason(quoteDates = []) {
+  const days = [
+    ...new Set(
+      (Array.isArray(quoteDates) ? quoteDates : [])
+        .map((day) => normalizeTradingDayKey(day))
+        .filter(Boolean)
+    ),
+  ]
+    .sort()
+    .map((day) => formatAsOfMonthDay(day))
+    .filter(Boolean)
+  return days.length >= 2
+    ? `各組合的報價不是同一天（${days.join('、')}），先不合計`
+    : '各組合的報價不是同一天，先不合計'
 }
 
 export function buildPortfolioHeadlineDisplay({

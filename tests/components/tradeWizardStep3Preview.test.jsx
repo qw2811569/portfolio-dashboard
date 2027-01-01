@@ -217,7 +217,7 @@ describe('TradeWizardStep3Preview · ROOT-A per-card 市值 honesty', () => {
       expect(note).toHaveTextContent('有 2 筆買進沒填手續費，均價沒算進去')
     })
 
-    it('hides warning when missingBuyFeeCount is 0', () => {
+    it('對照：missingBuyFeeCount 為 0 時仍不顯示提醒（不變）', () => {
       render(
         <TradeWizardStep3Preview
           preview={{

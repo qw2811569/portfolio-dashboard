@@ -579,7 +579,7 @@ describe('components/LogPanel', () => {
       ['0', 0],
       ['1353', 1353],
       ['"1,353"', '1,353'],
-    ])('hides note for BUY when fee is filled (%s)', (_label, fee) => {
+    ])('對照：買進已填手續費（%s）時仍不顯示未填提醒（不變）', (_label, fee) => {
       render(
         <LogPanel
           tradeLog={[
@@ -591,7 +591,7 @@ describe('components/LogPanel', () => {
       expect(screen.queryByTestId('trade-log-buy-missing-fee-note')).not.toBeInTheDocument()
     })
 
-    it('hides note for SELL, undone BUY, and patchId backfill BUY', () => {
+    it('對照：賣出、已復原與 patchId 補登買進仍不顯示未填提醒（不變）', () => {
       render(
         <LogPanel
           tradeLog={[buildTradeLogEntry({ id: 'sell-miss', action: 'SELL', qty: 100, price: 950 })]}

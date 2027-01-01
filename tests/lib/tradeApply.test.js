@@ -1616,7 +1616,7 @@ describe('PD-63: A-1 audit timeout, A-2 same-day ordering, A-3 warrant precision
       expect(preview.trades[1].realized).toBeCloseTo((960 - expectedCost) * 500, 2)
     })
 
-    it('preserves preview.after and persisted tradeLog entries with no extra stored fields', () => {
+    it('preserves preview.after and persisted tradeLog entries with no extra stored fields (origin/main oracle)', () => {
       const trades = [
         {
           code: '2330',
@@ -1628,16 +1628,6 @@ describe('PD-63: A-1 audit timeout, A-2 same-day ordering, A-3 warrant precision
           time: '09:10',
         },
         {
-          code: '2317',
-          name: '鴻海',
-          action: '買進',
-          qty: 100,
-          price: 180,
-          fee: 0,
-          date: '2026/05/07',
-          time: '09:15',
-        },
-        {
           code: '2454',
           name: '聯發科',
           action: '買進',
@@ -1645,71 +1635,104 @@ describe('PD-63: A-1 audit timeout, A-2 same-day ordering, A-3 warrant precision
           price: 1200,
           fee: 1353,
           date: '2026/05/07',
+          time: '09:15',
+        },
+        {
+          code: '2330',
+          name: '台積電',
+          action: '賣出',
+          qty: 50,
+          price: 970,
+          date: '2026/05/07',
           time: '09:20',
         },
       ]
       const preview = previewTradeApply({ holdings: [], trades })
+      // Hardcoded oracle captured from `origin/main:src/lib/tradeApply.js` + `buildTradeLogEntries`.
       expect(preview.after).toEqual([
         {
-          alert: '',
-          alertUpdatedAt: null,
           code: '2330',
           name: '台積電',
-          qty: 100,
-          price: 950,
+          qty: 50,
+          price: 970,
           cost: 950,
-          expire: null,
-          integrityIssue: null,
-          targetPrice: null,
           type: '股票',
-          value: 95000,
-          pnl: 0,
-          pct: 0,
-        },
-        {
           alert: '',
           alertUpdatedAt: null,
-          code: '2317',
-          name: '鴻海',
-          qty: 100,
-          price: 180,
-          cost: 180,
           expire: null,
-          integrityIssue: null,
+          value: 48500,
+          pnl: 1000,
+          pct: 2.11,
           targetPrice: null,
-          type: '股票',
-          value: 18000,
-          pnl: 0,
-          pct: 0,
+          integrityIssue: null,
         },
         {
-          alert: '',
-          alertUpdatedAt: null,
           code: '2454',
           name: '聯發科',
           qty: 100,
           price: 1200,
           cost: 1213.53,
-          expire: null,
-          integrityIssue: null,
-          targetPrice: null,
           type: '股票',
+          alert: '',
+          alertUpdatedAt: null,
+          expire: null,
           value: 120000,
           pnl: -1353,
           pct: -1.11,
+          targetPrice: null,
+          integrityIssue: null,
         },
       ])
-      const entries = buildTradeLogEntries(
-        { trades: preview.trades },
-        { idBase: 1000, loggedAt: '2026-05-07T02:00:00.000Z' }
-      )
-      for (const entry of entries) {
-        expect('missingBuyFee' in entry).toBe(false)
-        expect('missingBuyFeeCount' in entry).toBe(false)
-      }
-      for (const row of preview.after) {
-        expect('missingBuyFee' in row).toBe(false)
-      }
+      const entries = buildTradeLogEntries({
+        parsed: { trades: preview.trades },
+        tradeDate: '2026/05/07',
+        now: new Date('2026-05-07T02:00:00.000Z'),
+      })
+      expect(entries).toHaveLength(3)
+      expect(entries).toEqual([
+        {
+          id: 17781192000000,
+          loggedAt: '2026-05-07T02:00:00.000Z',
+          date: '2026/05/07',
+          time: '09:10',
+          timeSource: 'explicit',
+          action: '買進',
+          code: '2330',
+          name: '台積電',
+          qty: 100,
+          price: 950,
+          qa: [],
+        },
+        {
+          id: 17781192000001,
+          loggedAt: '2026-05-07T02:00:00.000Z',
+          date: '2026/05/07',
+          time: '09:15',
+          timeSource: 'explicit',
+          action: '買進',
+          code: '2454',
+          name: '聯發科',
+          qty: 100,
+          price: 1200,
+          qa: [],
+          fee: 1353,
+        },
+        {
+          id: 17781192000002,
+          loggedAt: '2026-05-07T02:00:00.000Z',
+          date: '2026/05/07',
+          time: '09:20',
+          timeSource: 'explicit',
+          action: '賣出',
+          code: '2330',
+          name: '台積電',
+          qty: 50,
+          price: 970,
+          qa: [],
+          realized: 1000,
+          realizedCost: 950,
+        },
+      ])
     })
   })
 })

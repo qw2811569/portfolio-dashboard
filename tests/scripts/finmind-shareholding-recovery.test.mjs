@@ -442,13 +442,15 @@ it('keeps complete listed cron reads official-only', async () => {
   expect(calls.finmind).toEqual([])
 })
 
-async function cronOn(day, runNow, stockCode = code) {
+async function cronOn(day, runNow, { stockCode = code, seedTracked = true } = {}) {
   vi.setSystemTime(runNow)
-  const { buildTrackedStocksSnapshot, writeTrackedStocksSnapshot } =
-    await import('../../api/_lib/tracked-stocks.js')
-  const stocks = [{ code: stockCode, name: '測試', type: '股票' }]
-  const snapshot = buildTrackedStocksSnapshot({ portfolioId: 'me', stocks, now: runNow })
-  await writeTrackedStocksSnapshot('me', snapshot)
+  if (seedTracked) {
+    const { buildTrackedStocksSnapshot, writeTrackedStocksSnapshot } =
+      await import('../../api/_lib/tracked-stocks.js')
+    const stocks = [{ code: stockCode, name: '測試', type: '股票' }]
+    const snapshot = buildTrackedStocksSnapshot({ portfolioId: 'me', stocks, now: runNow })
+    await writeTrackedStocksSnapshot('me', snapshot)
+  }
   const warmer = await import('../../api/cron/warm-finmind-dataset.js')
   const run = vi.spyOn(warmer, 'runWarmer')
   run.mockClear()
@@ -508,7 +510,8 @@ it('handles 2027-02-03 through 2027-02-11 without degrading on missing settlemen
   })
   const { exit, receipt, result } = await cronOn(
     '2027-02-11',
-    new Date('2027-02-11T22:00:00+08:00')
+    new Date('2027-02-11T22:00:00+08:00'),
+    { seedTracked: false }
   )
   expect(exit).toBe(0)
   expect(result).toMatchObject({ warmed: 1, degraded: false, incomplete: [] })

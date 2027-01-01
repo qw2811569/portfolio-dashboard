@@ -116,19 +116,15 @@ export function booleanSortKey(value) {
 }
 
 /**
- * Round a finite numeric value to `digits` decimal places using half-toward-+Infinity
- * (matching `Math.round` and persisted `roundReturnPct`).
+ * Round a finite numeric value to `digits` decimal places.
  *
  * When `digits === 0` (whole-NTD P&L/value), prices have at most 2dp and average costs have at most
  * 4dp, so any true amount not landing on an exact half-yuan is at least `1e-4` away from `floor + 0.5`;
  * anything within `1e-6` of `floor + 0.5` is IEEE-754 noise (e.g. `7.4999999999999964 → 7.5 → 8`)
- * and snaps to `floor + 1`.
+ * and snaps to `floor + 1` (preserving JS `Math.round` half-toward-+Infinity direction).
  *
- * When `digits > 0` (e.g. 1dp/2dp return % or realized P&L), the minimum spacing from a half-unit
- * for a ratio is `1 / (2 * costUnits)`: even at NT$10,000 cost with 3 decimal places (`1e7` units),
- * that spacing is `5e-8`, far above `1e-9`. Anything within `1e-9` of `floor + 0.5` is IEEE-754
- * division noise (e.g. `0.7499999999999929% → 0.75% → 0.8%`) and snaps to `floor + 1`.
- * Never uses `toPrecision` so large NTD amounts never lose precision.
+ * When `digits !== 0` (return % / realized P&L / average cost), division removes any minimum spacing
+ * from half-units, so keep the exact legacy `Math.round(x * factor) / factor` behavior.
  * Normalizes `-0` to `0`. Use ONLY at final output boundaries, never during intermediate summation.
  *
  * @param {unknown} value
@@ -140,29 +136,37 @@ export function roundDecimal(value, digits = 0) {
   if (number == null) return null
   const factor = 10 ** digits
   const scaled = number * factor
-  // 整數元最小間距為 1e-4（離半元 1e-6 以內只會是浮點誤差）；
-  // 百分比一格的最小間距是 1 / (2 * 成本的最小單位數)，成本一萬元三位小數時約 5e-8，
-  // 遠大於 1e-9，因此離半格 1e-9 以內只會是浮點誤差，直接視為剛好半格向上進位。
-  const floor = Math.floor(scaled)
-  const tolerance = digits === 0 ? 1e-6 : 1e-9
-  const roundedInt = Math.abs(scaled - (floor + 0.5)) < tolerance ? floor + 1 : Math.round(scaled)
-  const rounded = digits === 0 ? roundedInt : roundedInt / factor
+  // 整數元的最小間距是萬分之一，離半元百萬分之一以內只會是浮點誤差；
+  // 百分比和均價是除出來的，沒有最小間距，分不出來，照舊用 Math.round(x * f) / f。
+  let rounded
+  if (digits === 0) {
+    const floor = Math.floor(scaled)
+    rounded = Math.abs(scaled - (floor + 0.5)) < 1e-6 ? floor + 1 : Math.round(scaled)
+  } else {
+    rounded = Math.round(scaled) / factor
+  }
   return rounded === 0 ? 0 : rounded
 }
 
 /**
  * SCAN-R4 signed-zero root cause: signed percent/money formatters that pick the +/− sign from the RAW
  * value BEFORE rounding to display precision render a misleading "-0.0%" / "−0.0% 低於成本" / "-$0" for a
- * fractionally-negative input that rounds to zero (e.g. -0.02 at 1dp). Delegates directly to
- * `roundDecimal` so every display surface (tables, glance rows, summaries, HTML, PDF) shares the
- * exact same half-toward-+Infinity rounding and `-0 → 0` normalization as persisted metrics.
+ * fractionally-negative input that rounds to zero (e.g. -0.02 at 1dp). Round HERE first and collapse the
+ * result of -0 (or any sub-precision magnitude that rounds to zero) to a clean +0, so the caller derives
+ * its sign from this value and a rounds-to-zero input reads as the non-negative "0.0". Returns null for
+ * non-numeric input (caller decides the placeholder). Mirrors the existing guard at DashboardPanel §recap
+ * (`Number(item.pct.toFixed(2)) !== 0`).
  *
  * @param {unknown} value
  * @param {number} [digits=1]
  * @returns {number | null}
  */
 export function roundForSignedDisplay(value, digits = 1) {
-  return roundDecimal(value, digits)
+  const number = toNullableNumber(value)
+  if (number == null) return null
+  const rounded = Number(number.toFixed(digits))
+  // `-0 === 0` is true, so this returns a positive zero and normalizes the sign for the -0 case.
+  return rounded === 0 ? 0 : rounded
 }
 
 /**

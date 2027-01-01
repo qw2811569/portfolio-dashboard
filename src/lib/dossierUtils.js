@@ -1,10 +1,16 @@
 // @ts-check
+import { roundReturnPctForDisplay } from './holdingMath.js'
 import { readTargetEligibility } from './targetEligibility.js'
 import { pickActiveThesisForStock } from './portfolioListsMerge.js'
 import { summarizeQualifiedTargetsForPrompt } from './targetConsensus.js'
 
 import { DEFAULT_FUNDAMENTAL_DRAFT } from '../constants.js'
-import { parseFormattedNumber, roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
+import {
+  parseFormattedNumber,
+  roundDecimal,
+  roundForSignedDisplay,
+  toNullableNumber,
+} from './numericUtils.js'
 import { formatFinancialMagnitude } from './financialMagnitude.js'
 import { computeFreshnessGrade } from './dateUtils.js'
 import { isSkippedTargetPriceInstrumentType } from './instrumentTypes.js'
@@ -58,8 +64,8 @@ function formatHoldingPnlForPrompt(position, separator = ' ') {
   if (hasMissingHoldingCost(position)) {
     return '資料缺失 (缺少成本資料·損益與報酬率無法計算)'
   }
-  return `${position?.pnl}${separator}(${formatPct(
-    position?.pct,
+  return `${roundDecimal(position?.pnl, 0) ?? '無資料'}${separator}(${formatPct(
+    roundReturnPctForDisplay(position?.pct, 2),
     2,
     isZeroCostHolding(position) ? '成本基準為零·報酬率無法計算' : '無損益比例資料'
   )})`

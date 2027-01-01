@@ -1,4 +1,5 @@
 // @ts-check
+import { roundReturnPctForDisplay } from '../src/lib/holdingMath.js'
 import { withPrimaryAccountOwnerAuth } from './_lib/primary-account-auth.js'
 // Vercel Serverless Function — 週報素材 API
 // 回傳 HTML 頁面，讓 Claude.ai 的 web fetch 能正確解析
@@ -29,12 +30,7 @@ import { valueHoldingsFromCloseSnapshot } from '../src/lib/closeSnapshotValuatio
 import { isClosedEvent, summarizeClosedEventHitRate } from '../src/lib/eventUtils.js'
 import { isSkippedClosePriceInstrument } from '../src/lib/instrumentTypes.js'
 import { resolveLastTradingDayKey } from '../src/lib/market.js'
-import {
-  parseFormattedNumber,
-  roundDecimal,
-  roundForSignedDisplay,
-  toNullableNumber,
-} from '../src/lib/numericUtils.js'
+import { parseFormattedNumber, roundDecimal, toNullableNumber } from '../src/lib/numericUtils.js'
 import { readReportTodayPnl } from '../src/lib/dailyPnlAggregate.js'
 import { FIXED_NO_AI_COPY, isFixedFormatDailyReport } from '../src/lib/fixedClosingReport.js'
 import { renderFixedMarketNotePlainText } from '../src/lib/fixedMarketNote.js'
@@ -415,11 +411,11 @@ async function handler(req, res) {
         })
       const signed = (v, suffix = '') =>
         formatHoldingDisplayValue(v, (n) => {
-          const rounded = suffix === '%' ? roundForSignedDisplay(n, 2) : roundDecimal(n, 0)
+          const rounded = suffix === '%' ? roundReturnPctForDisplay(n, 2) : roundDecimal(n, 0)
           if (rounded == null) return '—'
           return `${rounded >= 0 ? '+' : ''}${rounded}${suffix}`
         })
-      const roundedAggRet = roundForSignedDisplay(agg.retPct, 2)
+      const roundedAggRet = roundReturnPctForDisplay(agg.retPct, 2)
       const retText =
         roundedAggRet == null ? '—' : `${roundedAggRet >= 0 ? '+' : ''}${roundedAggRet.toFixed(2)}%`
       const noClose = priced.excluded.filter((item) => item.reason === 'no-close')

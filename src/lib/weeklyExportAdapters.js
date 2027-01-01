@@ -1,4 +1,5 @@
 // @ts-check
+import { roundReturnPctForDisplay } from './holdingMath.js'
 import { buildWeeklyReportTemplate } from './promptTemplateCatalog.js'
 import {
   buildWeeklyPdfData,
@@ -33,8 +34,9 @@ const money = (value) => {
 }
 const missing = '無法計算'
 const formatPct2 = (value) => {
-  const rounded = roundDecimal(value, 2)
-  return rounded == null ? missing : `${rounded.toFixed(2)}%`
+  if (value == null) return missing
+  const rounded = roundReturnPctForDisplay(value, 2)
+  return rounded == null ? '—' : `${rounded.toFixed(2)}%`
 }
 
 function provenance(model) {

@@ -1,4 +1,5 @@
 // @ts-check
+import { sanitizeFinancialStatementRow } from './finmindPeriodUtils.js'
 import { toNullableNumber } from './numericUtils.js'
 import { normalizeTradingDayKey } from './datetime.js'
 import { FINMIND_DATASET_REGISTRY } from './dataAdapters/finmindDatasetRegistry.js'
@@ -65,7 +66,11 @@ export function finmindFailureReason(state) {
 export function readFinmindHistory(dataset, rows, code) {
   const fields = Object.hasOwn(VALUE_FIELDS, dataset) ? VALUE_FIELDS[dataset] : null
   if (!fields || !Array.isArray(rows) || rows.length === 0) return null
-  const legalRows = Array.from(rows).filter((row) => {
+  const normalizedRows =
+    dataset === 'financials'
+      ? Array.from(rows, (row) => sanitizeFinancialStatementRow(row))
+      : Array.from(rows)
+  const legalRows = normalizedRows.filter((row) => {
     if (!row || typeof row !== 'object' || Array.isArray(row)) return false
     if (row.complete === false || row.isComplete === false) return false
     if (row.stock_id != null && String(row.stock_id) !== String(code)) return false
@@ -77,10 +82,12 @@ export function readFinmindHistory(dataset, rows, code) {
       : values.some((v) => v != null)
   })
   if (legalRows.length === 0) return null
-  const complete = legalRows.length === rows.length
-  const selectedRows = complete ? rows : legalRows
+  const complete = legalRows.length === normalizedRows.length
+  const sanitizedChanged =
+    dataset === 'financials' && normalizedRows.some((row, index) => row !== rows[index])
+  const selectedRows = complete && !sanitizedChanged ? rows : legalRows
   const provenanceDescriptor = Object.getOwnPropertyDescriptor(rows, 'provenance')
-  if (!complete && provenanceDescriptor)
+  if (selectedRows !== rows && provenanceDescriptor)
     Object.defineProperty(selectedRows, 'provenance', provenanceDescriptor)
   const dates = selectedRows.map((row) => normalizeTradingDayKey(row.date))
   const sourceDate = dates.every(Boolean) ? [...dates].sort().at(-1) : null

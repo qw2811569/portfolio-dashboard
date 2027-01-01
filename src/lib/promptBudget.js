@@ -1,4 +1,4 @@
-import { parseFormattedNumber } from './numericUtils.js'
+import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
 
 /**
  * Resolve a holding's prompt-priority sort weight using the canonical fallback chain:
@@ -103,8 +103,8 @@ function selectBudgetedEntries({
   entryJoiner,
   buildNote,
 }) {
-  const budget = Number(maxChars)
-  if (Number.isFinite(budget) && budget > 0) {
+  const budget = toNullableNumber(maxChars)
+  if (budget != null && budget > 0) {
     // When outer caller omitted entries, check whether all inner entries still fit intact
     // with the outer omission note before cutting down to maxEntries.
     if (outerOmitted > 0) {

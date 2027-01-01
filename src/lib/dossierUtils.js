@@ -494,6 +494,7 @@ export function buildDailyHoldingDossierContext(
 
   const invalidQty = isInvalidQtyLike(position)
   const parsedPositionQty = invalidQty ? null : parseFormattedNumber(position?.qty)
+  const hasUsablePrice = parseFormattedNumber(position?.price) > 0
   const qtyText = invalidQty
     ? '股數讀不到'
     : parsedPositionQty != null
@@ -501,7 +502,6 @@ export function buildDailyHoldingDossierContext(
       : '0'
 
   if (compact) {
-    const hasUsablePrice = parseFormattedNumber(position?.price) > 0
     const closeInfo = blind
       ? '收盤:N/A(盲測)'
       : hasUsablePrice
@@ -565,9 +565,14 @@ export function buildDailyHoldingDossierContext(
 
   // ROOT (missing-price boundary): structural guard — no resolvable price → emit one honest
   // note rather than interpolating fabricated 市值/未實現損益 (null rendered as "null" or 0).
+  const invalidQtyPriceInfo = blind
+    ? priceInfo
+    : hasUsablePrice
+      ? priceInfo
+      : '收盤價: 無收盤價（資料缺失）'
   const snapshotBlock = invalidQty
     ? `持股數量: ${qtyText}
-${priceInfo}
+${invalidQtyPriceInfo}
 成本: ${formatHoldingCostForPrompt(position)}
 ${INVALID_QTY_PROMPT_NOTE}`
     : isMissingPriceLike(position)

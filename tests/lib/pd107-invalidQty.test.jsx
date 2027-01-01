@@ -200,8 +200,31 @@ describe('PD-107 Group A · unreadable qty & snapshot cost basis', () => {
         const fullText = buildDailyHoldingDossierContext(dossier, null, { compact: false })
         expect(fullText).toContain('股數讀不到')
         expect(fullText).toContain(INVALID_QTY_PROMPT_NOTE)
+        if (row.price === 0) {
+          expect(fullText).toContain('收盤價: 無收盤價（資料缺失）')
+          expect(fullText).not.toContain('收盤價: 0')
+          expect(compactText).toContain('收盤:無收盤價')
+        }
       }
     )
+
+    it('dossierUtils full mode reports missing close price instead of 收盤價: 0 when qty is unreadable and price is missing', () => {
+      for (const badPrice of [0, '', '—', true, undefined]) {
+        const position = {
+          cost: 8,
+          integrityIssue: 'missing-price',
+          ...(badPrice !== undefined ? { price: badPrice } : {}),
+        }
+        const fullText = buildDailyHoldingDossierContext(
+          { code: '2330', name: '台積電', position },
+          null,
+          { compact: false }
+        )
+        expect(fullText).toContain('持股數量: 股數讀不到')
+        expect(fullText).toContain('收盤價: 無收盤價（資料缺失）')
+        expect(fullText).not.toContain('收盤價: 0')
+      }
+    })
 
     it.each(INVALID_QTY_CASES)(
       'holdingsFilters returns null weight and reports excluded concentration count for $label',

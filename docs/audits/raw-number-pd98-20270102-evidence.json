@@ -1,7 +1,7 @@
 {
   "schema": "raw-number-vitest-mutation/v1",
   "note": "這不是檢查程式自己產的 consumer receipt。每一筆：把那一處改回 Number()，只跑 tests 列的測試檔，記下哪幾條變紅。這 47 筆裡，11 筆是這次新退場的（收盤 PDF 的市值、股價、股數、今日損益 9 筆，壓力測試的股價、股數 2 筆），其他都是以前已經退場、這次（第三批）因為引用的檔案有改而重跑一次。另外有幾筆的那段程式早就刪掉了，沒有可以改回去的地方，不在這份裡。red 是空的，代表新舊寫法在那裡看不出差別；理由寫在 dispositions 的 override 和複審文件。",
-  "sourceCommit": "2a76f705e8d11b190a6064b1de26c86b6e94e9ae",
+  "sourceCommit": "7cb69042fa4639d7adf5982482b22910de822dc1",
   "sourceManifest": [],
   "sourceManifestHash": null,
   "consumerManifest": null,
@@ -426,19 +426,19 @@
       "tests": ["tests/lib/dailyReportDiff.test.js", "tests/components/SameDayDiffCard.test.jsx"],
       "ran": 31,
       "red": [
-        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is empty string",
-        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is whitespace string",
-        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is em-dash",
-        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is null",
-        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is undefined",
-        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is boolean false",
         "lib/dailyReportDiff.js pairs the same market day across mixed separators and marketDate-only history",
         "lib/dailyReportDiff.js returns zero-diff metadata when only the stage label changed",
         "lib/dailyReportDiff.js uses the latest same-day staged pair even when the mounted report is still t0",
         "lib/dailyReportDiff.js PD-85 #12 · finmindDataCount diff honesty reports 筆數不明 (not 0) when current finmindDataCount is missing",
         "lib/dailyReportDiff.js PD-85 #12 · finmindDataCount diff honesty reports 筆數不明 (not 0) when current finmindDataCount is null",
         "lib/dailyReportDiff.js PD-85 #12 · finmindDataCount diff honesty reports 筆數不明 (not 0) when current finmindDataCount is empty string",
-        "lib/dailyReportDiff.js PD-85 #12 · finmindDataCount diff honesty reports 筆數不明 (not 0) when current finmindDataCount is em-dash"
+        "lib/dailyReportDiff.js PD-85 #12 · finmindDataCount diff honesty reports 筆數不明 (not 0) when current finmindDataCount is em-dash",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is empty string",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is whitespace string",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is em-dash",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is null",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is undefined",
+        "PD-85 · SameDayDiffCard #16: omits 今日損益 / +0 when current totalTodayPnl is boolean false"
       ]
     },
     {
@@ -518,7 +518,7 @@
         "tests/lib/formattedNumberReads.test.js",
         "tests/lib/dailyPnlAggregate.test.js"
       ],
-      "ran": 234,
+      "ran": 236,
       "red": [
         "formatted-number read guards across public entry points (Fix-10 Part C) dailyPrintPayload.sumHoldingsMarketValue reads comma-formatted holding.value"
       ]
@@ -535,7 +535,7 @@
         "tests/lib/formattedNumberReads.test.js",
         "tests/lib/dailyPnlAggregate.test.js"
       ],
-      "ran": 234,
+      "ran": 236,
       "red": [
         "formatted-number read guards across public entry points (Fix-10 Part C) dailyPrintPayload.sumHoldingsMarketValue reads comma-formatted holding.price"
       ]
@@ -552,7 +552,7 @@
         "tests/lib/formattedNumberReads.test.js",
         "tests/lib/dailyPnlAggregate.test.js"
       ],
-      "ran": 234,
+      "ran": 236,
       "red": [
         "formatted-number read guards across public entry points (Fix-10 Part C) dailyPrintPayload.sumHoldingsMarketValue reads comma-formatted holding.qty",
         "PD-98 Rule 1: holding market value canonicalization handles boundaries: 1 share, 0.4 price, cost 0, missing qty/cost, \"1,080\", warrant across callers"
@@ -570,7 +570,7 @@
         "tests/lib/formattedNumberReads.test.js",
         "tests/lib/dailyPnlAggregate.test.js"
       ],
-      "ran": 234,
+      "ran": 236,
       "red": [
         "formatted-number read guards across public entry points (Fix-10 Part C) dailyPrintPayload.holdingMarketValue reads comma-formatted holding.value via buildIndustryAllocation and normalizeDailyPrintPayload"
       ]
@@ -587,7 +587,7 @@
         "tests/lib/formattedNumberReads.test.js",
         "tests/lib/dailyPnlAggregate.test.js"
       ],
-      "ran": 234,
+      "ran": 236,
       "red": [
         "formatted-number read guards across public entry points (Fix-10 Part C) dailyPrintPayload.holdingMarketValue reads comma-formatted holding.price via buildIndustryAllocation and normalizeDailyPrintPayload"
       ]
@@ -604,7 +604,7 @@
         "tests/lib/formattedNumberReads.test.js",
         "tests/lib/dailyPnlAggregate.test.js"
       ],
-      "ran": 234,
+      "ran": 236,
       "red": [
         "formatted-number read guards across public entry points (Fix-10 Part C) dailyPrintPayload.holdingMarketValue reads comma-formatted holding.qty via buildIndustryAllocation and normalizeDailyPrintPayload"
       ]
@@ -621,7 +621,7 @@
         "tests/lib/formattedNumberReads.test.js",
         "tests/lib/dailyPnlAggregate.test.js"
       ],
-      "ran": 234,
+      "ran": 236,
       "red": [
         "lib/dailyPnlAggregate 對照：summarizeTodayPnlCoverage 遇 missing 仍視為缺報價（不變）",
         "lib/dailyPnlAggregate 對照：summarizeTodayPnlCoverage 遇 null 仍視為缺報價（不變）",
@@ -673,7 +673,7 @@
         "tests/lib/formattedNumberReads.test.js",
         "tests/lib/dailyPnlAggregate.test.js"
       ],
-      "ran": 234,
+      "ran": 236,
       "red": [
         "lib/dailyPnlAggregate Fix-10 Major 2 · formatted todayPnl consistency across every surface reads comma-formatted todayPnl \"1,080\" consistently with plain 1080 across glance, print, AI history, and dossier",
         "PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, legacy missing stats) PD-93 fix-2 · full render pipeline strips legacy fake-zero rows renders zero \"+0\" across KPI, contributors, P8 checks, theme cards, and roll-call for a 20-row legacy fake-zero report"
@@ -691,7 +691,7 @@
         "tests/lib/formattedNumberReads.test.js",
         "tests/lib/dailyPnlAggregate.test.js"
       ],
-      "ran": 234,
+      "ran": 236,
       "red": [
         "lib/dailyPnlAggregate Fix-10 Major 2 · formatted todayPnl consistency across every surface reads comma-formatted todayPnl \"1,080\" consistently with plain 1080 across glance, print, AI history, and dossier",
         "lib/dailyPnlAggregate Fix-10 Major 2 · formatted todayPnl consistency across every surface treats invalid todayPnl (boolean true) as null everywhere, never 0 or 1",
@@ -711,7 +711,7 @@
         "tests/lib/formattedNumberReads.test.js",
         "tests/lib/dailyPnlAggregate.test.js"
       ],
-      "ran": 73,
+      "ran": 75,
       "red": []
     },
     {
@@ -725,7 +725,7 @@
         "tests/lib/formattedNumberReads.test.js",
         "tests/lib/dailyPnlAggregate.test.js"
       ],
-      "ran": 73,
+      "ran": 75,
       "red": [
         "formatted-number read guards across public entry points (Fix-10 Part C) stressTestRuntime.buildStressTestSnapshot reads comma-formatted change.qty"
       ]

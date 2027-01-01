@@ -587,7 +587,7 @@ it('PD-102 T5: writes server cache payload atomically via writeJsonFile without 
       ...actual,
       writeJsonFile: async (...args) => {
         writeJsonCalls.push(args)
-        if (failNextWrite) {
+        if (failNextWrite && args[0] === filename) {
           failNextWrite = false
           injectedFailureConsumed = true
           throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' })
@@ -596,12 +596,12 @@ it('PD-102 T5: writes server cache payload atomically via writeJsonFile without 
       },
     }
   })
+  const filename = path.join(cacheDir, `api-price-2330-${START}-${END}.json`)
   try {
     await reloadHandler()
     const first = await request('price', END)
     expect(first.success).toBe(true)
 
-    const filename = path.join(cacheDir, `api-price-2330-${START}-${END}.json`)
     expect(writeJsonCalls).toEqual(
       expect.arrayContaining([
         [
@@ -618,14 +618,17 @@ it('PD-102 T5: writes server cache payload atomically via writeJsonFile without 
     const validContent = await readFile(filename, 'utf8')
     expect(JSON.parse(validContent).payload.code).toBe('2330')
 
-    // Expire the server cache TTL (8 days > stale window) so the second request really
-    // re-fetches from upstream and invokes writeJsonFile on the same file, then fails mid-write.
+    // Expire the server cache TTL (8 days > stale window) and re-sign the auth cookie
+    // for the new clock so the second request clears auth, re-fetches from upstream,
+    // reaches writeJsonFile for the same cache file, and fails mid-write.
     failNextWrite = true
     vi.setSystemTime(new Date(Date.parse(NOW) + 8 * 24 * 60 * 60 * 1000))
+    cookie = `pf_auth_claim=${encodeURIComponent(signAuthClaim({ userId: 'retail-900', role: 'user' }))}`
     await rm(path.join(cacheDir, 'day'), { recursive: true })
     const callsBefore = calls.length
     await reloadHandler()
     const second = await request('price', END)
+    expect(second.success).toBe(true)
     expect(second.cacheHit).not.toBe(true)
     expect(calls.length).toBeGreaterThan(callsBefore)
     expect(injectedFailureConsumed).toBe(true)

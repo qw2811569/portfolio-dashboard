@@ -669,7 +669,7 @@
     "file": "src/lib/holdingMath.js",
     "expression": "parseFormattedNumber(qty) ?? 0",
     "count": 3,
-    "reason": "畫面已經會講：〔src/components/holdings/HoldingsTable.jsx｜return raw == null || String(raw).trim() === '' ? '股數讀不到' : `股數讀不到（${raw}）`〕 L43/L85/L111（原 L34 calculateHoldingCostBasis 已改為回傳 null）：所有呼叫入口均已先守 isInvalidQtyLike 攔截無法判讀股數並回 null，異常股數顯示「股數讀不到」與「—」；L88 亦守 normalizedQty > 0 && cost == null 回 null，且 costBasis <= 0 時對 qty > 0 回 null（僅空倉回 0）。"
+    "reason": "畫面已經會講：〔src/components/holdings/HoldingsTable.jsx｜return raw == null || String(raw).trim() === '' ? '股數讀不到' : `股數讀不到（${raw}）`〕 L49/L91/L117（原 L34 calculateHoldingCostBasis 已改為回傳 null）：所有呼叫入口均已先守 isInvalidQtyLike 攔截無法判讀股數並回 null，異常股數顯示「股數讀不到」與「—」；L94 亦守 normalizedQty > 0 && cost == null 回 null，且 costBasis <= 0 時對 qty > 0 回 null（僅空倉回 0）。"
   },
   {
     "file": "src/lib/holdingMath.js",
@@ -687,7 +687,7 @@
     "file": "src/lib/holdings.js",
     "expression": "fee = 0",
     "count": 1,
-    "reason": "真的就是 0：calculateBuyWeightedAverageCost（holdings.js:352）的預設參數；全倉 3 處正式呼叫點（holdings.js:405,421、tradeApply.js:585）皆明傳已正規化的非負數字 fee，不會觸發此預設值（買進未填手續費補 0 的實際來源另列於 holdings.js:387 與 tradeApply.js:573 會印錯）。"
+    "reason": "真的就是 0：calculateBuyWeightedAverageCost（holdings.js:355）的預設參數；全倉 3 處正式呼叫點（holdings.js:408,424、tradeApply.js:600）皆明傳已正規化的非負數字 fee，不會觸發此預設值（買進未填手續費補 0 的實際來源另列於 holdings.js:390 與 tradeApply.js:588，已由確認頁 TradeWizardStep3Preview.jsx 明講）。"
   },
   {
     "file": "src/lib/holdings.js",
@@ -699,7 +699,7 @@
     "file": "src/lib/holdings.js",
     "expression": "parseFormattedNumber(fee) ?? 0",
     "count": 1,
-    "reason": "真的就是 0：calculateBuyWeightedAverageCost（holdings.js:363）防禦性解析 fee；全倉 3 處正式呼叫點（holdings.js:405,421、tradeApply.js:585）皆已傳入有限非負數字，?? 0 在正式路徑不可達（買進缺手續費補 0 的實際來源另列於 holdings.js:387 與 tradeApply.js:573 會印錯）。"
+    "reason": "真的就是 0：calculateBuyWeightedAverageCost（holdings.js:366）防禦性解析 fee；全倉 3 處正式呼叫點（holdings.js:408,424、tradeApply.js:600）皆已傳入有限非負數字，?? 0 在正式路徑不可達（買進缺手續費補 0 的實際來源另列於 holdings.js:390 與 tradeApply.js:588，已由確認頁 TradeWizardStep3Preview.jsx 明講）。"
   },
   {
     "file": "src/lib/holdings.js",
@@ -717,7 +717,7 @@
     "file": "src/lib/holdings.js",
     "expression": "parseFormattedNumber(tax) ?? 0",
     "count": 1,
-    "reason": "真的就是 0：calculateBuyWeightedAverageCost（holdings.js:364）防禦性解析 tax；全倉 3 處正式呼叫點（holdings.js:405,421、tradeApply.js:585）皆已傳入有限非負數字，?? 0 在正式路徑不可達（買進缺交易稅補 0 的實際來源另列於 holdings.js:388 與 tradeApply.js:574 會印錯）。"
+    "reason": "真的就是 0：calculateBuyWeightedAverageCost（holdings.js:367）防禦性解析 tax；全倉 3 處正式呼叫點（holdings.js:408,424、tradeApply.js:600）皆已傳入有限非負數字，?? 0 在正式路徑不可達（買進缺交易稅補 0 的實際來源另列於 holdings.js:391 與 tradeApply.js:589，已由確認頁 TradeWizardStep3Preview.jsx 明講）。"
   },
   {
     "file": "src/lib/holdings.js",
@@ -753,7 +753,7 @@
     "file": "src/lib/holdings.js",
     "expression": "tax = 0",
     "count": 1,
-    "reason": "真的就是 0：calculateBuyWeightedAverageCost（holdings.js:353）的預設參數；全倉 3 處正式呼叫點（holdings.js:405,421、tradeApply.js:585）皆明傳已正規化的非負數字 tax，不會觸發此預設值（買進未填交易稅補 0 的實際來源另列於 holdings.js:388 與 tradeApply.js:574 會印錯）。"
+    "reason": "真的就是 0：calculateBuyWeightedAverageCost（holdings.js:356）的預設參數；全倉 3 處正式呼叫點（holdings.js:408,424、tradeApply.js:600）皆明傳已正規化的非負數字 tax，不會觸發此預設值（買進未填交易稅補 0 的實際來源另列於 holdings.js:391 與 tradeApply.js:589，已由確認頁 TradeWizardStep3Preview.jsx 明講）。"
   },
   {
     "file": "src/lib/holdings.js",

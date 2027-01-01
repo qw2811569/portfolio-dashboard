@@ -514,6 +514,23 @@ describe('PD-104 U1: collect-target-prices via run-cron.mjs', () => {
           headers: { 'content-type': 'application/json' },
         }),
     ],
+    [
+      'HTTP 200 inner malformed field ({numEst:4, feMedian:{value:100}})',
+      () =>
+        new Response(
+          JSON.stringify({ statusCode: 200, data: { numEst: 4, feMedian: { value: 100 } } }),
+          {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }
+        ),
+    ],
+    [
+      // R2 rule change (not a relaxation): when all 3 RSS queries fail, even a legitimate Cnyes 404
+      // cannot corroborate an empty snapshot, so it fails closed and keeps prior snapshots intact.
+      'legitimate HTTP 404 (no_target_data) with all 3 RSS down',
+      () => new Response('', { status: 404 }),
+    ],
   ])(
     '7) Major 1: 3/3 RSS down + Cnyes %s -> exit 3, old files untouched, then recover matches clean run',
     async (_label, makeCnyesResp) => {
@@ -638,6 +655,7 @@ describe('PD-104 U1: collect-target-prices via run-cron.mjs', () => {
   it.each([
     ['unparseable prose', '抱歉目前無法查詢'],
     ['missing reports key', '{"status":"ok"}'],
+    ['inner malformed row ({"reports":[null]})', '{"reports":[null]}'],
   ])(
     '8) Major 1: 3/3 RSS down + Cnyes 503 + Gemini %s -> exit 3, old files untouched',
     async (_label, geminiText) => {
@@ -666,9 +684,14 @@ describe('PD-104 U1: collect-target-prices via run-cron.mjs', () => {
     }
   )
 
-  it('8b) Major 1 control: Gemini returns valid empty {"reports":[]} while RSS/Cnyes fail -> exit 0', async () => {
+  // R2 rule change (strictening, not relaxation): when all 3 RSS queries fail, a non-RSS source
+  // returning an empty result ({"reports":[]}) no longer counts as success because there is no
+  // healthy RSS signal to corroborate it and no positive target price was obtained.
+  it('8b) R2 rule: Gemini valid empty {"reports":[]} while 3/3 RSS & Cnyes fail -> exit 3, old files untouched', async () => {
     const root = createRoot()
     await seedPriorGoodDay(root)
+    const beforeTp2330 = readRawFile(root, 'target-prices/2330.json')
+    const beforeAr2330 = readRawFile(root, 'analyst-reports/2330.json')
 
     vi.stubEnv('USE_GEMINI_GROUNDING', '1')
     vi.stubEnv('GEMINI_API_KEY', 'fixture-gemini-key')
@@ -683,8 +706,10 @@ describe('PD-104 U1: collect-target-prices via run-cron.mjs', () => {
         ),
     })
 
-    expect(await runCron(['collect-target-prices'], { now: NOW_EVENT })).toBe(0)
-    expect(fs.existsSync(receiptPath(root, DAY_EVENT))).toBe(true)
+    expect(await runCron(['collect-target-prices'], { now: NOW_EVENT })).toBe(3)
+    expect(fs.existsSync(receiptPath(root, DAY_EVENT))).toBe(false)
+    expect(readRawFile(root, 'target-prices/2330.json')).toBe(beforeTp2330)
+    expect(readRawFile(root, 'analyst-reports/2330.json')).toBe(beforeAr2330)
   })
 
   it.each([
@@ -714,9 +739,44 @@ describe('PD-104 U1: collect-target-prices via run-cron.mjs', () => {
     }
   )
 
-  it('9b) Major 1 control: CMoney valid notedatalist without this stock while RSS/Cnyes fail -> exit 0', async () => {
+  it('9c) R2 inner corruption: CMoney tag list matches stock but article page is HTML maintenance page -> exit 3, old files untouched', async () => {
     const root = createRoot()
     await seedPriorGoodDay(root)
+    const beforeTp2330 = readRawFile(root, 'target-prices/2330.json')
+    const beforeAr2330 = readRawFile(root, 'analyst-reports/2330.json')
+
+    vi.stubEnv('USE_CMONEY_NOTES', '1')
+    vi.setSystemTime(NOW_EVENT)
+    installFetchRouter({
+      rss: () => new Response('rss down', { status: 503 }),
+      cnyes: () => new Response('cnyes down', { status: 503 }),
+      cmoney: (_code, url) => {
+        if (url.includes('?tag=')) {
+          return new Response(
+            '<script>var notedatalist = [["https://www.cmoney.tw/notes/note-detail.aspx?nid=1","1：台積電(2330) 報告"],["https://www.cmoney.tw/notes/note-detail.aspx?nid=2","2：聯發科(2454) 報告"]] || [];</script>',
+            { status: 200, headers: { 'content-type': 'text/html' } }
+          )
+        }
+        return new Response('<html><body><h1>系統維護中</h1></body></html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        })
+      },
+    })
+
+    expect(await runCron(['collect-target-prices'], { now: NOW_EVENT })).toBe(3)
+    expect(fs.existsSync(receiptPath(root, DAY_EVENT))).toBe(false)
+    expect(readRawFile(root, 'target-prices/2330.json')).toBe(beforeTp2330)
+    expect(readRawFile(root, 'analyst-reports/2330.json')).toBe(beforeAr2330)
+  })
+
+  // R2 rule change (strictening, not relaxation): when all 3 RSS queries fail, a CMoney list
+  // without this stock yields no positive target price and cannot corroborate an empty snapshot.
+  it('9b) R2 rule: CMoney valid notedatalist without this stock while 3/3 RSS & Cnyes fail -> exit 3, old files untouched', async () => {
+    const root = createRoot()
+    await seedPriorGoodDay(root)
+    const beforeTp2330 = readRawFile(root, 'target-prices/2330.json')
+    const beforeAr2330 = readRawFile(root, 'analyst-reports/2330.json')
 
     vi.stubEnv('USE_CMONEY_NOTES', '1')
     vi.setSystemTime(NOW_EVENT)
@@ -730,8 +790,10 @@ describe('PD-104 U1: collect-target-prices via run-cron.mjs', () => {
         ),
     })
 
-    expect(await runCron(['collect-target-prices'], { now: NOW_EVENT })).toBe(0)
-    expect(fs.existsSync(receiptPath(root, DAY_EVENT))).toBe(true)
+    expect(await runCron(['collect-target-prices'], { now: NOW_EVENT })).toBe(3)
+    expect(fs.existsSync(receiptPath(root, DAY_EVENT))).toBe(false)
+    expect(readRawFile(root, 'target-prices/2330.json')).toBe(beforeTp2330)
+    expect(readRawFile(root, 'analyst-reports/2330.json')).toBe(beforeAr2330)
   })
 
   it.each([

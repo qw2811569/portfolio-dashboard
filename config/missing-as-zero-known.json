@@ -417,7 +417,7 @@
     "file": "src/hooks/useWatchlistActions.js",
     "expression": "currentPrice > 0 ? currentPrice : 0",
     "count": 1,
-    "reason": "畫面已經會講：〔src/components/watchlist/WatchlistRow.jsx｜currentPrice != null ? currentPrice.toLocaleString() : '—'〕 存檔以 currentPrice: 0 與 asOf: null 表示未填現價，所有顯示端經 resolveWatchlistPriceSource 判為 missing，於 WatchlistRow.jsx:263,309 顯示「—」與「未取得報價」、WatchlistFocus.jsx:142 顯示「報價未取得」，週報與 AI prompt 亦經 watchlistReference.js 輸出「報價未取得」。"
+    "reason": "畫面已經會講：〔src/components/watchlist/WatchlistRow.jsx｜currentPrice != null ? currentPrice.toLocaleString() : '—'〕 存檔以 currentPrice: 0 與 asOf: null 表示未填現價，所有顯示端經 resolveWatchlistPriceSource 判為 missing，於 WatchlistRow.jsx:263,309 顯示「—」與「未取得報價」、WatchlistFocus.jsx:142、週報與 AI prompt 都經 watchlistReference.js 的 WATCHLIST_REFERENCE_UNAVAILABLE 講沒有報價。"
   },
   {
     "file": "src/hooks/useWatchlistActions.js",
@@ -1191,7 +1191,7 @@
     "file": "src/lib/watchlistReference.js",
     "expression": "Number.isFinite(number) && number > 0 ? number : 0",
     "count": 1,
-    "reason": "畫面已經會講：〔src/components/watchlist/WatchlistRow.jsx｜currentPrice != null ? currentPrice.toLocaleString() : '—'〕 私有函式 toPositiveNumber（watchlistReference.js:21-34）僅由 resolveWatchlistPriceSource（L50，<= 0 即判 'missing'）與 formatWatchlistReferenceSegment（L85-101，回傳 WATCHLIST_REFERENCE_UNAVAILABLE「報價未取得」）呼叫；掛載元件 WatchlistRow.jsx:49-52,258,262 缺價時明確顯示「報價未取得」與「—」。"
+    "reason": "畫面已經會講：〔src/components/watchlist/WatchlistRow.jsx｜currentPrice != null ? currentPrice.toLocaleString() : '—'〕 私有函式 toPositiveNumber（watchlistReference.js:21-34）僅由 resolveWatchlistPriceSource（L50，<= 0 即判 'missing'）與 formatWatchlistReferenceSegment（L85-101，回傳 WATCHLIST_REFERENCE_UNAVAILABLE）呼叫；掛載元件 WatchlistRow.jsx:49-52,258,262 缺價時明確顯示 WATCHLIST_REFERENCE_UNAVAILABLE 那句與「—」。"
   },
   {
     "file": "src/lib/weeklyPdfBuilder.js",

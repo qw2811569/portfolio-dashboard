@@ -1949,9 +1949,7 @@ describe('snapshot-worker', () => {
       const recoveredPathnames = recovered.writes.map(([pathname]) => pathname)
       expect(recoveredPathnames).toContain(`snapshot/daily-manifest/${STORAGE}.json`)
       expect(recoveredPathnames).toContain(`last-success/daily-snapshot/${STORAGE}.txt`)
-      expect(
-        parseWrittenJson(recovered.writes, 'last-success-daily-snapshot.json')
-      ).toMatchObject({
+      expect(parseWrittenJson(recovered.writes, 'last-success-daily-snapshot.json')).toMatchObject({
         job: 'daily-snapshot',
         lastAttemptStatus: 'success',
       })

@@ -127,9 +127,9 @@ describe('PD-101 S2: collect-close real run-cron SIGKILL after close write & rer
     const closePath = path.join(killed.dataRoot, `close-price/${FIXED_DAY}.json`)
     const bytesBeforeRerun = readFileSync(closePath, 'utf8')
     const hashBeforeRerun = hashRecord(JSON.parse(bytesBeforeRerun))
-    expect(existsSync(path.join(killed.dataRoot, `cron-runs/collect-close/${FIXED_DAY}.json`))).toBe(
-      false
-    )
+    expect(
+      existsSync(path.join(killed.dataRoot, `cron-runs/collect-close/${FIXED_DAY}.json`))
+    ).toBe(false)
 
     // Rerun 1 minute later (different meta.collectedAt!) must treat identical prices as sealed_noop.
     const run2 = await runCronChild({
@@ -215,7 +215,12 @@ describe('PD-101 S2: collect-close real run-cron SIGKILL after close write & rer
     const baselineTree = snapshotDataTree(baseline.dataRoot)
 
     const scenario = await createSeededRoot(
-      { date: FIXED_DAY, asOf: null, prices: {}, errors: [{ code: null, stage: 'login', message: 'down' }] },
+      {
+        date: FIXED_DAY,
+        asOf: null,
+        prices: {},
+        errors: [{ code: null, stage: 'login', message: 'down' }],
+      },
       { exitCode: 1 }
     )
     const failRun = await runCronChild({

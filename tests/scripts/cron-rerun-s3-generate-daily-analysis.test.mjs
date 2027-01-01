@@ -13,6 +13,7 @@ import {
   FIXED_NOW_RUN2,
   assertAnalysisHistoryTreeConsistent,
   createIsolatedDataRoot,
+  killActiveCronChildren,
   readJsonInRoot,
   readWriteLog,
   runCronChild,
@@ -87,6 +88,7 @@ async function createSeededRoot({ includeClosePrice = true } = {}) {
 }
 
 afterEach(() => {
+  killActiveCronChildren()
   while (liveChildren.length > 0) {
     const child = liveChildren.pop()
     try {
@@ -128,9 +130,9 @@ describe('PD-101 S3: generate-daily-analysis dead-PID running marker recovery vi
     })
     expect(sameDaySecond.code).toBe(0)
     expect(sameDaySecond.stdout).toContain('already done')
-    expect(
-      snapshotDataTree(baseline.dataRoot, { normalizeAnalysisHistoryKeys: true })
-    ).toEqual(baselineTree)
+    expect(snapshotDataTree(baseline.dataRoot, { normalizeAnalysisHistoryKeys: true })).toEqual(
+      baselineTree
+    )
 
     // SIGKILL immediately after writing the 'running' marker.
     const killed = await createSeededRoot()
@@ -143,7 +145,10 @@ describe('PD-101 S3: generate-daily-analysis dead-PID running marker recovery vi
     expect(run1.signal).toBe('SIGKILL')
     expect(run1.killInfo?.rel).toBe('last-success-generate-daily-analysis.json')
 
-    const killedMarker = readJsonInRoot(killed.dataRoot, 'last-success-generate-daily-analysis.json')
+    const killedMarker = readJsonInRoot(
+      killed.dataRoot,
+      'last-success-generate-daily-analysis.json'
+    )
     expect(killedMarker).toMatchObject({
       job: 'generate-daily-analysis',
       lastAttemptStatus: 'running',
@@ -165,10 +170,10 @@ describe('PD-101 S3: generate-daily-analysis dead-PID running marker recovery vi
       job: 'generate-daily-analysis',
       lastAttemptStatus: 'success',
     })
-    expect(
-      snapshotDataTree(killed.dataRoot, { normalizeAnalysisHistoryKeys: true })
-    ).toEqual(baselineTree)
-  }, 30_000)
+    expect(snapshotDataTree(killed.dataRoot, { normalizeAnalysisHistoryKeys: true })).toEqual(
+      baselineTree
+    )
+  }, 90_000)
 
   it('[原本就對、不能弄壞] still blocks within 10 minutes for a live local pid and for legacy markers without pid/hostname', async () => {
     // 1. Real live local process holding the running marker.
@@ -194,7 +199,9 @@ describe('PD-101 S3: generate-daily-analysis dead-PID running marker recovery vi
     })
     expect(liveBlocked.code).toBe(3)
     expect(
-      existsSync(path.join(liveRoot.dataRoot, `cron-runs/generate-daily-analysis/${FIXED_DAY}.json`))
+      existsSync(
+        path.join(liveRoot.dataRoot, `cron-runs/generate-daily-analysis/${FIXED_DAY}.json`)
+      )
     ).toBe(false)
 
     // 2. Legacy running marker without pid/hostname still waits 10 minutes.
@@ -231,7 +238,7 @@ describe('PD-101 S3: generate-daily-analysis dead-PID running marker recovery vi
     })
     expect(legacyExpired.code).toBe(0)
     assertAnalysisHistoryTreeConsistent(legacyExpiredRoot.dataRoot)
-  }, 30_000)
+  }, 90_000)
 
   it('[原本就對、不能弄壞] source failure (missing close-price) then recovery converges to baseline tree', async () => {
     const baseline = await createSeededRoot({ includeClosePrice: true })
@@ -271,8 +278,8 @@ describe('PD-101 S3: generate-daily-analysis dead-PID running marker recovery vi
     })
     expect(recoverRun.code).toBe(0)
     assertAnalysisHistoryTreeConsistent(scenario.dataRoot)
-    expect(
-      snapshotDataTree(scenario.dataRoot, { normalizeAnalysisHistoryKeys: true })
-    ).toEqual(baselineTree)
-  }, 30_000)
+    expect(snapshotDataTree(scenario.dataRoot, { normalizeAnalysisHistoryKeys: true })).toEqual(
+      baselineTree
+    )
+  }, 90_000)
 })

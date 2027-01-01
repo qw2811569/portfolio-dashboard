@@ -283,11 +283,21 @@ describe('api/_lib/analysis-history.js', () => {
     )
     // Never deletes any report file.
     expect(options.gcsDeleteManyImpl).not.toHaveBeenCalled()
-    expect(await readAnalysisHistoryRecord(olderLargerId.date, olderLargerId.id, options)).toMatchObject({ id: 4009 })
-    expect(await readAnalysisHistoryRecord(newerSmallerId.date, newerSmallerId.id, options)).toMatchObject({ id: 4005 })
-    expect(await readAnalysisHistoryRecord(sameDayT1.date, sameDayT1.id, options)).toMatchObject({ id: 4002 })
-    expect(await readAnalysisHistoryRecord(sameDayOtherPortfolio.date, sameDayOtherPortfolio.id, options)).toMatchObject({ id: 4003 })
-    expect(await readAnalysisHistoryRecord(sameDayOtherFormat.date, sameDayOtherFormat.id, options)).toMatchObject({ id: 4004 })
+    expect(
+      await readAnalysisHistoryRecord(olderLargerId.date, olderLargerId.id, options)
+    ).toMatchObject({ id: 4009 })
+    expect(
+      await readAnalysisHistoryRecord(newerSmallerId.date, newerSmallerId.id, options)
+    ).toMatchObject({ id: 4005 })
+    expect(await readAnalysisHistoryRecord(sameDayT1.date, sameDayT1.id, options)).toMatchObject({
+      id: 4002,
+    })
+    expect(
+      await readAnalysisHistoryRecord(sameDayOtherPortfolio.date, sameDayOtherPortfolio.id, options)
+    ).toMatchObject({ id: 4003 })
+    expect(
+      await readAnalysisHistoryRecord(sameDayOtherFormat.date, sameDayOtherFormat.id, options)
+    ).toMatchObject({ id: 4004 })
 
     // Repeating restoreAnalysisHistoryIndexRecord when already indexed is a no-op with restored: false.
     const secondRestore = await restoreAnalysisHistoryIndexRecord(newerSmallerId, options)

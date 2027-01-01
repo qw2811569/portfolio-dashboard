@@ -97,10 +97,13 @@ globalThis.fetch = async (input) => {
           headers: { 'content-type': 'application/json' },
         })
       }
-      return new Response(JSON.stringify({ msg: 'success', status: 200, data: benchmarkRowsAdjusted }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      })
+      return new Response(
+        JSON.stringify({ msg: 'success', status: 200, data: benchmarkRowsAdjusted }),
+        {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }
+      )
     }
     if (dataset === 'TaiwanStockPrice') {
       if (benchmarkMode === 'fail' || benchmarkMode === 'raw-fail') {

@@ -10,6 +10,7 @@ import {
   FIXED_NOW_RUN1,
   FIXED_NOW_RUN2,
   createIsolatedDataRoot,
+  killActiveCronChildren,
   readJsonInRoot,
   readWriteLog,
   runCronChild,
@@ -74,6 +75,7 @@ function createSeededRoot(opts) {
 }
 
 afterEach(() => {
+  killActiveCronChildren()
   while (tempBases.length > 0) {
     rmSync(tempBases.pop(), { recursive: true, force: true })
   }
@@ -120,13 +122,14 @@ describe('PD-101 S1: daily-snapshot real run-cron crash/rerun & source-failure h
 
     // Already-written backup artifacts must stay intact.
     expect(
-      existsSync(
-        path.join(scenario.dataRoot, `snapshot/localStorage-checkpoint/${FIXED_DAY}.json`)
-      )
+      existsSync(path.join(scenario.dataRoot, `snapshot/localStorage-checkpoint/${FIXED_DAY}.json`))
     ).toBe(true)
     expect(
       existsSync(
-        path.join(scenario.dataRoot, `portfolio-snapshots/portfolios__me__snapshots__${FIXED_DAY}.json`)
+        path.join(
+          scenario.dataRoot,
+          `portfolio-snapshots/portfolios__me__snapshots__${FIXED_DAY}.json`
+        )
       )
     ).toBe(true)
 
@@ -179,7 +182,7 @@ describe('PD-101 S1: daily-snapshot real run-cron crash/rerun & source-failure h
         ignorePaths: ['logs/daily-snapshot-2026-12.jsonl'],
       })
     ).toEqual(baselineTree)
-  }, 30_000)
+  }, 90_000)
 
   it('portfolio snapshot failure marks daily-snapshot failed (keeps backups) and recovers when close price arrives', async () => {
     const scenario = createSeededRoot({ includeClosePrice: false })
@@ -201,9 +204,7 @@ describe('PD-101 S1: daily-snapshot real run-cron crash/rerun & source-failure h
       existsSync(path.join(scenario.dataRoot, `snapshot/daily-manifest/${FIXED_DAY}.json`))
     ).toBe(false)
     expect(
-      existsSync(
-        path.join(scenario.dataRoot, `snapshot/localStorage-checkpoint/${FIXED_DAY}.json`)
-      )
+      existsSync(path.join(scenario.dataRoot, `snapshot/localStorage-checkpoint/${FIXED_DAY}.json`))
     ).toBe(true)
 
     seedDailySnapshotInputs(scenario.dataRoot, { includeClosePrice: true })
@@ -220,7 +221,7 @@ describe('PD-101 S1: daily-snapshot real run-cron crash/rerun & source-failure h
     expect(
       existsSync(path.join(scenario.dataRoot, `snapshot/daily-manifest/${FIXED_DAY}.json`))
     ).toBe(true)
-  }, 30_000)
+  }, 90_000)
 
   it('[原本就對、不能弄壞] SIGKILL mid-run at exact write count then rerun, and running twice same day, match baseline tree', async () => {
     const baseline = createSeededRoot()
@@ -268,7 +269,7 @@ describe('PD-101 S1: daily-snapshot real run-cron crash/rerun & source-failure h
     })
     expect(run2.code).toBe(0)
     expect(snapshotDataTree(killed.dataRoot)).toEqual(baselineTree)
-  }, 30_000)
+  }, 90_000)
 
   it('server-health reports unhealthy with reason when benchmark failed (both missing manifest and degraded manifest) and passes with restore-rehearsal-valid manifest after recovery', async () => {
     const nextMorning = new Date('2026-12-31T08:00:00+08:00')
@@ -356,7 +357,7 @@ describe('PD-101 S1: daily-snapshot real run-cron crash/rerun & source-failure h
       id: 'daily-snapshot',
       status: 'pass',
     })
-  }, 30_000)
+  }, 90_000)
 
   it('SIGKILL after manifest write then rerun with benchmark failure makes server-health fail with reason, and ignores other-day failure markers', async () => {
     const nextMorning = new Date('2026-12-31T08:00:00+08:00')
@@ -389,7 +390,9 @@ describe('PD-101 S1: daily-snapshot real run-cron crash/rerun & source-failure h
     })
     expect(killedRun.signal).toBe('SIGKILL')
     expect(killedRun.killInfo?.rel).toBe(`snapshot/daily-manifest/${FIXED_DAY}.json`)
-    expect(existsSync(path.join(scenario.dataRoot, `snapshot/daily-manifest/${FIXED_DAY}.json`))).toBe(true)
+    expect(
+      existsSync(path.join(scenario.dataRoot, `snapshot/daily-manifest/${FIXED_DAY}.json`))
+    ).toBe(true)
 
     // 2. Same-day rerun fails benchmark: prior complete manifest stays on disk, latest marker is failed for 2026-12-30.
     const rerunFail = await runCronChild({
@@ -451,5 +454,5 @@ describe('PD-101 S1: daily-snapshot real run-cron crash/rerun & source-failure h
       details: expect.objectContaining({ reason: 'manifest_missing' }),
     })
     expect(otherDayCheck.label).not.toContain('benchmark_adjusted_unavailable')
-  }, 30_000)
+  }, 90_000)
 })

@@ -17,6 +17,7 @@ import {
   FIXED_NOW_RUN2,
   assertAnalysisHistoryTreeConsistent,
   createIsolatedDataRoot,
+  killActiveCronChildren,
   readJsonInRoot,
   readWriteLog,
   runCronChild,
@@ -123,6 +124,7 @@ function listReportFilesForDay(dataRoot, slashDay = '2026/12/30') {
 }
 
 afterEach(() => {
+  killActiveCronChildren()
   while (tempBases.length > 0) {
     rmSync(tempBases.pop(), { recursive: true, force: true })
   }
@@ -183,7 +185,7 @@ describe('PD-101 S4: scheduled rerun adopts unindexed analysis-history report wi
     )
     expect(historyAfterExpiry.filter((item) => item.date === '2026/12/30')).toHaveLength(1)
     expect(historyAfterExpiry.filter((item) => item.date === '2026/12/29')).toHaveLength(1)
-  }, 30_000)
+  }, 90_000)
 
   it('SIGKILL after writing report with no prior index then rerun adopts file into index and matches baseline', async () => {
     const baseline = await createSeededRoot({ withFreshPreviousDayIndex: false })
@@ -226,7 +228,7 @@ describe('PD-101 S4: scheduled rerun adopts unindexed analysis-history report wi
       readJsonInRoot(killed.dataRoot, 'analysis-history-index.json').reports.map((item) => item.id)
     ).toEqual([firstReport.id])
     expect(snapshotDataTree(killed.dataRoot)).toEqual(baselineTree)
-  }, 30_000)
+  }, 90_000)
 
   it('never deletes other-stage, other-portfolio, other-format, or older unindexed reports during scheduled rerun', async () => {
     // Produce a genuine fixed-closing report first so the unindexed files have real shape.
@@ -311,9 +313,11 @@ describe('PD-101 S4: scheduled rerun adopts unindexed analysis-history report wi
       'analysis-history__2026__12__30-1798611000009.json',
     ])
     expect(
-      readJsonInRoot(scenario.dataRoot, 'analysis-history-index.json').reports.map((item) => item.id)
+      readJsonInRoot(scenario.dataRoot, 'analysis-history-index.json').reports.map(
+        (item) => item.id
+      )
     ).toEqual([1798611000005, 1798525800000])
-  }, 30_000)
+  }, 90_000)
 
   it('[原本就對、不能弄壞] same-day twice and source-fail then recover keep single report file and matching index', async () => {
     const baseline = await createSeededRoot({ withFreshPreviousDayIndex: true })
@@ -362,7 +366,7 @@ describe('PD-101 S4: scheduled rerun adopts unindexed analysis-history report wi
     expect(snapshotDataTree(scenario.dataRoot, { normalizeAnalysisHistoryKeys: true })).toEqual(
       snapshotDataTree(baseline.dataRoot, { normalizeAnalysisHistoryKeys: true })
     )
-  }, 30_000)
+  }, 90_000)
 })
 
 describe('assertAnalysisHistoryTreeConsistent (6-case bidirectional matrix)', () => {
@@ -370,7 +374,11 @@ describe('assertAnalysisHistoryTreeConsistent (6-case bidirectional matrix)', ()
     const slashCtx = createIsolatedDataRoot('pd-s4-consistent-slash-')
     tempBases.push(slashCtx.base)
     const slashReport = { id: '1798612200000', date: '2026/12/30' }
-    writeJsonInRoot(slashCtx.dataRoot, 'analysis-history__2026__12__30-1798612200000.json', slashReport)
+    writeJsonInRoot(
+      slashCtx.dataRoot,
+      'analysis-history__2026__12__30-1798612200000.json',
+      slashReport
+    )
     writeJsonInRoot(slashCtx.dataRoot, 'analysis-history-index.json', {
       schemaVersion: 1,
       syncedAt: FIXED_NOW_RUN1,

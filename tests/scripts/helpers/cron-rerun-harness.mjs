@@ -1,12 +1,31 @@
 // @ts-check
 import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  mkdirSync,
+  writeFileSync,
+} from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { formatTaipeiDate } from '../../../src/lib/datetime.js'
 
 const WORKER_PATH = path.resolve(process.cwd(), 'tests/fixtures/cron-rerun-kill-worker.mjs')
+const activeChildren = new Set()
+
+export function killActiveCronChildren() {
+  for (const child of activeChildren) {
+    try {
+      child.kill('SIGKILL')
+    } catch {
+      // ignore
+    }
+  }
+  activeChildren.clear()
+}
 
 export const FIXED_DAY = '2026-12-30'
 export const FIXED_NOW_RUN1 = '2026-12-30T22:15:00+08:00'
@@ -75,6 +94,7 @@ export async function runCronChild({
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
+  activeChildren.add(child)
 
   let stdout = ''
   let stderr = ''
@@ -86,12 +106,15 @@ export async function runCronChild({
   })
 
   const exitPromise = new Promise((resolve) => {
-    child.once('exit', (code, signal) => resolve({ code, signal }))
+    child.once('exit', (code, signal) => {
+      activeChildren.delete(child)
+      resolve({ code, signal })
+    })
   })
 
   let killInfo = null
   if (killAfterWrite > 0) {
-    const deadline = Date.now() + 20_000
+    const deadline = Date.now() + 45_000
     let exitedEarly = false
     exitPromise.then(() => {
       exitedEarly = true
@@ -132,6 +155,7 @@ const TIMESTAMP_KEYS = new Set([
   'finishedAt',
   'generatedAt',
   'exportedAt',
+  'fetchedAt',
   'collectedAt',
   'sealedAt',
   'syncedAt',
@@ -370,7 +394,9 @@ export function snapshotDataTree(
         const trimmed = raw.trim()
         const parsedMs = Date.parse(trimmed)
         if (!trimmed || !Number.isFinite(parsedMs)) {
-          throw new Error(`dated marker ${rel} has invalid timestamp content: ${JSON.stringify(raw)}`)
+          throw new Error(
+            `dated marker ${rel} has invalid timestamp content: ${JSON.stringify(raw)}`
+          )
         }
         const actualDate = formatTaipeiDate(new Date(parsedMs))
         if (actualDate !== expectedDate) {

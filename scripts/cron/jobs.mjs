@@ -418,11 +418,12 @@ export async function executeJob(job, ctx) {
         await import('../../agent-bridge-standalone/workers/snapshot-worker.mjs')
       const result = await runSnapshotWorker({
         now,
+        expectedDate: day,
         ...snapshotFiles(root),
         logger,
         fetchImpl: internalFetch,
       })
-      return result.ok && result.snapshotDate === day && result.benchmarkLane?.keyWritten === true
+      return result.outcome.ok
     }
     case 'morning-note': {
       const { runMorningNoteWorker } =

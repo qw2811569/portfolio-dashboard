@@ -27,6 +27,7 @@ import { hostOverrideOf, resolveGithubToken, TARGET_HOST } from './lib/github-to
 import { resolveLastTradingDayKey } from '../src/lib/market.js'
 import { formatTaipeiDate } from '../src/lib/datetime.js'
 import { provenClosedMarketStatus } from '../api/_lib/chips/market-closed-day.js'
+import { evaluateDailySnapshotManifest } from '../api/_lib/daily-snapshot.js'
 
 const moduleUrl = new URL(import.meta.url)
 const DEFAULT_SYSTEMD_TIMER_DIR =
@@ -1651,7 +1652,7 @@ async function localHealth(root, now, outputDir, writeFiles) {
   const market = resolveLastTradingDayKey(yesterday)
   const expected = [
     ['close-price', 'close-price/' + market + '.json', value => value.date === market],
-    ['daily-snapshot', 'snapshot/daily-manifest/' + yesterday + '.json', value => value.snapshotDate === yesterday],
+    ['daily-snapshot', 'snapshot/daily-manifest/' + yesterday + '.json', value => evaluateDailySnapshotManifest(value, yesterday).ok],
     ['daily-analysis', 'analysis-history-index.json', value => value.reports?.some(row =>
       row &&
       row._diagnosticOnly !== true &&
@@ -1698,12 +1699,48 @@ async function localHealth(root, now, outputDir, writeFiles) {
     const time = Date.parse(stamp)
     return Number.isFinite(time) && time <= now.getTime() && formatTaipeiDate(new Date(time)) >= date
   }
+  async function readDailySnapshotAttemptForDay(targetDay) {
+    try {
+      const marker = JSON.parse(
+        await readFile(path.join(root, getLastSuccessBlobKey('daily-snapshot')), 'utf8')
+      )
+      const attemptMs = Date.parse(String(marker?.lastAttemptAt || '').trim())
+      if (!Number.isFinite(attemptMs)) return null
+      if (formatTaipeiDate(new Date(attemptMs)) !== targetDay) return null
+      return {
+        status: String(marker?.lastAttemptStatus || '').trim(),
+        reason:
+          typeof marker?.reason === 'string' && marker.reason.trim() ? marker.reason.trim() : null,
+      }
+    } catch {
+      return null
+    }
+  }
   for (const [id, key, validate] of expected) {
     let ok = false
     let label = id
+    const details = { market, yesterday }
+    const dayAttempt = id === 'daily-snapshot' ? await readDailySnapshotAttemptForDay(yesterday) : null
     try {
       const value = JSON.parse(await readFile(path.join(root, key), 'utf8'))
-      if (id === 'daily-analysis') {
+      if (id === 'daily-snapshot') {
+        const outcome = evaluateDailySnapshotManifest(value, yesterday)
+        if (!outcome.ok) {
+          ok = false
+          if (outcome.reason) {
+            label = `${id} (${outcome.reason})`
+            details.reason = outcome.reason
+            details.reasons = outcome.reasons
+          }
+        } else if (dayAttempt?.status === 'failed') {
+          ok = false
+          const failReason = dayAttempt.reason || 'last_attempt_failed'
+          label = `${id} (${failReason})`
+          details.reason = failReason
+        } else {
+          ok = true
+        }
+      } else if (id === 'daily-analysis') {
         const validRows = (Array.isArray(value.reports) ? value.reports : []).filter(
           (row) =>
             row &&
@@ -1725,14 +1762,22 @@ async function localHealth(root, now, outputDir, writeFiles) {
       if (id === 'chips' && !ok) {
         const backfilledLabel = await backfilledChipsLabel(root, market, value)
         if (backfilledLabel) {
-          addCheck(checks, { id, label: backfilledLabel, ok: false, severity: 'warn', details: { market, yesterday } })
+          addCheck(checks, { id, label: backfilledLabel, ok: false, severity: 'warn', details })
           continue
         }
       }
     } catch {
       // Missing or unreadable is a failed check. Never copy private payloads to reports.
+      if (id === 'daily-snapshot') {
+        const missingReason =
+          dayAttempt?.status === 'failed' && dayAttempt.reason
+            ? dayAttempt.reason
+            : 'manifest_missing'
+        label = `${id} (${missingReason})`
+        details.reason = missingReason
+      }
     }
-    addCheck(checks, {id, label, ok, details: {market, yesterday}})
+    addCheck(checks, { id, label, ok, details })
   }
   await checkCronMarkers(checks, {
     now,

@@ -611,4 +611,28 @@ describe('components/DailyReportPanel viewMode', () => {
     expect(text).not.toContain('2300')
     expect(text).not.toContain('股0')
   })
+
+  it('PD-93 fix-2: DailyReportPanel waiting state surfaces missing-quote note when live portfolioFloat is null and report misses 5 quotes', () => {
+    const waitingReport = {
+      ...buildDailyReport(),
+      waiting: true,
+      analysisStage: '',
+      assessments: [],
+      totalTodayPnl: 1700,
+      pricedTodayPnlCount: 15,
+      missingTodayPnlCount: 5,
+    }
+    const { container } = render(
+      <DailyReportPanel
+        {...baseProps}
+        viewMode="retail"
+        portfolioFloat={null}
+        dailyReport={waitingReport}
+      />
+    )
+    expect(screen.getByTestId('daily-waiting-state')).toBeInTheDocument()
+    const text = container.textContent || ''
+    expect(text).toContain('+1,700')
+    expect(text).toContain('5 檔今日無報價，未計入')
+  })
 })

@@ -394,10 +394,12 @@ export function DailyWaitingState({
     ? report.portfolioFloat
     : reportTodayPnl.totalTodayPnl
   const hasUsableReportFloat = reportPortfolioFloat != null
-  const usesReportPortfolioFloat = isWaitingReport && hasUsableReportFloat
-  const resolvedPortfolioFloat = isWaitingReport
-    ? (reportPortfolioFloat ?? portfolioFloat ?? null)
-    : (portfolioFloat ?? reportPortfolioFloat ?? null)
+  const usesReportPortfolioFloat = isWaitingReport
+    ? hasUsableReportFloat
+    : portfolioFloat == null && hasUsableReportFloat
+  const resolvedPortfolioFloat = usesReportPortfolioFloat
+    ? reportPortfolioFloat
+    : (portfolioFloat ?? null)
   const reportFloatPct =
     report.portfolioFloatPct ??
     (!hasExplicitReportFloat && reportTodayPnl.isUnavailable
@@ -410,17 +412,14 @@ export function DailyWaitingState({
         ? (portfolioFloatPct ?? null)
         : (reportFloatPct ?? portfolioFloatPct ?? null)
     : (portfolioFloatPct ?? reportFloatPct ?? null)
-  const usesReportMissingFallback =
-    !hasExplicitReportFloat &&
-    portfolioFloat == null &&
-    (hasUsableReportFloat || reportTodayPnl.isUnavailable)
-  const usesReportCoverageNote =
-    !hasExplicitReportFloat && (usesReportPortfolioFloat || usesReportMissingFallback)
-  const resolvedFloatCoverageNote = usesReportCoverageNote
-    ? reportTodayPnl.coverageNote || String(portfolioFloatCoverageNote || '').trim()
-    : usesReportPortfolioFloat || portfolioFloat != null
+  const resolvedFloatCoverageNote = usesReportPortfolioFloat
+    ? hasExplicitReportFloat
       ? ''
-      : String(portfolioFloatCoverageNote || '').trim()
+      : reportTodayPnl.coverageNote
+    : portfolioFloat != null
+      ? String(portfolioFloatCoverageNote || '').trim()
+      : (!hasExplicitReportFloat && reportTodayPnl.coverageNote) ||
+        String(portfolioFloatCoverageNote || '').trim()
   const usesReportWeeklyHitRate =
     isWaitingReport && (report.weeklyHitRate != null || report.weeklyHitRateBreakdown != null)
   const resolvedWeeklyHitRate = isWaitingReport

@@ -487,4 +487,77 @@ describe('PD-70 item #6 · backup import qty validation', () => {
       expect(memoryStorage.dump()).toEqual(before)
     }
   })
+
+  it('rejects non-empty holdings arrays that normalize to empty (including report-J-7 both orders, [{}], and blank codes) while allowing [], partial codeless rows, and standalone 0-share rows', async () => {
+    const before = memoryStorage.dump()
+    const flashSaved = vi.fn()
+    const { result } = renderHook(() =>
+      useLocalBackupWorkflow({
+        requestConfirmation: async () => true,
+        flashSaved,
+      })
+    )
+
+    const rejectStorages = [
+      {
+        'pf-schema-version': 3,
+        'pf-me-holdings-v2': [{ qty: 10 }],
+        'pf-holdings-v2': [{ code: '2330', qty: 20, cost: 1 }],
+      },
+      {
+        'pf-schema-version': 3,
+        'pf-holdings-v2': [{ code: '2330', qty: 20, cost: 1 }],
+        'pf-me-holdings-v2': [{ qty: 10 }],
+      },
+      {
+        'pf-schema-version': 3,
+        'pf-me-holdings-v2': [{}],
+      },
+      {
+        'pf-schema-version': 3,
+        'pf-me-holdings-v2': [{ code: '   ', qty: 10, cost: 100 }],
+      },
+    ]
+
+    for (const storage of rejectStorages) {
+      const file = makeBackupFile({ version: 1, app: 'portfolio-dashboard', storage })
+      await act(async () => {
+        await result.current.importLocalBackup({ target: { files: [file], value: 'backup.json' } })
+      })
+      expect(String(flashSaved.mock.calls.at(-1)?.[0] || '')).toContain(
+        '備份檔 schema 不符合匯入格式'
+      )
+      expect(memoryStorage.dump()).toEqual(before)
+    }
+
+    const emptyAllowed = validateBackupImportPayload({
+      version: 1,
+      app: 'portfolio-dashboard',
+      storage: { 'pf-schema-version': 3, 'pf-me-holdings-v2': [] },
+    })
+    expect(emptyAllowed.normalizedStorage['pf-me-holdings-v2']).toEqual([])
+
+    const partialCodelessAllowed = validateBackupImportPayload({
+      version: 1,
+      app: 'portfolio-dashboard',
+      storage: {
+        'pf-schema-version': 3,
+        'pf-me-holdings-v2': [
+          { qty: 10 },
+          { code: '2330', name: '台積電', qty: 100, cost: 900 },
+        ],
+      },
+    })
+    expect(partialCodelessAllowed.normalizedStorage['pf-me-holdings-v2']).toHaveLength(2)
+
+    const singleClearedAllowed = validateBackupImportPayload({
+      version: 1,
+      app: 'portfolio-dashboard',
+      storage: {
+        'pf-schema-version': 3,
+        'pf-me-holdings-v2': [{ code: '2317', name: '鴻海', qty: 0, cost: 140 }],
+      },
+    })
+    expect(singleClearedAllowed.normalizedStorage['pf-me-holdings-v2']).toHaveLength(1)
+  })
 })

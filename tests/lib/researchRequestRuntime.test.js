@@ -302,4 +302,16 @@ describe('lib/researchRequestRuntime', () => {
       value: null,
     })
   })
+
+  it('PD-105 D3: delegates unrounded market value to holdingMath while keeping explicit value precedence', () => {
+    const derived = normalizeResearchRequestInput({
+      stocks: [{ code: '2330', name: '台積電', price: 10.4, qty: 1, cost: 10 }],
+    })
+    expect(derived.stocks[0].value).toBe(10.4)
+
+    const explicit = normalizeResearchRequestInput({
+      stocks: [{ code: '2330', name: '台積電', price: 10.4, qty: 1, cost: 10, value: 99.5 }],
+    })
+    expect(explicit.stocks[0].value).toBe(99.5)
+  })
 })

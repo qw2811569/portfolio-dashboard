@@ -252,9 +252,8 @@ describe('usePortfolioDerivedData', () => {
         'overviewPortfolios',
         'overviewTotalValue',
         'overviewTotalPnl',
-        'overviewRetPct',
-        'displayedTotalPnl',
-        'displayedRetPct',
+        'overviewPnlReason',
+        'overviewQuoteDates',
         'overviewDuplicateHoldings',
         'overviewPendingItems',
         'urgentCount',
@@ -568,19 +567,22 @@ describe('usePortfolioDerivedData', () => {
     })
   })
 
-  describe('displayedTotalPnl in portfolio vs overview mode', () => {
-    it('in portfolio mode, displayedTotalPnl equals totalPnl', () => {
+  describe('portfolioHeadlineEnvelope scope and removal of dead displayed* fields', () => {
+    it('in portfolio mode, portfolioHeadlineEnvelope scope is portfolio and dead fields are absent', () => {
       const { result } = renderHook(() =>
         usePortfolioDerivedData(defaultProps({ viewMode: 'portfolio' }))
       )
-      expect(result.current.displayedTotalPnl).toBe(result.current.totalPnl)
+      expect(result.current.portfolioHeadlineEnvelope.scope).toBe('portfolio')
+      expect('displayedTotalPnl' in result.current).toBe(false)
+      expect('displayedRetPct' in result.current).toBe(false)
+      expect('overviewRetPct' in result.current).toBe(false)
     })
 
-    it('in overview mode, displayedTotalPnl equals overviewTotalPnl', () => {
+    it('in overview mode, portfolioHeadlineEnvelope scope is overview', () => {
       const { result } = renderHook(() =>
         usePortfolioDerivedData(defaultProps({ viewMode: 'overview' }))
       )
-      expect(result.current.displayedTotalPnl).toBe(result.current.overviewTotalPnl)
+      expect(result.current.portfolioHeadlineEnvelope.scope).toBe('overview')
     })
   })
 
@@ -764,7 +766,7 @@ describe('usePortfolioDerivedData', () => {
       expect(result.current.overviewPortfolios[0].todayRetPct).toBeCloseTo(1.9417, 2)
     })
 
-    it('SWEEP-44: overviewRetPct uses the costed subset — a gifted holding does not inflate it', () => {
+    it('SWEEP-44: overview portfolio retPct and headline percent use the costed subset — a gifted holding does not inflate it', () => {
       const { result } = renderHook(() =>
         usePortfolioDerivedData(
           defaultProps({
@@ -778,10 +780,10 @@ describe('usePortfolioDerivedData', () => {
         )
       )
       // return on invested capital: 20/100 = 20%, NOT (20+1000)/100 = 1020%.
-      expect(result.current.overviewRetPct).toBeCloseTo(20, 5)
+      expect(result.current.overviewPortfolios[0].retPct).toBeCloseTo(20, 5)
     })
 
-    it('SWEEP-44: overviewRetPct is null (undefined) for an all-zero-cost overview, not 0', () => {
+    it('SWEEP-44: overview portfolio retPct is null (undefined) for an all-zero-cost overview, not 0', () => {
       const { result } = renderHook(() =>
         usePortfolioDerivedData(
           defaultProps({
@@ -790,7 +792,7 @@ describe('usePortfolioDerivedData', () => {
           })
         )
       )
-      expect(result.current.overviewRetPct).toBeNull()
+      expect(result.current.overviewPortfolios[0].retPct).toBeNull()
     })
 
     it('returns null overview value/pnl/return when every holding in every portfolio is unpriced', () => {
@@ -831,8 +833,8 @@ describe('usePortfolioDerivedData', () => {
       })
       expect(result.current.overviewTotalValue).toBeNull()
       expect(result.current.overviewTotalPnl).toBeNull()
-      expect(result.current.overviewRetPct).toBeNull()
-      expect(result.current.displayedTotalPnl).toBeNull()
+      expect(result.current.portfolioHeadlineEnvelope.money).toBeNull()
+      expect(result.current.portfolioHeadlineEnvelope.percent).toBeNull()
     })
   })
 

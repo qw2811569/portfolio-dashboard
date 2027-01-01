@@ -372,8 +372,6 @@ export function useAppRuntime() {
     overviewTotalValue,
     overviewTotalPnl,
     portfolioHeadlineEnvelope,
-    displayedTotalPnl,
-    displayedRetPct,
     overviewDuplicateHoldings,
     overviewPendingItems,
     urgentCount,
@@ -628,8 +626,6 @@ export function useAppRuntime() {
     },
     pnl: {
       portfolioHeadlineEnvelope,
-      displayedTotalPnl,
-      displayedRetPct,
     },
     portfolio: {
       readings: portfolioReadings,

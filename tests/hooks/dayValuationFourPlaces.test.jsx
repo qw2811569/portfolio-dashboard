@@ -210,8 +210,8 @@ it('cash plus a holding without a quote: no page turns the unknown P&L into 0', 
   const overview = screen.getByTestId('page-overview')
   const holdings = within(screen.getByTestId('page-holdings'))
 
-  expect(runtime.headerProps.displayedTotalPnl).toBeNull()
-  expect(runtime.headerProps.displayedRetPct).toBeNull()
+  expect(runtime.headerProps.portfolioHeadlineEnvelope.money).toBeNull()
+  expect(runtime.headerProps.portfolioHeadlineEnvelope.percent).toBeNull()
   expect(runtime.headerProps.portfolioSummaries[0]).toMatchObject({ totalPnl: null, retPct: null })
   expect(header.queryByTestId('header-portfolio-pnl-money')).toBeNull()
   expect(header.queryByTestId('header-portfolio-pnl-percent')).toBeNull()

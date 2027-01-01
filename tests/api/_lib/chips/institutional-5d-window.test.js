@@ -322,8 +322,20 @@ describe('PD-92 fix-2 · runCollectChips real runner threshold behavior', () => 
     })
     expect(exitCode).toBe(3)
     expect(saved).toBeNull()
-    // 4/18 coreDegraded exceeds maxCoreDegraded=3, so runCollectChipsJob rejects with 500
-    // and runCollectChips maps it to exit 3 without publishing a snapshot.
+    // 14/18 usableRatio (77.78%) is below the 80% floor, which cron-outcome.js checks
+    // before maxCoreDegraded, so runCollectChipsJob returns 500 and runCollectChips
+    // exits 3 with "tracked stocks or upstream unavailable" without publishing.
+    expect(lines.join('\n')).toContain('tracked stocks or upstream unavailable')
+  })
+
+  it('20 stocks with 4 missing days passes 80% usable ratio but hits coreDegraded cap (3), exits 3 without saving', async () => {
+    const { exitCode, saved, lines } = await runScenario({
+      totalStocks: 20,
+      missingCount: 4,
+    })
+    expect(exitCode).toBe(3)
+    expect(saved).toBeNull()
+    // 16/20 = 80% passes minUsableRatio, then coreDegraded=4 exceeds maxCoreDegraded=3.
     expect(lines.join('\n')).toContain('tracked stocks or upstream unavailable')
   })
 })

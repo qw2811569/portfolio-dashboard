@@ -26,7 +26,7 @@ import {
   sumExactTodayPnl,
   withTodayPnlCoverage,
 } from './dailyPnlAggregate.js'
-import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
+import { roundDecimal, parseFormattedNumber, toNullableNumber } from './numericUtils.js'
 
 /**
  * Daily print payload bridge · v2 handoff §3.7.
@@ -124,6 +124,7 @@ const AI_INSIGHT_MAX_CHARS = 20_000
  * @property {string} [todayPnlCoverageNote]
  * @property {number | null} [todayPnlMissingCount]
  * @property {number | null} totalVal
+ * @property {Record<string, number>} [wholeYuan]
  * @property {number} holdingsCount
  * @property {number} [missingPriceCount]
  * @property {number} [missingQtyCount]
@@ -604,9 +605,8 @@ function normalizeThemeNarrative(value) {
 }
 
 function formatSignedMoneyForNarrative(value) {
-  const number = toNullableNumber(value)
-  if (number == null) return '—'
-  const rounded = Math.round(number)
+  const rounded = roundDecimal(value, 0)
+  if (rounded == null) return '—'
   return `${rounded >= 0 ? '+' : ''}${rounded.toLocaleString('en-US')}`
 }
 
@@ -1487,7 +1487,26 @@ export function normalizeDailyPrintPayload(ctx) {
       : buildChangeRollCallRowsForTotals(safeChanges, enrichedChanges, totalTodayPnl)
   const rollCallGroupTotals = isCompressed ? {} : buildRollCallGroupTotals(rollCallTotalsSource)
   const themeSections = isCompressed ? [] : buildThemeSections(rollCallRows, r)
+  const topContributors = isCompressed ? [] : pickTopContributors(r.changes)
+  // The static print script cannot import numericUtils. Keep raw amounts for ranking,
+  // weights and coverage, and send only the fractional amounts visible in this view.
+  const amounts = [totalVal, totalTodayPnl]
+  if (!isCompressed) {
+    for (const row of rollCallRows) amounts.push(row.todayPnl, row.cumulativePnl)
+    for (const row of enrichedChanges) amounts.push(row.todayPnl)
+    for (const row of topContributors) amounts.push(row.todayPnl)
+    for (const section of themeSections) amounts.push(section.groupContribution)
+    amounts.push(...Object.values(rollCallGroupTotals))
+  }
+  /** @type {Record<string, number>} */
+  const wholeYuan = {}
+  for (const amount of amounts) {
+    if (amount == null || Number.isInteger(amount)) continue
+    const rounded = roundDecimal(amount, 0)
+    if (rounded != null) wholeYuan[String(amount)] = rounded
+  }
   return {
+    ...(Object.keys(wholeYuan).length ? { wholeYuan } : {}),
     schemaVersion: PRINT_PAYLOAD_SCHEMA_VERSION,
     createdAtMs: now,
     expiresAtMs: now + PRINT_PAYLOAD_TTL_MS,
@@ -1531,7 +1550,7 @@ export function normalizeDailyPrintPayload(ctx) {
     rollCallRows: isCompressed ? [] : rollCallRows,
     rollCallGroupTotals,
     themeSections,
-    topContributors: isCompressed ? [] : pickTopContributors(r.changes),
+    topContributors,
     topHolding: isCompressed || hideWeights ? null : pickTopHolding(effectiveHoldings, totalVal),
     industryAllocation,
     changeSummary: isCompressed

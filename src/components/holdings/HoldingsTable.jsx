@@ -754,7 +754,7 @@ function HoldingEditorialExpandedDetails({
             fontSize: 12,
           },
         },
-        `市值 ${formatHoldingDisplayValue(value, formatPlainMoney)}${staleSuffix}`
+        `市值 ${formatHoldingDisplayValue(roundDecimal(value, 0), formatPlainMoney)}${staleSuffix}`
       ),
       weight != null && hasUnquotedHoldings
         ? h(
@@ -942,7 +942,7 @@ export function HoldingRow({
   const today = isTodayMetric(resolvedMetric)
   const rawPnl = getMetricNumber(resolvedMetric, 'pnl')
   const rawPct = getMetricNumber(resolvedMetric, 'pct')
-  const pnl = today ? rawPnl : roundDecimal(rawPnl, 0)
+  const pnl = roundDecimal(rawPnl, 0)
   const pct = today ? rawPct : roundReturnPctForDisplay(rawPct, 2)
   const hasPnl = metricFlagAllowsValue(resolvedMetric, 'pnl') && pnl != null
   const hasPct = metricFlagAllowsValue(resolvedMetric, 'pct') && pct != null

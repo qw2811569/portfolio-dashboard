@@ -327,9 +327,7 @@ function calendarDaysDiffUtc(earlierDate, laterDate) {
  * @returns {string}
  */
 function formatInt(value) {
-  const numeric = toNullableNumber(value)
-  if (numeric == null) return '—'
-  return Math.round(numeric).toLocaleString('en-US')
+  return roundDecimal(value, 0)?.toLocaleString('en-US') ?? '—'
 }
 
 /**
@@ -337,7 +335,7 @@ function formatInt(value) {
  * @returns {string}
  */
 function formatSignedInt(value) {
-  const rounded = roundForSignedDisplay(value, 0)
+  const rounded = roundDecimal(value, 0)
   if (rounded == null) return '—'
   if (rounded > 0) return `+${rounded.toLocaleString('en-US')}`
   if (rounded < 0) return `-${Math.abs(rounded).toLocaleString('en-US')}`
@@ -1123,7 +1121,7 @@ export function buildFixedMarketNote(input) {
       {
         key: 'unrealizedPnl',
         label: '未實現損益',
-        value: formatSignedInt(roundDecimal(valuation.totalPnl, 0)),
+        value: formatSignedInt(valuation.totalPnl),
         rawValue: valuation.totalPnl,
         note: formatSignedPct(roundReturnPctForDisplay(valuation.totalRetPct, 1), 1),
         rawPct: valuation.totalRetPct,

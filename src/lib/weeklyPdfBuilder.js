@@ -304,10 +304,10 @@ export function buildWeeklyPdfData({
   const portfolioLine = allMissing
     ? `本次匯出採用的估值資料中，${resolvedMissingPriceCount} 檔持股皆無可用價格，持股市值／未實現損益／未實現報酬率無法計算${resolvedMissingCostCount > 0 ? `；其中 ${resolvedMissingCostCount} 檔也缺成本` : ''}。`
     : pnlUnknown
-      ? `持股市值 ${money(totalVal)}，未實現損益／未實現報酬率無法計算。${missingDisclosureText}`
+      ? `持股市值 ${money(roundDecimal(totalVal, 0))}，未實現損益／未實現報酬率無法計算。${missingDisclosureText}`
       : returnUnknown
-        ? `持股市值 ${money(totalVal)}，未實現損益 ${money(roundDecimal(totalPnl, 0))}，未實現報酬率無法計算。${missingDisclosureText}`
-        : `持股市值 ${money(totalVal)}，未實現損益 ${money(roundDecimal(totalPnl, 0))}，未實現報酬率 ${pct(roundReturnPctForDisplay(retPct, 2))}。${missingDisclosureText}`
+        ? `持股市值 ${money(roundDecimal(totalVal, 0))}，未實現損益 ${money(roundDecimal(totalPnl, 0))}，未實現報酬率無法計算。${missingDisclosureText}`
+        : `持股市值 ${money(roundDecimal(totalVal, 0))}，未實現損益 ${money(roundDecimal(totalPnl, 0))}，未實現報酬率 ${pct(roundReturnPctForDisplay(retPct, 2))}。${missingDisclosureText}`
   const weeklyNarrative = [
     portfolioLine,
     eventRows(visibleEvents, false, isClosedEvent)
@@ -403,7 +403,7 @@ export function buildWeeklyPdfDefinition(data) {
           {
             text: data.pnl.allMissing
               ? '持股市值 無法計算'
-              : `持股市值 ${money(data.pnl.totalVal)}`,
+              : `持股市值 ${money(roundDecimal(data.pnl.totalVal, 0))}`,
           },
           {
             text:

@@ -533,9 +533,7 @@ function TodayPnlHero({
   // 持倉總值 (market value) is UNKNOWN whenever every holding is unpriced — independent of whether a
   // walk-back today-P&L happens to exist — so it guards on isUnpricedAggregate alone. Without this the
   // 4-DCell prints「持倉總值 0」for a total-outage book (a fabricated zero, same family as the P&L lie).
-  const primaryPnlValue = todayPnlHasUsableNumber
-    ? todayPnlNumber
-    : roundDecimal(fallbackTotalPnl, 0)
+  const primaryPnlValue = roundDecimal(todayPnlHasUsableNumber ? todayPnlNumber : fallbackTotalPnl, 0)
   // The session behind the day's number. On a closed market it is not today.
   const todayPnlDay =
     heroResolvedTradingDay ||
@@ -571,9 +569,9 @@ function TodayPnlHero({
   // First-mount count-up roll for hero P&L (per v2 zero-click awareness mission).
   // Subsequent prop changes snap. Count-up values render directly instead of
   // through AnimatedNumber to avoid settle-per-frame jank during RAF updates.
-  const animatedPnl = useCountUp(primaryPnlValue, 1100)
+  const animatedPnl = roundDecimal(useCountUp(primaryPnlValue, 1100), 0)
   const animatedSign = animatedPnl > 0.5 ? '+' : animatedPnl < -0.5 ? '-' : ''
-  const pnlMagnitude = Math.abs(Math.round(animatedPnl)).toLocaleString()
+  const pnlMagnitude = Math.abs(animatedPnl).toLocaleString()
   // SWEEP-41: a large / cumulative-fallback P&L (7+ digits, e.g. a 董座-scale portfolio's 累積 P&L on a
   // weekend) renders wider than a 375px viewport at the mobile hero scale; with `whiteSpace:nowrap` + body
   // `overflow-x:hidden` the trailing digits are silently CLIPPED off-screen (a 7-digit number already clips
@@ -582,7 +580,7 @@ function TodayPnlHero({
   // count-up animatedPnl, so the scale is stable from first paint (no mid-animation font jump/clip as the
   // roll crosses a digit boundary).
   const heroPnlIsDense =
-    !cumulativePnlUnknown && Math.abs(Math.round(primaryPnlValue)).toString().length >= 7
+    !cumulativePnlUnknown && Math.abs(primaryPnlValue).toString().length >= 7
   // v2 handoff §3.1 — wrap `+`/`-` and `$` in `.sign` / `.sym` spans so
   // the symbols shrink to 0.42em and baseline-align (mockup atoms.jsx
   // fmtMoneyTSX). The full visual subtree is `aria-hidden` and the parent

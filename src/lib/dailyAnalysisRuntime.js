@@ -2638,9 +2638,9 @@ function formatCompactPct(value) {
 }
 
 function formatSignedRoundedLocale(value) {
-  const rounded = roundForSignedDisplay(value, 0)
+  const rounded = roundDecimal(value, 0)
   if (rounded == null) return ''
-  return `${rounded >= 0 ? '+' : ''}${Math.round(rounded).toLocaleString()}`
+  return `${rounded >= 0 ? '+' : ''}${rounded.toLocaleString()}`
 }
 
 function buildMarketSignalMap(taiwanMarketSignals) {

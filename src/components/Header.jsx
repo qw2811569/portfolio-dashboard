@@ -44,7 +44,7 @@ const LIVE_STATUS_STYLE = {
 
 function formatSignedRoundedLocale(value) {
   const rounded = roundForSignedDisplay(value, 0) ?? 0
-  return `${rounded >= 0 ? '+' : ''}${Math.round(rounded).toLocaleString()}`
+  return `${rounded >= 0 ? '+' : ''}${rounded.toLocaleString()}`
 }
 
 export default function Header(props) {
@@ -1415,7 +1415,7 @@ export default function Header(props) {
           ? `後台總覽 · ${safePortfolioSummaries.length} 組合 · 總市值 ${
               overviewTotalValue == null
                 ? '—'
-                : Math.round(Number(overviewTotalValue)).toLocaleString()
+                : (roundDecimal(overviewTotalValue, 0)?.toLocaleString() ?? '—')
             }`
           : `${activePortfolioLabel} · ${activePortfolioSummary?.holdingCount || 0} 檔 · 損益 ${
               isUnpricedAggregate(activePortfolioSummary) ||

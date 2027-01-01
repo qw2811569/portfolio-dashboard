@@ -206,7 +206,7 @@ export function buildStressTestUserPrompt({
   // ROOT-A: a missing total is unknown, not 0 — don't tell the AI「總市值約 0 元」.
   // 缺價→假損失 (family B): when only SOME holdings are unpriced, totalValue is the priced-subset
   // sum — say so, don't label it the full 總市值 (the AI would under-weight risk on the missing legs).
-  const totalValueNum = toNullableNumber(totalValue)
+  const totalValueNum = roundDecimal(totalValue, 0)
   // explicit finite-guard before use (no `Number(x) || 0`, which would coerce a null count to 0)
   const missing =
     Number.isFinite(missingPriceCount) && missingPriceCount > 0 ? missingPriceCount : 0
@@ -420,6 +420,8 @@ export function buildWeeklyReportTemplate({
 `
       : ''
 
+  const marketText = roundDecimal(totalVal, 0)?.toLocaleString() ?? '資料缺失'
+  const costText = roundDecimal(totalCost, 0)?.toLocaleString() ?? '資料缺失'
   const totalPnlDisplay = roundDecimal(totalPnl, 0)
   // SWEEP-44: retPct is null when the portfolio has no costed cost basis (all-zero-cost / empty).
   // The old `?? 0` printed a fabricated （+0.00%）; render an honest note for the % instead — the
@@ -434,8 +436,8 @@ export function buildWeeklyReportTemplate({
   const portfolioTotalsLine = weeklyAllUnpriced
     ? `全部 ${weeklyMissingPriceCount} 檔持股皆無收盤價，持股市值／未實現損益／未實現報酬率無法計算。`
     : weeklyPnlUnknown
-      ? `總成本：資料不完整 | 持股市值：${totalVal.toLocaleString()} | 未實現損益／報酬率無法計算（${weeklyMissingCostCount} 檔缺成本）`
-      : `總成本：${totalCost.toLocaleString()} | 持股市值：${totalVal.toLocaleString()} | 未實現損益：${formatSignedPrefix(totalPnlDisplay)}${Math.round(totalPnlDisplay).toLocaleString()}（${retPctSegment}）${weeklyMissingCostCount > 0 ? `（另有 ${weeklyMissingCostCount} 檔缺成本未計入）` : ''}`
+      ? `總成本：資料不完整 | 持股市值：${marketText} | 未實現損益／報酬率無法計算（${weeklyMissingCostCount} 檔缺成本）`
+      : `總成本：${costText} | 持股市值：${marketText} | 未實現損益：${formatSignedPrefix(totalPnlDisplay)}${totalPnlDisplay.toLocaleString()}（${retPctSegment}）${weeklyMissingCostCount > 0 ? `（另有 ${weeklyMissingCostCount} 檔缺成本未計入）` : ''}`
 
   return `# 持倉看板週報素材
 組合：${portfolioName}

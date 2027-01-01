@@ -3,7 +3,7 @@ import { createElement as h } from 'react'
 import { C, alpha } from '../../theme.js'
 import { Card } from '../common'
 import { pc } from '../../lib/dailyReportHelpers.js'
-import { roundForSignedDisplay } from '../../lib/numericUtils.js'
+import { roundDecimal, roundForSignedDisplay } from '../../lib/numericUtils.js'
 
 const lbl = {
   fontSize: 12,
@@ -15,7 +15,7 @@ const lbl = {
 
 function formatSignedRoundedLocale(value) {
   const rounded = roundForSignedDisplay(value, 0) ?? 0
-  return `${rounded >= 0 ? '+' : ''}${Math.round(rounded).toLocaleString()}`
+  return `${rounded >= 0 ? '+' : ''}${rounded.toLocaleString()}`
 }
 
 /**
@@ -153,7 +153,7 @@ export function AggregateDailySummary({
             fontFamily: 'var(--font-num)',
           },
         },
-        `組合今日損益 ${totalTodayPnl == null ? '—' : formatSignedRoundedLocale(totalTodayPnl)}${
+        `組合今日損益 ${totalTodayPnl == null ? '—' : formatSignedRoundedLocale(roundDecimal(totalTodayPnl, 0))}${
           resolvedCoverageNote ? `（${resolvedCoverageNote}）` : ''
         }`
       )

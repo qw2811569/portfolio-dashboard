@@ -2002,7 +2002,7 @@ export default function HoldingDetailPane(props) {
       : ''
   const positionCells = [
     ['shares', '持有股數', formatDrawerQuantity(metrics.quantity)],
-    ['market', '市值', `${formatDrawerMoney(metrics.marketValue)}${stalePriceSuffix}`],
+    ['market', '市值', `${formatDrawerMoney(roundDecimal(metrics.marketValue, 0))}${stalePriceSuffix}`],
     ['cost', '成本', formatDrawerPrice(metrics.cost)],
     ['price', '現價', `${formatDrawerPrice(metrics.price)}${stalePriceSuffix}`],
   ]

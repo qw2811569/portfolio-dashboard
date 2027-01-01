@@ -73,7 +73,7 @@ function valuationSummary(model) {
       ? // pnl 是 null 恰好是「有價的列全都缺成本」（aggregateHoldingMetrics），檔數同樣取自這個 aggregate
         `未實現損益／報酬率無法計算（${aggregate.missingCostCount} 檔缺成本）`
       : `未實現損益：${money(roundDecimal(aggregate.pnl, 0))}${aggregate.missingCostCount > 0 ? `（不含 ${aggregate.missingCostCount} 檔缺成本）` : ''}｜未實現報酬率：${returnText(aggregate)}`
-  return `持股市值：${money(aggregate.pricedValue)}${scope}｜${pnl}${invalidQtySuffix}`
+  return `持股市值：${money(roundDecimal(aggregate.pricedValue, 0))}${scope}｜${pnl}${invalidQtySuffix}`
 }
 
 /**
@@ -125,7 +125,7 @@ function holdingLine(row, model) {
   if (model.valuationUnavailable) return `${prefix} | 當期估值未取得 | ${row.type || ''}`
   const metric = getHoldingDisplayMetric(row)
   if (metric.hasMissingPrice) return `${prefix} | 無收盤價 | ${row.type || ''}`
-  const value = `現價${row.price} | 市值${money(metric.value)}`
+  const value = `現價${row.price} | 市值${money(roundDecimal(metric.value, 0))}`
   const pnl =
     metric.pnl == null
       ? '未實現損益資料缺失'
@@ -298,7 +298,7 @@ export function buildWeeklyPdfDataFromViewModel(model) {
     columns: [
       {
         text: canShow
-          ? `持股市值 ${money(aggregate.pricedValue)}`
+          ? `持股市值 ${money(roundDecimal(aggregate.pricedValue, 0))}`
           : needsEstimate
             ? '持股市值 無法計算'
             : '持股市值 不適用',

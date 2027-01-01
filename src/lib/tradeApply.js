@@ -655,8 +655,8 @@ export function previewTradeApply({
         const sideValue = (row, qty) => (qty <= 0 ? 0 : parseFormattedNumber(row?.value))
         const prevValue = sideValue(prev, prevQty)
         const nextValue = sideValue(next, nextQty)
-        const beforeValue = prevValue == null ? null : Math.round(prevValue)
-        const afterValue = nextValue == null ? null : Math.round(nextValue)
+        const beforeValue = roundDecimal(prevValue, 0)
+        const afterValue = roundDecimal(nextValue, 0)
         // null === null (both missing) counts as "unchanged"; a missing↔priced flip is a real change.
         if (prevQty === nextQty && beforeValue === afterValue) return null
         return {

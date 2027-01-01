@@ -404,7 +404,7 @@ async function handler(req, res) {
     if (rawHoldings.length > 0 && valuationUsable) {
       const rows = priced.rows
       const agg = priced.aggregate
-      const money = (v) => formatHoldingDisplayValue(v, (n) => Math.round(n).toLocaleString())
+      const money = (v) => formatHoldingDisplayValue(roundDecimal(v, 0), (n) => n.toLocaleString())
       const signed = (v, suffix = '') =>
         formatHoldingDisplayValue(v, (n) => {
           const rounded = suffix === '%' ? roundReturnPctForDisplay(n, 2) : roundDecimal(n, 0)
@@ -442,7 +442,7 @@ async function handler(req, res) {
       // Preserve dual missing-price + missing-cost wording (`其中 N 檔也缺成本`).
       html += hasNoValuedHoldings
         ? `<p>總成本：— | 總市值：— | 損益：—（—）${noValuedNote}</p>`
-        : `<p>總成本：${Math.round(agg.costBasis).toLocaleString()} | 總市值：${money(agg.pricedValue)} | 損益：${signed(agg.pnl)}（${retText}）${missingNote}</p>`
+        : `<p>總成本：${money(agg.costBasis)} | 總市值：${money(agg.pricedValue)} | 損益：${signed(agg.pnl)}（${retText}）${missingNote}</p>`
       html += `<p>持股數：${rows.length} 檔</p>`
       if (noClose.length > 0) {
         html += `<p>以下 ${noClose.length} 檔在截至日無收盤價，未計入：${noClose.map(describeHoldingIdentity).join('、')}</p>`

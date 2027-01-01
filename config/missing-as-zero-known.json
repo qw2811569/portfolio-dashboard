@@ -141,7 +141,7 @@
     "file": "src/components/holdings/HoldingsGlanceViews.jsx",
     "expression": "roundForSignedDisplay(value, 1) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：〔src/components/holdings/HoldingsGlanceViews.jsx｜: `${signedPctCompact(pct)} ${nullablePnl > 0 ? '↑賺' : '↓賠'}`\n                      : '—'〕 signedPctCompact 呼叫於 HoldingsGlanceViews.jsx:284,287，外層以 hasData（nullablePct != null）守衛，缺值時直接顯示「—」。"
+    "reason": "畫面已經會講：〔src/components/holdings/HoldingsGlanceViews.jsx｜{compactPct != null〕 顯示前先確認報酬率可用，缺值時顯示「—」。"
   },
   {
     "file": "src/components/holdings/HoldingsGlanceViews.jsx",
@@ -279,7 +279,7 @@
     "file": "src/components/reports/AggregateDailySummary.jsx",
     "expression": "roundForSignedDisplay(value, 0) ?? 0",
     "count": 1,
-    "reason": "畫面已經會講：〔src/components/reports/AggregateDailySummary.jsx｜`組合今日損益 ${totalTodayPnl == null ? '—' : formatSignedRoundedLocale(totalTodayPnl)}${〕 formatSignedRoundedLocale 全檔唯一呼叫並渲染於 AggregateDailySummary.jsx:145-147，先以 totalTodayPnl == null 守衛顯示「—」，有缺報價檔數時並附註「（N 檔今日無報價，未計入）」。"
+    "reason": "畫面已經會講：〔src/components/reports/AggregateDailySummary.jsx｜totalTodayPnl == null ? '—'〕 組合今日損益先檢查缺值，有可用金額才取整元並補正負號。"
   },
   {
     "file": "src/components/reports/DailyPartialState.jsx",
@@ -903,7 +903,7 @@
     "file": "src/lib/promptTemplateCatalog.js",
     "expression": "totalCost = 0",
     "count": 1,
-    "reason": "畫面已經會講：〔src/lib/promptTemplateCatalog.js｜`總成本：資料不完整 | 持股市值：${totalVal.toLocaleString()} | 未實現損益／報酬率無法計算（${weeklyMissingCostCount} 檔缺成本）`〕 唯一正式呼叫端 weeklyExportAdapters.js:190-220 必傳 aggregate.costBasis 不觸發 = 0 預設，且以 valuationSummary（weeklyExportAdapters.js:50-71）覆寫合計與導語揭露缺成本與缺收盤價檔數；promptTemplateCatalog.js:372-378,419-424 本身亦於缺價／缺成本時寫明「總成本：資料不完整」與「無法計算」。"
+    "reason": "畫面已經會講：〔src/lib/promptTemplateCatalog.js｜`總成本：資料不完整 | 持股市值：${marketText} | 未實現損益／報酬率無法計算（${weeklyMissingCostCount} 檔缺成本）`〕 唯一正式呼叫端 weeklyExportAdapters.js:190-220 必傳 aggregate.costBasis 不觸發 = 0 預設，且以 valuationSummary（weeklyExportAdapters.js:50-71）覆寫合計與導語揭露缺成本與缺收盤價檔數；promptTemplateCatalog.js:372-378,419-424 本身亦於缺價／缺成本時寫明「總成本：資料不完整」與「無法計算」。"
   },
   {
     "file": "src/lib/promptTemplateCatalog.js",

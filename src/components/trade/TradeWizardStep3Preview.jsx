@@ -9,7 +9,8 @@
 // gated behind an explicit `isDemo` prop or fixture mode, not a stock-code
 // allow-list.
 
-import { toNullableNumber } from '../../lib/numericUtils.js'
+import { roundDecimal, toNullableNumber } from '../../lib/numericUtils.js'
+import { aggregateHoldingMetrics } from '../../lib/holdingDisplayMetrics.js'
 import { isBuyTradeMissingFee, isBuyTradeMissingTax } from '../../lib/tradeApply.js'
 
 function buildPreviewCards(preview) {
@@ -157,14 +158,13 @@ export default function TradeWizardStep3Preview({
   // position. Sum only priced rows and flag when any are missing, instead of fabricating a complete-
   // looking number. A genuine qty<=0 position keeps its real 0 (value 0, not null) and is still counted.
   const afterRows = Array.isArray(preview?.after) ? preview.after : null
-  const pricedValues = afterRows
-    ? afterRows.map((item) => toNullableNumber(item?.value)).filter((value) => value != null)
-    : []
-  const hasMissingPrice = afterRows ? pricedValues.length < afterRows.length : false
+  const hasMissingPrice = afterRows?.some((item) => toNullableNumber(item?.value) == null)
   // A blocked sale would take out the whole holding, and the difference tells how much was held.
   const hidesBlockedTotal = aggregateOnly && Boolean(preview?.blockReasons?.length)
   const totalSum =
-    afterRows && !hidesBlockedTotal ? pricedValues.reduce((sum, value) => sum + value, 0) : null
+    afterRows && !hidesBlockedTotal
+      ? roundDecimal(aggregateHoldingMetrics(afterRows).pricedValue, 0)
+      : null
   const totalValue = totalSum == null ? '—' : `$${totalSum.toLocaleString()}`
   const totalSub =
     totalSum == null

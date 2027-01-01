@@ -1,7 +1,7 @@
 // @ts-check
 
 import { parseTodayPnl } from './dailyPnlAggregate.js'
-import { roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
+import { roundDecimal, roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
 
 /**
  * Deterministic PDF narrative templates for P3-P5.
@@ -16,7 +16,7 @@ function safeArray(value) {
 }
 
 function fmtSignedMoney(value) {
-  const num = roundForSignedDisplay(value, 0)
+  const num = roundDecimal(value, 0)
   if (num == null) return '--'
   return `${num >= 0 ? '+' : ''}${num.toLocaleString('en-US')}`
 }

@@ -38,7 +38,7 @@ function signedPctCompact(value) {
 }
 
 function formatPlainNumber(value) {
-  return Math.round(Math.abs(toNullableNumber(value) ?? 0)).toLocaleString('zh-TW')
+  return Math.abs(roundDecimal(toNullableNumber(value) ?? 0, 0)).toLocaleString('zh-TW')
 }
 
 function formatSignedPlainMoney(value) {
@@ -216,7 +216,7 @@ export function SpectrumView({
             const today = isTodayMode(metricMode)
             const compactPct = today ? nullablePct : roundReturnPctForDisplay(nullablePct, 1)
             const formattedPnl = formatSignedMoney(
-              today ? nullablePnl : roundDecimal(nullablePnl, 0)
+              today && Math.abs(nullablePnl) < 1 ? nullablePnl : roundDecimal(nullablePnl, 0)
             )
             const formattedPct = formatSignedPct(
               today ? nullablePct : roundReturnPctForDisplay(nullablePct, 2)
@@ -327,7 +327,7 @@ function AgateRow({
 }) {
   const today = isTodayMode(row.metric.mode)
   const rawPnl = getNullableMetricPnl(row)
-  const pnl = today ? rawPnl : roundDecimal(rawPnl, 0)
+  const pnl = today && Math.abs(rawPnl) < 1 ? rawPnl : roundDecimal(rawPnl, 0)
   const pct = getNullableMetricPct(row)
   const positive = pnl != null && pnl > 0
   const danger = Boolean(isDanger)

@@ -57,4 +57,22 @@ describe('HoldingsGlanceViews · SpectrumView — missing metric is "—", not +
     expect(body).toContain('transparent')
     expect(body).toContain('dashed')
   })
+
+  it('G3: renders pct without 0.0% 打平 when pct is present and pnl is missing', () => {
+    render(
+      <SpectrumView
+        rows={[
+          { code: '2330', name: '台積電', metric: { pct: 2.4, pnl: null }, marketValue: 2000 },
+          { code: '2317', name: '鴻海', metric: { pct: -1.5, pnl: '—' }, marketValue: 1500 },
+        ]}
+        metricMode="today"
+      />
+    )
+    const bar2330 = screen.getByTestId('holdings-glance-spectrum-bar-2330')
+    const bar2317 = screen.getByTestId('holdings-glance-spectrum-bar-2317')
+    expect(bar2330.querySelector('.holdings-glance-spectrum-callout-pct')?.textContent).toBe('+2.4%')
+    expect(bar2317.querySelector('.holdings-glance-spectrum-callout-pct')?.textContent).toBe('-1.5%')
+    expect(bar2330.textContent || '').not.toContain('打平')
+    expect(bar2317.textContent || '').not.toContain('打平')
+  })
 })

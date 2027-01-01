@@ -647,4 +647,48 @@ describe('components/holdings/HoldingsGlanceViews', () => {
       vi.unstubAllGlobals()
     }
   })
+
+  it('G3: spectrum shows changePct without 打平 when todayPnl is missing/null/empty/dash, parses "1,080" as 1080, and keeps genuine 0 as 0.0% 打平', () => {
+    const testHoldings = [
+      { code: '2330', name: '台積電', qty: 1000, cost: 900, price: 950, type: '股票' },
+      { code: '2317', name: '鴻海', qty: 1000, cost: 180, price: 175, type: '股票' },
+      { code: '2454', name: '聯發科', qty: 1000, cost: 1200, price: 1220, type: '股票' },
+      { code: '0050', name: '台灣50', qty: 1000, cost: 180, price: 180, type: 'ETF' },
+      { code: '2308', name: '台達電', qty: 1000, cost: 350, price: 365, type: '股票' },
+      { code: '00637L', name: '滬深正2', qty: 1000, cost: 20, price: 20, type: 'ETF' },
+    ]
+    render(
+      <HoldingsGlanceViews
+        viewMode="spectrum"
+        metricMode="today"
+        holdings={testHoldings}
+        dailyReport={{
+          changes: [
+            { code: '2330', changePct: 2.5 },
+            { code: '2317', todayPnl: null, changePct: -1.8 },
+            { code: '2454', todayPnl: '', changePct: 1.2 },
+            { code: '0050', todayPnl: '—', changePct: 0 },
+            { code: '2308', todayPnl: '1,080', changePct: 3.1 },
+            { code: '00637L', todayPnl: 0, changePct: 0 },
+          ],
+        }}
+      />
+    )
+
+    const pctTextOf = (code) =>
+      screen
+        .getByTestId(`holdings-glance-spectrum-bar-${code}`)
+        .querySelector('.holdings-glance-spectrum-callout-pct')?.textContent || ''
+
+    expect(pctTextOf('2330')).toBe('+2.5%')
+    expect(pctTextOf('2317')).toBe('-1.8%')
+    expect(pctTextOf('2454')).toBe('+1.2%')
+    expect(pctTextOf('0050')).toBe('+0.0%')
+    expect(pctTextOf('0050')).not.toContain('打平')
+    expect(pctTextOf('2308')).toBe('+3.1% ↑賺')
+    expect(screen.getByTestId('holdings-glance-spectrum-bar-2308').getAttribute('aria-label')).toContain(
+      '+$1,080'
+    )
+    expect(pctTextOf('00637L')).toBe('0.0% 打平')
+  })
 })

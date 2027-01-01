@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { benchmarkJob } from './benchmark-telegram-replay.mjs'
 import { runCron } from '../../scripts/cron/run-cron.mjs'
@@ -446,10 +447,14 @@ it('exits after writing a fixed calendar even with the API cache loaded', () => 
     path.resolve(process.cwd(), 'tests/fixtures/event-calendar/twt48u-20261223.json'),
     'utf8'
   )
+  const tpexHelperUrl = pathToFileURL(
+    path.resolve(process.cwd(), 'tests/fixtures/tpex-ex-rights-empty.js')
+  ).href
   const preload = path.join(root, 'offline.mjs')
   fs.writeFileSync(
     preload,
     `
+    import { buildEmptyTpexExRightsPayload } from ${JSON.stringify(tpexHelperUrl)}
     // The day before a fixed event, so there is a calendar to write while FinMind is offline.
     const RealDate = Date
     globalThis.Date = class extends RealDate {
@@ -465,35 +470,10 @@ it('exits after writing a fixed calendar even with the API cache loaded', () => 
         })
       }
       if (href.includes('exDailyQ')) {
-        const parsed = new URL(href)
-        const toCompact = (raw) => {
-          const [y, m, d] = String(raw || '').split('/')
-          return `${parseInt(y, 10) + 1911}${m}${d}`
-        }
-        const dateRange = `${toCompact(parsed.searchParams.get('startDate'))}~${toCompact(parsed.searchParams.get('endDate'))}`
-        return new Response(
-          JSON.stringify({
-            date: dateRange,
-            stat: 'ok',
-            tables: [
-              {
-                totalCount: 0,
-                fields: [
-                  '除權息日期',
-                  '代號',
-                  '名稱',
-                  '現金股利',
-                  '每仟股無償配股',
-                  '現金增資股數',
-                  '按持股比例仟股認購',
-                  '權/息',
-                ],
-                data: [],
-              },
-            ],
-          }),
-          { status: 200, headers: { 'content-type': 'application/json' } }
-        )
+        return new Response(JSON.stringify(buildEmptyTpexExRightsPayload(href)), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
       }
       if (href.includes('twse.com.tw')) {
         return new Response(twt48uBody, {

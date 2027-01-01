@@ -11,6 +11,7 @@ import {
   writeTrackedStocksSnapshot,
 } from '../../api/_lib/tracked-stocks.js'
 import { warmFixture } from '../fixtures/finmind-warm.js'
+import { buildEmptyTpexExRightsPayload } from '../fixtures/tpex-ex-rights-empty.js'
 
 const day = '2026-12-14'
 const now = new Date(day + 'T22:00:00+08:00')
@@ -30,35 +31,10 @@ function stubOfficialTwseFetch() {
       })
     }
     if (href.includes('exDailyQ')) {
-      const parsed = new URL(href)
-      const toCompact = (raw) => {
-        const [y, m, d] = String(raw || '').split('/')
-        return `${parseInt(y, 10) + 1911}${m}${d}`
-      }
-      const dateRange = `${toCompact(parsed.searchParams.get('startDate'))}~${toCompact(parsed.searchParams.get('endDate'))}`
-      return new Response(
-        JSON.stringify({
-          date: dateRange,
-          stat: 'ok',
-          tables: [
-            {
-              totalCount: 0,
-              fields: [
-                '除權息日期',
-                '代號',
-                '名稱',
-                '現金股利',
-                '每仟股無償配股',
-                '現金增資股數',
-                '按持股比例仟股認購',
-                '權/息',
-              ],
-              data: [],
-            },
-          ],
-        }),
-        { status: 200, headers: { 'content-type': 'application/json' } }
-      )
+      return new Response(JSON.stringify(buildEmptyTpexExRightsPayload(href)), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
     }
     if (href.includes('twse.com.tw')) {
       return new Response(twt48uFixture, {

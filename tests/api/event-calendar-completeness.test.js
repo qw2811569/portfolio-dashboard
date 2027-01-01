@@ -4,6 +4,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { buildEmptyTpexExRightsPayload } from '../fixtures/tpex-ex-rights-empty.js'
 import eventCalendarHandler, {
   buildDgbasMacroCalendarEvents,
   buildFinMindDividendEventsFromRows,
@@ -293,32 +294,7 @@ function createFixtureFetch({ modeBySource = {}, fixtures = {} } = {}) {
       return { ok: true, status: 200, text: async () => body, json: async () => JSON.parse(body) }
     }
     if (url.includes('exDailyQ')) {
-      const parsed = new URL(url)
-      const toCompact = (raw) => {
-        const [y, m, d] = String(raw || '').split('/')
-        return `${parseInt(y, 10) + 1911}${m}${d}`
-      }
-      const dateRange = `${toCompact(parsed.searchParams.get('startDate'))}~${toCompact(parsed.searchParams.get('endDate'))}`
-      const body = JSON.stringify({
-        date: dateRange,
-        stat: 'ok',
-        tables: [
-          {
-            totalCount: 0,
-            fields: [
-              '除權息日期',
-              '代號',
-              '名稱',
-              '現金股利',
-              '每仟股無償配股',
-              '現金增資股數',
-              '按持股比例仟股認購',
-              '權/息',
-            ],
-            data: [],
-          },
-        ],
-      })
+      const body = JSON.stringify(buildEmptyTpexExRightsPayload(url))
       return { ok: true, status: 200, text: async () => body, json: async () => JSON.parse(body) }
     }
     return { ok: false, status: 404, text: async () => '' }

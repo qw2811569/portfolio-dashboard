@@ -1,11 +1,15 @@
+import { spawnSync } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import {
   CHIPS_GROUP_POLICIES,
   buildFinmindReconcileInput,
+  isChipsCorrectnessGateComplete,
   renderReportMarkdown,
+  resolveChipsCorrectnessCliExitCode,
   runChipsCorrectnessCron,
 } from '../../scripts/chips-correctness-cron.mjs'
 import { countTradingDaysBetween, isTradingDay } from '../../src/lib/market.js'
@@ -62,14 +66,14 @@ describe('CHIPS_GROUP_POLICIES mirrors the active roster', () => {
   })
 })
 
-// --- Test 1: invariant — today missing → skip, never green ---
+// --- Test 1: invariant — today missing → skip + markFailure, never green ---
 describe('invariant: newest snapshot date ≠ targetDate → skip', () => {
-  it('today missing → ran:false, skipReason:no_today_snapshot, markSuccess called', async () => {
+  it('today missing on a trading day → ran:false, skipReason:no_today_snapshot, markFailure called', async () => {
     const yesterday = '2026-06-11'
     const targetDate = '2026-06-12' // today in Taipei
     const readRecentSnapshots = vi.fn().mockResolvedValue([snap(yesterday, {})])
     const markSuccess = vi.fn().mockResolvedValue(undefined)
-    const markFailure = vi.fn()
+    const markFailure = vi.fn().mockResolvedValue(undefined)
     const writeArtifact = vi.fn().mockResolvedValue(undefined)
     const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
 
@@ -90,8 +94,9 @@ describe('invariant: newest snapshot date ≠ targetDate → skip', () => {
     expect(report.skipReason).toBe('no_today_snapshot')
     expect(report.newestSnapshotDate).toBe(yesterday)
     expect(report.newestSnapshotDate).not.toBe(report.targetDate)
-    expect(markSuccess).toHaveBeenCalledTimes(1)
-    expect(markFailure).not.toHaveBeenCalled()
+    expect(markFailure).toHaveBeenCalledTimes(1)
+    expect(markFailure.mock.calls[0][0]).toMatchObject({ reason: 'no_today_snapshot' })
+    expect(markSuccess).not.toHaveBeenCalled()
     expect(writeArtifact).toHaveBeenCalledWith(
       expect.objectContaining({
         ran: false,
@@ -111,17 +116,21 @@ describe('insufficient history and cold start', () => {
       .fn()
       .mockResolvedValue([snap(today, { A: { inst: 100, margin: 2, big: 0.5 } })])
     const markSuccess = vi.fn().mockResolvedValue(undefined)
+    const markFailure = vi.fn().mockResolvedValue(undefined)
     const writeArtifact = vi.fn().mockResolvedValue(undefined)
 
     const report = await runChipsCorrectnessCron({
       now: new Date('2026-06-12T10:00:00Z'),
       dryRun: true,
       reconcile: false, // legacy 2σ/marker tests predate cross-source reconcile
-      deps: { readRecentSnapshots, markSuccess, writeArtifact },
+      deps: { readRecentSnapshots, markSuccess, markFailure, writeArtifact },
     })
 
     expect(report.ran).toBe(false)
     expect(report.skipReason).toBe('insufficient_history')
+    expect(isChipsCorrectnessGateComplete(report)).toBe(false)
+    expect(markFailure).toHaveBeenCalledTimes(1)
+    expect(markSuccess).not.toHaveBeenCalled()
   })
 
   it('2 days but <minValidPoints → cold_start', async () => {
@@ -132,17 +141,21 @@ describe('insufficient history and cold start', () => {
     ]
     const readRecentSnapshots = vi.fn().mockResolvedValue(ordered)
     const markSuccess = vi.fn().mockResolvedValue(undefined)
+    const markFailure = vi.fn().mockResolvedValue(undefined)
     const writeArtifact = vi.fn().mockResolvedValue(undefined)
 
     const report = await runChipsCorrectnessCron({
       now: new Date('2026-06-12T10:00:00Z'),
       dryRun: true,
       reconcile: false, // legacy 2σ/marker tests predate cross-source reconcile
-      deps: { readRecentSnapshots, markSuccess, writeArtifact },
+      deps: { readRecentSnapshots, markSuccess, markFailure, writeArtifact },
     })
 
     expect(report.ran).toBe(false)
     expect(report.skipReason).toBe('cold_start')
+    expect(isChipsCorrectnessGateComplete(report)).toBe(false)
+    expect(markFailure).toHaveBeenCalledTimes(1)
+    expect(markSuccess).not.toHaveBeenCalled()
   })
 })
 
@@ -176,6 +189,7 @@ describe('baseline read provenance', () => {
         readRecentSnapshots: async () => baselineResult,
         readCollectMarker: async () => null,
         markSuccess: async () => {},
+        markFailure: async () => {},
         writeArtifact: async () => {},
       },
     })
@@ -209,6 +223,7 @@ describe('baseline read provenance', () => {
         readRecentSnapshots: async () => ordered,
         readCollectMarker: async () => null,
         markSuccess: async () => {},
+        markFailure: async () => {},
         writeArtifact: async () => {},
       },
     })
@@ -245,13 +260,14 @@ describe('today present + sufficient history → ran:true', () => {
 
     const readRecentSnapshots = vi.fn().mockResolvedValue(ordered)
     const markSuccess = vi.fn().mockResolvedValue(undefined)
+    const markFailure = vi.fn().mockResolvedValue(undefined)
     const writeArtifact = vi.fn().mockResolvedValue(undefined)
 
     const report = await runChipsCorrectnessCron({
       now: new Date(`${today}T10:00:00Z`),
       dryRun: true,
       reconcile: false, // legacy 2σ/marker tests predate cross-source reconcile
-      deps: { readRecentSnapshots, markSuccess, writeArtifact },
+      deps: { readRecentSnapshots, markSuccess, markFailure, writeArtifact },
     })
 
     expect(report.ran).toBe(true)
@@ -312,13 +328,14 @@ describe('writeArtifact receives complete report', () => {
       .mockResolvedValue({ lastSuccessAt: collectMarkerTime.toISOString() })
     const readRecentSnapshots = vi.fn().mockResolvedValue(ordered)
     const markSuccess = vi.fn().mockResolvedValue(undefined)
+    const markFailure = vi.fn().mockResolvedValue(undefined)
     const writeArtifact = vi.fn().mockResolvedValue(undefined)
 
     const report = await runChipsCorrectnessCron({
       now: new Date(`${today}T10:00:00Z`),
       dryRun: true,
       reconcile: false, // legacy 2σ/marker tests predate cross-source reconcile
-      deps: { readRecentSnapshots, readCollectMarker, markSuccess, writeArtifact },
+      deps: { readRecentSnapshots, readCollectMarker, markSuccess, markFailure, writeArtifact },
     })
 
     expect(report.generatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/)
@@ -364,6 +381,7 @@ describe('artifact surfaces mutation semantics and skipped population', () => {
         readRecentSnapshots: vi.fn().mockResolvedValue(buildOrdered()),
         readCollectMarker: vi.fn().mockResolvedValue(null),
         markSuccess: vi.fn().mockResolvedValue(undefined),
+        markFailure: vi.fn().mockResolvedValue(undefined),
         writeArtifact,
       },
     })
@@ -392,6 +410,7 @@ describe('artifact surfaces mutation semantics and skipped population', () => {
         readRecentSnapshots: vi.fn().mockResolvedValue(buildOrdered()),
         readCollectMarker: vi.fn().mockResolvedValue(null),
         markSuccess: vi.fn().mockResolvedValue(undefined),
+        markFailure: vi.fn().mockResolvedValue(undefined),
         writeArtifact: vi.fn().mockResolvedValue(undefined),
       },
     })
@@ -504,6 +523,7 @@ describe('a snapshot that leaves nothing to check', () => {
         readRecentSnapshots: vi.fn().mockResolvedValue(ordered),
         readCollectMarker: vi.fn().mockResolvedValue(null),
         markSuccess: vi.fn().mockResolvedValue(undefined),
+        markFailure: vi.fn().mockResolvedValue(undefined),
         writeArtifact: vi.fn().mockResolvedValue(undefined),
         logger,
       },
@@ -544,6 +564,7 @@ describe('artifact round-trip through disk', () => {
           readRecentSnapshots: vi.fn().mockResolvedValue(ordered),
           readCollectMarker: vi.fn().mockResolvedValue(null),
           markSuccess: vi.fn().mockResolvedValue(undefined),
+          markFailure: vi.fn().mockResolvedValue(undefined),
           writeArtifact: async (report) => {
             await writeFile(path.join(dir, 'latest.json'), JSON.stringify(report, null, 2), 'utf8')
             await writeFile(path.join(dir, 'latest.md'), renderReportMarkdown(report), 'utf8')
@@ -670,6 +691,7 @@ describe('chips cron reads the shared policy binding, not a copy of its values',
           readRecentSnapshots: vi.fn().mockResolvedValue(ordered),
           readCollectMarker: vi.fn().mockResolvedValue(null),
           markSuccess: vi.fn().mockResolvedValue(undefined),
+          markFailure: vi.fn().mockResolvedValue(undefined),
           writeArtifact: vi.fn().mockResolvedValue(undefined),
         },
       })
@@ -705,13 +727,14 @@ describe('collectMarker age computation', () => {
       .mockResolvedValue({ lastSuccessAt: collectMarkerTime.toISOString() })
     const readRecentSnapshots = vi.fn().mockResolvedValue(ordered)
     const markSuccess = vi.fn().mockResolvedValue(undefined)
+    const markFailure = vi.fn().mockResolvedValue(undefined)
     const writeArtifact = vi.fn().mockResolvedValue(undefined)
 
     const report = await runChipsCorrectnessCron({
       now: new Date(`${today}T10:00:00Z`),
       dryRun: true,
       reconcile: false, // legacy 2σ/marker tests predate cross-source reconcile
-      deps: { readRecentSnapshots, readCollectMarker, markSuccess, writeArtifact },
+      deps: { readRecentSnapshots, readCollectMarker, markSuccess, markFailure, writeArtifact },
     })
 
     expect(report.collectMarkerAgeMin).toBe(60) // 10:00 - 09:00 = 60 min
@@ -734,13 +757,14 @@ describe('collectMarker age computation', () => {
     const readCollectMarker = vi.fn().mockResolvedValue(null)
     const readRecentSnapshots = vi.fn().mockResolvedValue(ordered)
     const markSuccess = vi.fn().mockResolvedValue(undefined)
+    const markFailure = vi.fn().mockResolvedValue(undefined)
     const writeArtifact = vi.fn().mockResolvedValue(undefined)
 
     const report = await runChipsCorrectnessCron({
       now: new Date(`${today}T10:00:00Z`),
       dryRun: true,
       reconcile: false, // legacy 2σ/marker tests predate cross-source reconcile
-      deps: { readRecentSnapshots, readCollectMarker, markSuccess, writeArtifact },
+      deps: { readRecentSnapshots, readCollectMarker, markSuccess, markFailure, writeArtifact },
     })
 
     expect(report.collectMarkerAgeMin).toBeNull()
@@ -766,13 +790,14 @@ describe('collectMarker age computation', () => {
       .mockResolvedValue({ lastSuccessAt: oldMarkerTime.toISOString() })
     const readRecentSnapshots = vi.fn().mockResolvedValue(ordered)
     const markSuccess = vi.fn().mockResolvedValue(undefined)
+    const markFailure = vi.fn().mockResolvedValue(undefined)
     const writeArtifact = vi.fn().mockResolvedValue(undefined)
 
     const report = await runChipsCorrectnessCron({
       now: new Date(`${today}T10:00:00Z`),
       dryRun: true,
       reconcile: false, // legacy 2σ/marker tests predate cross-source reconcile
-      deps: { readRecentSnapshots, readCollectMarker, markSuccess, writeArtifact },
+      deps: { readRecentSnapshots, readCollectMarker, markSuccess, markFailure, writeArtifact },
     })
 
     expect(report.collectMarkerAgeMin).toBe(240) // 10:00 - 06:00 = 240 min
@@ -1064,12 +1089,38 @@ describe('buildFinmindReconcileInput · window guard + resilience', () => {
 })
 
 describe('runChipsCorrectnessCron · reconcile wiring', () => {
+  const rcTradingDays = (() => {
+    const out = []
+    const cursor = new Date(`${RC_TARGET}T00:00:00Z`)
+    while (out.length < 12) {
+      const iso = cursor.toISOString().slice(0, 10)
+      if (isTradingDay(iso)) out.push(iso)
+      cursor.setUTCDate(cursor.getUTCDate() - 1)
+    }
+    return out.reverse()
+  })()
+
+  function rcLiveBaseline(todayHolding = rcHolding(RC_TARGET)) {
+    const snapshots = rcTradingDays.map((date, idx) => ({
+      date,
+      holdings: {
+        2330:
+          date === RC_TARGET
+            ? todayHolding
+            : rcHolding(date, { inst: 1400 + idx * 10, margin: 2 + (idx % 2) * 0.2 }),
+      },
+    }))
+    return {
+      status: 'live',
+      snapshots,
+      coverage: { covered: 20, requested: 20, failed: 0 },
+      errors: [],
+    }
+  }
+
   function rcDeps(overrides = {}) {
     return {
-      readRecentSnapshots: async () => [
-        { date: '2026-06-17', holdings: { 2330: rcHolding('2026-06-17') } },
-        { date: RC_TARGET, holdings: { 2330: rcHolding(RC_TARGET) } },
-      ],
+      readRecentSnapshots: async () => rcLiveBaseline(),
       readCollectMarker: async () => ({ lastSuccessAt: RC_NOW }),
       writeArtifact: async () => {},
       markSuccess: vi.fn(async () => {}),
@@ -1296,16 +1347,196 @@ describe('runChipsCorrectnessCron · reconcile wiring', () => {
     expect(fetchInstitutional).not.toHaveBeenCalled()
   })
 
-  it('a catastrophic reconcile failure degrades gracefully — gate still runs, cron stays healthy', async () => {
+  it('a catastrophic reconcile failure degrades the report and marks failure (never green with 0 checked)', async () => {
     const d = rcDeps({
       buildReconcileInput: async () => {
         throw new Error('governor exploded')
       },
     })
     const report = await runChipsCorrectnessCron({ now: RC_NOW, deps: d })
+    expect(report.status).toBe('degraded')
     expect(report.reconcileStats.error).toMatch(/governor exploded/)
     expect(report.reconcile.checkedCount).toBe(0)
-    expect(d.markSuccess).toHaveBeenCalledTimes(1) // FinMind down ≠ gate-cron failure
-    expect(d.markFailure).not.toHaveBeenCalled()
+    expect(d.markFailure).toHaveBeenCalledTimes(1)
+    expect(d.markFailure.mock.calls[0][0]).toMatchObject({ reason: 'reconcile_failed' })
+    expect(d.markSuccess).not.toHaveBeenCalled()
+  })
+
+  it('all FinMind reconcile fetches failing (checkedCount=0) marks degraded and failure', async () => {
+    const d = rcDeps({
+      fetchInstitutional: () => Promise.reject(new Error('FinMind 503')),
+      fetchMargin: () => Promise.reject(new Error('FinMind 503')),
+    })
+    const report = await runChipsCorrectnessCron({ now: RC_NOW, deps: d })
+    expect(report.status).toBe('degraded')
+    expect(report.reconcile.checkedCount).toBe(0)
+    expect(report.reconcileStats.fetchErrors).toBe(2)
+    expect(d.markFailure).toHaveBeenCalledTimes(1)
+    expect(d.markFailure.mock.calls[0][0]).toMatchObject({ reason: 'reconcile_zero_checked' })
+    expect(d.markSuccess).not.toHaveBeenCalled()
+  })
+
+  it('PD-102 M3: degraded baseline marks failure (matching executeJob) even when FinMind reconciles', async () => {
+    const live = rcLiveBaseline()
+    const d = rcDeps({
+      readRecentSnapshots: async () => ({
+        ...live,
+        status: 'degraded',
+        coverage: { covered: 19, requested: 20, failed: 1 },
+        errors: [{ date: '2026-06-05', code: 'storage_read_failed', message: 'read 503' }],
+      }),
+      fetchInstitutional: () => Promise.resolve(rcInstRows(RC_TARGET, 1500)),
+      fetchMargin: () => Promise.resolve(rcMarginRows()),
+    })
+    const report = await runChipsCorrectnessCron({ now: RC_NOW, deps: d })
+    expect(report.status).toBe('degraded')
+    expect(report.ran).toBe(true)
+    expect(report.reconcile.checkedCount).toBe(1)
+    expect(isChipsCorrectnessGateComplete(report)).toBe(false)
+    expect(d.markFailure).toHaveBeenCalledTimes(1)
+    expect(d.markFailure.mock.calls[0][0]).toMatchObject({ reason: 'baseline_degraded' })
+    expect(d.markSuccess).not.toHaveBeenCalled()
+  })
+
+  it('PD-102 M3: cold_start marks failure (matching executeJob) even when FinMind reconciles', async () => {
+    const d = rcDeps({
+      readRecentSnapshots: async () => ({
+        status: 'live',
+        snapshots: [
+          { date: '2026-06-17', holdings: { 2330: rcHolding('2026-06-17') } },
+          { date: RC_TARGET, holdings: { 2330: rcHolding(RC_TARGET) } },
+        ],
+        coverage: { covered: 20, requested: 20, failed: 0 },
+        errors: [],
+      }),
+      fetchInstitutional: () => Promise.resolve(rcInstRows(RC_TARGET, 1500)),
+      fetchMargin: () => Promise.resolve(rcMarginRows()),
+    })
+    const report = await runChipsCorrectnessCron({ now: RC_NOW, deps: d })
+    expect(report.ran).toBe(false)
+    expect(report.skipReason).toBe('cold_start')
+    expect(report.reconcile.checkedCount).toBe(1)
+    expect(isChipsCorrectnessGateComplete(report)).toBe(false)
+    expect(d.markFailure).toHaveBeenCalledTimes(1)
+    expect(d.markFailure.mock.calls[0][0]).toMatchObject({ reason: 'cold_start' })
+    expect(d.markSuccess).not.toHaveBeenCalled()
+  })
+
+  it('PD-102 M3: zero reconcile candidates (big-only snapshot) with reconcile enabled marks degraded and failure', async () => {
+    const bigOnlySnapshots = rcTradingDays.map((date, idx) => ({
+      date,
+      holdings: Object.fromEntries(
+        Array.from({ length: 10 }, (_, s) => [
+          `S${s}`,
+          { inst: null, margin: null, big: 10 + (idx % 3), asOf: { big: date } },
+        ])
+      ),
+    }))
+    const d = rcDeps({
+      readRecentSnapshots: async () => ({
+        status: 'live',
+        snapshots: bigOnlySnapshots,
+        coverage: { covered: 20, requested: 20, failed: 0 },
+        errors: [],
+      }),
+      fetchInstitutional: vi.fn(),
+      fetchMargin: vi.fn(),
+    })
+    const report = await runChipsCorrectnessCron({ now: RC_NOW, deps: d })
+    expect(report.status).toBe('degraded')
+    expect(report.reconcileStats.candidateCodes).toBe(0)
+    expect(isChipsCorrectnessGateComplete(report)).toBe(false)
+    expect(d.markFailure).toHaveBeenCalledTimes(1)
+    expect(d.markFailure.mock.calls[0][0]).toMatchObject({ reason: 'reconcile_no_candidates' })
+    expect(d.markSuccess).not.toHaveBeenCalled()
+  })
+})
+
+describe('PD-102 CLI exit code (resolveChipsCorrectnessCliExitCode + direct execution)', () => {
+  it('returns 0 only for complete runs and market_closed_day skips, and 1 otherwise', () => {
+    expect(
+      resolveChipsCorrectnessCliExitCode({ ran: true, status: 'live', skipReason: null })
+    ).toBe(0)
+    expect(
+      resolveChipsCorrectnessCliExitCode({
+        ran: false,
+        status: 'skipped',
+        skipReason: 'market_closed_day',
+      })
+    ).toBe(0)
+    expect(
+      resolveChipsCorrectnessCliExitCode({
+        ran: false,
+        status: 'skipped',
+        skipReason: 'no_today_snapshot',
+      })
+    ).toBe(1)
+    expect(
+      resolveChipsCorrectnessCliExitCode({ ran: false, status: 'live', skipReason: 'cold_start' })
+    ).toBe(1)
+    expect(
+      resolveChipsCorrectnessCliExitCode({ ran: true, status: 'degraded', skipReason: null })
+    ).toBe(1)
+    expect(resolveChipsCorrectnessCliExitCode(null)).toBe(1)
+  })
+
+  it('direct CLI exits 1 on incomplete trading day and 0 on market holiday', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'pd-chips-gate-cli-'))
+    const scriptPath = path.resolve('scripts/chips-correctness-cron.mjs')
+    const runWithFixedClock = async (fixedIso, fileName) => {
+      const preloadPath = path.join(dir, fileName)
+      const preloadSource = [
+        'const fixedMs = Date.parse(' + JSON.stringify(fixedIso) + ')',
+        'const RealDate = Date',
+        'class FixedDate extends RealDate {',
+        '  constructor(...args) {',
+        '    if (args.length === 0) super(fixedMs)',
+        '    else super(...args)',
+        '  }',
+        '  static now() { return fixedMs }',
+        '}',
+        'globalThis.Date = FixedDate',
+      ].join('\n')
+      await writeFile(preloadPath, preloadSource, 'utf8')
+      return spawnSync(
+        process.execPath,
+        ['--import', pathToFileURL(preloadPath).href, scriptPath],
+        {
+          cwd: dir,
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            STORAGE_LOCAL_DATA_DIR: dir,
+            PD_STORAGE_LOCAL_ONLY: '1',
+            BLOB_READ_WRITE_TOKEN: '',
+            R2_ENDPOINT: '',
+            FINMIND_TOKEN: '',
+          },
+        }
+      )
+    }
+
+    try {
+      const tradingDayRun = await runWithFixedClock(
+        '2026-12-30T22:45:00+08:00',
+        'clock-trading.mjs'
+      )
+      expect(tradingDayRun.status).toBe(1)
+      expect(tradingDayRun.stdout).toContain('skip=no_today_snapshot')
+      const marker = JSON.parse(
+        await readFile(path.join(dir, 'last-success-chips-correctness-gate.json'), 'utf8')
+      )
+      expect(marker).toMatchObject({
+        job: 'chips-correctness-gate',
+        lastAttemptStatus: 'failed',
+        reason: 'no_today_snapshot',
+      })
+
+      const holidayRun = await runWithFixedClock('2027-01-01T22:45:00+08:00', 'clock-holiday.mjs')
+      expect(holidayRun.status).toBe(0)
+      expect(holidayRun.stdout).toContain('skip=market_closed_day')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

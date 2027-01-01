@@ -1,16 +1,24 @@
 // @ts-check
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  buildEmptyTpexExRightsPayload,
+  buildEmptyTwseExRightsPayload,
+} from '../fixtures/tpex-ex-rights-empty.js'
 
 const {
   queryFinMindDataset,
   readDailyEventsSnapshotMock,
   writeDailyEventsSnapshotMock,
+  readExRightsSnapshotMock,
+  writeExRightsSnapshotMock,
   markCronOutcomeMock,
   loadTrackedStocksWithFallback,
 } = vi.hoisted(() => ({
   queryFinMindDataset: vi.fn(),
   readDailyEventsSnapshotMock: vi.fn().mockResolvedValue(null),
   writeDailyEventsSnapshotMock: vi.fn(),
+  readExRightsSnapshotMock: vi.fn().mockResolvedValue(null),
+  writeExRightsSnapshotMock: vi.fn().mockResolvedValue(undefined),
   markCronOutcomeMock: vi.fn().mockResolvedValue(undefined),
   loadTrackedStocksWithFallback: vi.fn(),
 }))
@@ -22,6 +30,11 @@ vi.mock('../../api/_lib/finmind-governor.js', () => ({
 vi.mock('../../api/_lib/daily-events-store.js', () => ({
   readDailyEventsSnapshot: readDailyEventsSnapshotMock,
   writeDailyEventsSnapshot: writeDailyEventsSnapshotMock,
+}))
+
+vi.mock('../../api/_lib/ex-rights-store.js', () => ({
+  readExRightsSnapshot: readExRightsSnapshotMock,
+  writeExRightsSnapshot: writeExRightsSnapshotMock,
 }))
 
 vi.mock('../../src/lib/cronLastSuccess.js', () => ({
@@ -49,9 +62,29 @@ describe('api/cron/collect-daily-events', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     readDailyEventsSnapshotMock.mockResolvedValue(null)
+    readExRightsSnapshotMock.mockResolvedValue(null)
+    writeExRightsSnapshotMock.mockResolvedValue(undefined)
     delete process.env.NEWS_SOURCE_QUALITY_MODE
     globalThis.fetch = vi.fn(async (input) => {
       const url = String(input || '')
+      if (url.includes('TWT49U')) {
+        const payload = buildEmptyTwseExRightsPayload()
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify(payload),
+          json: async () => payload,
+        }
+      }
+      if (url.includes('exDailyQ')) {
+        const payload = buildEmptyTpexExRightsPayload(url)
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify(payload),
+          json: async () => payload,
+        }
+      }
       if (url.includes('TWT48U')) {
         return {
           ok: true,
@@ -448,6 +481,24 @@ describe('api/cron/collect-daily-events', () => {
                   ['116年01月07日', '031234', '測試權證', '息', '0', '0', '', '0.5'],
                 ],
               }),
+            }
+          }
+          if (url.includes('TWT49U')) {
+            const payload = buildEmptyTwseExRightsPayload()
+            return {
+              ok: true,
+              status: 200,
+              text: async () => JSON.stringify(payload),
+              json: async () => payload,
+            }
+          }
+          if (url.includes('exDailyQ')) {
+            const payload = buildEmptyTpexExRightsPayload(url)
+            return {
+              ok: true,
+              status: 200,
+              text: async () => JSON.stringify(payload),
+              json: async () => payload,
             }
           }
           return { ok: false, status: 503, text: async () => '', json: async () => ({}) }

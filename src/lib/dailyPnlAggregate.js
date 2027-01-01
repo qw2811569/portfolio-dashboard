@@ -110,7 +110,6 @@ function isLegacyUnquotedZeroChangeRow(change) {
     parseFormattedNumber(rec.todayPnl) === 0
   )
 }
-
 /**
  * Resolve one daily-change row's unrounded daily P&L for intermediate aggregation.
  *

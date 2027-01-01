@@ -551,7 +551,7 @@ ${MISSING_PRICE_PROMPT_NOTE}${hasMissingHoldingCost(position) ? `\n${MISSING_COS
     : `持股數量: ${position.qty}
 ${priceInfo}
 成本: ${formatHoldingCostForPrompt(position)}
-市值: ${position.value}
+市值: ${toNullableNumber(position.value) ?? '—'}
 未實現損益: ${formatHoldingPnlForPrompt(position)}${hasMissingHoldingCost(position) ? `\n${MISSING_COST_PROMPT_NOTE}` : ''}`
 
   const result = `

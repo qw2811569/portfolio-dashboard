@@ -1,3 +1,4 @@
+import { isUsableDailyReport } from '../../src/lib/dailyReportContract.js'
 import {
   ANALYSIS_HISTORY_INDEX_KEY,
   ANALYSIS_HISTORY_PREFIX,
@@ -20,6 +21,15 @@ export { ANALYSIS_HISTORY_INDEX_KEY, ANALYSIS_HISTORY_PREFIX, getAnalysisHistory
 function normalizeAnalysisHistoryStage(stage) {
   const normalized = String(stage || '').trim()
   return normalized || 'legacy'
+}
+
+function normalizeAnalysisHistoryPortfolioId(portfolioId) {
+  const normalized = String(portfolioId || '').trim()
+  return normalized || 'me'
+}
+
+function normalizeAnalysisHistoryFormat(reportFormat) {
+  return String(reportFormat || '').trim()
 }
 
 function normalizeAnalysisHistoryId(id) {
@@ -410,11 +420,11 @@ function assertAnalysisHistoryRemoteWriteSucceeded(action, result, options = {})
   throw error
 }
 
-async function restoreAnalysisHistoryIndexRecords(reports, options = {}) {
+export async function restoreAnalysisHistoryIndexRecords(reports, options = {}) {
   const records = (Array.isArray(reports) ? reports : [reports]).filter(
     (report) => report && typeof report === 'object'
   )
-  if (records.length === 0) return []
+  if (records.length === 0) return { restored: false, reports: [] }
 
   let attempts = 0
   while (attempts++ < 3) {
@@ -427,7 +437,7 @@ async function restoreAnalysisHistoryIndexRecords(reports, options = {}) {
       (report) => !currentRecordKeys.has(getAnalysisHistoryRecordKey(report))
     )
     if (missingRecords.length === 0) {
-      return currentReports
+      return { restored: false, reports: currentReports }
     }
 
     const next = normalizeHistoryReports([...missingRecords, ...currentReports])
@@ -442,7 +452,7 @@ async function restoreAnalysisHistoryIndexRecords(reports, options = {}) {
         result,
         options
       )
-      return next
+      return { restored: true, reports: next }
     } catch (error) {
       if (error?.code === 'VERSION_CONFLICT' && attempts < 3) continue
       throw error
@@ -452,7 +462,7 @@ async function restoreAnalysisHistoryIndexRecords(reports, options = {}) {
   throw new Error('[analysis-history] failed to restore analysis history index after CAS retries')
 }
 
-async function restoreAnalysisHistoryIndexRecord(report, options = {}) {
+export async function restoreAnalysisHistoryIndexRecord(report, options = {}) {
   return restoreAnalysisHistoryIndexRecords([report], options)
 }
 
@@ -792,6 +802,137 @@ export async function deleteStoredAnalysisHistoryReport(report, options = {}) {
     attempts,
     null
   )
+}
+
+function compareUnindexedCandidatesNewestFirst(left, right) {
+  const leftMs = Date.parse(String(left?.generatedAt || ''))
+  const rightMs = Date.parse(String(right?.generatedAt || ''))
+  const leftHasTime = Number.isFinite(leftMs)
+  const rightHasTime = Number.isFinite(rightMs)
+  if (leftHasTime && rightHasTime && rightMs !== leftMs) return rightMs - leftMs
+  if (leftHasTime !== rightHasTime) return rightHasTime ? 1 : -1
+
+  const leftId = typeof left?.id === 'number' && Number.isFinite(left.id) ? left.id : null
+  const rightId = typeof right?.id === 'number' && Number.isFinite(right.id) ? right.id : null
+  if (leftId != null && rightId != null && rightId !== leftId) return rightId - leftId
+  return normalizeAnalysisHistoryId(right?.id).localeCompare(normalizeAnalysisHistoryId(left?.id))
+}
+
+/**
+ * Scheduled rerun recovery: if a prior run wrote a matching same-date,
+ * same-portfolio, same-stage, same-format report file and died before updating
+ * `analysis-history-index.json`, adopt that report into the index via CAS
+ * without deleting any files. When multiple matching unindexed files exist,
+ * adopt the newest `generatedAt`, leave the rest untouched, and log a warning.
+ */
+export async function adoptUnindexedAnalysisHistoryReport(
+  { date, portfolioId = 'me', analysisStage, reportFormat = '' } = {},
+  options = {}
+) {
+  const targetDate = normalizeAnalysisHistoryDateKey(date)
+  if (!targetDate) {
+    return { adopted: null, restored: false, reports: [], candidateCount: 0 }
+  }
+
+  const targetPortfolioId = normalizeAnalysisHistoryPortfolioId(portfolioId)
+  const targetStage = normalizeAnalysisHistoryStage(analysisStage)
+  const targetFormat = normalizeAnalysisHistoryFormat(reportFormat)
+  const slashPrefix = `${ANALYSIS_HISTORY_PREFIX}${targetDate}-`
+  const hyphenPrefix = `${ANALYSIS_HISTORY_PREFIX}${targetDate.replace(/\//g, '-')}-`
+
+  const current = await readAnalysisHistoryIndexWithVersion(options)
+  const currentReports = Array.isArray(current?.payload) ? current.payload : []
+  const indexedRecordKeys = new Set(currentReports.map((item) => getAnalysisHistoryRecordKey(item)))
+  const indexedStorageKeys = new Set()
+  for (const item of currentReports) {
+    if (!item?.date || !normalizeAnalysisHistoryId(item?.id)) continue
+    indexedStorageKeys.add(getAnalysisHistoryKey(item))
+  }
+
+  let items
+  try {
+    items = await listAnalysisHistoryObjects(ANALYSIS_HISTORY_PREFIX, options)
+  } catch (error) {
+    options?.logger?.warn?.(
+      '[analysis-history] unindexed report lookup skipped: failed to list objects:',
+      error
+    )
+    return { adopted: null, restored: false, reports: currentReports, candidateCount: 0 }
+  }
+
+  const candidateKeys = (Array.isArray(items) ? items : [])
+    .map((item) => String(item?.key || '').trim())
+    .filter(
+      (key) =>
+        key &&
+        (key.startsWith(slashPrefix) || key.startsWith(hyphenPrefix)) &&
+        !indexedStorageKeys.has(key)
+    )
+
+  if (candidateKeys.length === 0) {
+    return { adopted: null, restored: false, reports: currentReports, candidateCount: 0 }
+  }
+
+  const matching = []
+  for (const key of candidateKeys) {
+    let candidate
+    try {
+      candidate = await readAnalysisHistoryObject(key, options)
+    } catch (error) {
+      options?.logger?.warn?.(
+        `[analysis-history] unindexed report lookup skipped unreadable candidate ${key}:`,
+        error
+      )
+      continue
+    }
+    if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) continue
+    const candidateId = normalizeAnalysisHistoryId(candidate.id)
+    if (!candidateId) continue
+    if (indexedRecordKeys.has(getAnalysisHistoryRecordKey(candidate))) continue
+    if (normalizeAnalysisHistoryDateKey(candidate.date || candidate.marketDate) !== targetDate) {
+      continue
+    }
+    if (normalizeAnalysisHistoryPortfolioId(candidate.portfolioId) !== targetPortfolioId) continue
+    if (normalizeAnalysisHistoryStage(candidate.analysisStage) !== targetStage) continue
+    if (normalizeAnalysisHistoryFormat(candidate.reportFormat) !== targetFormat) continue
+
+    const expectedSlashKey = getAnalysisHistoryKey(targetDate, candidateId)
+    const expectedHyphenKey = getAnalysisHistoryKey(targetDate.replace(/\//g, '-'), candidateId)
+    if (key !== expectedSlashKey && key !== expectedHyphenKey) {
+      options?.logger?.warn?.(
+        `[analysis-history] unindexed report skipped (${key}): storage key does not match payload id=${candidateId}`
+      )
+      continue
+    }
+
+    if (!isUsableDailyReport(candidate, 'data-only', { excludeDiagnostic: true })) {
+      options?.logger?.warn?.(
+        `[analysis-history] unindexed report skipped (${key}): report is unusable (status=${candidate.analysisStatus || 'unknown'})`
+      )
+      continue
+    }
+    matching.push(candidate)
+  }
+
+  if (matching.length === 0) {
+    return { adopted: null, restored: false, reports: currentReports, candidateCount: 0 }
+  }
+
+  matching.sort(compareUnindexedCandidatesNewestFirst)
+  const chosen = matching[0]
+  if (matching.length > 1) {
+    options?.logger?.warn?.(
+      `[analysis-history] found ${matching.length} unindexed ${targetStage} reports for ${targetDate} (${targetPortfolioId}); adopting newest id=${chosen.id} and leaving the remaining ${matching.length - 1} file(s) untouched`
+    )
+  }
+
+  const restoredResult = await restoreAnalysisHistoryIndexRecord(chosen, options)
+  return {
+    adopted: chosen,
+    restored: restoredResult.restored,
+    reports: restoredResult.reports,
+    candidateCount: matching.length,
+  }
 }
 
 export async function saveAnalysisHistoryReport(report, options = {}) {

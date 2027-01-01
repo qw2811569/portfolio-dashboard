@@ -2452,7 +2452,6 @@ describe('PD-80 TDD · renderer (P-T4, P4, P8, stage title, expired vs missing, 
       expect(finText).not.toContain('領頭')
       expect(finText).not.toContain('拖累')
     })
-
     it('PD-98 Major 2: renders precomputed rollCallGroupTotals (+1) and falls back cleanly for legacy payloads without it', () => {
       seedDomWithThemes()
       const holdings = [

@@ -1325,9 +1325,7 @@ export function normalizeDailyPrintPayload(ctx) {
   const reportTodayPnl = allTodayPnlMissing
     ? null
     : (todayPnlRead.totalTodayPnl ??
-      (isFiniteNumber(r.totalTodayPnl)
-        ? Number(r.totalTodayPnl)
-        : sumExactTodayPnl(baseRollCallRows.map(rowExactTodayPnl)).total))
+      (isFiniteNumber(r.totalTodayPnl) ? Number(r.totalTodayPnl) : null))
   const totalTodayPnl = allTodayPnlMissing
     ? null
     : isFixedReport

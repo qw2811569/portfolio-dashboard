@@ -434,11 +434,15 @@ export const closePriceStore = createHybridStore({
 })
 
 /** READ normalisation (§2.2): `errors` absent on a legacy snapshot reads as `[]`; the stored bytes are untouched. */
+function normalizeClosePriceErrors(errors) {
+  return Array.isArray(errors) ? errors : []
+}
+
 function normalizeReadPayload(payload) {
   return {
     ...payload,
     basis: payload.basis || 'shioaji-raw',
-    errors: Array.isArray(payload.errors) ? payload.errors : [],
+    errors: normalizeClosePriceErrors(payload.errors),
   }
 }
 
@@ -467,12 +471,75 @@ function isVersionConflict(error) {
   return error?.code === 'VERSION_CONFLICT' || error?.name === 'VersionConflictError'
 }
 
+const CLOSE_PRICE_VOLATILE_META_KEYS = new Set(['collectedAt', 'runId'])
+const CLOSE_EVIDENCE_VOLATILE_OBSERVATION_KEYS = new Set([
+  'requestStartedAt',
+  'requestFinishedAt',
+  'rowBindingHash',
+])
+
+function canonicalizeCloseEvidenceForComparison(closeEvidence) {
+  if (!closeEvidence || typeof closeEvidence !== 'object' || Array.isArray(closeEvidence)) {
+    return closeEvidence
+  }
+  const rows =
+    closeEvidence.rows && typeof closeEvidence.rows === 'object' && !Array.isArray(closeEvidence.rows)
+      ? Object.fromEntries(
+          Object.entries(closeEvidence.rows).map(([code, proof]) => {
+            if (!proof || typeof proof !== 'object' || Array.isArray(proof)) return [code, proof]
+            const obs = proof.observation
+            const normalizedObs =
+              obs && typeof obs === 'object' && !Array.isArray(obs)
+                ? Object.fromEntries(
+                    Object.entries(obs).filter(
+                      ([key]) => !CLOSE_EVIDENCE_VOLATILE_OBSERVATION_KEYS.has(key)
+                    )
+                  )
+                : obs
+            return [code, { ...proof, observation: normalizedObs }]
+          })
+        )
+      : closeEvidence.rows
+  return { ...closeEvidence, rows }
+}
+
+/**
+ * Exclude run-time-only fields (`meta.collectedAt`, `meta.runId`, and per-request
+ * acquisition timestamps inside optional row evidence) when deciding `sealed_noop`
+ * vs `sealed_conflict`. Stored bytes and `sourceRecordHash` always hash the full record.
+ */
+function canonicalizeClosePriceForComparison(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return payload
+  const meta = payload.meta
+  const normalizedMeta =
+    meta && typeof meta === 'object' && !Array.isArray(meta)
+      ? Object.fromEntries(
+          Object.entries(meta)
+            .filter(([key]) => !CLOSE_PRICE_VOLATILE_META_KEYS.has(key))
+            .map(([key, value]) => [
+              key,
+              key === 'closeEvidence' ? canonicalizeCloseEvidenceForComparison(value) : value,
+            ])
+        )
+      : meta
+  return {
+    ...payload,
+    errors: normalizeClosePriceErrors(payload.errors),
+    meta: normalizedMeta,
+  }
+}
+
+function hashClosePriceSemanticContent(payload) {
+  return hashRecord(canonicalizeClosePriceForComparison(payload))
+}
+
 /**
  * Create-only write (HPI decision §2.2): `writeIfVersion(…, null)` — on a gcs
  * primary a generation-0 CAS. The snapshot is never overwritten; a second write
- * for the same day is `sealed_noop` when its bytes hash the same and
- * `sealed_conflict` otherwise (first-sealed stays canonical, the only correction
- * path is the supersession lane). Returns the content hash that goes into the
+ * for the same day is `sealed_noop` when its semantic content (prices, date,
+ * coverage, excluding run-time collection metadata) matches and `sealed_conflict`
+ * otherwise (first-sealed stays canonical, the only correction path is the
+ * supersession lane). Returns the full stored record hash that goes into the
  * receipt as `sourceRecordHash`.
  */
 export async function writeClosePricesCreateOnly(date, payload, options = {}) {
@@ -503,9 +570,10 @@ export async function writeClosePricesCreateOnly(date, payload, options = {}) {
     throw error
   }
   const existingSourceRecordHash = hashRecord(existing.payload)
+  const sameSemanticContent =
+    hashClosePriceSemanticContent(existing.payload) === hashClosePriceSemanticContent(payload)
   return {
-    outcome:
-      existingSourceRecordHash === attemptedSourceRecordHash ? 'sealed_noop' : 'sealed_conflict',
+    outcome: sameSemanticContent ? 'sealed_noop' : 'sealed_conflict',
     sourceKey: key,
     sourceRecordHash: existingSourceRecordHash,
     existingSourceRecordHash,

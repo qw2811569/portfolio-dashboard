@@ -2,6 +2,10 @@
 // favor of the shared definition at `src/lib/numericUtils.js`. The
 // migration to nullable also made the old `toNumber` helper dead code,
 // removed in the same round (Codex R1 P3).
+import {
+  hasMismatchedStatementRevenuePeriod,
+  sanitizeFinancialStatementRow,
+} from '../finmindPeriodUtils.js'
 import { toNullableNumber } from '../numericUtils.js'
 
 function formatRevenueMonth(row) {
@@ -76,6 +80,7 @@ function roundOneDecimal(value) {
 
 function computeGrossMargin(financialRow) {
   if (!financialRow) return null
+  if (hasMismatchedStatementRevenuePeriod(financialRow)) return null
   const revenue = toNullableNumber(financialRow.Revenue)
   const grossProfit = toNullableNumber(financialRow.GrossProfit)
   if (revenue == null || grossProfit == null || revenue <= 0) return null
@@ -208,7 +213,7 @@ export function mapFinMindToFundamentals(raw, { code, now = new Date() } = {}) {
     : []
 
   const latestRevenue = findLatestRevenueRow(revenueRows)
-  const latestFinancials = financialRows[0] || null
+  const latestFinancials = financialRows[0] ? sanitizeFinancialStatementRow(financialRows[0]) : null
   const latestBalance = balanceRows[0] || null
 
   const revenueMonth = latestRevenue ? parseRevenuePeriod(latestRevenue) : ''

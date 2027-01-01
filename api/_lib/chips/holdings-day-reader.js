@@ -11,7 +11,7 @@ import {
   readPublicationReadiness,
   resetPublicationChecksForTest,
 } from './publication-check.js'
-import { buildHoldingChipDomain, computeStartDateForTrailingWindow } from './build-record.js'
+import { buildHoldingChipDomain, computeChipsWindowStartDate } from './build-record.js'
 
 // §3.4: D/E share one request budget, with separate process-wide phase slots.
 export const CORE_DEADLINE_MS = 25_000
@@ -148,7 +148,7 @@ export function isDayCompleteForRequest(row, code, date) {
       row,
       buildHoldingChipDomain(code, {
         date,
-        startDate: computeStartDateForTrailingWindow(date, 9),
+        startDate: computeChipsWindowStartDate(date),
         endDate: date,
         includePriceSanity: true,
       })

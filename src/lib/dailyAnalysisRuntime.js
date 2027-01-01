@@ -35,7 +35,11 @@ import { inferRowKind } from './dailyReportContract.js'
 import { calculateHoldingDayPnl } from './dayValuation.js'
 import { normalizeEventType } from './eventTypeMeta.js'
 import { buildValuationSlice } from './holdingDetailDossier.js'
-import { calculateHoldingReturnPct, calculateHoldingUnrealizedPnl } from './holdingMath.js'
+import {
+  calculateHoldingMarketValue,
+  calculateHoldingReturnPct,
+  calculateHoldingUnrealizedPnl,
+} from './holdingMath.js'
 import { isInvalidQtyLike, isMissingCostLike, isMissingPriceLike } from './holdingDisplayMetrics.js'
 import { computeTargetConsensus } from './targetConsensus.js'
 import { computeInstitutionalStreak } from './institutionalStreak.js'
@@ -622,7 +626,10 @@ export function buildAnalysisDossiers({ changes = [], dossierByCode = new Map() 
         position: {
           ...position,
           ...(invalidQty ? { integrityIssue: 'invalid-qty' } : {}),
-          value: invalidQty || missingPrice ? null : Math.round(positionPrice * positionQty),
+          value:
+            invalidQty || missingPrice
+              ? null
+              : Math.round(calculateHoldingMarketValue(positionPrice, positionQty)),
           pnl: invalidQty || missingPrice || missingCost ? null : change.totalPnl,
           pct: invalidQty || missingPrice || missingCost ? null : change.totalPct,
         },
@@ -1504,16 +1511,16 @@ export function buildConcentrationRiskContext({
   let missingPriceCount = 0
 
   for (const h of items) {
-    const price = h.price ?? resolveHoldingPrice(h)
+    const price = parseFormattedNumber(h.price ?? resolveHoldingPrice(h))
+    const qty = parseFormattedNumber(h.qty) ?? 0
     // ROOT (missing-price boundary): an unpriced held position has unknown market value —
-    // qty*1000*0 would silently weight it as a 0% group and feed the AI a fake concentration.
-    // Exclude it from the weighting and disclose the count instead.
-    if ((toNullableNumber(h.qty) ?? 0) > 0 && !(Number(price) > 0)) {
+    // exclude it from the weighting and disclose the count instead.
+    if (qty > 0 && !(price != null && price > 0)) {
       missingPriceCount += 1
       continue
     }
     const industry = String(h.industry || '').trim() || '其他'
-    const value = (toNullableNumber(h.qty) ?? 0) * 1000 * Number(price) // qty is in 張 (1000 shares)
+    const value = calculateHoldingMarketValue(price, qty)
     totalValue += value
 
     if (!industryGroups.has(industry)) {

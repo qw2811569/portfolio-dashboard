@@ -201,9 +201,9 @@ function computeDailyImpactAmount(holding, dailyPct) {
   if (todayPnl != null) {
     return Math.abs(todayPnl)
   }
-  const price = toNullableNumber(holding?.dayQuote?.price ?? holding?.price)
+  const price = parseFormattedNumber(holding?.dayQuote?.price ?? holding?.price)
   if (qty != null && qty > 0 && price != null && dailyPct != null && 100 + dailyPct !== 0) {
-    return Math.abs(qty * price * (dailyPct / (100 + dailyPct)))
+    return Math.abs(calculateHoldingMarketValue(price, qty) * (dailyPct / (100 + dailyPct)))
   }
   return Math.abs(dailyPct ?? 0)
 }

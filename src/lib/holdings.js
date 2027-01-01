@@ -527,23 +527,6 @@ export function getPortfolioPnl(holdings, overridePrice = null) {
 }
 
 /**
- * Calculate portfolio return percentage
- */
-export function getPortfolioReturnPct(holdings, overridePrice = null) {
-  if (!Array.isArray(holdings)) return 0
-  let cost = 0
-  let costedPnl = 0
-  for (const item of holdings) {
-    const basis = getHoldingCostBasis(item)
-    const pnl = getHoldingUnrealizedPnl(item, overridePrice)
-    if (!(basis > 0) || pnl == null) continue
-    cost += basis
-    costedPnl += pnl
-  }
-  return cost > 0 ? (costedPnl / cost) * 100 : null
-}
-
-/**
  * Get holdings grouped by type
  */
 export function groupHoldingsByType(holdings) {

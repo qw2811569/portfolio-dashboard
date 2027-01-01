@@ -14,6 +14,7 @@ import {
   calculateHoldingCostBasis,
   calculateHoldingMarketValue,
   calculateHoldingUnrealizedPnl,
+  calculateUnrealizedPnlFromValueAndCost,
 } from '../../lib/holdingMath.js'
 import {
   aggregateHoldingMetrics,
@@ -149,7 +150,7 @@ export function computeHoldingsAggregate(holdings, options = {}) {
           : pnl != null
             ? pnl
             : value != null
-              ? resolvedValue - resolvedCost
+              ? calculateUnrealizedPnlFromValueAndCost(resolvedValue, resolvedCost)
               : calculateHoldingUnrealizedPnl(price, qty, rawCost)
     if (!missing) totalValue += resolvedValue
     if (!missing && !isCashHolding(h0)) quotedCount += 1

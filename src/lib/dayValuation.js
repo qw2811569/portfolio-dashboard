@@ -13,6 +13,7 @@ import {
   isInvalidQtyLike,
   isMissingPriceLike,
 } from './holdingDisplayMetrics.js'
+import { calculateHoldingMarketValue } from './holdingMath.js'
 import { formatAsOfMonthDay } from './asOfPresentation.js'
 import {
   formatTaipeiDate,
@@ -446,7 +447,7 @@ export function summarizeDayValuation(rows) {
     if (move == null) continue
     todayCount += 1
     todayPnl += move
-    priorCloseValue += Math.max(0, quote.price * qty - move)
+    priorCloseValue += Math.max(0, calculateHoldingMarketValue(quote.price, qty) - move)
     const mover = {
       code: String(row.code || '').trim(),
       name: row.name || String(row.code || '').trim(),

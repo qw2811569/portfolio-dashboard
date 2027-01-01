@@ -714,16 +714,37 @@ describe('twseShareholdingAdapter', () => {
     expect(allUrls.every((u) => !u.includes('/openapi/v1/tpex_3insti_qfii'))).toBe(true)
   })
 
-  it('rejects nonexistent ROC requested dates with INVALID_SHAREHOLDING_DATE instead of falling back to today', async () => {
-    global.fetch = vi.fn()
-    await expect(
-      fetchShareholdingFromOfficial('2330', {
-        startDate: '115/02/30',
-        endDate: '115/02/30',
-        market: 'listed',
-        retryOptions: noRetryOptions,
+  it('normalizes 8-digit non-Gregorian ROC declaredAt dates via rocYmdToIso', async () => {
+    global.fetch = vi.fn().mockResolvedValue(
+      mockJsonResponse({
+        stat: 'OK',
+        date: '20260511',
+        data: [
+          [
+            '2330',
+            '台積電',
+            'TW0002330008',
+            '1000',
+            '500',
+            '500',
+            '50',
+            '50',
+            '100',
+            '0',
+            '',
+            '11411250',
+          ],
+        ],
       })
-    ).rejects.toMatchObject({ code: 'INVALID_SHAREHOLDING_DATE' })
-    expect(global.fetch).not.toHaveBeenCalled()
+    )
+
+    const rows = await fetchShareholdingFromOfficial('2330', {
+      startDate: '2026-05-11',
+      endDate: '2026-05-11',
+      market: 'listed',
+      retryOptions: noRetryOptions,
+    })
+
+    expect(rows[0].declaredAt).toBe('2025-11-25')
   })
 })

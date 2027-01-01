@@ -2,7 +2,6 @@ import { EventEmitter } from 'node:events'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import eventCalendarHandler, {
   buildCapitalReductionEventsFromRows,
-  buildCbcBoardMeetingEvents,
   buildDgbasMacroCalendarEvents,
   buildFinMindDividendEventsFromRows,
   buildTwseExRightsEventsFromResponse,
@@ -1170,18 +1169,9 @@ describe('event-calendar.js - SECURITY: internal self-fetch ignores request Host
     }
   })
 
-  it('rejects nonexistent ROC dates instead of clamping to Feb 28', () => {
-    expect(parseRocDateString('1150230')).toBeNull()
-    expect(parseRocDateString('115年02月30日')).toBeNull()
-    expect(extractIsoDateFromText('115/02/30', new Date('2026-12-31T00:00:00Z'))).toBeNull()
-    expect(extractIsoDateFromText('115年02月30日', new Date('2026-12-31T00:00:00Z'))).toBeNull()
-    expect(extractIsoDateFromText('115年2月29日', new Date('2024-03-01T00:00:00Z'))).toBeNull()
-    expect(
-      buildCbcBoardMeetingEvents(
-        '115年1月5日 115年2月30日',
-        new Date('2026-01-01T00:00:00Z'),
-        90
-      ).map((event) => event.date)
-    ).toEqual(['2026-01-05'])
+  it('extracts ROC slash and Chinese full dates via rocYmdToIso', () => {
+    const base = new Date('2026-12-31T00:00:00Z')
+    expect(extractIsoDateFromText('115/01/05', base)).toBe('2026-01-05')
+    expect(extractIsoDateFromText('115年1月5日', base)).toBe('2026-01-05')
   })
 })

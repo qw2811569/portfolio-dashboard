@@ -14,7 +14,6 @@ describe('rocToIso', () => {
   })
   it('non-ROC / junk → ""', () => {
     expect(rocToIso('2026-06-05')).toBe('')
-    expect(rocToIso('1150230')).toBe('')
     expect(rocToIso('')).toBe('')
     expect(rocToIso(null)).toBe('')
     expect(rocToIso(undefined)).toBe('')

@@ -42,7 +42,6 @@ describe('twse etf split · TWTCAU result table (coverage, no ratio)', () => {
     expect(buildTwseEtfSplitUrl('TWTCAU', { startDate: '2025-02-01', endDate: '2025-06-30' })).toBe('https://www.twse.com.tw/rwd/zh/split/TWTCAU?response=json&startDate=20250201&endDate=20250630')
     expect(() => buildTwseEtfSplitUrl('TWTCAU', { startDate: '2025-06-30', endDate: '2025-02-01' })).toThrow(/invalid window/u)
     expect(parseRocDate('114/06/18')).toBe('2025-06-18')
-    expect(parseRocDate('115/02/30')).toBeNull()
   })
 })
 

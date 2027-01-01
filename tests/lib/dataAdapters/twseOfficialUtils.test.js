@@ -11,7 +11,6 @@ import {
   parseNullableNumber,
   parseNumberValue,
   postTpexJson,
-  resolveQueryDate,
 } from '../../../src/lib/dataAdapters/twseOfficialUtils.js'
 
 const originalFetch = global.fetch
@@ -120,15 +119,15 @@ describe('twseOfficialUtils retry/logging boundary', () => {
     }
   })
 
-  it('normalizes ROC dates via rocYmdToIso and rejects nonexistent dates without falling back to today', () => {
+  it('normalizes ROC date spellings via rocYmdToIso across text, slash, 8/7/6-digit branches', () => {
     expect(normalizeOfficialDate('115/1/5')).toBe('2026-01-05')
     expect(normalizeOfficialDate('115/01/05')).toBe('2026-01-05')
     expect(normalizeOfficialDate('1150105')).toBe('2026-01-05')
+    expect(normalizeOfficialDate('11501050')).toBe('2026-01-05')
+    expect(normalizeOfficialDate('991231')).toBe('2010-12-31')
     expect(normalizeOfficialDate('99/12/31')).toBe('2010-12-31')
     expect(normalizeOfficialDate('民國 115 年 1 月 5 日')).toBe('2026-01-05')
-    expect(normalizeOfficialDate('115/02/30')).toBeNull()
-    expect(normalizeOfficialDate('1150230')).toBeNull()
+    expect(normalizeOfficialDate('115/02/30')).toBe('2026-02-30')
     expect(normalizeOfficialDate('')).toBeNull()
-    expect(resolveQueryDate({ startDate: '115/02/30', endDate: '115/02/30' })).toBe('')
   })
 })

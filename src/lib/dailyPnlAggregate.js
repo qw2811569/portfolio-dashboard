@@ -32,22 +32,22 @@ function isLegacyUnquotedZeroChangeRow(change) {
  *
  * - First confirms the stored `todayPnl` (or caller-supplied `storedTodayPnl`) is readable so
  *   missing/unquoted rows stay `null` and never fabricate 0.
- * - When readable AND both `change` and `qty` (or `fallbackQty`) are finite numbers, restores
- *   the unrounded `calculateHoldingDayPnl(change, qty)` so subtotals never accumulate per-row
- *   integer rounding drift.
- * - Falls back to the stored `todayPnl` when raw `change` or `qty` is absent.
+ * - When readable AND the row itself carries finite `change` and `qty`, restores the unrounded
+ *   `calculateHoldingDayPnl(change, qty)` so subtotals never accumulate per-row integer rounding
+ *   drift.
+ * - Falls back to the stored `todayPnl` when raw `change` or `qty` is absent on the row (never
+ *   backfills a historical report from current holdings' qty).
  *
  * @param {unknown} row
  * @param {{
  *   treatLegacyUnquotedZeroAsMissing?: boolean,
  *   storedTodayPnl?: unknown,
- *   fallbackQty?: unknown,
  * }} [options]
  * @returns {number | null}
  */
 export function resolveRowExactTodayPnl(
   row,
-  { treatLegacyUnquotedZeroAsMissing = false, storedTodayPnl, fallbackQty = null } = {}
+  { treatLegacyUnquotedZeroAsMissing = false, storedTodayPnl } = {}
 ) {
   if (!row || typeof row !== 'object' || Array.isArray(row)) {
     return storedTodayPnl !== undefined ? parseFormattedNumber(storedTodayPnl) : null
@@ -62,11 +62,32 @@ export function resolveRowExactTodayPnl(
   }
   if (stored == null) return null
   const rawChange = parseFormattedNumber(rec.change)
-  const rawQty = parseFormattedNumber(rec.qty) ?? parseFormattedNumber(fallbackQty)
+  const rawQty = parseFormattedNumber(rec.qty)
   if (rawChange != null && rawQty != null) {
     return calculateHoldingDayPnl(rawChange, rawQty)
   }
   return stored
+}
+
+/**
+ * Single shared aggregation helper for unrounded today P&L values.
+ * Sums every finite value without intermediate rounding and rounds once at the end.
+ *
+ * @param {Iterable<number | null | undefined>} values
+ * @returns {{ total: number | null, count: number }}
+ */
+export function sumExactTodayPnl(values) {
+  let subtotal = 0
+  let count = 0
+  for (const value of values) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) continue
+    subtotal += value
+    count += 1
+  }
+  return {
+    total: count > 0 ? roundDecimal(subtotal, 0) : null,
+    count,
+  }
 }
 
 /**
@@ -91,8 +112,8 @@ export function summarizeTodayPnlCoverage(
   { treatLegacyUnquotedZeroAsMissing = false } = {}
 ) {
   const rows = Array.isArray(changes) ? changes : []
-  let subtotal = 0
-  let pricedTodayPnlCount = 0
+  /** @type {number[]} */
+  const exactValues = []
   let missingTodayPnlCount = 0
 
   for (const change of rows) {
@@ -104,13 +125,12 @@ export function summarizeTodayPnlCoverage(
       missingTodayPnlCount += 1
       continue
     }
-    subtotal += exactTodayPnl
-    pricedTodayPnlCount += 1
+    exactValues.push(exactTodayPnl)
   }
 
+  const { total, count: pricedTodayPnlCount } = sumExactTodayPnl(exactValues)
   return {
-    totalTodayPnl:
-      pricedTodayPnlCount > 0 ? roundDecimal(subtotal, 0) : missingTodayPnlCount > 0 ? null : 0,
+    totalTodayPnl: pricedTodayPnlCount > 0 ? total : missingTodayPnlCount > 0 ? null : 0,
     pricedTodayPnlCount,
     missingTodayPnlCount,
   }

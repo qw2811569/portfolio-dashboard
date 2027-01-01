@@ -461,7 +461,12 @@ describe('PD-98 wiring canary: Rule 6 holding day P&L & Rule 7 reverse-prev-clos
       { resolveRowExactTodayPnl, summarizeTodayPnlCoverage },
       { buildFixedClosingChanges },
       { buildFixedMarketNote },
-      { buildIndustryAllocation, buildRollCallGroupTotals, buildThemeSections },
+      {
+        buildIndustryAllocation,
+        buildRollCallGroupTotals,
+        buildRollCallRows,
+        buildThemeSections,
+      },
       { resolveHoldingGlanceMetric, summarizeHoldingsGlance },
       { rankTodayPriority },
     ] = await Promise.all([
@@ -494,6 +499,7 @@ describe('PD-98 wiring canary: Rule 6 holding day P&L & Rule 7 reverse-prev-clos
       '2026-12-23'
     )
     expect(fc.changes[0]?.todayPnl).toBe(DAY_PNL_SENTINEL)
+    expect(fc.totalTodayPnl).toBe(DAY_PNL_SENTINEL)
     expect(fc.changes[0]?.changePct).toBe(CHG_PCT_SENTINEL)
 
     // 4. fixedMarketNote.buildFixedMarketNote (Rule 6 + Rule 7)
@@ -507,24 +513,15 @@ describe('PD-98 wiring canary: Rule 6 holding day P&L & Rule 7 reverse-prev-clos
     expect(topMoverRow?.[3]).toBe('+3,333')
     expect(topMoverRow?.[2]).toBe('+19.3%')
 
-    // 5. dailyPrintPayload (buildThemeSections, buildIndustryAllocation, buildRollCallGroupTotals)
-    const rcRow = {
-      code: '2330',
-      name: '台積電',
-      industry: '半導體',
-      industryGroup: 'ai_semi',
-      todayPnl: 0,
-    }
+    // 5. dailyPrintPayload (buildRollCallRows -> buildThemeSections, buildIndustryAllocation, buildRollCallGroupTotals)
+    const printHolding = { code: '2330', name: '台積電', industry: '半導體', qty: 1, price: 11 }
     const reportStub = { changes: [row] }
-    expect(buildThemeSections([rcRow], reportStub)[0]?.groupContribution).toBe(DAY_PNL_SENTINEL)
+    const builtRows = buildRollCallRows([printHolding], [row])
+    expect(buildThemeSections(builtRows, reportStub)[0]?.groupContribution).toBe(DAY_PNL_SENTINEL)
     expect(
-      buildIndustryAllocation(
-        [{ code: '2330', industry: '半導體', qty: 1, price: 11 }],
-        [row],
-        11
-      )[0]?.todayPnl
+      buildIndustryAllocation([printHolding], [row], 11, builtRows)[0]?.todayPnl
     ).toBe(DAY_PNL_SENTINEL)
-    expect(buildRollCallGroupTotals([rcRow], [row]).ai_semi).toBe(DAY_PNL_SENTINEL)
+    expect(buildRollCallGroupTotals(builtRows).ai_semi).toBe(DAY_PNL_SENTINEL)
 
     // 6. holdingsGlanceMetrics (resolveHoldingGlanceMetric + summarizeHoldingsGlance)
     const h = { code: '2330', name: '台積電', qty: 1, cost: 10, price: 11, type: '股票' }

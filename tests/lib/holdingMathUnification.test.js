@@ -703,11 +703,9 @@ describe('PD-98 Rule 6: holding day P&L canonicalization & unrounded-sum consist
     expect(payload.rollCallGroupTotals?.ai_semi).toBe(1)
 
     // Direct helper calls also produce +1
-    expect(buildThemeSections(payload.rollCallRows, aiReport, holdings)[0]?.groupContribution).toBe(
-      1
-    )
+    expect(buildThemeSections(payload.rollCallRows, aiReport)[0]?.groupContribution).toBe(1)
     expect(buildIndustryAllocation(holdings, changes, 31.2)[0]?.todayPnl).toBe(1)
-    expect(buildRollCallGroupTotals(payload.rollCallRows, changes, holdings).ai_semi).toBe(1)
+    expect(buildRollCallGroupTotals(payload.rollCallRows).ai_semi).toBe(1)
 
     // Holdings page (standard glance + insider aggregate-only) both show +$1 when reading saved report
     const glance = summarizeHoldingsGlance(holdings, aiReport, 'today')
@@ -726,6 +724,130 @@ describe('PD-98 Rule 6: holding day P&L canonicalization & unrounded-sum consist
     const renderSrc = readFileSync(renderPath, 'utf8')
     expect(renderSrc).toContain('payload && payload.rollCallGroupTotals')
     expect(renderSrc).toContain('hasPrecomputed')
+  })
+
+  it('Fix-2 Major 1: duplicate-code rows (1 & 2 shares, +0.6 each) produce +2 everywhere and legacy missing-qty report (+1 stored, current qty 2) stays +1 everywhere', () => {
+    // Case A: duplicate code with 1 share and 2 shares, each +0.6 -> exact 0.6 + 1.2 = 1.8 -> +2
+    const dupHoldings = [
+      {
+        code: '2330',
+        name: '台積電',
+        industry: '半導體',
+        qty: 1,
+        cost: 10,
+        price: 10.6,
+        type: '股票',
+      },
+      {
+        code: '2330',
+        name: '台積電',
+        industry: '半導體',
+        qty: 2,
+        cost: 10,
+        price: 10.6,
+        type: '股票',
+      },
+    ]
+    const dupChanges = [
+      {
+        code: '2330',
+        name: '台積電',
+        qty: 1,
+        price: 10.6,
+        change: 0.6,
+        changePct: 6,
+        todayPnl: 1,
+      },
+      {
+        code: '2330',
+        name: '台積電',
+        qty: 2,
+        price: 10.6,
+        change: 0.6,
+        changePct: 6,
+        todayPnl: 1,
+      },
+    ]
+    const dupCoverage = summarizeTodayPnlCoverage(dupChanges)
+    expect(dupCoverage.totalTodayPnl).toBe(2)
+
+    const dupReport = {
+      id: 'dup-code-report',
+      date: '2026/12/23',
+      marketDate: '2026-12-23',
+      analysisStage: 't1-confirmed',
+      analysisStatus: 'succeeded',
+      aiInsight: '摘要',
+      totalTodayPnl: dupCoverage.totalTodayPnl,
+      pricedTodayPnlCount: dupCoverage.pricedTodayPnlCount,
+      missingTodayPnlCount: dupCoverage.missingTodayPnlCount,
+      changes: dupChanges,
+    }
+    const dupPayload = normalizeDailyPrintPayload({ dailyReport: dupReport, holdings: dupHoldings })
+    expect(dupPayload.totalTodayPnl).toBe(2)
+    expect(dupPayload.industryAllocation[0]?.todayPnl).toBe(2)
+    expect(dupPayload.themeSections[0]?.groupContribution).toBe(2)
+    expect(dupPayload.rollCallGroupTotals?.ai_semi).toBe(2)
+
+    const dupGlance = summarizeHoldingsGlance(dupHoldings, dupReport, 'today')
+    expect(dupGlance.netPnl).toBeCloseTo(1.8, 10)
+    expect(formatSignedMoney(dupGlance.netPnl)).toBe('+$2')
+
+    const dupAgg = computeHoldingsAggregate(dupHoldings, {
+      dailyReport: dupReport,
+      metricMode: 'today',
+    })
+    expect(dupAgg.totalPnl).toBeCloseTo(1.8, 10)
+
+    // Case B: legacy report missing qty on change row (stored todayPnl: +1, change: +1),
+    // while current holding has qty: 2 -> MUST keep stored +1 everywhere, never backfill qty=2 (+2)
+    const legacyHoldings = [
+      {
+        code: '2330',
+        name: '台積電',
+        industry: '半導體',
+        qty: 2,
+        cost: 10,
+        price: 11,
+        type: '股票',
+      },
+    ]
+    const legacyChanges = [
+      { code: '2330', name: '台積電', price: 11, change: 1, changePct: 10, todayPnl: 1 },
+    ]
+    const legacyCoverage = summarizeTodayPnlCoverage(legacyChanges)
+    expect(legacyCoverage.totalTodayPnl).toBe(1)
+
+    const legacyReport = {
+      id: 'legacy-no-qty',
+      date: '2026/12/23',
+      marketDate: '2026-12-23',
+      analysisStage: 't1-confirmed',
+      analysisStatus: 'succeeded',
+      aiInsight: '摘要',
+      totalTodayPnl: legacyCoverage.totalTodayPnl,
+      pricedTodayPnlCount: legacyCoverage.pricedTodayPnlCount,
+      missingTodayPnlCount: legacyCoverage.missingTodayPnlCount,
+      changes: legacyChanges,
+    }
+    const legacyPayload = normalizeDailyPrintPayload({
+      dailyReport: legacyReport,
+      holdings: legacyHoldings,
+    })
+    expect(legacyPayload.totalTodayPnl).toBe(1)
+    expect(legacyPayload.industryAllocation[0]?.todayPnl).toBe(1)
+    expect(legacyPayload.themeSections[0]?.groupContribution).toBe(1)
+    expect(legacyPayload.rollCallGroupTotals?.ai_semi).toBe(1)
+
+    const legacyGlance = summarizeHoldingsGlance(legacyHoldings, legacyReport, 'today')
+    expect(legacyGlance.netPnl).toBe(1)
+    expect(formatSignedMoney(legacyGlance.netPnl)).toBe('+$1')
+
+    const legacyAgg = computeHoldingsAggregate(legacyHoldings, {
+      dailyReport: legacyReport,
+      metricMode: 'today',
+    })
+    expect(legacyAgg.totalPnl).toBe(1)
   })
 })
 

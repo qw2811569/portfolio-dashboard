@@ -3,7 +3,7 @@ import { getHoldingMarketValue, getHoldingReturnPct, getHoldingUnrealizedPnl } f
 import { resolveRowExactTodayPnl } from './dailyPnlAggregate.js'
 import { hasDayQuote, summarizeDayValuation } from './dayValuation.js'
 import { isMissingPriceLike } from './holdingDisplayMetrics.js'
-import { toNullableNumber, roundForSignedDisplay } from './numericUtils.js'
+import { parseFormattedNumber, roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
 import { collectStopLossTriggered, isStopLossTriggered } from './stopLossState.js'
 
 export const HOLDINGS_GLANCE_METRIC_MODES = Object.freeze({
@@ -35,17 +35,32 @@ function isDailyMode(metricMode) {
   return metricMode === HOLDINGS_GLANCE_METRIC_MODES.TODAY || metricMode === 'daily'
 }
 
-function buildDailyChangeMap(dailyReport = null) {
+export function createDailyChangeMatcher(dailyReport = null) {
   const changes = Array.isArray(dailyReport?.changes) ? dailyReport.changes : []
-  const byCode = new Map()
+  /** @type {Map<string, Array<Record<string, any>>>} */
+  const queuesByCode = new Map()
 
   for (const change of changes) {
     const code = normalizeHoldingCode(change?.code)
-    if (!code || byCode.has(code)) continue
-    byCode.set(code, change)
+    if (!code) continue
+    const queue = queuesByCode.get(code) || []
+    queue.push(change)
+    queuesByCode.set(code, queue)
   }
 
-  return byCode
+  return function takeDailyChange(holding = {}) {
+    const code = normalizeHoldingCode(holding?.code)
+    if (!code) return null
+    const queue = queuesByCode.get(code)
+    if (!queue || queue.length === 0) return null
+    if (queue.length === 1) return queue.shift() || null
+    const holdingQty = parseFormattedNumber(holding?.qty)
+    if (holdingQty != null) {
+      const qtyIndex = queue.findIndex((c) => parseFormattedNumber(c?.qty) === holdingQty)
+      if (qtyIndex >= 0) return queue.splice(qtyIndex, 1)[0] || null
+    }
+    return queue.shift() || null
+  }
 }
 
 function hasDailyChangeRows(dailyReport = null) {
@@ -156,7 +171,8 @@ function compareMetricDesc(left, right) {
 export function resolveHoldingGlanceMetric(
   holding = {},
   dailyReport = null,
-  metricMode = 'cumulative'
+  metricMode = 'cumulative',
+  options = null
 ) {
   const mode = isDailyMode(metricMode)
     ? HOLDINGS_GLANCE_METRIC_MODES.TODAY
@@ -185,7 +201,12 @@ export function resolveHoldingGlanceMetric(
   const marketValue = resolveHoldingMarketValue(holding)
 
   if (mode === HOLDINGS_GLANCE_METRIC_MODES.TODAY) {
-    const dailyChange = buildDailyChangeMap(dailyReport).get(code) || null
+    const hasPreMatched = Boolean(
+      options && Object.prototype.hasOwnProperty.call(options, 'dailyChange')
+    )
+    const dailyChange = hasPreMatched
+      ? options.dailyChange
+      : createDailyChangeMatcher(dailyReport)(holding)
     const canUseHoldingFallback = !hasDailyChangeRows(dailyReport)
     const storedPnl =
       pickNullableNumber(dailyChange, ['todayPnl', 'dayPnl', 'dailyPnl', 'pnlToday']) ??
@@ -196,12 +217,10 @@ export function resolveHoldingGlanceMetric(
       dailyChange != null
         ? resolveRowExactTodayPnl(dailyChange, {
             storedTodayPnl: storedPnl,
-            fallbackQty: holding?.qty,
           })
         : canUseHoldingFallback
           ? resolveRowExactTodayPnl(holding, {
               storedTodayPnl: storedPnl,
-              fallbackQty: holding?.qty,
             })
           : null
     const pct =
@@ -279,15 +298,21 @@ export function countWinsLosses(
   dailyReport = null
 ) {
   const counts = { wins: 0, losses: 0 }
+  const takeDailyChange = isDailyMode(metricMode) ? createDailyChangeMatcher(dailyReport) : null
   for (const holding of Array.isArray(holdings) ? holdings : []) {
-    const metric = resolveHoldingGlanceMetric(holding, dailyReport, metricMode)
+    const metric = resolveHoldingGlanceMetric(
+      holding,
+      dailyReport,
+      metricMode,
+      takeDailyChange ? { dailyChange: takeDailyChange(holding) } : null
+    )
     if (Number(metric.pnl) > 0) counts.wins += 1
     else if (Number(metric.pnl) < 0) counts.losses += 1
   }
   return counts
 }
 
-export function buildHoldingGlanceRows({
+function buildHoldingGlanceEntries({
   holdings = [],
   dailyReport = null,
   metricMode = HOLDINGS_GLANCE_METRIC_MODES.CUMULATIVE,
@@ -300,35 +325,49 @@ export function buildHoldingGlanceRows({
     rawTotal != null && rawTotal > 0
       ? rawTotal
       : safeHoldings.reduce((sum, holding) => sum + getHoldingMarketValue(holding), 0)
+  const takeDailyChange = isDailyMode(metricMode) ? createDailyChangeMatcher(dailyReport) : null
 
   return safeHoldings
     .map((holding) => {
       const code = normalizeHoldingCode(holding?.code)
       const dossier = dossierByCode instanceof Map ? dossierByCode.get(code) || null : null
-      const metric = resolveHoldingGlanceMetric(holding, dailyReport, metricMode)
+      const dailyChange = takeDailyChange ? takeDailyChange(holding) : null
+      const metric = resolveHoldingGlanceMetric(
+        holding,
+        dailyReport,
+        metricMode,
+        takeDailyChange ? { dailyChange } : null
+      )
       const marketValue = metric.marketValue
       const weightPct = totalValue > 0 && marketValue > 0 ? (marketValue / totalValue) * 100 : 0
 
       return {
-        holding,
-        dossier,
-        code,
-        name: String(holding?.name || dossier?.name || dossier?.displayName || code).trim() || code,
-        market: String(holding?.market || dossier?.market || holding?.exchange || 'TW').trim(),
-        industry:
-          holding?.industry ||
-          holding?.sector ||
-          dossier?.industry ||
-          dossier?.sector ||
-          dossier?.stockMeta?.industry ||
-          '未分類',
-        metric,
-        marketValue,
-        weightPct,
-        intraday: isIntradayHolding(holding),
+        dailyChange,
+        row: {
+          holding,
+          dossier,
+          code,
+          name: String(holding?.name || dossier?.name || dossier?.displayName || code).trim() || code,
+          market: String(holding?.market || dossier?.market || holding?.exchange || 'TW').trim(),
+          industry:
+            holding?.industry ||
+            holding?.sector ||
+            dossier?.industry ||
+            dossier?.sector ||
+            dossier?.stockMeta?.industry ||
+            '未分類',
+          metric,
+          marketValue,
+          weightPct,
+          intraday: isIntradayHolding(holding),
+        },
       }
     })
-    .sort(compareMetricDesc)
+    .sort((left, right) => compareMetricDesc(left.row, right.row))
+}
+
+export function buildHoldingGlanceRows(options = {}) {
+  return buildHoldingGlanceEntries(options).map((entry) => entry.row)
 }
 
 export function summarizeHoldingsGlance(
@@ -336,9 +375,9 @@ export function summarizeHoldingsGlance(
   dailyReport = null,
   metricMode = HOLDINGS_GLANCE_METRIC_MODES.CUMULATIVE
 ) {
-  const rows = buildHoldingGlanceRows({ holdings, dailyReport, metricMode })
+  const entries = buildHoldingGlanceEntries({ holdings, dailyReport, metricMode })
+  const rows = entries.map((entry) => entry.row)
   const dailyMode = isDailyMode(metricMode)
-  const dailyChangeByCode = dailyMode ? buildDailyChangeMap(dailyReport) : null
   const counts = { ...EMPTY_COUNTS }
   let netPnl = 0
   let hasAnyPnl = false
@@ -362,10 +401,9 @@ export function summarizeHoldingsGlance(
     }
   }
 
-  for (const row of rows) {
-    const expectsPnl = dailyMode
-      ? expectsTodayPnl(row.holding, dailyChangeByCode?.get(row.code) || null)
-      : true
+  for (const entry of entries) {
+    const { row, dailyChange } = entry
+    const expectsPnl = dailyMode ? expectsTodayPnl(row.holding, dailyChange) : true
     if (expectsPnl) {
       expectedCount += 1
       if (row.metric.hasPnl && Number.isFinite(row.metric.pnl)) coveredCount += 1

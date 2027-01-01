@@ -21,9 +21,10 @@ import { STOCK_META } from '../seedData.js'
 import {
   readReportTodayPnl,
   resolveRowExactTodayPnl,
+  sumExactTodayPnl,
   withTodayPnlCoverage,
 } from './dailyPnlAggregate.js'
-import { parseFormattedNumber, roundDecimal, toNullableNumber } from './numericUtils.js'
+import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
 
 /**
  * Daily print payload bridge · v2 handoff §3.7.
@@ -66,6 +67,7 @@ const AI_INSIGHT_MAX_CHARS = 20_000
  *   industryGroup: RollCallIndustryGroup,
  *   changePct: number | null,
  *   todayPnl: number | null,
+ *   exactTodayPnl?: number | null,
  *   cumulativePnl: number | null,
  *   daysHeld: number | null,
  *   invalidQty?: boolean,
@@ -379,14 +381,65 @@ function holdingCumulativePnl(holding) {
   return Number.isFinite(derived) ? Number(derived) : null
 }
 
-function buildChangeLookup(changes) {
-  /** @type {Map<string, Record<string, any>>} */
-  const byCode = new Map()
+/**
+ * Pair holdings 1-to-1 with their own change rows (matching `(code, qty)` first when duplicate
+ * codes exist, then FIFO) so duplicate-code holdings never collapse onto the first change row.
+ *
+ * @param {Array<Record<string, any>> | null | undefined} changes
+ */
+function createChangeMatcher(changes) {
+  /** @type {Map<string, Array<Record<string, any>>>} */
+  const queuesByCode = new Map()
   for (const change of safeArray(changes)) {
     const code = String(change?.code || '').trim()
-    if (code && !byCode.has(code)) byCode.set(code, change)
+    if (!code) continue
+    const queue = queuesByCode.get(code) || []
+    queue.push(change)
+    queuesByCode.set(code, queue)
   }
-  return byCode
+  return {
+    /**
+     * @param {Record<string, any> | null | undefined} holding
+     * @returns {Record<string, any> | null}
+     */
+    take(holding) {
+      const code = String(holding?.code || '').trim()
+      if (!code) return null
+      const queue = queuesByCode.get(code)
+      if (!queue || queue.length === 0) return null
+      if (queue.length === 1) return queue.shift() || null
+      const holdingQty = parseFormattedNumber(holding?.qty)
+      if (holdingQty != null) {
+        const qtyIndex = queue.findIndex((c) => parseFormattedNumber(c?.qty) === holdingQty)
+        if (qtyIndex >= 0) return queue.splice(qtyIndex, 1)[0] || null
+      }
+      return queue.shift() || null
+    },
+    /**
+     * @returns {Array<Record<string, any>>}
+     */
+    remaining() {
+      /** @type {Array<Record<string, any>>} */
+      const leftovers = []
+      for (const queue of queuesByCode.values()) {
+        for (const change of queue) leftovers.push(change)
+      }
+      return leftovers
+    },
+  }
+}
+
+/**
+ * Read the unrounded exact today P&L carried on a roll-call row (falling back to `todayPnl` only
+ * when a caller constructed a minimal row without `exactTodayPnl`).
+ *
+ * @param {Record<string, any> | null | undefined} row
+ * @returns {number | null}
+ */
+function rowExactTodayPnl(row) {
+  if (!row || typeof row !== 'object') return null
+  if ('exactTodayPnl' in row) return toNullableNumber(row.exactTodayPnl)
+  return toNullableNumber(row.todayPnl)
 }
 
 /**
@@ -480,16 +533,19 @@ function countRollCallMissingReasons(rows) {
  * @returns {Array<RollCallRow>}
  */
 export function buildRollCallRows(holdings, changes) {
-  const changeByCode = buildChangeLookup(changes)
+  const changeMatcher = createChangeMatcher(changes)
   return safeArray(holdings)
     .map((holding) => {
       const code = String(holding?.code || '').trim()
       if (!code) return null
-      const change = changeByCode.get(code) || null
+      const change = changeMatcher.take(holding)
       const industry = rollCallIndustry(holding, change)
       const invalidQty = isInvalidQtyLike(holding) || change?.integrityIssue === 'invalid-qty'
       const changePct = toNullableNumber(change?.changePct)
       const todayPnl = toNullableNumber(change?.todayPnl)
+      const exactTodayPnl = change
+        ? resolveRowExactTodayPnl(change, { storedTodayPnl: todayPnl })
+        : null
       const missingReason = resolveRollCallMissingReason(
         holding,
         change,
@@ -504,6 +560,7 @@ export function buildRollCallRows(holdings, changes) {
         industryGroup: rollCallIndustryGroup(industry),
         changePct,
         todayPnl,
+        exactTodayPnl,
         cumulativePnl: holdingCumulativePnl(holding),
         daysHeld: null,
         missingReason,
@@ -703,46 +760,29 @@ export function computeThemeReturnPct(rows) {
 }
 
 /**
- * Pre-compute each P7 roll-call group's today P&L total from unrounded row amounts so the print
- * renderer never re-sums per-row rounded integers.
+ * Single shared group-contribution summation for both P3-P5 theme sections and P7 roll-call group
+ * headers. Reads only the `exactTodayPnl` carried on each roll-call row and delegates to
+ * `sumExactTodayPnl`.
  *
  * @param {Array<Record<string, any>> | null | undefined} rollCallRows
- * @param {Array<Record<string, any>> | null | undefined} changes
- * @param {Array<Record<string, any>> | null | undefined} [holdings]
  * @returns {Record<RollCallIndustryGroup, number | null>}
  */
-export function buildRollCallGroupTotals(rollCallRows, changes, holdings = null) {
-  const changeByCode = buildChangeLookup(changes)
-  const qtyByCode = new Map()
-  for (const h of safeArray(holdings)) {
-    const code = String(h?.code || '').trim()
-    if (code && !qtyByCode.has(code)) qtyByCode.set(code, h?.qty)
-  }
-  /** @type {Map<RollCallIndustryGroup, { sum: number, count: number }>} */
-  const totals = new Map(THEME_SECTION_GROUPS.map((group) => [group.id, { sum: 0, count: 0 }]))
+export function buildRollCallGroupTotals(rollCallRows) {
+  /** @type {Map<RollCallIndustryGroup, Array<number | null>>} */
+  const exactByGroup = new Map(THEME_SECTION_GROUPS.map((group) => [group.id, []]))
   for (const rawRow of safeArray(rollCallRows)) {
     if (!rawRow || typeof rawRow !== 'object') continue
     const code = String(rawRow.code || '').trim()
     if (!code) continue
     const groupId = normalizeThemeIndustryGroup(rawRow)
-    const bucket = totals.get(groupId)
-    if (!bucket) continue
-    const sourceChange = changeByCode.get(code) || null
-    const exactPnl = resolveRowExactTodayPnl(sourceChange || rawRow, {
-      storedTodayPnl: rawRow.todayPnl,
-      fallbackQty: rawRow.qty ?? qtyByCode.get(code) ?? null,
-    })
-    if (exactPnl == null) continue
-    bucket.sum += exactPnl
-    bucket.count += 1
+    exactByGroup.get(groupId)?.push(rowExactTodayPnl(rawRow))
   }
   return /** @type {Record<RollCallIndustryGroup, number | null>} */ (
     Object.fromEntries(
-      THEME_SECTION_GROUPS.map((group) => {
-        const bucket = totals.get(group.id)
-        if (!bucket || bucket.count === 0) return [group.id, null]
-        return [group.id, roundDecimal(bucket.sum, 0)]
-      })
+      THEME_SECTION_GROUPS.map((group) => [
+        group.id,
+        sumExactTodayPnl(exactByGroup.get(group.id) || []).total,
+      ])
     )
   )
 }
@@ -750,20 +790,16 @@ export function buildRollCallGroupTotals(rollCallRows, changes, holdings = null)
 /**
  * @param {Array<Record<string, any>> | null | undefined} rollCallRows
  * @param {Record<string, any> | null | undefined} dailyReport
- * @param {Array<Record<string, any>> | null | undefined} [holdings]
+ * @param {Record<RollCallIndustryGroup, number | null> | null} [precomputedGroupTotals]
  * @returns {Array<DailyPrintThemeSection>}
  */
-export function buildThemeSections(rollCallRows, dailyReport, holdings = null) {
-  const changeByCode = buildChangeLookup(dailyReport?.changes)
-  const qtyByCode = new Map()
-  for (const h of safeArray(holdings)) {
-    const code = String(h?.code || '').trim()
-    if (code && !qtyByCode.has(code)) qtyByCode.set(code, h?.qty)
-  }
+export function buildThemeSections(rollCallRows, dailyReport, precomputedGroupTotals = null) {
+  const groupTotals =
+    precomputedGroupTotals && typeof precomputedGroupTotals === 'object'
+      ? precomputedGroupTotals
+      : buildRollCallGroupTotals(rollCallRows)
   /** @type {Map<RollCallIndustryGroup, RollCallRow[]>} */
   const byGroup = new Map(THEME_SECTION_GROUPS.map((group) => [group.id, []]))
-  /** @type {Map<RollCallIndustryGroup, Array<number | null>>} */
-  const exactPnlByGroup = new Map(THEME_SECTION_GROUPS.map((group) => [group.id, []]))
   for (const rawRow of safeArray(rollCallRows)) {
     if (!rawRow || typeof rawRow !== 'object') continue
     const code = String(rawRow.code || '').trim()
@@ -780,18 +816,13 @@ export function buildThemeSections(rollCallRows, dailyReport, holdings = null) {
       industryGroup,
       changePct: toNullableNumber(rawRow.changePct),
       todayPnl: toNullableNumber(rawRow.todayPnl),
+      ...('exactTodayPnl' in rawRow ? { exactTodayPnl: toNullableNumber(rawRow.exactTodayPnl) } : {}),
       cumulativePnl: toNullableNumber(rawRow.cumulativePnl),
       daysHeld: toNullableNumber(rawRow.daysHeld),
       ...(rawRow.missingReason !== undefined ? { missingReason: rawRow.missingReason } : {}),
       ...(invalidQty ? { invalidQty: true } : {}),
     })
-    const sourceChange = changeByCode.get(code) || null
-    const exactTodayPnl = resolveRowExactTodayPnl(sourceChange || rawRow, {
-      storedTodayPnl: rawRow.todayPnl,
-      fallbackQty: rawRow.qty ?? qtyByCode.get(code) ?? null,
-    })
     byGroup.get(industryGroup)?.push(row)
-    exactPnlByGroup.get(industryGroup)?.push(exactTodayPnl)
   }
 
   const themeNarratives =
@@ -802,17 +833,9 @@ export function buildThemeSections(rollCallRows, dailyReport, holdings = null) {
   const sections = THEME_SECTION_GROUPS.map((group) => {
     const holdings = byGroup.get(group.id) || []
     if (holdings.length === 0) return null
-    const exactPnls = exactPnlByGroup.get(group.id) || []
-    let pricedTodayCount = 0
-    let groupContributionSum = 0
-    for (const pnl of exactPnls) {
-      if (pnl == null) continue
-      pricedTodayCount += 1
-      groupContributionSum += pnl
-    }
     const { missingPriceCount, missingQtyCount, missingPrevCloseCount, missingOtherCount } =
       countRollCallMissingReasons(holdings)
-    const groupContribution = pricedTodayCount > 0 ? roundDecimal(groupContributionSum, 0) : null
+    const groupContribution = groupTotals[group.id] ?? null
     const missingTodayPnlCount =
       missingPriceCount + missingQtyCount + missingPrevCloseCount + missingOtherCount
     const groupReturnPct = computeThemeReturnPct(holdings)
@@ -919,13 +942,17 @@ export function pickTopHolding(holdings, portfolioTotal) {
  * @param {Array<Record<string, any>> | null | undefined} holdings
  * @param {Array<Record<string, any>> | null | undefined} changes
  * @param {number} portfolioTotal
+ * @param {Array<Record<string, any>> | null | undefined} [rollCallRows]
  * @returns {Array<{ industry: string, value: number | null, weightPct: number | null, count: number, pricedCount: number, todayPnl: number | null, todayPnlCount: number }>}
  */
-export function buildIndustryAllocation(holdings, changes, portfolioTotal) {
+export function buildIndustryAllocation(holdings, changes, portfolioTotal, rollCallRows = null) {
   const safeTotal = Number.isFinite(portfolioTotal) && portfolioTotal > 0 ? portfolioTotal : 0
-  /** @type {Map<string, { industry: string, value: number, count: number, pricedCount: number, todayPnl: number, todayPnlCount: number }>} */
+  /** @type {Map<string, { industry: string, value: number, count: number, pricedCount: number, exactPnls: number[] }>} */
   const buckets = new Map()
   const missingPriceCodes = new Set()
+  const changeMatcher = createChangeMatcher(changes)
+  const hasPrebuiltRows = Array.isArray(rollCallRows)
+  let rollCallIndex = 0
   for (const h of safeArray(holdings)) {
     const industry = holdingIndustry(h)
     const missingPrice = isMissingPriceLike(h) || !hasDayQuote(h)
@@ -936,52 +963,57 @@ export function buildIndustryAllocation(holdings, changes, portfolioTotal) {
       value: 0,
       count: 0,
       pricedCount: 0,
-      todayPnl: 0,
-      todayPnlCount: 0,
+      exactPnls: [],
     }
     bucket.count += 1
     if (!missingPrice) {
       bucket.value += quotedHoldingMarketValue(h)
       bucket.pricedCount += 1
     }
+    if (code) {
+      const matchedChange = changeMatcher.take(h)
+      const prebuiltRow = hasPrebuiltRows ? rollCallRows[rollCallIndex] : null
+      rollCallIndex += 1
+      if (!missingPrice) {
+        const exactPnl =
+          prebuiltRow && prebuiltRow.code === code
+            ? rowExactTodayPnl(prebuiltRow)
+            : matchedChange
+              ? resolveRowExactTodayPnl(matchedChange)
+              : null
+        if (exactPnl != null) {
+          bucket.exactPnls.push(exactPnl)
+        }
+      }
+    }
     buckets.set(industry, bucket)
   }
-  const codeIndustry = new Map()
-  const codeQty = new Map()
-  for (const h of safeArray(holdings)) {
-    const code = String(h?.code || '').trim()
-    if (code) {
-      codeIndustry.set(code, holdingIndustry(h))
-      codeQty.set(code, h?.qty)
-    }
-  }
-  for (const c of safeArray(changes)) {
+  for (const c of changeMatcher.remaining()) {
     const code = String(c?.code || '').trim()
-    const industry = code && codeIndustry.has(code) ? codeIndustry.get(code) : '其他'
     if (code && missingPriceCodes.has(code)) continue
-    const todayPnl = resolveRowExactTodayPnl(c, {
-      fallbackQty: code ? codeQty.get(code) : null,
-    })
-    if (todayPnl == null) continue
-    const bucket = buckets.get(industry) || {
-      industry,
+    const exactPnl = resolveRowExactTodayPnl(c)
+    if (exactPnl == null) continue
+    const bucket = buckets.get('其他') || {
+      industry: '其他',
       value: 0,
       count: 0,
       pricedCount: 0,
-      todayPnl: 0,
-      todayPnlCount: 0,
+      exactPnls: [],
     }
-    bucket.todayPnl += todayPnl
-    bucket.todayPnlCount += 1
-    buckets.set(industry, bucket)
+    bucket.exactPnls.push(exactPnl)
+    buckets.set('其他', bucket)
   }
   return Array.from(buckets.values())
     .map((row) => {
       const value = row.pricedCount > 0 || row.count === 0 ? row.value : null
+      const { total: todayPnl, count: todayPnlCount } = sumExactTodayPnl(row.exactPnls)
       return {
-        ...row,
+        industry: row.industry,
         value,
-        todayPnl: row.todayPnlCount > 0 ? roundDecimal(row.todayPnl, 0) : null,
+        count: row.count,
+        pricedCount: row.pricedCount,
+        todayPnl,
+        todayPnlCount,
         weightPct: safeTotal > 0 && value != null ? (value / safeTotal) * 100 : null,
       }
     })
@@ -1324,7 +1356,9 @@ export function normalizeDailyPrintPayload(ctx) {
   const reportTodayPnl = allTodayPnlMissing
     ? null
     : (todayPnlRead.totalTodayPnl ??
-      (isFiniteNumber(r.totalTodayPnl) ? Number(r.totalTodayPnl) : null))
+      (isFiniteNumber(r.totalTodayPnl)
+        ? Number(r.totalTodayPnl)
+        : sumExactTodayPnl(rollCallRows.map(rowExactTodayPnl)).total))
   const totalTodayPnl = allTodayPnlMissing
     ? null
     : isFixedReport
@@ -1398,10 +1432,12 @@ export function normalizeDailyPrintPayload(ctx) {
   const safeStatsFootnote = isCompressed ? '' : fixedStatsFootnote
   const rawIndustryAllocation = isCompressed
     ? []
-    : buildIndustryAllocation(effectiveHoldings, r.changes, totalVal)
+    : buildIndustryAllocation(effectiveHoldings, r.changes, totalVal, rollCallRows)
   const industryAllocation = hideWeights
     ? rawIndustryAllocation.map((row) => ({ ...row, weightPct: null }))
     : rawIndustryAllocation
+  const rollCallGroupTotals = isCompressed ? {} : buildRollCallGroupTotals(rollCallRows)
+  const themeSections = isCompressed ? [] : buildThemeSections(rollCallRows, r, rollCallGroupTotals)
   return {
     schemaVersion: PRINT_PAYLOAD_SCHEMA_VERSION,
     createdAtMs: now,
@@ -1444,10 +1480,8 @@ export function normalizeDailyPrintPayload(ctx) {
         : null,
     changes: isCompressed ? [] : enrichedChanges,
     rollCallRows: isCompressed ? [] : rollCallRows,
-    rollCallGroupTotals: isCompressed
-      ? {}
-      : buildRollCallGroupTotals(rollCallRows, r.changes, effectiveHoldings),
-    themeSections: isCompressed ? [] : buildThemeSections(rollCallRows, r, effectiveHoldings),
+    rollCallGroupTotals,
+    themeSections,
     topContributors: isCompressed ? [] : pickTopContributors(r.changes),
     topHolding: isCompressed || hideWeights ? null : pickTopHolding(effectiveHoldings, totalVal),
     industryAllocation,

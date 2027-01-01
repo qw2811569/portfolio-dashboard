@@ -9,7 +9,10 @@ import {
   quoteDayWord,
   summarizeDayValuation,
 } from '../../lib/dayValuation.js'
-import { resolveHoldingGlanceMetric } from '../../lib/holdingsGlanceMetrics.js'
+import {
+  createDailyChangeMatcher,
+  resolveHoldingGlanceMetric,
+} from '../../lib/holdingsGlanceMetrics.js'
 import {
   calculateHoldingCostBasis,
   calculateHoldingMarketValue,
@@ -66,6 +69,7 @@ export function computeHoldingsAggregate(holdings, options = {}) {
   const metricMode = options?.metricMode || 'cumulative'
   const useTodayMetrics = isTodayMode(metricMode)
   const dailyReport = options?.dailyReport || null
+  const takeDailyChange = useTodayMetrics ? createDailyChangeMatcher(dailyReport) : null
   let totalValue = 0
   let totalCost = 0
   let totalPnl = 0
@@ -102,7 +106,9 @@ export function computeHoldingsAggregate(holdings, options = {}) {
     const resolvedValue = value != null ? value : calculateHoldingMarketValue(price, qty)
     const resolvedCost = calculateHoldingCostBasis(cost, qty)
     const metric = useTodayMetrics
-      ? resolveHoldingGlanceMetric(h0, dailyReport, 'today')
+      ? resolveHoldingGlanceMetric(h0, dailyReport, 'today', {
+          dailyChange: takeDailyChange ? takeDailyChange(h0) : null,
+        })
       : resolveHoldingGlanceMetric(h0, dailyReport, 'cumulative')
     const metricPnl = parseFormattedNumber(metric?.pnl)
     const metricPct = parseFormattedNumber(metric?.pct)

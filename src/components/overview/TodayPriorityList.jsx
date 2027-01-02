@@ -155,15 +155,36 @@ export function TodayPriorityList({
   }
 
   const staleSummary = snapshot.staleDataSummary || null
+  const missingDailyMoveCount = snapshot.missingDailyMoveCount || 0
   if (snapshot.items.length === 0 && !staleSummary?.count) {
     return h(TodayPrioritySection, {
       testId: 'today-priority-empty',
       allQuotesStale,
-      children: h(SoftStateMessage, {
-        surface: 'overview',
-        state: 'empty',
-        testId: 'today-priority-empty-message',
-      }),
+      children:
+        missingDailyMoveCount > 0
+          ? h(
+              'div',
+              { style: { display: 'grid', gap: 6 } },
+              h(SoftStateMessage, {
+                surface: 'overview',
+                state: 'empty',
+                testId: 'today-priority-empty-message',
+              }),
+              h(
+                'div',
+                {
+                  'data-testid': 'today-priority-missing-change-note',
+                  className: 'text-xs',
+                  style: { color: C.textMute },
+                },
+                `另有 ${missingDailyMoveCount} 檔缺漲跌資料，沒有列入`
+              )
+            )
+          : h(SoftStateMessage, {
+              surface: 'overview',
+              state: 'empty',
+              testId: 'today-priority-empty-message',
+            }),
     })
   }
 

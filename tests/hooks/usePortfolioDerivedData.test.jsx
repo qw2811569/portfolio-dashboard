@@ -296,6 +296,40 @@ describe('usePortfolioDerivedData', () => {
   })
 
   describe('PnL computations', () => {
+    const priced = { code: '2330', name: '台積電', qty: 3, cost: 10, price: 12 }
+    const other = { ...priced, code: '2317', name: '鴻海' }
+    const unknown = { ...priced, cost: null }
+    const unpriced = { ...other, price: null }
+    it.each([
+      ['unknown cost', [unknown], 36, null],
+      ['partial cost', [unknown, other], 72, 30],
+      ['zero cost', [{ ...priced, cost: 0 }], 36, 0],
+      ['unknown price', [unpriced], null, null],
+      ['partial price', [priced, unpriced], 36, 30],
+      ['no holdings', [], 0, 0],
+      ['zero shares', [{ ...priced, qty: 0 }], 0, 0],
+    ])('shares active and overview totals for %s', (_, holdings, value, cost) => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date('2026-12-23T15:00:00+08:00'))
+      const prices = Object.fromEntries(
+        holdings.filter((row) => row.price != null).map((row) => [row.code, { price: row.price }])
+      )
+      const props = defaultProps({
+        holdings,
+        marketPriceCache: { marketDate: '2026-12-23', prices },
+        helpers: {
+          ...stubHelpers(),
+          getTaipeiClock: () => ({ marketDate: '2026-12-23', minutes: 900, isWeekend: false }),
+        },
+        portfolioSummaries: [{ id: 'me', name: '我' }],
+      })
+      const { result } = renderHook(() => usePortfolioDerivedData(props))
+      expect(result.current.totalVal).toBe(value)
+      expect(result.current.totalCost).toBe(cost)
+      expect(result.current.overviewPortfolios[0].totalValue).toBe(value)
+      expect(result.current.overviewPortfolios[0].totalCost).toBe(cost)
+    })
+
     it('computes totalVal, totalCost, totalPnl, retPct from holdings', () => {
       const { result } = renderHook(() =>
         usePortfolioDerivedData(

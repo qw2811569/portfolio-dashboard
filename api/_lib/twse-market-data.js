@@ -2,6 +2,7 @@ import {
   captureChipsRawObservation,
   attachChipsRawObservation,
 } from '../../src/lib/chipsCoreObservation.js'
+import { rocYmdToIso } from '../../src/lib/rocDate.js'
 // Wave 2 (Codex Round 12 LGTM v4): process-wide official daily limiter
 // for T86 / TPEx / FCNT / margin per-day fan-out. Co-located in api/_lib/
 // so the file boundary stays inside the API layer (no client coupling).
@@ -242,14 +243,14 @@ function normalizeTwseDate(value) {
     const rocYear = Number(compact.slice(0, 3))
     const month = compact.slice(3, 5)
     const day = compact.slice(5, 7)
-    return `${rocYear + 1911}-${month}-${day}`
+    return rocYmdToIso(rocYear, month, day)
   }
 
   if (/^\d{6}$/.test(compact)) {
     const rocYear = Number(compact.slice(0, 2))
     const month = compact.slice(2, 4)
     const day = compact.slice(4, 6)
-    return `${rocYear + 1911}-${month}-${day}`
+    return rocYmdToIso(rocYear, month, day)
   }
 
   return null

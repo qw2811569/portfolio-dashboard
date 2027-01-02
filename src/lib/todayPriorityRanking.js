@@ -4,8 +4,10 @@ import {
   calculateChangePctFromPriceAndChange,
   calculateHoldingDayPnl,
   hasDayQuote,
+  isCashHolding,
   quoteDayWord,
 } from './dayValuation.js'
+import { countDistinctHoldingCodes, isInvalidQtyLike } from './holdingDisplayMetrics.js'
 import { resolveOperationalTarget } from './targetConsensus.js'
 import { readTargetEligibility, targetCompositionLabel } from './targetEligibility.js'
 /**
@@ -117,6 +119,7 @@ import { readTargetEligibility, targetCompositionLabel } from './targetEligibili
  *   aggregateCounts?: Readonly<Partial<Record<PrioritySignalKind, number>>>,
  *   staleDataSummary?: StaleDataSummary | null,
  *   overflowSummary?: OverflowSummary | null,
+ *   missingDailyMoveCount?: number,
  *   generatedAt: string,
  * }} PrioritySnapshot
  */
@@ -126,7 +129,11 @@ import { readTargetEligibility, targetCompositionLabel } from './targetEligibili
 // raw newsEvents this ranker sees. `classifyNewsPriority` + `inferImpact` are the canonical classifiers.
 import { calendarDaysBetween, formatTaipeiDate, normalizeTradingDayKey } from './datetime.js'
 import { getEventStockCodes } from './eventUtils.js'
-import { calculateHoldingMarketValue, calculateHoldingUnrealizedPnl } from './holdingMath.js'
+import {
+  calculateHoldingMarketValue,
+  calculateHoldingUnrealizedPnl,
+  roundReturnPctForDisplay,
+} from './holdingMath.js'
 import { classifyNewsPriority, inferImpact } from './newsPanelHelpers.js'
 import { parseFormattedNumber, roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
 import { resolveStopLossState, STOP_LOSS_LEVELS, STOP_LOSS_RULE_LABEL } from './stopLossState.js'
@@ -216,6 +223,23 @@ function isInsiderCompressed(viewMode) {
   return value === 'insider-compressed' || value === 'insider'
 }
 
+function resolveDailyMovePct(holding) {
+  const direct = parseFormattedNumber(
+    holding?.dayQuote?.changePct ?? holding?.changePct ?? holding?.todayPct
+  )
+  if (direct != null) return direct
+  return calculateChangePctFromPriceAndChange(holding?.dayQuote?.price, holding?.dayQuote?.change)
+}
+
+function hasMissingDailyMoveData(holding, { allQuotesStale = false } = {}) {
+  if (allQuotesStale || !holding || typeof holding !== 'object') return false
+  if (isCashHolding(holding) || isInvalidQtyLike(holding)) return false
+  const qty = parseFormattedNumber(holding.qty)
+  if (!(qty != null && qty > 0)) return false
+  if (holding.dayQuote && !hasDayQuote(holding)) return true
+  return resolveDailyMovePct(holding) == null
+}
+
 /**
  * Resolve date-qualified daily move info when a holding has a current, dated quote exceeding ±5%.
  * @param {*} holding
@@ -226,15 +250,7 @@ function resolveDailyMoveInfo(holding, { allQuotesStale = false, todayDay = null
   if (allQuotesStale || !hasDayQuote(holding)) return null
   const quoteDay = normalizeTradingDayKey(holding?.dayQuote?.day)
   if (!quoteDay) return null
-  let dailyPct = toNullableNumber(
-    holding?.dayQuote?.changePct ?? holding?.changePct ?? holding?.todayPct
-  )
-  if (dailyPct == null) {
-    dailyPct = calculateChangePctFromPriceAndChange(
-      holding?.dayQuote?.price,
-      holding?.dayQuote?.change
-    )
-  }
+  const dailyPct = resolveDailyMovePct(holding)
   if (dailyPct == null || Math.abs(dailyPct) < DAILY_MOVE_THRESHOLD_PCT) return null
   const resolvedToday = todayDay || formatTaipeiDate(new Date())
   const dayWord = quoteDayWord(quoteDay, '今天', resolvedToday)
@@ -256,7 +272,9 @@ function detectStopLoss(
 ) {
   const state = resolveStopLossState(holding, { allQuotesStale })
   if (state.level !== STOP_LOSS_LEVELS.triggered) return null
-  const baseEvidence = state.pct != null ? `從買進累積 ${state.pct.toFixed(2)}%` : '已標記停損條件'
+  const displayPct = roundReturnPctForDisplay(state.pct, 2)
+  const baseEvidence =
+    displayPct != null ? `從買進累積 ${displayPct.toFixed(2)}%` : '已標記停損條件'
   const move = resolveDailyMoveInfo(holding, { allQuotesStale, todayDay })
   const moveNote = move
     ? ` · ${move.dayWord}${move.dailyPct > 0 ? '漲' : '跌'} ${Math.abs(
@@ -590,7 +608,13 @@ export function rankTodayPriority({
   const urgentCandidates = []
   /** @type {Array<PriorityItem>} */
   const staleCandidates = []
-  for (const holding of Array.isArray(holdings) ? holdings : []) {
+  const safeHoldings = Array.isArray(holdings) ? holdings : []
+  const missingDailyMoveCount = countDistinctHoldingCodes(
+    safeHoldings,
+    (holding) =>
+      Boolean(normalizeCode(holding?.code)) && hasMissingDailyMoveData(holding, { allQuotesStale })
+  )
+  for (const holding of safeHoldings) {
     const code = normalizeCode(holding?.code)
     if (!code) continue
     const dossier = dossierByCode.get(code) || {}
@@ -654,6 +678,7 @@ export function rankTodayPriority({
       aggregateCounts,
       staleDataSummary: staleCandidates.length > 0 ? { count: staleCandidates.length } : null,
       overflowSummary: null,
+      missingDailyMoveCount,
       generatedAt,
     }
   }
@@ -683,6 +708,7 @@ export function rankTodayPriority({
             totalCount: overflowTotalCount,
           }
         : null,
+    missingDailyMoveCount,
     generatedAt,
   }
 }

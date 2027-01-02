@@ -16,6 +16,7 @@
  * quantity factor (§1: "`reference/before` 價格 factor 不得改 qty").
  */
 import { hasDuplicateFields } from '../../../scripts/lib/official-corporate-actions.mjs'
+import { rocYmdToIso } from '../../../src/lib/rocDate.js'
 import { exactQuantityToken } from '../quantity-token-grammar.js'
 
 export const TWSE_RWD_BASE = 'https://www.twse.com.tw/rwd/zh'
@@ -45,7 +46,7 @@ export function compactDate(iso) {
 /** `114/06/18` → `2025-06-18`; else null */
 export function parseRocDate(value) {
   const match = /^(\d{2,3})\/(\d{2})\/(\d{2})$/u.exec(String(value ?? '').trim())
-  return match ? `${Number(match[1]) + 1911}-${match[2]}-${match[3]}` : null
+  return match ? rocYmdToIso(Number(match[1]), match[2], match[3]) : null
 }
 
 export function buildTwseEtfSplitUrl(table, { startDate, endDate } = {}) {

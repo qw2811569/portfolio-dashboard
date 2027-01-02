@@ -59,7 +59,10 @@ export function resolveHoldingPrice(item, overridePrice = null) {
  */
 export function getHoldingCostBasis(item) {
   if (!item || typeof item !== 'object') return 0
-  return calculateHoldingCostBasis(item?.cost, item?.qty)
+  if (isInvalidQtyLike(item)) return null
+  const parsedQty = parseFormattedNumber(item?.qty)
+  if (parsedQty == null) return 0
+  return calculateHoldingCostBasis(item?.cost, parsedQty)
 }
 
 /**
@@ -101,8 +104,58 @@ function isMissingCostForGetter(item) {
   return qty > 0 && parseFormattedNumber(item?.cost) == null
 }
 
+function resolveDirectHoldingPrice(item, overridePrice = null) {
+  if (overridePrice != null) {
+    const candidate = parseFormattedNumber(overridePrice)
+    if (candidate != null && candidate > 0) return candidate
+  }
+  const storedPrice = parseFormattedNumber(item?.price)
+  if (storedPrice != null && storedPrice > 0) return storedPrice
+  return null
+}
+
+function canRecomputeHoldingMetrics(item, overridePrice = null) {
+  return (
+    resolveDirectHoldingPrice(item, overridePrice) != null &&
+    parseFormattedNumber(item?.qty) != null &&
+    parseFormattedNumber(item?.cost) != null
+  )
+}
+
+/**
+ * Resolve market value preferring unrounded `price * qty` whenever both direct price and qty
+ * are readable; fall back to stored `value` (or optional extra field names such as
+ * `marketValue` / `market`) only when price or qty cannot be read (e.g. aggregate-only rows).
+ *
+ * @param {unknown} item
+ * @param {{ overridePrice?: unknown, fallbackFields?: string[], minFallbackValue?: number }} [options]
+ * @returns {number | null}
+ */
+export function resolveHoldingMarketValue(item, options = {}) {
+  if (!item || typeof item !== 'object') return 0
+  if (isInvalidQtyLike(item)) return null
+  const overridePrice = options?.overridePrice ?? null
+  const hasDirectPrice = resolveDirectHoldingPrice(item, overridePrice) != null
+  const hasQty = parseFormattedNumber(item?.qty) != null
+  if (hasDirectPrice && hasQty) {
+    return getHoldingMarketValue(item, overridePrice)
+  }
+  const fallbackFields = Array.isArray(options?.fallbackFields) ? options.fallbackFields : ['value']
+  const minFallbackValue =
+    typeof options?.minFallbackValue === 'number' ? options.minFallbackValue : null
+  for (const field of fallbackFields) {
+    const stored = parseFormattedNumber(item?.[field])
+    if (stored != null && (minFallbackValue == null || stored >= minFallbackValue)) {
+      return stored
+    }
+  }
+  return getHoldingMarketValue(item, overridePrice)
+}
+
 /**
  * Get unrealized P&L for a holding. Returns null for a missing-price held position.
+ * Always recomputes unrounded when price, qty, and cost are readable; falls back to
+ * stored pnl (including formatted strings like '1,000') only when one of those inputs is unreadable.
  */
 export function getHoldingUnrealizedPnl(item, overridePrice = null) {
   if (!item || typeof item !== 'object') return 0
@@ -112,14 +165,21 @@ export function getHoldingUnrealizedPnl(item, overridePrice = null) {
   if (isMissingPriceForGetter(item, price)) return null
   if (isMissingCostForGetter(item)) return null
 
-  // Use pre-calculated pnl if available
-  if (typeof item.pnl === 'number') return item.pnl
+  if (canRecomputeHoldingMetrics(item, overridePrice)) {
+    return calculateHoldingUnrealizedPnl(price, item?.qty, item?.cost)
+  }
+
+  // Fall back to pre-calculated pnl only when price, qty, or cost is unreadable
+  const storedPnl = parseFormattedNumber(item.pnl)
+  if (storedPnl != null) return storedPnl
 
   return calculateHoldingUnrealizedPnl(price, item?.qty, item?.cost)
 }
 
 /**
  * Get return percentage for a holding. Returns null for a missing-price held position.
+ * Always recomputes unrounded when price, qty, and cost are readable; falls back to
+ * stored pct (including formatted strings) only when one of those inputs is unreadable.
  */
 export function getHoldingReturnPct(item, overridePrice = null) {
   if (!item || typeof item !== 'object') return 0
@@ -129,8 +189,13 @@ export function getHoldingReturnPct(item, overridePrice = null) {
   if (isMissingPriceForGetter(item, price)) return null
   if (isMissingCostForGetter(item)) return null
 
-  // Use pre-calculated pct if available
-  if (typeof item.pct === 'number') return item.pct
+  if (canRecomputeHoldingMetrics(item, overridePrice)) {
+    return calculateHoldingReturnPct(price, item?.qty, item?.cost)
+  }
+
+  // Fall back to pre-calculated pct only when price, qty, or cost is unreadable
+  const storedPct = parseFormattedNumber(item.pct)
+  if (storedPct != null) return storedPct
 
   return calculateHoldingReturnPct(price, item?.qty, item?.cost)
 }
@@ -224,8 +289,8 @@ export function normalizeHoldingRow(item, overridePrice = null) {
   const hasBooleanQty = typeof item.qty === 'boolean'
   const hasBooleanCost = typeof item.cost === 'boolean'
   const hasBooleanField = hasBooleanQty || hasBooleanCost
-  const hasInvalidQty = !hasBooleanQty && isInvalidQtyLike(item)
-  const rawQty = hasBooleanQty ? null : parseFormattedNumber(item.qty)
+  const hasInvalidQty = isInvalidQtyLike(item)
+  const rawQty = parseFormattedNumber(item.qty)
   const rawCost = hasBooleanCost ? null : parseFormattedNumber(item.cost)
   const qty = hasInvalidQty ? item.qty : (rawQty ?? 0)
   const hasUnreadableCost = typeof item.cost === 'string' && rawCost == null
@@ -501,7 +566,7 @@ export function buildHoldingPriceHints({ analysisHistory = [], fallbackRows = []
 export function getPortfolioValue(holdings, overridePrice = null) {
   if (!Array.isArray(holdings)) return 0
   return holdings.reduce((sum, item) => {
-    const val = getHoldingMarketValue(item, overridePrice)
+    const val = resolveHoldingMarketValue(item, { overridePrice })
     return sum + (val == null ? 0 : val)
   }, 0)
 }
@@ -511,7 +576,13 @@ export function getPortfolioValue(holdings, overridePrice = null) {
  */
 export function getPortfolioCost(holdings) {
   if (!Array.isArray(holdings)) return 0
-  return holdings.reduce((sum, item) => sum + getHoldingCostBasis(item), 0)
+  let total = 0
+  for (const item of holdings) {
+    const basis = getHoldingCostBasis(item)
+    if (basis == null) return null
+    total += basis
+  }
+  return total
 }
 
 /**
@@ -619,7 +690,7 @@ export function groupHoldingsByStrategy(holdings, stockMeta = {}) {
       continue
     }
 
-    const value = Number(holding?.value) || getHoldingMarketValue(holding)
+    const value = resolveHoldingMarketValue(holding)
     if (!Number.isFinite(value) || value <= 0) continue
 
     const bucket = normalizeStrategyBucket(resolveHoldingStrategy(holding, stockMeta), holding)

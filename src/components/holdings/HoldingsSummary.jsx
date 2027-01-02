@@ -1,6 +1,7 @@
 // @ts-check
 import { createElement as h } from 'react'
 import { C } from '../../theme.js'
+import { roundDecimal } from '../../lib/numericUtils.js'
 
 const metricCard = {
   background: C.raised,
@@ -14,8 +15,8 @@ const metricCard = {
  * Holdings Summary Metrics · 4-cell grid showing cost / value / count / today P&L.
  * @param {{
  *   holdings: any[],
- *   totalVal: number,
- *   totalCost: number,
+ *   totalVal: number | null,
+ *   totalCost: number | null,
  *   todayTotalPnl?: number,
  *   todayPnlHasPriceData?: boolean,
  *   todayPnlIsStale?: boolean,
@@ -31,6 +32,7 @@ export function HoldingsSummary({
   todayPnlIsStale = false,
   marketPriceSync = null,
 }) {
+  const displayedPnl = roundDecimal(todayTotalPnl, 0)
   const showStalePlaceholder = Boolean(
     holdings.length > 0 &&
     (todayPnlIsStale ||
@@ -41,22 +43,22 @@ export function HoldingsSummary({
   )
   const todayPnlColor = showStalePlaceholder
     ? C.textMute
-    : todayTotalPnl > 0
+    : displayedPnl > 0
       ? C.text
-      : todayTotalPnl < 0
+      : displayedPnl < 0
         ? C.down
         : C.textSec
   const todayPnlText = showStalePlaceholder
     ? '—'
-    : todayTotalPnl > 0
-      ? `+${todayTotalPnl.toLocaleString()}`
-      : todayTotalPnl < 0
-        ? todayTotalPnl.toLocaleString()
+    : displayedPnl > 0
+      ? `+${displayedPnl.toLocaleString()}`
+      : displayedPnl < 0
+        ? displayedPnl.toLocaleString()
         : '0'
 
   const metrics = [
-    ['總成本', totalCost.toLocaleString(), C.textSec],
-    ['總市值', totalVal.toLocaleString(), C.text],
+    ['總成本', roundDecimal(totalCost, 0)?.toLocaleString() ?? '—', C.textSec],
+    ['總市值', roundDecimal(totalVal, 0)?.toLocaleString() ?? '—', C.text],
     ['持股數', `${holdings.length}檔`, C.neutralIron],
     ['今日損益', todayPnlText, todayPnlColor],
   ]

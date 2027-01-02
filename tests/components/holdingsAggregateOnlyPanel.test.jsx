@@ -209,25 +209,28 @@ describe('lib HoldingsAggregateOnlyPanel · computeHoldingsAggregate', () => {
   // `cost: true`) MUST reject to null/0, not coerce to 1. Pre-R2
   // `Number(true) === 1` reintroduced the Phase 3A R3 class of bug
   // where corrupted backups silently fabricated `$1` aggregate value.
-  it('R2: boolean numeric inputs collapse to 0, not 1 (no fake $1k aggregate)', () => {
+  it('R2: boolean numeric inputs are flagged as invalid qty instead of fabricating $1k aggregate', () => {
     const aggregate = computeHoldingsAggregate([
       /** @type {any} */ ({ qty: true, cost: true, price: 1000 }),
     ])
     expect(aggregate.totalValue).toBe(0)
     expect(aggregate.totalCost).toBe(0)
-    expect(aggregate.totalPnl).toBe(0)
+    expect(aggregate.totalPnl).toBeNull()
+    expect(aggregate.invalidQtyCount).toBe(1)
   })
 
-  // B-019 R2 (Codex R1 P2 #2): explicit `value: 0` (e.g. position
-  // sold to zero) is a legitimate state and must NOT be overwritten
-  // by `qty * price` fallback. Pre-R2 `value === 0` was treated as
-  // missing.
-  it('R2: explicit value:0 preserved, not overwritten by qty*price fallback', () => {
-    const aggregate = computeHoldingsAggregate([
+  // PD-108 A2: when price/qty/cost are readable, recompute unrounded via canonical getters;
+  // explicit stored value:0 / pnl is preserved for aggregate-only rows without price.
+  it('R2 / PD-108: recomputes priced rows and preserves explicit value:0 for rows without price', () => {
+    const pricedAggregate = computeHoldingsAggregate([
       { qty: 10, cost: 90, price: 100, value: 0, pnl: -900 },
     ])
-    expect(aggregate.totalValue).toBe(0)
-    expect(aggregate.totalPnl).toBe(-900)
+    expect(pricedAggregate.totalValue).toBe(1000)
+    expect(pricedAggregate.totalPnl).toBe(100)
+
+    const valueOnlyAggregate = computeHoldingsAggregate([{ value: 0, pnl: -900 }])
+    expect(valueOnlyAggregate.totalValue).toBe(0)
+    expect(valueOnlyAggregate.totalPnl).toBe(-900)
   })
 })
 

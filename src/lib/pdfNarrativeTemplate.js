@@ -16,7 +16,7 @@ function safeArray(value) {
 }
 
 function fmtSignedMoney(value) {
-  const num = roundDecimal(value, 0)
+  const num = roundForSignedDisplay(roundDecimal(value, 0), 0)
   if (num == null) return '--'
   return `${num >= 0 ? '+' : ''}${num.toLocaleString('en-US')}`
 }

@@ -25,7 +25,12 @@ import {
   sumExactTodayPnl,
   withTodayPnlCoverage,
 } from './dailyPnlAggregate.js'
-import { roundDecimal, parseFormattedNumber, toNullableNumber } from './numericUtils.js'
+import {
+  roundDecimal,
+  roundForSignedDisplay,
+  parseFormattedNumber,
+  toNullableNumber,
+} from './numericUtils.js'
 
 /**
  * Daily print payload bridge · v2 handoff §3.7.
@@ -604,7 +609,7 @@ function normalizeThemeNarrative(value) {
 }
 
 function formatSignedMoneyForNarrative(value) {
-  const rounded = roundDecimal(value, 0)
+  const rounded = roundForSignedDisplay(roundDecimal(value, 0), 0)
   if (rounded == null) return '—'
   return `${rounded >= 0 ? '+' : ''}${rounded.toLocaleString('en-US')}`
 }
@@ -776,16 +781,19 @@ export function buildRollCallGroupTotals(rollCallRows) {
 }
 
 /**
- * Prefer exact amounts when both sums match the cover. Rounding errors in different
- * industries can cancel. Only a cover matching the stored sum alone needs legacy rows.
+ * Fixed reports prefer exact amounts when rounding errors cancel across industries.
+ * Re-export legacy reports with their original row-rounded subtotals whenever those
+ * rows reconcile with the cover, even if the exact sum also matches.
  * @template {{ todayPnl: number | null, exactTodayPnl?: number | null }} T
  * @param {T[]} rows
  * @param {number | null} totalTodayPnl
+ * @param {boolean} isFixedReport
  */
-function reconcileRowsWithCover(rows, totalTodayPnl) {
+function reconcileRowsWithCover(rows, totalTodayPnl, isFixedReport) {
   if (totalTodayPnl == null) return rows
-  const exactTotal = sumExactTodayPnl(rows.map(rowExactTodayPnl)).total
-  if (exactTotal === totalTodayPnl) return rows
+  if (isFixedReport && sumExactTodayPnl(rows.map(rowExactTodayPnl)).total === totalTodayPnl) {
+    return rows
+  }
   const storedTotal = sumExactTodayPnl(rows.map((row) => row.todayPnl)).total
   return storedTotal === totalTodayPnl
     ? rows.map((row) => ({ ...row, exactTodayPnl: row.todayPnl }))
@@ -799,9 +807,15 @@ function reconcileRowsWithCover(rows, totalTodayPnl) {
  * @param {Array<Record<string, any>>} safeChanges
  * @param {Array<Record<string, any>>} enrichedChanges
  * @param {number | null} totalTodayPnl
+ * @param {boolean} isFixedReport
  * @returns {Array<Record<string, any>>}
  */
-function buildChangeRollCallRowsForTotals(safeChanges, enrichedChanges, totalTodayPnl) {
+function buildChangeRollCallRowsForTotals(
+  safeChanges,
+  enrichedChanges,
+  totalTodayPnl,
+  isFixedReport
+) {
   const baseRows = safeChanges
     .map((change, idx) => {
       const code = String(change?.code || '').trim()
@@ -818,7 +832,7 @@ function buildChangeRollCallRowsForTotals(safeChanges, enrichedChanges, totalTod
       }
     })
     .filter((row) => row !== null)
-  return reconcileRowsWithCover(baseRows, totalTodayPnl)
+  return reconcileRowsWithCover(baseRows, totalTodayPnl, isFixedReport)
 }
 
 /**
@@ -1411,7 +1425,7 @@ export function normalizeDailyPrintPayload(ctx) {
     : isFixedReport
       ? (parseTodayPnl(fixedDayPnlItem?.rawValue) ?? reportTodayPnl)
       : reportTodayPnl
-  const rollCallRows = reconcileRowsWithCover(baseRollCallRows, totalTodayPnl)
+  const rollCallRows = reconcileRowsWithCover(baseRollCallRows, totalTodayPnl, isFixedReport)
   // Fixed reports copy the report's own saved return % directly without touching live holdings.
   // Legacy AI reports call the same `summarizeDayValuation` entry that daily page and home use:
   // - live dayQuote-tagged holdings (`!safeCtx.isPastArchiveExport && hasDayQuoteTags`) read
@@ -1487,7 +1501,7 @@ export function normalizeDailyPrintPayload(ctx) {
   const rollCallTotalsSource =
     rollCallRows.length > 0
       ? rollCallRows
-      : buildChangeRollCallRowsForTotals(safeChanges, enrichedChanges, totalTodayPnl)
+      : buildChangeRollCallRowsForTotals(safeChanges, enrichedChanges, totalTodayPnl, isFixedReport)
   const rollCallGroupTotals = isCompressed ? {} : buildRollCallGroupTotals(rollCallTotalsSource)
   const themeSections = isCompressed ? [] : buildThemeSections(rollCallRows, r)
   const topContributors = isCompressed ? [] : pickTopContributors(r.changes)

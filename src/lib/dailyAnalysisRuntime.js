@@ -2638,7 +2638,7 @@ function formatCompactPct(value) {
 }
 
 function formatSignedRoundedLocale(value) {
-  const rounded = roundDecimal(value, 0)
+  const rounded = roundForSignedDisplay(roundDecimal(value, 0), 0)
   if (rounded == null) return ''
   return `${rounded >= 0 ? '+' : ''}${rounded.toLocaleString()}`
 }

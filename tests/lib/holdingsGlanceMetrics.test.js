@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildHoldingGlanceRows,
+  classifyHoldingWinLoss,
   formatSignedMoney,
   formatSignedPct,
   countWinsLosses,
@@ -17,6 +18,18 @@ const holdings = [
 ]
 
 describe('lib/holdingsGlanceMetrics', () => {
+  it('leaves missing-cost P&L uncomputed for both calculated and explicit values', () => {
+    const holding = { ...holdings[0], cost: null }
+    expect(classifyHoldingWinLoss(holding)).toBe('uncomputed')
+    expect(classifyHoldingWinLoss(holding, { hasExplicitPnl: true, pnl: null })).toBe('uncomputed')
+  })
+
+  it('classifies explicit gains and losses with thousands separators', () => {
+    const classify = (pnl) => classifyHoldingWinLoss(holdings[0], { hasExplicitPnl: true, pnl })
+    expect(classify('1,080')).toBe('win')
+    expect(classify('-1,080')).toBe('loss')
+  })
+
   it('resolves cumulative P&L from normalized holdings math', () => {
     const metric = resolveHoldingGlanceMetric(holdings[0], null, 'cumulative')
 

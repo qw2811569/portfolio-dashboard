@@ -732,6 +732,7 @@ function HoldingsPanelChunkContent({ panelProps, tableProps, searchParams, setSe
     activeFilterCount,
     filteredCount: visibleHoldings.length,
     totalCount: filterModel.rows.length,
+    concentrationCoverageNote: filterModel.concentrationCoverage?.note || '',
     footerHandledByTable: true,
     industryChips: [],
     v3QuickChips: quickFilterChips.map((chip) => ({

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { toNullableNumber } from '../../src/lib/numericUtils.js'
+import { rocYmdToIso } from '../../src/lib/rocDate.js'
 
 export const B1_SCHEMA = 'valuation-official-b1-v1'
 export const B1_ROUTES = {
@@ -28,8 +29,11 @@ export function officialDate(value) {
   else if (/^\d{7}$/.test(text)) text = `${text.slice(0, 3)}-${text.slice(3, 5)}-${text.slice(5)}`
   const match = text.match(/^(\d{3,4})[-/](\d{1,2})[-/](\d{1,2})$/)
   if (!match) return null
-  const year = Number(match[1]) + (match[1].length === 3 ? 1911 : 0)
-  const iso = `${year}-${match[2].padStart(2, '0')}-${match[3].padStart(2, '0')}`
+  const rawYear = Number(match[1])
+  const iso =
+    match[1].length === 3
+      ? rocYmdToIso(rawYear, match[2], match[3])
+      : `${rawYear}-${match[2].padStart(2, '0')}-${match[3].padStart(2, '0')}`
   const parsed = new Date(`${iso}T00:00:00Z`)
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === iso ? iso : null
 }

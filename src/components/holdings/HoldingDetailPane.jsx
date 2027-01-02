@@ -30,6 +30,7 @@ import {
 import { firstFiniteNumber } from '../../lib/numberSelection.js'
 import {
   parseFormattedNumber,
+  roundDecimal,
   roundForSignedDisplay,
   toNullableNumber,
 } from '../../lib/numericUtils.js'
@@ -38,6 +39,7 @@ import { sanitizeHref } from '../../lib/safeHref.js'
 import { isMissingPriceLike } from '../../lib/holdingDisplayMetrics.js'
 import {
   calculateHoldingCostBasis,
+  roundReturnPctForDisplay,
   calculateHoldingMarketValue,
   calculateReturnPctFromPnlAndCost,
   calculateUnrealizedPnlFromValueAndCost,
@@ -2000,7 +2002,7 @@ export default function HoldingDetailPane(props) {
       : ''
   const positionCells = [
     ['shares', '持有股數', formatDrawerQuantity(metrics.quantity)],
-    ['market', '市值', `${formatDrawerMoney(metrics.marketValue)}${stalePriceSuffix}`],
+    ['market', '市值', `${formatDrawerMoney(roundDecimal(metrics.marketValue, 0))}${stalePriceSuffix}`],
     ['cost', '成本', formatDrawerPrice(metrics.cost)],
     ['price', '現價', `${formatDrawerPrice(metrics.price)}${stalePriceSuffix}`],
   ]
@@ -2240,13 +2242,13 @@ export default function HoldingDetailPane(props) {
               className={`holding-drawer-canonical-pnl is-${drawerTone}`}
               data-testid="holding-drawer-canonical-pnl"
             >
-              {formatDrawerSignedMoney(metrics.pnl)}
+              {formatDrawerSignedMoney(roundDecimal(metrics.pnl, 0))}
             </div>
             <div
               className={`holding-drawer-canonical-pnl-percent is-${drawerTone}`}
               data-testid="holding-drawer-canonical-pnl-percent"
             >
-              {formatDrawerSignedPercent(metrics.pnlPct)}
+              {formatDrawerSignedPercent(roundReturnPctForDisplay(metrics.pnlPct, 2))}
             </div>
             <div
               className="holding-drawer-canonical-pnl-meta"

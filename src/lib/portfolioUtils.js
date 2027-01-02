@@ -527,10 +527,13 @@ export function normalizeBackupStorage(payload) {
   }
 
   const mapEntries = (source) => {
+    const safeSource = source || {}
     const mapped = {}
-    for (const [rawKey, value] of Object.entries(source || {})) {
+    for (const [rawKey, value] of Object.entries(safeSource)) {
       const key = normalizeImportedStorageKey(rawKey)
       if (!key) continue
+      // Canonical key wins over legacy alias regardless of JSON key order.
+      if (key !== rawKey && Object.prototype.hasOwnProperty.call(safeSource, key)) continue
       const targetSuffix = ['targets-v1', 'holding-dossiers-v1'].find((suffix) =>
         key.endsWith(`-${suffix}`)
       )

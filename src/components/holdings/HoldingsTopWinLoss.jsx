@@ -1,4 +1,5 @@
 // @ts-check
+import { roundReturnPctForDisplay } from '../../lib/holdingMath.js'
 import { createElement as h } from 'react'
 import { C, alpha } from '../../theme.js'
 import { Card } from '../common'
@@ -119,7 +120,7 @@ export function WinLossSummary({ winners, losers }) {
             'span',
             // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
             { style: { fontSize: 11, fontWeight: 600, color: C.text } },
-            formatSignedPct(metric.pct)
+            formatSignedPct(roundReturnPctForDisplay(metric.pct, 2))
           )
         )
       )
@@ -146,7 +147,7 @@ export function WinLossSummary({ winners, losers }) {
             'span',
             // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
             { style: { fontSize: 11, fontWeight: 600, color: C.down } },
-            formatSignedPct(metric.pct)
+            formatSignedPct(roundReturnPctForDisplay(metric.pct, 2))
           )
         )
       )

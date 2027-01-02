@@ -304,6 +304,32 @@ describe('PD-108 Group B (M4): HTML weekly report event hit rate and sections', 
     }
   })
 
+  const sold = { ...held, qty: 0 }
+  it.each([
+    ['unknown cost', [sold, { ...other, cost: null }], '—', '36', '—'],
+    ['zero shares only', [sold], '0', '0', '+0'],
+    ['known cost', [sold, other], '33', '36', '+3'],
+  ])('ignores a sold position in weekly totals with %s', async (_, rows, cost, value, pnl) => {
+    const { html, text, exported } = await weeklyForRows(rows, { 2330: 10, 2317: 12 })
+    expect(html).toContain('總成本：' + cost + ' | 總市值：' + value + ' | 損益：' + pnl + '（')
+    const expected =
+      pnl === '—' ? '未實現損益／報酬率無法計算（1 檔缺成本）' : '未實現損益：' + pnl.slice(1) + '｜'
+    for (const output of [text, exported]) {
+      expect(output).toContain('持股市值：' + value + '｜' + expected)
+    }
+    expect(text).toContain('"未實現損益 ' + (pnl === '—' ? '無法計算' : pnl.slice(1)) + '"')
+  })
+
+  it('does not let a quoted sold position stand in for an unpriced holding', async () => {
+    const { html, text, exported } = await weeklyForRows([sold, other], { 2330: 10 })
+    expect(html).toContain('總成本：— | 總市值：— | 損益：—')
+    expect(text).toContain('"未實現損益 無法計算"')
+    for (const output of [text, exported]) {
+      expect(output).not.toContain('未實現損益：0')
+      expect(output).toContain('未計持股市值')
+    }
+  })
+
   it.each([
     [100, 1e307, '—', '—'],
     [11.5, 10, '-13.04%', '-13.04%'],

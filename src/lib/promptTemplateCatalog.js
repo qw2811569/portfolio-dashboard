@@ -17,7 +17,6 @@ import { FIXED_NO_AI_COPY, isFixedFormatDailyReport } from './fixedClosingReport
 import { summarizeFixedMarketNote } from './fixedMarketNote.js'
 import { roundDecimal, roundForSignedDisplay, toNullableNumber } from './numericUtils.js'
 import {
-  aggregateHoldingMetrics,
   formatUnitCostForText,
   hasMissingHoldingCost,
   isMissingPriceLike,
@@ -379,10 +378,7 @@ export function buildWeeklyReportTemplate({
     hasMissingHoldingCost
   ).length
   const weeklyAllUnpriced = weeklyMissingPriceCount > 0 && !(Number(totalVal) > 0)
-  const weeklyPnlUnknown =
-    !weeklyAllUnpriced &&
-    (toNullableNumber(totalPnl) == null ||
-      (weeklyMissingCostCount > 0 && aggregateHoldingMetrics(holdings).knownCostBasis == null))
+  const weeklyPnlUnknown = !weeklyAllUnpriced && toNullableNumber(totalPnl) == null
   const narrativeLines = [
     weeklyAllUnpriced
       ? `本次匯出採用的估值資料中，${weeklyMissingPriceCount} 檔持股皆無可用價格，持股市值／未實現損益／未實現報酬率無法計算${weeklyMissingCostCount > 0 ? `；其中 ${weeklyMissingCostCount} 檔也缺成本` : ''}。以下 narrative 應聚焦可取得的市場資訊與待驗證前提，不應將本週解讀為持平。`

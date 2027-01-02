@@ -1168,4 +1168,10 @@ describe('event-calendar.js - SECURITY: internal self-fetch ignores request Host
       expect(url).not.toContain('attacker.example.com')
     }
   })
+
+  it('extracts ROC slash and Chinese full dates via rocYmdToIso', () => {
+    const base = new Date('2026-12-31T00:00:00Z')
+    expect(extractIsoDateFromText('115/01/05', base)).toBe('2026-01-05')
+    expect(extractIsoDateFromText('115年1月5日', base)).toBe('2026-01-05')
+  })
 })

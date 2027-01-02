@@ -131,6 +131,8 @@ describe('filterAggregateOnlyEvents (F2-fix-1)', () => {
         aggregate: {
           costBasis: 200000,
           pricedValue: 205000,
+          knownCostBasis: 200000,
+          knownMarketValue: 205000,
           pnl: 5000,
           retPct: 2.5,
           missingPriceCount: 0,

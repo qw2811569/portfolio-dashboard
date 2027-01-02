@@ -11,6 +11,7 @@ import {
 } from '../../src/lib/eventSemanticKey.js'
 import { formatTaipeiDate, normalizeTradingDayKey } from '../../src/lib/datetime.js'
 import { toNullableNumber } from '../../src/lib/numericUtils.js'
+import { rocYmdToIso } from '../../src/lib/rocDate.js'
 import { OFFICIAL_SECURITY_NAMES } from '../../src/lib/securityNames.js'
 
 /** @typedef {'conference' | 'shareholder' | 'shareholder-extraordinary'} MeetingKind */
@@ -317,7 +318,10 @@ export function tokenizeHeadline(title, aliases, kind, toIso) {
         const month = parseIntStrict(rawMonth)
         const day = parseIntStrict(rawDay)
         if (!Number.isFinite(yearNum) || !isValidMonthDay(month, day)) return all
-        const fullYear = yearNum < 1000 ? yearNum + 1911 : yearNum
+        const fullYear =
+          yearNum < 1000
+            ? Number.parseInt(rocYmdToIso(yearNum, month, day).slice(0, 4), 10)
+            : yearNum
         return put(toIso(month, day, fullYear))
       }
     )

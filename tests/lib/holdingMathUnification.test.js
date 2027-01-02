@@ -117,14 +117,16 @@ describe('PD-98 Rule 1: holding market value canonicalization', () => {
     expect(mergedComma.value).toBe(1166400)
     expect(mergedComma.pnl).toBeNull()
 
-    // HoldingsAggregateOnlyPanel preserves explicit value and sums unrounded derived value
+    // HoldingsAggregateOnlyPanel recomputes unrounded value when price & qty are readable,
+    // and preserves explicit value for aggregate-only rows without price.
     const agg = computeHoldingsAggregate([
       { code: '2330', qty: 1, cost: 0, price: 10.4 },
       { code: '2317', qty: '1,080', cost: null, price: 10 },
       { code: '2454', qty: 10, cost: 100, price: 200, value: 0, pnl: -1000 },
       { code: 'W001', type: '權證', qty: 500, cost: 0.3, price: 0.4 },
+      { code: 'AGG', value: 0, pnl: 0 },
     ])
-    expect(agg.totalValue).toBeCloseTo(10.4 + 10800 + 0 + 200, 10)
+    expect(agg.totalValue).toBeCloseTo(10.4 + 10800 + 2000 + 200 + 0, 10)
 
     // dailyPrintPayload: sumHoldingsMarketValue, pickTopHolding, buildIndustryAllocation, reportOnlyHoldings
     expect(
@@ -440,8 +442,8 @@ describe('PD-98 Rule 4: holding cost basis canonicalization', () => {
   it('routes HoldingsAggregateOnlyPanel cost basis through calculateHoldingCostBasis across boundaries', () => {
     expect(calculateHoldingCostBasis(10.4, 1)).toBeCloseTo(10.4, 10)
     expect(calculateHoldingCostBasis(0, 1000)).toBe(0)
-    expect(calculateHoldingCostBasis(null, 1000)).toBe(0)
-    expect(calculateHoldingCostBasis(100, null)).toBe(0)
+    expect(calculateHoldingCostBasis(null, 1000)).toBeNull()
+    expect(calculateHoldingCostBasis(100, null)).toBeNull()
     expect(calculateHoldingCostBasis('1,080', '1,000')).toBe(1080000)
     expect(calculateHoldingCostBasis(0.4, 500)).toBeCloseTo(200, 10)
 

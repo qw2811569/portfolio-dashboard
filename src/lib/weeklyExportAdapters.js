@@ -1,4 +1,5 @@
 // @ts-check
+import { roundReturnPctForDisplay } from './holdingMath.js'
 import { buildWeeklyReportTemplate } from './promptTemplateCatalog.js'
 import {
   buildWeeklyPdfData,
@@ -15,7 +16,7 @@ import {
 } from './holdingDisplayMetrics.js'
 import { collectPortfolioStockIdentities } from './aggregateOnlyView.js'
 import { filterAggregateOnlyEvents } from './eventUtils.js'
-import { toNullableNumber } from './numericUtils.js'
+import { roundDecimal, toNullableNumber } from './numericUtils.js'
 import { isViewModeEnabled } from './viewModeContract.js'
 
 const AGGREGATE_ONLY_NOTICE_TEXT = '這個組合只看合計，不列個股明細。'
@@ -29,6 +30,11 @@ function canShowHoldingsRows(model) {
 
 const money = (value) => toNullableNumber(value)?.toLocaleString('zh-TW') ?? '資料缺失'
 const missing = '無法計算'
+const formatPct2 = (value) => {
+  if (value == null) return missing
+  const rounded = roundReturnPctForDisplay(value, 2)
+  return rounded == null ? '—' : `${rounded.toFixed(2)}%`
+}
 
 function provenance(model) {
   if (model.closePrice.state !== 'certified' || model.holdingValuationNeed === 'none') return null
@@ -48,6 +54,11 @@ function formatInvalidQtyLabels(aggregate) {
     .join('、')
 }
 
+// Snapshot coverage counts quotes, including quotes for sold positions.
+function hasValuedPosition(valuation) {
+  return valuation.coverage.priced > 0 && valuation.aggregate.knownMarketValue != null
+}
+
 function valuationSummary(model) {
   const showHoldingsRows = canShowHoldingsRows(model)
   const { eligible, priced } = model.valuation.coverage
@@ -60,14 +71,16 @@ function valuationSummary(model) {
         ? `（不含 ${aggregate.invalidQtyCount} 檔股數讀不到：${formatInvalidQtyLabels(aggregate)}）`
         : `（不含 ${aggregate.invalidQtyCount} 檔股數讀不到）`
       : ''
-  if (priced === 0) return `0/${eligible} 檔有收盤價，未計持股市值。${invalidQtySuffix}`
+  if (!hasValuedPosition(model.valuation)) {
+    return `${priced}/${eligible} 檔有收盤價，未計持股市值。${invalidQtySuffix}`
+  }
   const scope = priced < eligible ? `（僅含 ${priced} 檔）` : ''
   const pnl =
     aggregate.pnl == null
       ? // pnl 是 null 恰好是「有價的列全都缺成本」（aggregateHoldingMetrics），檔數同樣取自這個 aggregate
         `未實現損益／報酬率無法計算（${aggregate.missingCostCount} 檔缺成本）`
-      : `未實現損益：${money(aggregate.pnl)}${aggregate.missingCostCount > 0 ? `（不含 ${aggregate.missingCostCount} 檔缺成本）` : ''}｜未實現報酬率：${returnText(aggregate)}`
-  return `持股市值：${money(aggregate.pricedValue)}${scope}｜${pnl}${invalidQtySuffix}`
+      : `未實現損益：${money(roundDecimal(aggregate.pnl, 0))}${aggregate.missingCostCount > 0 ? `（不含 ${aggregate.missingCostCount} 檔缺成本）` : ''}｜未實現報酬率：${returnText(aggregate)}`
+  return `持股市值：${money(roundDecimal(aggregate.knownMarketValue, 0))}${scope}｜${pnl}${invalidQtySuffix}`
 }
 
 /**
@@ -85,7 +98,7 @@ function returnText(aggregate) {
     ].filter(Boolean)
     return `${missing}${reasons.length ? `（${reasons.join('、')}）` : ''}`
   }
-  return `${aggregate.retPct.toFixed(2)}%${zeroCost ? `（不含 ${zeroCost}的持股）` : ''}`
+  return `${formatPct2(aggregate.retPct)}${zeroCost ? `（不含 ${zeroCost}的持股）` : ''}`
 }
 
 function valuationNotes(model) {
@@ -119,11 +132,11 @@ function holdingLine(row, model) {
   if (model.valuationUnavailable) return `${prefix} | 當期估值未取得 | ${row.type || ''}`
   const metric = getHoldingDisplayMetric(row)
   if (metric.hasMissingPrice) return `${prefix} | 無收盤價 | ${row.type || ''}`
-  const value = `現價${row.price} | 市值${money(metric.value)}`
+  const value = `現價${row.price} | 市值${money(roundDecimal(metric.value, 0))}`
   const pnl =
     metric.pnl == null
       ? '未實現損益資料缺失'
-      : `未實現損益${money(metric.pnl)} | 未實現報酬率${metric.pct == null ? missing : `${metric.pct.toFixed(2)}%`}`
+      : `未實現損益${money(roundDecimal(metric.pnl, 0))} | 未實現報酬率${formatPct2(metric.pct)}`
   return `${prefix} | ${value} | ${pnl} | ${row.type || ''}`
 }
 
@@ -194,8 +207,8 @@ export function renderWeeklyReportText(model) {
     newsEvents: macroEvents,
     strategyBrain: showHoldingsRows ? model.strategyBrain : null,
     analysisHistory: showHoldingsRows ? model.analysisHistory : [],
-    totalCost: model.valuation.aggregate.costBasis,
-    totalVal: model.valuation.aggregate.pricedValue,
+    totalCost: model.valuation.aggregate.knownCostBasis,
+    totalVal: model.valuation.aggregate.knownMarketValue,
     totalPnl: model.valuation.aggregate.pnl,
     retPct: model.valuation.aggregate.retPct,
     resolveHoldingPrice: (row) => row.price,
@@ -263,7 +276,7 @@ export function buildWeeklyPdfDataFromViewModel(model) {
     ...model,
     newsEvents: macroEvents,
     holdings: model.valuation.rows,
-    totalVal: aggregate.pricedValue,
+    totalVal: aggregate.knownMarketValue,
     totalPnl: aggregate.pnl,
     retPct: aggregate.retPct,
     missingPriceCount: aggregate.missingPriceCount,
@@ -272,7 +285,7 @@ export function buildWeeklyPdfDataFromViewModel(model) {
   const definition = buildWeeklyPdfDefinition(data)
   const needsEstimate = model.holdingValuationNeed === 'needed'
   const canShow =
-    needsEstimate && !model.valuationUnavailable && model.valuation.coverage.priced > 0
+    needsEstimate && !model.valuationUnavailable && hasValuedPosition(model.valuation)
   const block = [
     provenance(model),
     valuationSummary(model),
@@ -292,7 +305,7 @@ export function buildWeeklyPdfDataFromViewModel(model) {
     columns: [
       {
         text: canShow
-          ? `持股市值 ${money(aggregate.pricedValue)}`
+          ? `持股市值 ${money(roundDecimal(aggregate.knownMarketValue, 0))}`
           : needsEstimate
             ? '持股市值 無法計算'
             : '持股市值 不適用',
@@ -300,7 +313,7 @@ export function buildWeeklyPdfDataFromViewModel(model) {
       {
         text:
           canShow && aggregate.pnl != null
-            ? `未實現損益 ${money(aggregate.pnl)}`
+            ? `未實現損益 ${money(roundDecimal(aggregate.pnl, 0))}`
             : needsEstimate
               ? '未實現損益 無法計算'
               : '未實現損益 不適用',
@@ -308,7 +321,7 @@ export function buildWeeklyPdfDataFromViewModel(model) {
       {
         text:
           canShow && aggregate.retPct != null
-            ? `未實現報酬率 ${aggregate.retPct.toFixed(2)}%`
+            ? `未實現報酬率 ${formatPct2(aggregate.retPct)}`
             : needsEstimate
               ? '未實現報酬率 —'
               : '未實現報酬率 不適用',
@@ -341,7 +354,7 @@ export function buildWeeklyPdfDataFromViewModel(model) {
         ? AGGREGATE_ONLY_NOTICE_TEXT
         : canShow && data.topContributors.length
           ? data.topContributors
-              .map((row) => `${row.name}(${row.code}) ${money(row.pnl)}`)
+              .map((row) => `${row.name}(${row.code}) ${money(roundDecimal(row.pnl, 0))}`)
               .join('\n')
           : '無',
       style: 'muted',
@@ -351,7 +364,9 @@ export function buildWeeklyPdfDataFromViewModel(model) {
       text: !showHoldingsRows
         ? AGGREGATE_ONLY_NOTICE_TEXT
         : canShow && data.topDrags.length
-          ? data.topDrags.map((row) => `${row.name}(${row.code}) ${money(row.pnl)}`).join('\n')
+          ? data.topDrags
+              .map((row) => `${row.name}(${row.code}) ${money(roundDecimal(row.pnl, 0))}`)
+              .join('\n')
           : '無',
       style: 'muted',
     },

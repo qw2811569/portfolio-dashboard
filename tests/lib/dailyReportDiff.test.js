@@ -129,6 +129,7 @@ describe('lib/dailyReportDiff.js', () => {
         analysisStageLabel: '資料確認版',
         analysisVersion: 2,
         aiInsight: '論點不變',
+        totalTodayPnl: 1200,
       },
       analysisHistory: [
         {
@@ -139,6 +140,7 @@ describe('lib/dailyReportDiff.js', () => {
           analysisStageLabel: '收盤快版',
           analysisVersion: 1,
           aiInsight: '論點不變',
+          totalTodayPnl: 1200,
         },
       ],
     })

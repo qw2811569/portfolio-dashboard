@@ -30,11 +30,17 @@ export function SameDayDiffCard({ report, analysisHistory = [], viewMode = 'reta
 
   if (!diff) return null
 
+  const uncomparableItems = Array.isArray(diff.uncomparableItems) ? diff.uncomparableItems : []
+  const hasUncomparable = uncomparableItems.length > 0
+  const hasNoticeableDelta = diff.changeCount > 0 || hasUncomparable
+
   const toggleLabel = diffOpen
     ? '收起差異'
     : diff.changeCount > 0
       ? '展開差異（t0 快版 vs t1 確認版）'
-      : '本日無差異 · 查看確認說明'
+      : hasUncomparable
+        ? '展開差異（部分無法比對）'
+        : '本日無差異 · 查看確認說明'
 
   return h(
     Card,
@@ -42,7 +48,7 @@ export function SameDayDiffCard({ report, analysisHistory = [], viewMode = 'reta
       'data-testid': 'daily-diff-card',
       style: {
         marginBottom: 8,
-        borderLeft: `3px solid ${alpha(diff.changeCount > 0 ? C.ink : C.positive, '40')}`,
+        borderLeft: `3px solid ${alpha(hasNoticeableDelta ? C.ink : C.positive, '40')}`,
       },
     },
     h(
@@ -62,7 +68,7 @@ export function SameDayDiffCard({ report, analysisHistory = [], viewMode = 'reta
         { style: { display: 'grid', gap: 4 } },
         h(
           'div',
-          { style: { ...lbl, color: diff.changeCount > 0 ? C.ink : C.positive } },
+          { style: { ...lbl, color: hasNoticeableDelta ? C.ink : C.positive } },
           '同日版本差異'
         ),
         h(
@@ -70,8 +76,12 @@ export function SameDayDiffCard({ report, analysisHistory = [], viewMode = 'reta
           { style: { display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' } },
           h(
             Badge,
-            { color: diff.changeCount > 0 ? 'iron' : 'positive' },
-            diff.changeCount > 0 ? `${diff.changeCount} 項更新` : '本日無差異'
+            { color: hasNoticeableDelta ? 'iron' : 'positive' },
+            diff.changeCount > 0
+              ? `${diff.changeCount} 項更新`
+              : hasUncomparable
+                ? '部分無法比對'
+                : '本日無差異'
           ),
           h(
             Badge,
@@ -153,9 +163,11 @@ export function SameDayDiffCard({ report, analysisHistory = [], viewMode = 'reta
               },
               diff.changeCount > 0
                 ? 't0/t1 只顯示組合層級差異，不展開個股細節'
-                : '本日 t0 與 t1 無實質差異，且只保留組合層級說明'
+                : hasUncomparable
+                  ? uncomparableItems.map((item) => item.message).join('；')
+                  : '本日 t0 與 t1 無實質差異，且只保留組合層級說明'
             )
-          : diff.changes.length > 0
+          : diff.changes.length > 0 || hasUncomparable
             ? h(
                 'ul',
                 {
@@ -167,6 +179,28 @@ export function SameDayDiffCard({ report, analysisHistory = [], viewMode = 'reta
                     gap: 8,
                   },
                 },
+                ...uncomparableItems.map((item) =>
+                  h(
+                    'li',
+                    {
+                      key: `uncomparable-${item.key}`,
+                      'data-testid': `daily-diff-uncomparable-${item.key}`,
+                      style: {
+                        border: `1px solid ${C.border}`,
+                        // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                        borderRadius: 8,
+                        padding: 8,
+                        background: alpha(C.bg, '0d'),
+                        // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                        fontSize: 12,
+                        color: C.textSec,
+                        // eslint-disable-next-line codebase-rules/no-style-typography -- legacy/2026-05-03
+                        lineHeight: 1.7,
+                      },
+                    },
+                    item.message
+                  )
+                ),
                 ...diff.changes.map((change) =>
                   h(
                     'li',

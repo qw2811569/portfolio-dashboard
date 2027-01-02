@@ -5,7 +5,7 @@ import { C, alpha } from '../../theme.js'
 import { Card, Badge, Button } from '../common'
 import { pc, buildDailyStageMeta } from '../../lib/dailyReportHelpers.js'
 import { readReportTodayPnl } from '../../lib/dailyPnlAggregate.js'
-import { parseNonNegativeCount, roundForSignedDisplay } from '../../lib/numericUtils.js'
+import { roundDecimal, parseNonNegativeCount, roundForSignedDisplay } from '../../lib/numericUtils.js'
 
 const lbl = {
   fontSize: 12,
@@ -17,7 +17,7 @@ const lbl = {
 
 function formatSignedRoundedLocale(value) {
   const rounded = roundForSignedDisplay(value, 0) ?? 0
-  return `${rounded >= 0 ? '+' : ''}${Math.round(rounded).toLocaleString()}`
+  return `${rounded >= 0 ? '+' : ''}${rounded.toLocaleString()}`
 }
 
 function normalizeKnowledgeItems(items = []) {
@@ -73,7 +73,7 @@ export function DailyReportSummary({ report, expanded, onToggle }) {
   const todayPnlLabel = todayPnl.isUnavailable
     ? `無法計算${todayPnl.coverageSuffix}`
     : hasTodayPnl
-      ? `${formatSignedRoundedLocale(todayPnl.totalTodayPnl)}${todayPnl.coverageSuffix}`
+      ? `${formatSignedRoundedLocale(roundDecimal(todayPnl.totalTodayPnl, 0))}${todayPnl.coverageSuffix}`
       : '—'
   const toggleKnowledgeItem = (itemId) => {
     setExpandedKnowledgeIds((prev) => {

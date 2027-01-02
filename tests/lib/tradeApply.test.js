@@ -85,20 +85,16 @@ describe('lib/tradeApply', () => {
   // `beforeValue: 1` in trade preview via `Number(true) === 1`. Now
   // strict coercion collapses booleans to 0 so the preview reflects
   // honest missing-data, not fabricated "1 share / $1 value".
-  it('does not fabricate beforeQty:1 / beforeValue:1 from corrupted holding (Phase 3A R3)', () => {
+  it('blocks trade preview instead of fabricating beforeQty:1 or beforeQty:0 from corrupted boolean qty holding (Phase 3A R3 + PD-107)', () => {
     const preview = previewTradeApply({
       holdings: [{ code: '2330', name: '台積電', qty: true, cost: 900, price: 950, value: true }],
       trades: [{ code: '2330', name: '台積電', action: '買進', qty: 5, price: 960 }],
     })
 
-    // Corrupt qty (`true`) collapses to 0 → the before side is treated as an EMPTY position, whose value
-    // is a genuine $0 (not a fabricated "1 share / $1"). Phase-3A intent preserved. (A HELD position whose
-    // *price* is missing — qty>0, value null — is the separate "市值 —" case, covered below.)
-    expect(preview.changes[0]).toMatchObject({
-      code: '2330',
-      beforeQty: 0,
-      beforeValue: 0,
-    })
+    // Corrupt boolean qty (`true`) is now caught by isInvalidQtyLike → trade preview blocks instead
+    // of fabricating either 1 share or an empty 0-share before side.
+    expect(preview.changes).toEqual([])
+    expect(preview.blockReasons.some((reason) => reason.includes('股數讀不到'))).toBe(true)
   })
 
   // ROOT-A (Codex R2 P1): the preview must distinguish an EMPTY side (qty 0 → 市值 0) from a HELD position

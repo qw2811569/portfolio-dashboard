@@ -2,6 +2,7 @@
 
 import { API_ENDPOINTS } from './apiEndpoints.js'
 import { normalizeTradingDayKey } from './datetime.js'
+import { calculateChangePctFromPriceAndPrevClose } from './dayValuation.js'
 import {
   buildTwseBatchQueries,
   extractPreviousSessionCloseFromTwsePayload,
@@ -279,7 +280,7 @@ export async function fetchMarketQuotesWithDegradedFallback(codes, opts = {}) {
         price,
         yesterday: yPrice,
         change: price - yPrice,
-        changePct: (price / yPrice - 1) * 100,
+        changePct: calculateChangePctFromPriceAndPrevClose(price, yPrice),
       }
       if (today?.date) observedMarketDates.add(toDateKey(today.date))
     } catch (error) {

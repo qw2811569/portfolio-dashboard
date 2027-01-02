@@ -33,6 +33,7 @@ import { formatSignedPct } from '../../lib/dailyReportHelpers.js'
 import { getInstrumentTypeKey } from '../../lib/instrumentTypes.js'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
 import {
+  roundDecimal,
   parseFormattedNumber,
   parseNullablePercent,
   roundForSignedDisplay,
@@ -155,9 +156,8 @@ function formatWeight(value) {
  * @returns {string}
  */
 function formatSignedMoney(value) {
-  const number = parseNullablePercent(value)
-  if (number == null) return '—'
-  const rounded = Math.round(number)
+  const rounded = roundDecimal(parseNullablePercent(value), 0)
+  if (rounded == null) return '—'
   // 2026-06-02 W1-D-sign: 0 should display as `+$0` for consistency
   // with formatSignedPct / canonical sign semantic.
   const sign = rounded >= 0 ? '+' : '-'

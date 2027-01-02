@@ -24,7 +24,7 @@ import { parseFlexibleDate } from '../../lib/datetime.js'
 import { MorningNoteSection } from './MorningNoteSection.jsx'
 import { summarizeDayValuation } from '../../lib/dayValuation.js'
 import { isTradingDay } from '../../lib/market.js'
-import { roundForSignedDisplay } from '../../lib/numericUtils.js'
+import { roundDecimal, roundForSignedDisplay } from '../../lib/numericUtils.js'
 
 const WEEKDAY_LABELS = ['日', '一', '二', '三', '四', '五', '六']
 const CLOSING_ANALYSIS_UTC_HOUR = 14
@@ -195,7 +195,7 @@ function formatPercent(value) {
  * @returns {string}
  */
 function formatSignedNumber(value) {
-  const number = toNullableNumber(value && typeof value === 'object' ? value.value : value)
+  const number = roundDecimal(value && typeof value === 'object' ? value.value : value, 0)
   if (number == null) return '—'
   const rounded = roundForSignedDisplay(number, 0) ?? 0
   return `${rounded > 0 ? '+' : ''}${rounded.toLocaleString('zh-TW')}`

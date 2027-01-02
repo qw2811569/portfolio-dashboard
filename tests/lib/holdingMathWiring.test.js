@@ -422,6 +422,8 @@ describe('PD-98 wiring canary: Rule 5 portfolio return pct', () => {
         aggregateHoldingMetrics: vi.fn(() => ({
           pricedValue: 100,
           costBasis: 100,
+          knownMarketValue: 100,
+          knownCostBasis: 100,
           pnl: 55.55,
           costedPnl: 55.55,
           retPct: RET_SENTINEL,

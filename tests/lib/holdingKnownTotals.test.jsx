@@ -105,6 +105,7 @@ const sold = { ...held, qty: 0 }
 
 it.each([
   ['invalid shares', [sold, { ...second, qty: '—' }], '—', '—', '—'],
+  ['unknown cost', [sold, { ...second, cost: null }], '$36', '—', '+$3'],
   ['zero shares only', [sold], '$0', '$0', '—'],
   ['priced shares', [sold, second], '$36', '+$3', '+$3'],
 ])('shows aggregate-only totals for %s next to a sold position', (_, rows, value, pnl, day) => {

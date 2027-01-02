@@ -28,10 +28,16 @@ import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
  *
  * @param {unknown} cost
  * @param {unknown} qty
- * @returns {number}
+ * @returns {number | null}
  */
 export function calculateHoldingCostBasis(cost, qty) {
-  return (parseFormattedNumber(cost) ?? 0) * (parseFormattedNumber(qty) ?? 0)
+  const parsedQty = parseFormattedNumber(qty)
+  if (parsedQty == null) return null
+  if (parsedQty <= 0) return 0
+  const parsedCost = parseFormattedNumber(cost)
+  if (parsedCost == null) return null
+  const result = parsedCost * parsedQty
+  return result === 0 ? 0 : result
 }
 
 /**
@@ -93,19 +99,26 @@ export function calculateHoldingUnrealizedPnl(price, qty, cost) {
   if (normalizedQty > 0 && parseFormattedNumber(cost) == null) return null
   return calculateUnrealizedPnlFromValueAndCost(
     calculateHoldingMarketValue(price, qty),
-    calculateHoldingCostBasis(cost, qty)
+    calculateHoldingCostBasis(cost, normalizedQty)
   )
 }
 
 /**
+ * Compute single-holding return % using the qty-independent per-share formula
+ * `((price - cost) / cost) * 100` so every surface (whether passing real qty or qty=1)
+ * produces the exact same floating-point value. Preserves zero-qty (0) and
+ * zero/missing-cost (null) boundaries.
+ *
  * @param {unknown} price
  * @param {unknown} qty
  * @param {unknown} cost
  * @returns {number | null}
  */
 export function calculateHoldingReturnPct(price, qty, cost) {
-  const costBasis = calculateHoldingCostBasis(cost, qty)
-  if (costBasis <= 0) {
+  const parsedQty = parseFormattedNumber(qty) ?? 0
+  if (!(parsedQty > 0)) return 0
+  const parsedCost = parseFormattedNumber(cost)
+  if (parsedCost == null || !(parsedCost > 0)) {
     // SWEEP-44 (zero/missing cost-basis boundary): a HELD position (qty>0) with a non-positive
     // or absent cost basis — gifted/stock-dividend shares (cost 0), missing cost data, or negative-cost
     // corruption — has an UNDEFINED return (gain ÷ 0), NOT a 0% breakeven. Return null so the
@@ -113,10 +126,11 @@ export function calculateHoldingReturnPct(price, qty, cost) {
     // fabricated +0.00% that reads as "flat" for what is actually pure profit. An EMPTY position
     // (qty<=0, e.g. fully sold) keeps a legitimate 0. Missing PRICE is guarded upstream in the
     // getter chain before this is reached, so a zero-cost here still has a usable price.
-    return (parseFormattedNumber(qty) ?? 0) > 0 ? null : 0
+    return null
   }
-  const pnl = calculateHoldingUnrealizedPnl(price, qty, cost)
-  return calculateReturnPctFromPnlAndCost(pnl, costBasis)
+  const parsedPrice = parseFormattedNumber(price)
+  if (parsedPrice == null) return null
+  return calculateReturnPctFromPnlAndCost(parsedPrice - parsedCost, parsedCost)
 }
 
 /**
@@ -128,7 +142,7 @@ export function calculateHoldingReturnPct(price, qty, cost) {
  * Note: values whose scaled magnitude exceeds `2^53` (約 9,000 億元) can lose precision when
  * multiplying before `BigInt`; even below `2^53`, upstream floating-point multiplication or
  * subtraction in `pnl` / `costBasis` can already carry rounding noise before reaching this helper.
- * Returns `null` when `pnl` or `costBasis` is unreadable or `costBasis <= 0`.
+ * Returns `null` for unreadable inputs, non-positive cost, or overflow during scaling.
  *
  * @param {unknown} pnl
  * @param {unknown} costBasis
@@ -138,10 +152,11 @@ export function roundReturnPct(pnl, costBasis) {
   const parsedPnl = parseFormattedNumber(pnl)
   const parsedCostBasis = parseFormattedNumber(costBasis)
   if (parsedPnl == null || parsedCostBasis == null || !(parsedCostBasis > 0)) return null
-  const costScaled = BigInt(Math.round(parsedCostBasis * 10000))
-  if (costScaled <= 0n) return null
-  const pnlScaled = BigInt(Math.round(parsedPnl * 10000))
-  const numerator = pnlScaled * 10000n
+  const costUnits = Math.round(parsedCostBasis * 10000)
+  const pnlUnits = Math.round(parsedPnl * 10000)
+  if (!Number.isFinite(costUnits) || !Number.isFinite(pnlUnits) || costUnits <= 0) return null
+  const costScaled = BigInt(costUnits)
+  const numerator = BigInt(pnlUnits) * 10000n
   let quotient = numerator / costScaled
   let remainder = numerator % costScaled
   if (remainder < 0n) {
@@ -149,6 +164,30 @@ export function roundReturnPct(pnl, costBasis) {
     remainder += costScaled
   }
   const roundedBps = remainder * 2n >= costScaled ? quotient + 1n : quotient
-  const result = (toNullableNumber(roundedBps.toString()) ?? 0) / 100
+  const bps = toNullableNumber(roundedBps.toString())
+  if (bps == null) return null
+  const result = bps / 100
   return result === 0 ? 0 : result
+}
+
+/**
+ * 未實現報酬率顯示用。只在放大後貼近半格時消除浮點尾差，負半格也往上進。
+ * @param {unknown} pct
+ * @param {number} digits
+ * @returns {number | null}
+ */
+export function roundReturnPctForDisplay(pct, digits) {
+  const value = parseFormattedNumber(pct)
+  if (value == null) return null
+  const factor = 10 ** digits
+  const scaled = value * factor
+  if (!Number.isFinite(scaled)) return null
+  const floor = Math.floor(scaled)
+  const roundedInt = Math.abs(scaled - (floor + 0.5)) < 1e-9 ? floor + 1 : Math.round(scaled)
+  return roundedInt === 0 ? 0 : roundedInt / factor
+}
+
+/** @param {unknown} pct */
+export function roundReturnPctForThreshold(pct) {
+  return roundReturnPctForDisplay(pct, 2)
 }

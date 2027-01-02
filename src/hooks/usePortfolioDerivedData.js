@@ -43,7 +43,7 @@ import { publicErrorMessage } from '../lib/safeErrorMessage.js'
 import { formatStaleBadgeRelativeLabel } from '../lib/staleBadge.js'
 import { resolveViewMode, isViewModeEnabled } from '../lib/viewModeContract.js'
 import { normalizeWatchlist, projectWatchlistQuote } from '../lib/watchlistUtils.js'
-import { getHoldingDisplayMetric } from '../lib/holdingDisplayMetrics.js'
+import { getHoldingDisplayMetric, isInvalidQtyLike } from '../lib/holdingDisplayMetrics.js'
 import { calculateHoldingCostBasis, calculateHoldingMarketValue } from '../lib/holdingMath.js'
 import { readHoldingRowCode } from '../lib/holdings.js'
 import { parseFormattedNumber, toNullableNumber } from '../lib/numericUtils.js'
@@ -1366,7 +1366,7 @@ export function usePortfolioDerivedData({
     [H, marketPriceCache, marketPriceSync, valuationClock]
   )
   const totalVal = aggregate.totalValue
-  const totalCost = aggregate.costBasis
+  const totalCost = aggregate.knownCostBasis
   const totalPnl = aggregate.totalPnl
   // Null means unknown (nothing quoted, or no costed basis). A real flat portfolio stays 0.
   const retPct = aggregate.totalRetPct
@@ -1382,10 +1382,7 @@ export function usePortfolioDerivedData({
   // Legacy date comparison remains for the self-heal decision, never presentation.
   const isActiveMarketDateToday = isMarketDateForClock(activeMarketDate, todayMarketClock)
   const holdingsIntegrityIssues = useMemo(
-    () =>
-      H.filter(
-        (item) => item?.integrityIssue === 'missing-price' || item?.integrityIssue === 'invalid-qty'
-      ),
+    () => H.filter((item) => item?.integrityIssue === 'missing-price' || isInvalidQtyLike(item)),
     [H]
   )
   const missingTrackedQuoteCodes = useMemo(
@@ -1477,7 +1474,7 @@ export function usePortfolioDerivedData({
         pendingEvents,
         pendingEventsCount: pendingEvents.length,
         totalValue: valuation.totalValue,
-        totalCost: valuation.costBasis,
+        totalCost: valuation.knownCostBasis,
         totalPnl: valuation.totalPnl,
         isIntraday: Boolean(valuation.isIntraday),
         // SWEEP-44: costed-subset P&L (matches totalCost) so the overview can aggregate return with
@@ -1538,6 +1535,10 @@ export function usePortfolioDerivedData({
     () => overviewPortfolios.some((portfolio) => (portfolio.missingPriceCount || 0) > 0),
     [overviewPortfolios]
   )
+  const overviewHasInvalidQty = useMemo(
+    () => overviewPortfolios.some((portfolio) => (portfolio.invalidQtyCount || 0) > 0),
+    [overviewPortfolios]
+  )
   const overviewHasKnownPnl = useMemo(
     () => overviewPortfolios.some((portfolio) => portfolio.totalPnl != null),
     [overviewPortfolios]
@@ -1546,18 +1547,16 @@ export function usePortfolioDerivedData({
     () => overviewPortfolios.some((portfolio) => portfolio.hasIncompletePnl),
     [overviewPortfolios]
   )
-  const overviewTotalValue = useMemo(
-    () =>
-      overviewHasPricedValue
-        ? overviewPortfolios.reduce(
-            (sum, portfolio) => sum + (portfolio.totalValue == null ? 0 : portfolio.totalValue),
-            0
-          )
-        : overviewHasMissingPrices
-          ? null
-          : 0,
-    [overviewHasMissingPrices, overviewHasPricedValue, overviewPortfolios]
-  )
+  const overviewTotalValue = useMemo(() => {
+    if (!overviewHasPricedValue) {
+      return overviewHasMissingPrices || overviewHasInvalidQty ? null : 0
+    }
+    let sum = 0
+    for (const portfolio of overviewPortfolios) {
+      if (portfolio.totalValue != null) sum += portfolio.totalValue
+    }
+    return sum
+  }, [overviewHasInvalidQty, overviewHasMissingPrices, overviewHasPricedValue, overviewPortfolios])
   const portfolioHeadlineEnvelope = useMemo(
     () =>
       buildPortfolioHeadlineDisplay({

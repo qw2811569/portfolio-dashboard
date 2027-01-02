@@ -21,6 +21,7 @@
  * Per memory feedback_number_null_zero_trap: explicit null guards before Number().
  */
 import { fetchAllStockDailyPrices } from '../../api/_lib/twse-market-data.js'
+import { rocYmdToIso } from '../../src/lib/rocDate.js'
 
 export const TPEX_DAILY_CLOSE_URL =
   'https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes'
@@ -41,8 +42,7 @@ export function rocToIso(roc) {
   const s = String(roc ?? '').trim()
   const m = /^(\d{3})(\d{2})(\d{2})$/.exec(s)
   if (!m) return ''
-  const year = Number(m[1]) + 1911
-  return `${year}-${m[2]}-${m[3]}`
+  return rocYmdToIso(Number(m[1]), m[2], m[3])
 }
 
 /**

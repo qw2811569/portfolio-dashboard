@@ -3,7 +3,7 @@ import { createElement as h } from 'react'
 import { C, alpha } from '../../theme.js'
 import { Card } from '../common'
 import { pc } from '../../lib/dailyReportHelpers.js'
-import { roundForSignedDisplay } from '../../lib/numericUtils.js'
+import { roundDecimal, roundForSignedDisplay } from '../../lib/numericUtils.js'
 
 const lbl = {
   fontSize: 12,
@@ -15,7 +15,7 @@ const lbl = {
 
 function formatSignedRoundedLocale(value) {
   const rounded = roundForSignedDisplay(value, 0) ?? 0
-  return `${rounded >= 0 ? '+' : ''}${Math.round(rounded).toLocaleString()}`
+  return `${rounded >= 0 ? '+' : ''}${rounded.toLocaleString()}`
 }
 
 /**
@@ -29,6 +29,7 @@ function formatSignedRoundedLocale(value) {
  *   positiveCount?: number,
  *   negativeCount?: number,
  *   flatCount?: number,
+ *   missingChangeCount?: number,
  *   totalTodayPnl?: number | null,
  *   pricedTodayPnlCount?: number,
  *   missingTodayPnlCount?: number,
@@ -47,6 +48,7 @@ export function AggregateDailySummary({
   positiveCount = 0,
   negativeCount = 0,
   flatCount = 0,
+  missingChangeCount = 0,
   totalTodayPnl = null,
   pricedTodayPnlCount = 0,
   missingTodayPnlCount = 0,
@@ -82,6 +84,7 @@ export function AggregateDailySummary({
     positiveCount > 0 ? `上漲 ${positiveCount}` : null,
     negativeCount > 0 ? `下跌 ${negativeCount}` : null,
     flatCount > 0 ? `持平 ${flatCount}` : null,
+    missingChangeCount > 0 ? `另有 ${missingChangeCount} 檔沒有漲跌資料` : null,
   ].filter(Boolean)
 
   return h(
@@ -150,7 +153,7 @@ export function AggregateDailySummary({
             fontFamily: 'var(--font-num)',
           },
         },
-        `組合今日損益 ${totalTodayPnl == null ? '—' : formatSignedRoundedLocale(totalTodayPnl)}${
+        `組合今日損益 ${totalTodayPnl == null ? '—' : formatSignedRoundedLocale(roundDecimal(totalTodayPnl, 0))}${
           resolvedCoverageNote ? `（${resolvedCoverageNote}）` : ''
         }`
       )

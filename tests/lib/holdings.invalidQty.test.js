@@ -258,9 +258,11 @@ describe('PD-70 item #5 · formatted & unreadable qty handling', () => {
       price: 200,
     })
     expect(boolQty).toMatchObject({
-      qty: 0,
+      qty: true,
       cost: 180,
-      value: 0,
+      value: null,
+      pnl: null,
+      pct: null,
       integrityIssue: 'invalid-numeric-field',
     })
 
@@ -272,8 +274,11 @@ describe('PD-70 item #5 · formatted & unreadable qty handling', () => {
       price: true,
     })
     expect(bothBool).toMatchObject({
-      qty: 0,
-      cost: 0,
+      qty: true,
+      cost: null,
+      value: null,
+      pnl: null,
+      pct: null,
       integrityIssue: 'invalid-numeric-field',
     })
 

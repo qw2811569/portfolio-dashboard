@@ -160,8 +160,10 @@ const S = {
     },
   ],
   aggregate: {
-    costBasis: 60000,
-    pricedValue: 88888,
+    costBasis: 59999,
+    pricedValue: 88887,
+    knownCostBasis: 60000,
+    knownMarketValue: 88888,
     pnl: 12345,
     retPct: 20.58,
     missingPriceCount: 1,
@@ -351,10 +353,10 @@ describe('report consumes the shared close valuation result', () => {
     expect(valueSpy).toHaveBeenCalledTimes(2)
     expect(synthetic.coverage).toContain('覆蓋 5/5 檔')
     expect(synthetic.summary).toBe(
-      '總成本：60,000 | 總市值：88,888 | 損益：+12345（+20.58%）（另有 1 檔在截至日無收盤價未計入；2 檔缺成本未計入損益／報酬）'
+      '總成本：60,000（不含 2 檔缺成本） | 總市值：88,888 | 損益：+12345（+20.58%）（另有 1 檔在截至日無收盤價未計入；2 檔缺成本未計入損益／報酬）'
     )
     expect(synthetic.summaryCells).toEqual([
-      '60,000',
+      '60,000（不含 2 檔缺成本）',
       '88,888',
       '+12345',
       '+20.58%',

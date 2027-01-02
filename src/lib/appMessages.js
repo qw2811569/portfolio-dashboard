@@ -335,10 +335,21 @@ export const APP_ERROR_MESSAGES = {
   backupUnsafeKeys(keys = []) {
     return `備份檔包含未允許 key：${keys.slice(0, 5).join(', ')}`
   },
-  backupInvalidHoldingQty(labels = []) {
+  backupInvalidHoldingQty(labels = [], { aggregateOnly = false } = {}) {
+    if (aggregateOnly || !Array.isArray(labels) || labels.length === 0) {
+      return '備份檔有持股股數無法判讀，已拒絕匯入'
+    }
     const shown = labels.slice(0, 5).join('、')
     const suffix = labels.length > 5 ? ` 等 ${labels.length} 檔` : ''
     return `備份檔有持股股數無法判讀（${shown}${suffix}），已拒絕匯入`
+  },
+  backupDuplicateHoldingCodes(labels = [], { aggregateOnly = false } = {}) {
+    if (aggregateOnly || !Array.isArray(labels) || labels.length === 0) {
+      return '備份裡同一檔股票出現兩列以上，請先合成一列再匯入；沒有動到現在的資料'
+    }
+    const shown = labels.slice(0, 5).join('、')
+    const suffix = labels.length > 5 ? ` 等 ${labels.length} 檔` : ''
+    return `備份裡同一檔股票出現兩列以上（${shown}${suffix}），請先合成一列再匯入；沒有動到現在的資料`
   },
   researchSyncTimeout: '同步逾時，稍後再試',
   researchSyncFallback: '同步失敗',

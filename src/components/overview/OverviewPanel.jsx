@@ -4,6 +4,7 @@ import { formatPortfolioReturnPct, isUnpricedAggregate } from '../../lib/holding
 import { formatLeftOutNote } from '../../lib/dayValuation.js'
 import { formatDifferentQuoteDatesReason } from '../../lib/portfolioHeadlineEnvelope.js'
 import {
+  roundDecimal,
   parseFormattedNumber,
   roundForSignedDisplay,
   toNullableNumber,
@@ -47,10 +48,10 @@ const ghostBtn = {
 const pc = (p) => (p == null ? C.textMute : p >= 0 ? C.text : C.down)
 
 function formatSignedWholeNumber(value, locale = undefined) {
-  const number = toNullableNumber(value)
+  const number = roundDecimal(value, 0)
   if (number == null) return '-'
   const rounded = roundForSignedDisplay(number, 0) ?? 0
-  return `${rounded >= 0 ? '+' : ''}${Math.round(rounded).toLocaleString(locale)}`
+  return `${rounded >= 0 ? '+' : ''}${rounded.toLocaleString(locale)}`
 }
 
 // 缺價→假損失 (family B): item.totalValue folds a missing-price leg's value in as 0 (producer sums
@@ -64,7 +65,7 @@ function formatDuplicateGroupValueText(item) {
   if (value == null || (missingPrice > 0 && invalidQty === 0 && !(value > 0))) {
     return '合計市值 —'
   }
-  const valueText = Math.round(value).toLocaleString()
+  const valueText = formatTotalValue(value)
   const omittedParts = []
   if (missingPrice > 0) omittedParts.push(`${missingPrice} 檔缺價未計入`)
   if (invalidQty > 0) omittedParts.push(`${invalidQty} 檔股數讀不到未計入`)
@@ -91,17 +92,20 @@ function flattenPortfolioHoldings(portfolios = []) {
 }
 
 function formatTotalValue(value) {
-  const number = toNullableNumber(value)
-  return number == null ? '—' : Math.round(number).toLocaleString()
+  return roundDecimal(value, 0)?.toLocaleString() ?? '—'
 }
 
 /** Coverage behind the cross-portfolio totals; null when a caller does not supply it. */
 function sumQuoteCoverage(portfolios) {
-  const rows = portfolios.filter((portfolio) => Number.isFinite(portfolio?.quotableCount))
+  const rows = portfolios.filter(
+    (portfolio) =>
+      Number.isFinite(portfolio?.quotableCount) || (portfolio?.invalidQtyCount || 0) > 0
+  )
   if (rows.length === 0) return null
   return {
     coveredCount: rows.reduce((sum, portfolio) => sum + (portfolio.quotedCount || 0), 0),
-    expectedCount: rows.reduce((sum, portfolio) => sum + portfolio.quotableCount, 0),
+    expectedCount: rows.reduce((sum, portfolio) => sum + (portfolio.quotableCount || 0), 0),
+    invalidQtyCount: rows.reduce((sum, portfolio) => sum + (portfolio.invalidQtyCount || 0), 0),
     day: rows.find((portfolio) => portfolio.quoteDay)?.quoteDay || null,
   }
 }
@@ -341,6 +345,7 @@ export function OverviewHeader({
           testId: 'overview-quote-coverage',
           coveredCount: quoteCoverage?.coveredCount,
           expectedCount: quoteCoverage?.expectedCount,
+          invalidQtyCount: quoteCoverage?.invalidQtyCount ?? invalidQtyCount,
           resolvedTradingDay: quoteCoverage?.day,
           isFallback: asOfIsFallback,
           isIntraday,
@@ -835,8 +840,10 @@ export function OverviewPanel({
   // SWEEP-41: overview total P&L is unknown (not 0) when no portfolio has any priced value
   // but some hold unpriced positions.
   const overviewAllUnpriced =
-    portfolioList.some((portfolio) => (portfolio?.missingPriceCount || 0) > 0) &&
-    !(Number(totalValue) > 0)
+    portfolioList.some(
+      (portfolio) =>
+        (portfolio?.missingPriceCount || 0) > 0 || (portfolio?.invalidQtyCount || 0) > 0
+    ) && !(Number(totalValue) > 0)
   const overviewHoldings = flattenPortfolioHoldings(portfolioList)
   const aggregatedTotalValue = toNullableNumber(totalValue) ?? 0
   const isTrueEmptyOverview =

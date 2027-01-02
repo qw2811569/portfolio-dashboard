@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "entry": "src/main.jsx",
   "baseline": {
-    "reachableFiles": 473,
+    "reachableFiles": 474,
     "candidates": 282,
     "jsxCandidates": 82,
     "createElementCandidates": 200

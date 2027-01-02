@@ -2,8 +2,7 @@
 import companyProfiles from '../data/companyProfiles.json'
 import { STOCK_META } from '../seedData.js'
 import { isMissingPriceLike } from './holdingDisplayMetrics.js'
-import { getHoldingMarketValue } from './holdings.js'
-import { toNullableNumber } from './numericUtils.js'
+import { resolveHoldingMarketValue } from './holdings.js'
 
 function normalizeCode(value) {
   return String(value || '').trim()
@@ -15,13 +14,9 @@ function formatPercent(value) {
 
 function resolveHoldingValue(holding) {
   // ROOT (missing-price boundary): a missing-price holding has value=null; don't let
-  // Number(null)===0 mint a finite 0 weight. Return null so calculateConcentration's
-  // `!Number.isFinite || value<=0` guard excludes it explicitly (getHoldingMarketValue also
-  // returns null for missing-price now).
-  if (holding?.value == null) return getHoldingMarketValue(holding)
-  const explicitValue = toNullableNumber(holding.value)
-  if (explicitValue != null) return explicitValue
-  return getHoldingMarketValue(holding)
+  // Number(null)===0 mint a finite 0 weight. Delegate to the single canonical market-value
+  // resolver so concentration, valuation, glance, and strategy buckets always agree.
+  return resolveHoldingMarketValue(holding)
 }
 
 function resolveHoldingMeta(holding, options = {}) {

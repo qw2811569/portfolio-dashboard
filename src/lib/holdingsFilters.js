@@ -3,13 +3,13 @@ import companyProfiles from '../data/companyProfiles.json' with { type: 'json' }
 import { STOCK_META } from '../seedData.js'
 import { getEventStockCodes, isClosedEvent, parseFlexibleDate } from './eventUtils.js'
 import { getTaipeiClock } from './datetime.js'
-import { hasDayQuote } from './dayValuation.js'
 import { resolveHoldingPrice } from './holdings.js'
+import { HOLDINGS_GLANCE_METRIC_MODES, classifyHoldingWinLoss } from './holdingsGlanceMetrics.js'
 import {
-  HOLDINGS_GLANCE_METRIC_MODES,
-  resolveHoldingGlanceMetric,
-} from './holdingsGlanceMetrics.js'
-import { getHoldingDisplayMetric, isMissingPriceLike } from './holdingDisplayMetrics.js'
+  countDistinctHoldingCodes,
+  getHoldingDisplayMetric,
+  isMissingPriceLike,
+} from './holdingDisplayMetrics.js'
 import { getInstrumentTypeLabel } from './instrumentTypes.js'
 import { getRelevantCases } from './knowledgeBase.js'
 import { inferRowKind } from './dailyReportContract.js'
@@ -810,19 +810,37 @@ function buildRetailPortfolioContext({
   const dossierByCode = new Map(
     safeHoldingDossiers.map((dossier) => [String(dossier?.code || '').trim(), dossier])
   )
-  const displayMetricByCode = new Map()
+  const displayMetricByHolding = new Map()
   let totalValue = 0
+  const coveredRows = []
+  const excludedRows = []
+  const invalidQtyRows = []
+  const missingPriceRows = []
+  const otherExcludedRows = []
 
   for (const holding of safeHoldings) {
     const code = String(holding?.code || '').trim()
     if (!code) continue
     const metric = getHoldingDisplayMetric(holding)
-    displayMetricByCode.set(code, metric)
+    displayMetricByHolding.set(holding, metric)
     if (Number.isFinite(metric.value)) {
       totalValue += Math.max(0, metric.value)
+      coveredRows.push(holding)
+    } else {
+      excludedRows.push(holding)
+      if (metric.hasInvalidQty) invalidQtyRows.push(holding)
+      else if (metric.hasMissingPrice) missingPriceRows.push(holding)
+      else otherExcludedRows.push(holding)
     }
   }
 
+  const coveredCount = countDistinctHoldingCodes(coveredRows)
+  const excludedCount = countDistinctHoldingCodes(excludedRows)
+  const invalidQtyCount = countDistinctHoldingCodes(invalidQtyRows)
+  const missingPriceCount = countDistinctHoldingCodes(missingPriceRows)
+  const otherExcluded = countDistinctHoldingCodes(otherExcludedRows)
+
+  const weightsByHolding = new Map()
   const weightsByCode = new Map()
   const sectorWeights = new Map()
 
@@ -830,20 +848,40 @@ function buildRetailPortfolioContext({
     const code = String(holding?.code || '').trim()
     if (!code) continue
     const dossier = dossierByCode.get(code) || null
-    const metric = displayMetricByCode.get(code) || getHoldingDisplayMetric(holding)
+    const metric = displayMetricByHolding.get(holding) || getHoldingDisplayMetric(holding)
     const value = Number.isFinite(metric.value) ? Math.max(0, metric.value) : null
-    const weight = totalValue > 0 && value != null ? value / totalValue : 0
+    const weight = totalValue > 0 && value != null ? value / totalValue : null
     const sectorLabel = resolveHoldingSectorLabel(holding, dossier)
 
-    weightsByCode.set(code, weight)
-    sectorWeights.set(sectorLabel, (sectorWeights.get(sectorLabel) || 0) + weight)
+    weightsByHolding.set(holding, weight)
+    if (weight != null) {
+      const prevCodeWeight = weightsByCode.get(code)
+      weightsByCode.set(code, prevCodeWeight != null ? prevCodeWeight + weight : weight)
+      sectorWeights.set(sectorLabel, (sectorWeights.get(sectorLabel) || 0) + weight)
+    } else if (!weightsByCode.has(code)) {
+      weightsByCode.set(code, null)
+    }
   }
+
+  const coverageParts = []
+  if (invalidQtyCount > 0) coverageParts.push(`${invalidQtyCount} 檔股數讀不到`)
+  if (missingPriceCount > 0) coverageParts.push(`${missingPriceCount} 檔缺收盤價`)
+  if (otherExcluded > 0) coverageParts.push(`${otherExcluded} 檔缺市值`)
 
   return {
     now: taipeiTodayStart() || new Date(),
     totalValue,
+    weightsByHolding,
     weightsByCode,
     sectorWeights,
+    concentrationCoverage: {
+      coveredCount,
+      excludedCount,
+      invalidQtyCount,
+      missingPriceCount,
+      note:
+        excludedCount > 0 ? `集中度少算 ${excludedCount} 檔（${coverageParts.join('、')}）` : '',
+    },
     dossierByCode,
     eventContextByCode: buildHoldingEventContextMap(newsEvents),
   }
@@ -884,8 +922,10 @@ export function deriveRetailIntent(holding, portfolio, dossier = null) {
   const stockMeta = resolveHoldingStockMeta(holding, dossier) || {}
   const eventContext = portfolio?.eventContextByCode?.get(code) || createEmptyEventContext()
   const sectorLabel = resolveHoldingSectorLabel(holding, dossier)
+  const hasRowWeight = Boolean(portfolio?.weightsByHolding?.has(holding))
+  const rowWeight = hasRowWeight ? portfolio.weightsByHolding.get(holding) : undefined
   // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
-  const positionWeight = Number(portfolio?.weightsByCode?.get(code)) || 0
+  const positionWeight = hasRowWeight ? rowWeight : Number(portfolio?.weightsByCode?.get(code)) || 0
   // eslint-disable-next-line codebase-rules/no-missing-as-zero -- grandfathered/2026-06-21 (ROOT-A pending migration)
   const sectorWeight = Number(portfolio?.sectorWeights?.get(sectorLabel)) || 0
   const price = resolveHoldingPrice(holding, dossier?.position?.price || null)
@@ -922,7 +962,7 @@ export function deriveRetailIntent(holding, portfolio, dossier = null) {
   const pillarKey = resolveHoldingPillarKey(dossier)
   const pnlPct = getHoldingDisplayMetric(holding, {
     overridePrice: dossier?.position?.price || null,
-  }).pct
+  }).thresholdPct
   const recentVolatilityPct = Math.abs(
     pickFirstFinite([
       holding?.changePct3d,
@@ -947,7 +987,7 @@ export function deriveRetailIntent(holding, portfolio, dossier = null) {
     ...buildHistoricalReferenceTags(stockMeta),
   ]
 
-  if (positionWeight > 0.2) {
+  if (positionWeight != null && positionWeight > 0.2) {
     riskFlags.push('singleOver20')
     tags.push('集中度警示')
   }
@@ -1023,13 +1063,11 @@ function resolveHoldingPnlBucket(
   _dossier = null,
   { metricMode = HOLDINGS_GLANCE_METRIC_MODES.CUMULATIVE, dailyReport = null } = {}
 ) {
-  // Match summarizeHoldingsGlance so headline wins/losses and filter chips never diverge:
-  // unquoted / stale-price rows do not enter the cumulative 賺/賠 counts.
-  const isToday = metricMode === 'today' || metricMode === 'daily'
-  if (isMissingPriceLike(holding) || (!isToday && !hasDayQuote(holding))) return 'flat'
-  const metric = resolveHoldingGlanceMetric(holding, dailyReport, metricMode)
-  if (metric.pnl != null && metric.pnl > 0) return 'positive'
-  if (metric.pnl != null && metric.pnl < 0) return 'negative'
+  // Share canonical win/loss classification with summarizeHoldingsGlance, countWinsLosses,
+  // and HoldingsAggregateOnlyPanel so headline counts and filter chips never diverge.
+  const outcome = classifyHoldingWinLoss(holding, { metricMode, dailyReport })
+  if (outcome === 'win') return 'positive'
+  if (outcome === 'loss') return 'negative'
   return 'flat'
 }
 
@@ -1413,6 +1451,7 @@ export function buildHoldingsFilterModel({
       sectorLabel: resolveHoldingSectorLabel(holding, dossier),
       eventWindowKeys: resolveHoldingEventWindowKeys(eventContext),
       pnlKey: resolveHoldingPnlBucket(holding, dossier, { metricMode, dailyReport }),
+      weight: portfolioContext.weightsByHolding.get(holding) ?? null,
       riskFlags: retailIntent.riskFlags,
       aiSignalKey,
       convictionKey,
@@ -1434,6 +1473,7 @@ export function buildHoldingsFilterModel({
 
   return {
     rows,
+    concentrationCoverage: portfolioContext.concentrationCoverage,
     primaryChips: HOLDINGS_FILTER_PRIMARY_ORDER.map((key) => ({
       key,
       label: HOLDINGS_FILTER_PRIMARY_META[key]?.label || HOLDINGS_FILTER_PRIMARY_META.all.label,

@@ -1,5 +1,6 @@
 // @ts-check
 import { createElement as h } from 'react'
+import { isInvalidQtyLike } from '../../lib/holdingDisplayMetrics.js'
 import { C, alpha } from '../../theme.js'
 
 const metricCard = {
@@ -24,8 +25,8 @@ const metricCard = {
 export function HoldingsIntegrityWarning({ issues, aggregateOnly = false }) {
   if (!issues || issues.length === 0) return null
 
-  const invalidQtyIssues = issues.filter((item) => item?.integrityIssue === 'invalid-qty')
-  const missingPriceIssues = issues.filter((item) => item?.integrityIssue !== 'invalid-qty')
+  const invalidQtyIssues = issues.filter((item) => isInvalidQtyLike(item))
+  const missingPriceIssues = issues.filter((item) => !isInvalidQtyLike(item))
   const formatNames = (list) =>
     [
       list

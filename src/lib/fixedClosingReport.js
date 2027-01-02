@@ -10,6 +10,7 @@ import { parseTodayPnl } from './dailyPnlAggregate.js'
 import { normalizeTradingDayKey } from './datetime.js'
 import {
   calculateChangePctFromPriceAndChange,
+  calculateChangePctFromPriceAndPrevClose,
   calculateHoldingDayPnl,
   isCashHolding,
   summarizeDayValuation,
@@ -184,8 +185,8 @@ function buildClosingPriceCache(closePrices, effectiveCloseDate) {
     const previousClose = rawPrev != null && rawPrev > 0 ? rawPrev : null
     const rawChange = previousClose != null ? close - previousClose : toNullableNumber(row.change)
     const changePct =
-      previousClose != null && previousClose > 0 && rawChange != null
-        ? (rawChange / previousClose) * 100
+      previousClose != null
+        ? calculateChangePctFromPriceAndPrevClose(close, previousClose)
         : toNullableNumber(row.changePct)
     const asOf = normalizeTradingDayKey(row.asOf) || effectiveCloseDate
     prices[code] = {

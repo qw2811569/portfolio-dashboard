@@ -1,7 +1,7 @@
 // @ts-check
 import { createElement as h } from 'react'
 import { C, alpha } from '../../theme.js'
-import { roundForSignedDisplay } from '../../lib/numericUtils.js'
+import { roundDecimal } from '../../lib/numericUtils.js'
 import { useIsMobile } from '../../hooks/useIsMobile.js'
 import { AsOfLabel } from '../common'
 import { formatInvalidQtyNote, formatLeftOutNote, quoteDayWord } from '../../lib/dayValuation.js'
@@ -77,7 +77,7 @@ export function DashboardHeroMetrics({
     holdingsReadConfirmed && Number.isFinite(attentionCount) && attentionCount >= 0
       ? Math.round(attentionCount)
       : null
-  const pnl = todayPnlHasUsableNumber ? roundForSignedDisplay(todayTotalPnl, 0) : null
+  const pnl = todayPnlHasUsableNumber ? roundDecimal(todayTotalPnl, 0) : null
   const metric = (label, value, helper, testId, color = C.text, details = null) => ({
     label,
     value,
@@ -195,7 +195,7 @@ export function DashboardHeroMetrics({
       pnl == null ? '今日損益' : `${quoteDayWord(todayPnlDay, '今日')}損益`,
       pnl == null
         ? '—'
-        : `${pnl > 0 ? '+' : pnl < 0 ? '−' : ''}$${Math.abs(Math.round(pnl)).toLocaleString()}`,
+        : `${pnl > 0 ? '+' : pnl < 0 ? '−' : ''}$${Math.abs(pnl).toLocaleString()}`,
       pnl == null
         ? todayPnlReadConfirmed
           ? '沒有數字，不代表沒有變動'
@@ -208,7 +208,7 @@ export function DashboardHeroMetrics({
     ),
     metric(
       '持倉總值',
-      total.value == null ? '—' : Math.round(total.value).toLocaleString(),
+      roundDecimal(total.value, 0)?.toLocaleString() ?? '—',
       total.helper,
       'dashboard-total-assets-value',
       total.value == null ? C.textMute : C.text

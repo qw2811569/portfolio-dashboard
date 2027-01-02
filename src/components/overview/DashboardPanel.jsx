@@ -1,3 +1,4 @@
+import { roundReturnPctForDisplay } from '../../lib/holdingMath.js'
 import { buildFinmindFailureRows, buildFinmindMaintenanceRows } from '../../lib/finmindHistory.js'
 import { FinmindFailureRows, FinmindMaintenanceRows } from '../common/FinmindFailureRows.jsx'
 import { createElement as h, useMemo, useState } from 'react'
@@ -34,7 +35,7 @@ import {
   metricHoldingsFromSelection,
 } from '../../lib/dashboardMetricMeaning.js'
 import { DashboardHeroMetrics } from './DashboardHeroMetrics.jsx'
-import { roundForSignedDisplay, toNullableNumber } from '../../lib/numericUtils.js'
+import { roundDecimal, roundForSignedDisplay, toNullableNumber } from '../../lib/numericUtils.js'
 import { useIsMobile } from '../../hooks/useIsMobile.js'
 import { useUpstreamHealth } from '../../hooks/useUpstreamHealth.js'
 import { useCountUp } from '../../hooks/useCountUp.js'
@@ -354,19 +355,21 @@ function buildDashboardRiskLine(allHoldings = [], holdingDossiers = []) {
         code: String(holding.code || holding.stockCode || '').trim(),
         name: holding.name || holding.displayName || holding.code || '這檔',
         pct: metric.pct,
+        thresholdPct: metric.thresholdPct,
       }
     })
-    .filter((item) => Number.isFinite(item.pct))
+    .filter((item) => Number.isFinite(item.thresholdPct))
     .sort((a, b) => a.pct - b.pct)[0]
 
-  if (riskHolding && riskHolding.pct < 0) {
+  if (riskHolding && riskHolding.thresholdPct < 0) {
     const dossier = dossierByCode.get(riskHolding.code.toUpperCase())
     const invalidation = String(
       dossier?.thesis?.invalidation || dossier?.thesis?.invalidationCondition || ''
     ).trim()
+    const pctText = `${riskHolding.thresholdPct.toFixed(2)}%`
     return invalidation
-      ? `${riskHolding.name}從買進到現在 ${riskHolding.pct.toFixed(2)}% · 破壞條件：${invalidation}`
-      : `${riskHolding.name}從買進到現在 ${riskHolding.pct.toFixed(2)}% · 還沒寫破壞條件，先確認買進理由。`
+      ? `${riskHolding.name}從買進到現在 ${pctText} · 破壞條件：${invalidation}`
+      : `${riskHolding.name}從買進到現在 ${pctText} · 還沒寫破壞條件，先確認買進理由。`
   }
 
   const largestHolding = holdings
@@ -530,7 +533,7 @@ function TodayPnlHero({
   // 持倉總值 (market value) is UNKNOWN whenever every holding is unpriced — independent of whether a
   // walk-back today-P&L happens to exist — so it guards on isUnpricedAggregate alone. Without this the
   // 4-DCell prints「持倉總值 0」for a total-outage book (a fabricated zero, same family as the P&L lie).
-  const primaryPnlValue = todayPnlHasUsableNumber ? todayPnlNumber : fallbackTotalPnl
+  const primaryPnlValue = roundDecimal(todayPnlHasUsableNumber ? todayPnlNumber : fallbackTotalPnl, 0)
   // The session behind the day's number. On a closed market it is not today.
   const todayPnlDay =
     heroResolvedTradingDay ||
@@ -555,7 +558,7 @@ function TodayPnlHero({
     ? null
     : todayPnlHasUsableNumber
       ? todayRetPctNumber
-      : cumulativeReturnPct
+      : roundReturnPctForDisplay(cumulativeReturnPct, 2)
   const color = cumulativePnlUnknown
     ? C.textMute
     : primaryPnlValue > 0
@@ -566,9 +569,9 @@ function TodayPnlHero({
   // First-mount count-up roll for hero P&L (per v2 zero-click awareness mission).
   // Subsequent prop changes snap. Count-up values render directly instead of
   // through AnimatedNumber to avoid settle-per-frame jank during RAF updates.
-  const animatedPnl = useCountUp(primaryPnlValue, 1100)
+  const animatedPnl = roundDecimal(useCountUp(primaryPnlValue, 1100), 0)
   const animatedSign = animatedPnl > 0.5 ? '+' : animatedPnl < -0.5 ? '-' : ''
-  const pnlMagnitude = Math.abs(Math.round(animatedPnl)).toLocaleString()
+  const pnlMagnitude = Math.abs(animatedPnl).toLocaleString()
   // SWEEP-41: a large / cumulative-fallback P&L (7+ digits, e.g. a 董座-scale portfolio's 累積 P&L on a
   // weekend) renders wider than a 375px viewport at the mobile hero scale; with `whiteSpace:nowrap` + body
   // `overflow-x:hidden` the trailing digits are silently CLIPPED off-screen (a 7-digit number already clips
@@ -577,7 +580,7 @@ function TodayPnlHero({
   // count-up animatedPnl, so the scale is stable from first paint (no mid-animation font jump/clip as the
   // roll crosses a digit boundary).
   const heroPnlIsDense =
-    !cumulativePnlUnknown && Math.abs(Math.round(primaryPnlValue)).toString().length >= 7
+    !cumulativePnlUnknown && Math.abs(primaryPnlValue).toString().length >= 7
   // v2 handoff §3.1 — wrap `+`/`-` and `$` in `.sign` / `.sym` spans so
   // the symbols shrink to 0.42em and baseline-align (mockup atoms.jsx
   // fmtMoneyTSX). The full visual subtree is `aria-hidden` and the parent
@@ -1462,7 +1465,10 @@ function DashboardRecapSection({
         },
       },
       [...gains, ...flats, ...losses].map((item) =>
-        h(DashboardRecapItem, { key: item.code || item.name, item })
+        h(DashboardRecapItem, {
+          key: item.code || item.name,
+          item: { ...item, pnl: roundDecimal(item.pnl, 0) },
+        })
       )
     ),
     typeof onNavigate === 'function' &&
@@ -1490,9 +1496,10 @@ function DashboardRecapItem({ item }) {
   const color = positive ? C.cta : C.ctaSoft || C.cta
   // Guard on the ROUNDED value so an effectively-flat mover (e.g. -0.004 → "-0.00%") is hidden like an
   // exact zero, instead of rendering a misleading signed zero.
+  const roundedRecapPct = Number.isFinite(item.pct) ? roundReturnPctForDisplay(item.pct, 2) : null
   const pctLabel =
-    Number.isFinite(item.pct) && Number(item.pct.toFixed(2)) !== 0
-      ? formatDashboardSignedPct(item.pct)
+    roundedRecapPct != null && roundedRecapPct !== 0
+      ? formatDashboardSignedPct(roundedRecapPct)
       : ''
   const roundedPnl = roundForSignedDisplay(item.pnl, 0) ?? 0
   const pnlLabel = `${roundedPnl >= 0 ? '+' : '-'}${Math.abs(roundedPnl).toLocaleString()}`

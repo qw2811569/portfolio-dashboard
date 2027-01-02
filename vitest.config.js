@@ -40,9 +40,11 @@ export default defineConfig({
     // Heavy jsdom component/render tests (full <AppPanels> renders, real-PDF builds) run ~2-6s on a
     // loaded CI runner but well under 1s of headroom past vitest's 5000ms default — they intermittently
     // time out and block unrelated verified PRs (weeklyPdf, AppPanels.contexts). Raise the global floor
-    // to 15s (still catches a genuine hang; exceptional tests like the real-PDF render keep their own
-    // larger per-test timeout). Surgical per-test bumps were whack-a-mole; this fixes the class.
-    testTimeout: 15000,
+    // so a real hang still fails while exceptional tests like the real-PDF render keep their own
+    // larger per-test timeout. Surgical per-test bumps were whack-a-mole; this fixes the class.
+    // 2027-01-02：15 秒改 30 秒。一支測試裡連開好幾個子程序的，平常就要 9 到 14 秒，GitHub 機器慢一倍
+    // 就超過，主線因此紅過一次（run 53190243451，27,868 支只有這 1 支失敗，斷言沒有錯）。
+    testTimeout: 30000,
     environment: 'jsdom',
     setupFiles: './tests/setup.js',
     include: ['tests/**/*.test.{js,jsx,mjs}'],

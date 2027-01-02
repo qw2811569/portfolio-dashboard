@@ -116,7 +116,7 @@
 
 總資產、總市值、總損益與每個組合列都用四頁共用的 `src/lib/dayValuation.js`（規則見 NAV／HEADER 契約 4「當天報價的共用算法」）。
 
-- 合計旁必有 `[data-testid="overview-quote-coverage"]`：「17/20 檔有報價 · 截至 12/22 · 3 檔沒有當天報價，沒算在裡面」。
+- 合計旁必有 `[data-testid="overview-quote-coverage"]`：「17/20 檔有報價 · 截至 12/22 · 3 檔沒有當天報價，沒算在裡面」；若有持股（含整組）股數讀不到，同一份未計入檔數也於此句揭露（「N 檔股數讀不到，沒算在裡面」，與缺當天報價並存時合併為「M 檔沒有當天報價、N 檔股數讀不到，沒算在裡面」），即使全部持股股數都讀不到（可報價檔數為 0）仍保留該句。
 - 組合列有排除時附 `[data-testid="overview-left-out-<portfolioId>"]`：「3 檔沒有當天報價，沒算在裡面」。
 - 沒有任何報價時合計印「—」，不印 0。
 - 各組合報價日不同時，總損益印「—」（不把不同日的損益加總），並在摘要格旁以 `[data-testid="overview-different-dates-note"]` 顯示「各組合的報價不是同一天（M/D、M/D），先不合計」（沿用 `moneyCoverage.reason === 'different-dates'` 同一理由機制，日期取自各組合真實資料日、不准用今天、不在 `[data-testid="overview-quote-coverage"]` 硬押單一共同日期；只看合計的組合不准因此露出代號或股數）。

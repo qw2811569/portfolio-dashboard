@@ -713,4 +713,38 @@ describe('twseShareholdingAdapter', () => {
     const allUrls = global.fetch.mock.calls.map((call) => String(call[0]))
     expect(allUrls.every((u) => !u.includes('/openapi/v1/tpex_3insti_qfii'))).toBe(true)
   })
+
+  it('normalizes 8-digit non-Gregorian ROC declaredAt dates via rocYmdToIso', async () => {
+    global.fetch = vi.fn().mockResolvedValue(
+      mockJsonResponse({
+        stat: 'OK',
+        date: '20260511',
+        data: [
+          [
+            '2330',
+            '台積電',
+            'TW0002330008',
+            '1000',
+            '500',
+            '500',
+            '50',
+            '50',
+            '100',
+            '0',
+            '',
+            '11411250',
+          ],
+        ],
+      })
+    )
+
+    const rows = await fetchShareholdingFromOfficial('2330', {
+      startDate: '2026-05-11',
+      endDate: '2026-05-11',
+      market: 'listed',
+      retryOptions: noRetryOptions,
+    })
+
+    expect(rows[0].declaredAt).toBe('2025-11-25')
+  })
 })

@@ -23,10 +23,11 @@
 // isMissingPriceLike free of any holdings.js dependency so the cycle stays load-time inert.
 import {
   getHoldingCostBasis,
-  getHoldingMarketValue,
   getHoldingReturnPct,
   getHoldingUnrealizedPnl,
+  resolveHoldingMarketValue,
 } from './holdings.js'
+import { roundReturnPctForDisplay, roundReturnPctForThreshold } from './holdingMath.js'
 import { parseFormattedNumber, toNullableNumber, roundForSignedDisplay } from './numericUtils.js'
 
 /** The honest sentinel a UI surface renders when a metric is unknown (never `$0` / `-100%`). */
@@ -43,9 +44,9 @@ export const MISSING_COST_PROMPT_NOTE = '【此持股缺少成本資料·損益�
 export const INVALID_QTY_PROMPT_NOTE = '【此持股股數無法判讀·市值與損益無法計算】'
 
 /**
- * Distinguish an unreadable `qty` field (e.g. `'—'`, `'12%'`, `''`, `null`) from a legitimate
- * `0`, negative number, or absent `qty` property (which keeps the legacy 0 default for sold rows).
- * Boolean `qty` keeps its existing `invalid-numeric-field` path.
+ * Distinguish an unreadable `qty` field (e.g. `'—'`, `'12%'`, `''`, `null`, booleans, or a
+ * `missing-price` row whose `qty` property is absent) from a legitimate `0`, negative number,
+ * or absent `qty` property on a legacy cleared row (which keeps the legacy 0 default).
  *
  * @param {unknown} obj a holding or dossier position
  * @returns {boolean}
@@ -54,9 +55,37 @@ export function isInvalidQtyLike(obj) {
   if (!obj || typeof obj !== 'object') return false
   const row = /** @type {{ integrityIssue?: string, qty?: unknown }} */ (obj)
   if (row.integrityIssue === 'invalid-qty') return true
-  if (!Object.prototype.hasOwnProperty.call(row, 'qty') || row.qty === undefined) return false
-  if (typeof row.qty === 'boolean') return false
+  if (!Object.prototype.hasOwnProperty.call(row, 'qty') || row.qty === undefined) {
+    return row.integrityIssue === 'missing-price'
+  }
   return parseFormattedNumber(row.qty) == null
+}
+
+/**
+ * Count distinct holdings in `rows` by normalized stock code (`trim().toUpperCase()`),
+ * so a single stock split across multiple storage rows is counted as 1 stock instead of 2.
+ * Matching rows without a non-empty code still count individually so malformed rows are not dropped.
+ *
+ * @param {ReadonlyArray<unknown> | null | undefined} rows
+ * @param {((row: any) => boolean) | null} [predicate]
+ * @returns {number}
+ */
+export function countDistinctHoldingCodes(rows, predicate = null) {
+  if (!Array.isArray(rows) || rows.length === 0) return 0
+  const seenCodes = new Set()
+  let anonymousCount = 0
+  for (const row of rows) {
+    if (typeof predicate === 'function' && !predicate(row)) continue
+    const code = String(/** @type {any} */ (row)?.code ?? '')
+      .trim()
+      .toUpperCase()
+    if (code) {
+      seenCodes.add(code)
+    } else {
+      anonymousCount += 1
+    }
+  }
+  return seenCodes.size + anonymousCount
 }
 
 /**
@@ -152,7 +181,8 @@ export function isZeroCostHolding(obj) {
  * @property {number | null} value      market value, or null when missing-price
  * @property {number | null} marketValue alias of value (some surfaces use this name)
  * @property {number | null} pnl        unrealized P&L, or null when missing-price
- * @property {number | null} pct        return %, or null when missing-price
+ * @property {number | null} pct        unrounded return % (for display/aggregation), or null when missing-price
+ * @property {number | null} thresholdPct 2dp displayed return % for threshold comparisons, or null when unknown
  */
 
 const MISSING_METRIC = Object.freeze({
@@ -164,6 +194,7 @@ const MISSING_METRIC = Object.freeze({
   marketValue: null,
   pnl: null,
   pct: null,
+  thresholdPct: null,
 })
 
 /**
@@ -190,7 +221,7 @@ export function getHoldingDisplayMetric(holding, options = {}) {
   }
 
   const overridePrice = options?.overridePrice ?? null
-  const marketValue = getHoldingMarketValue(holding, overridePrice)
+  const marketValue = resolveHoldingMarketValue(holding, { overridePrice })
   if (isMissingCostLike(holding)) {
     return {
       hasMissingPrice: false,
@@ -201,10 +232,12 @@ export function getHoldingDisplayMetric(holding, options = {}) {
       marketValue,
       pnl: null,
       pct: null,
+      thresholdPct: null,
     }
   }
   const pnl = getHoldingUnrealizedPnl(holding, overridePrice)
   const pct = getHoldingReturnPct(holding, overridePrice)
+  const thresholdPct = roundReturnPctForThreshold(pct)
 
   return {
     hasMissingPrice: false,
@@ -218,6 +251,7 @@ export function getHoldingDisplayMetric(holding, options = {}) {
     marketValue,
     pnl,
     pct,
+    thresholdPct,
   }
 }
 
@@ -264,7 +298,7 @@ export function formatHoldingDisplayValue(value, formatter, missingLabel = MISSI
  */
 export function formatPortfolioReturnPct(portfolio) {
   const missing = toNullableNumber(portfolio?.missingPriceCount) ?? 0
-  // SWEEP-6 (#15): both producers pass totalValue = aggregate.pricedValue (Σ market value of the
+  // SWEEP-6 (#15): both producers pass totalValue = aggregate.knownMarketValue (Σ market value of the
   // PRICED holdings). The old `missing >= holdingCount` used the RAW row count (incl. qty<=0 / sold
   // rows), so a portfolio with any non-held row escaped the guard and rendered a fabricated +0.0%.
   // Gate on priced value: no priced contribution (<=0) with >=1 missing price means every held
@@ -275,15 +309,18 @@ export function formatPortfolioReturnPct(portfolio) {
   // not a misleading "-0.0%" (SCAN-R4 signed-zero root cause).
   // SWEEP-44: retPct is null when there is no COSTED basis (all-zero-cost / empty portfolio). The
   // old `?? 0` rendered a fabricated +0.0% for a return that is genuinely undefined → render '—'.
-  const ret = roundForSignedDisplay(portfolio?.retPct, 1)
+  const ret = roundForSignedDisplay(roundReturnPctForDisplay(portfolio?.retPct, 1), 1)
   if (ret == null) return MISSING_METRIC_LABEL
   return `${ret >= 0 ? '+' : ''}${ret.toFixed(1)}%`
 }
 
 /**
  * @typedef {object} HoldingMetricsAggregate
+ * @property {number} pricedCount        how many holdings were valued into pricedValue
  * @property {number} pricedValue        Σ market value of holdings that HAVE a price
  * @property {number} costBasis          Σ cost basis of the priced holdings
+ * @property {number | null} knownMarketValue Display total, null if no held position could be valued
+ * @property {number | null} knownCostBasis Display cost of the priced subset, null if unknown
  * @property {number | null} pnl         Σ known unrealized P&L (null when every priced held row is missing-cost)
  * @property {number} costedPnl          Σ unrealized P&L of the COSTED subset (matches costBasis)
  * @property {number | null} retPct      portfolio return % of priced holdings, null if no cost basis
@@ -312,8 +349,10 @@ export function formatPortfolioReturnPct(portfolio) {
  */
 export function aggregateHoldingMetrics(holdings) {
   const rows = Array.isArray(holdings) ? holdings : []
+  let pricedCount = 0
   let pricedValue = 0
   let costBasis = 0
+  let hasKnownHeldCost = false
   let pnl = 0
   let knownPnlCount = 0
   // SWEEP-44: the return-% numerator must cover the SAME set as its denominator (costBasis). A
@@ -349,12 +388,17 @@ export function aggregateHoldingMetrics(holdings) {
       continue
     }
     // Market value remains known for missing-cost rows, but P&L and return basis do not.
-    pricedValue += getHoldingMarketValue(holding)
+    const rowValue = resolveHoldingMarketValue(holding)
+    if (rowValue != null) {
+      pricedValue += rowValue
+      pricedCount += 1
+    }
     if (missingCost) {
       missingCostCount += 1
       missingCostHoldings.push(holding)
       continue
     }
+    if (parseFormattedNumber(holding.qty) > 0) hasKnownHeldCost = true
     const holdingPnl = getHoldingUnrealizedPnl(holding)
     pnl += holdingPnl
     knownPnlCount += 1
@@ -370,10 +414,18 @@ export function aggregateHoldingMetrics(holdings) {
   // Return on INVESTED capital: costed subset only. null when no costed cost basis (all-zero-cost
   // or empty) — never a fabricated 0 that reads as breakeven.
   const retPct = costBasis > 0 ? (costedPnl / costBasis) * 100 : null
+  // Empty rows (including sold positions) must not hide an unpriced holding.
+  const knownMarketValue =
+    (missingPriceCount > 0 || invalidQtyCount > 0) && !(pricedValue > 0) ? null : pricedValue
+  const knownCostBasis =
+    knownMarketValue == null || (missingCostCount > 0 && !hasKnownHeldCost) ? null : costBasis
 
   return {
+    pricedCount,
     pricedValue,
     costBasis,
+    knownMarketValue,
+    knownCostBasis,
     pnl: knownPnlCount > 0 || (missingCostCount === 0 && invalidQtyCount === 0) ? pnl : null,
     // costedPnl matches the costBasis denominator (excludes zero-cost) — exposed so cross-portfolio
     // overview return can be aggregated with the SAME scope instead of re-deriving from total pnl.

@@ -23,7 +23,7 @@ import {
 import DailyRitualSectionTitle from './DailyRitualSectionTitle.jsx'
 import DailyRitualStep from './DailyRitualStep.jsx'
 import { formatSignedPct } from '../../lib/dailyReportHelpers.js'
-import { parseNonNegativeCount, roundForSignedDisplay } from '../../lib/numericUtils.js'
+import { roundDecimal, parseNonNegativeCount, roundForSignedDisplay } from '../../lib/numericUtils.js'
 
 const DASH = '—'
 const INLINE_CONFIRMATION_STATUS_STYLE = Object.freeze({
@@ -468,7 +468,11 @@ function resolveSnapshotRows(marketSnapshot) {
       key: 'portfolio',
       label: snapshot.portfolioFloatIsIntraday ? '你的今日浮動 盤中' : '你的今日浮動',
       value:
-        marketSnapshot == null ? DASH : formatNumber(snapshot.portfolioFloat, { signed: true }),
+        marketSnapshot == null
+          ? DASH
+          : formatNumber(roundDecimal(snapshot.portfolioFloat, 0) ?? snapshot.portfolioFloat, {
+              signed: true,
+            }),
       change: portfolioFloatChange,
       tone: /** @type {'pos' | 'neg' | 'neutral'} */ (resolveTone(snapshot.portfolioFloat)),
     },

@@ -783,7 +783,7 @@ describe('PD-82 target price 90-day staleness unification and date display', () 
           `${variant.label} ${rateDate} near`
         ).not.toMatch(/接近券商目標價|分批調節/)
 
-        const farHolding = makeHolding({ code: '9901', price: 100 })
+        const farHolding = makeHolding({ code: '9901', price: 100, extra: { cost: 100, pct: 0 } })
         const farDossier = {
           code: '9901',
           name: '測試股',
@@ -820,7 +820,7 @@ describe('PD-82 target price 90-day staleness unification and date display', () 
     })
     expect(reportNearActions.doItems.map((i) => i.body).join(' ')).toContain('接近券商目標價')
 
-    const reportFarHolding = makeHolding({ code: '9901', price: 100 })
+    const reportFarHolding = makeHolding({ code: '9901', price: 100, extra: { cost: 100, pct: 0 } })
     const reportFarActions = buildTodayActions({
       holdings: [reportFarHolding],
       dossiers: [
@@ -846,7 +846,12 @@ describe('PD-82 target price 90-day staleness unification and date display', () 
     const personalFarHolding = makeHolding({
       code: '9901',
       price: 100,
-      extra: { targetPrice: 120, targetOrigin: createPersonalTargetOrigin('9901', 120) },
+      extra: {
+        cost: 100,
+        pct: 0,
+        targetPrice: 120,
+        targetOrigin: createPersonalTargetOrigin('9901', 120),
+      },
     })
     const personalFarActions = buildTodayActions({
       holdings: [personalFarHolding],

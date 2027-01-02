@@ -100,7 +100,11 @@ import {
 } from '../../src/lib/fixedClosingReport.js'
 import { formatTaipeiClockHHMM, formatTaipeiDate, getTaipeiClock } from '../../src/lib/datetime.js'
 import { buildOfficialCloseQuotes } from '../../src/lib/officialCloseOverlay.js'
-import { filterOutBuiltInSeedEvents, isClosedEvent } from '../../src/lib/eventUtils.js'
+import {
+  filterOutBuiltInSeedEvents,
+  isClosedEvent,
+  summarizeClosedEventHitRate,
+} from '../../src/lib/eventUtils.js'
 import {
   FINMIND_DAILY_CONFIRMATION_DATASET_KEYS,
   FINMIND_MONTHLY_AVAILABILITY_DATASET_KEYS,
@@ -114,6 +118,7 @@ import {
   normalizeHoldings,
   resolveHoldingPrice,
 } from '../../src/lib/holdings.js'
+import { getHoldingDisplayMetric } from '../../src/lib/holdingDisplayMetrics.js'
 import { isSkippedTargetPriceInstrumentType } from '../../src/lib/instrumentTypes.js'
 import { buildKnowledgeDataAvailability } from '../../src/lib/knowledgeAvailability.js'
 import {
@@ -2392,14 +2397,14 @@ function buildBrainContext(strategyBrain = null) {
 
 function buildReversalContext({ holdings = [], reversalConditions = {} } = {}) {
   const losers = holdings
-    .map((holding) => ({ holding, pct: getHoldingReturnPct(holding) }))
-    .filter(({ pct }) => Number.isFinite(pct) && pct < 0)
+    .map((holding) => ({ holding, thresholdPct: getHoldingDisplayMetric(holding).thresholdPct }))
+    .filter(({ thresholdPct }) => Number.isFinite(thresholdPct) && thresholdPct < 0)
   if (losers.length === 0) return ''
   return `\n反轉追蹤持股：\n${losers
     .slice(0, REVERSAL_CONTEXT_MAX_ENTRIES)
-    .map(({ holding, pct }) => {
+    .map(({ holding, thresholdPct }) => {
       const reversal = reversalConditions?.[holding.code]
-      return `${holding.name}(${holding.code}) ${pct.toFixed(2)}% | 反轉條件：${reversal?.signal || '未設定'} | 停損：${reversal?.stopLoss || '未設定'}`
+      return `${holding.name}(${holding.code}) ${thresholdPct.toFixed(2)}% | 反轉條件：${reversal?.signal || '未設定'} | 停損：${reversal?.stopLoss || '未設定'}`
     })
     .join('\n')}`
 }
@@ -2896,9 +2901,7 @@ export async function generateDailyAnalysisForPortfolio(
     portfolios: state.portfolios,
     activePortfolioId: portfolioId,
   })
-  const historicalEvents = state.newsEvents.filter(isClosedEvent)
-  const hits = historicalEvents.filter((event) => event.correct === true).length
-  const total = historicalEvents.filter((event) => event.correct !== null).length
+  const { hits, total } = summarizeClosedEventHitRate(state.newsEvents)
   const accuracyDebriefContext = buildAccuracyDebriefContext(history)
   // 台北曆日，不用 UTC——跟 shared-research.js 內部 validate/cutoff 用的「今天」對齊
   // （這支 cron 本來就已經 import 了 formatTaipeiDate，UTC 是 R4 沒對齊留下的殘留，

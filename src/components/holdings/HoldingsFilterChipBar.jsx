@@ -207,6 +207,7 @@ export function HoldingsFilterChipBar({ filterBar }) {
   const v3QuickChips = Array.isArray(safeFilterBar.v3QuickChips)
     ? safeFilterBar.v3QuickChips
     : primaryChips
+  const concentrationCoverageNote = String(safeFilterBar.concentrationCoverageNote || '').trim()
 
   if (!showAdvancedBody) {
     return h(
@@ -399,7 +400,18 @@ export function HoldingsFilterChipBar({ filterBar }) {
           )
         ),
         null
-      )
+      ),
+      concentrationCoverageNote
+        ? h(
+            'div',
+            {
+              'data-testid': 'holdings-concentration-coverage-note',
+              className: 'text-xs',
+              style: { color: C.textMute },
+            },
+            concentrationCoverageNote
+          )
+        : null
     )
   }
 
@@ -659,7 +671,18 @@ export function HoldingsFilterChipBar({ filterBar }) {
                   },
                   `搜尋：${safeFilterBar.debouncedSearchQuery}`
                 )
-            )
+            ),
+            concentrationCoverageNote
+              ? h(
+                  'div',
+                  {
+                    'data-testid': 'holdings-concentration-coverage-note',
+                    className: 'text-xs',
+                    style: { color: C.textMute },
+                  },
+                  concentrationCoverageNote
+                )
+              : null
           ),
           activeFilterCount > 0 &&
             h(

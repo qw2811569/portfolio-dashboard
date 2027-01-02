@@ -5,7 +5,11 @@ import { Card } from '../common'
 import { isViewModeEnabled } from '../../lib/viewModeContract.js'
 import { pc, formatSignedPct, summarizeDailyChanges } from '../../lib/dailyReportHelpers.js'
 import { roundForSignedDisplay, toNullableNumber } from '../../lib/numericUtils.js'
-import { readReportTodayPnl } from '../../lib/dailyPnlAggregate.js'
+import {
+  countChangeDirections,
+  parseTodayPnl,
+  readReportTodayPnl,
+} from '../../lib/dailyPnlAggregate.js'
 import { deriveDailyHoldingTone, isAlertTone } from '../../lib/dailyHoldingTone.js'
 import { AggregateDailySummary } from './AggregateDailySummary.jsx'
 
@@ -78,7 +82,8 @@ function othersHelper(filter, others = []) {
  * @returns {import('react').ReactElement}
  */
 function renderMatchCard(c, isLast) {
-  const roundedTodayPnl = c.todayPnl != null ? (roundForSignedDisplay(c.todayPnl, 3) ?? 0) : null
+  const parsedTodayPnl = parseTodayPnl(c?.todayPnl)
+  const roundedTodayPnl = parsedTodayPnl == null ? null : roundForSignedDisplay(parsedTodayPnl, 3)
   const todayPnlLabel =
     roundedTodayPnl == null
       ? '—'
@@ -160,7 +165,7 @@ function renderMatchCard(c, isLast) {
             // ROOT-A PR-A2: a holding with no quote today has todayPnl == null. Show「—」(neutral
             // colour) instead of a fabricated「+0」, mirroring the changePct cell above — a missing
             // value must not read as a real flat day.
-            color: c.todayPnl != null ? pc(c.todayPnl) : C.textSec,
+            color: roundedTodayPnl != null ? pc(roundedTodayPnl) : C.textSec,
             minWidth: 50,
             textAlign: 'right',
           },
@@ -387,16 +392,17 @@ export function HoldingsChanges({ changes, viewMode = 'retail', report = null })
 export function AnomaliesSection({ anomalies, viewMode = 'retail' }) {
   if (!anomalies || anomalies.length === 0) return null
   if (!isViewModeEnabled('showPerStockDiff', viewMode)) {
+    const counts = countChangeDirections(anomalies, (item) => item?.changePct, {
+      dedupeByCode: true,
+    })
     return h(AggregateDailySummary, {
       title: '異常波動',
       subtitle: '個股異常已壓縮為組合層級統計。',
-      totalStocks: anomalies.length,
-      positiveCount: anomalies.filter((item) => (item?.changePct || 0) > 0).length,
-      negativeCount: anomalies.filter((item) => (item?.changePct || 0) < 0).length,
-      // flat = a real finite 0 only. `!Number(item?.changePct)` counted null/NaN (no data) as flat
-      // (Number(null)===0) → inflated 持平 in the compressed anomaly view + LLM changeSummary
-      // (deep-scan R3 / Qwen F1). A no-data anomaly is excluded from all three direction counts.
-      flatCount: anomalies.filter((item) => toNullableNumber(item?.changePct) === 0).length,
+      totalStocks: counts.totalCount,
+      positiveCount: counts.upCount,
+      negativeCount: counts.downCount,
+      flatCount: counts.flatCount,
+      missingChangeCount: counts.missingCount,
     })
   }
 
@@ -435,28 +441,26 @@ export function AnomaliesSection({ anomalies, viewMode = 'retail' }) {
 export function EventCorrelations({ correlations, viewMode = 'retail' }) {
   if (!correlations || correlations.length === 0) return null
   if (!isViewModeEnabled('showPerStockDiff', viewMode)) {
-    const relatedStocks = new Set(
-      correlations.flatMap((item) =>
-        Array.isArray(item?.relatedStocks) ? item.relatedStocks.map((stock) => stock?.code) : []
-      )
+    const allRelatedStocks = correlations.flatMap((item) =>
+      Array.isArray(item?.relatedStocks) ? item.relatedStocks : []
     )
+    const {
+      upCount: positiveCount,
+      downCount: negativeCount,
+      flatCount,
+      missingCount: missingChangeCount,
+      totalCount: totalStocks,
+    } = countChangeDirections(allRelatedStocks, (stock) => stock?.changePct, {
+      dedupeByCode: true,
+    })
     return h(AggregateDailySummary, {
       title: '事件連動分析',
       subtitle: '事件關聯已壓縮為組合層級摘要。',
-      totalStocks: relatedStocks.size,
-      positiveCount: correlations.filter((item) =>
-        (item?.relatedStocks || []).some((stock) => (stock?.changePct || 0) > 0)
-      ).length,
-      negativeCount: correlations.filter((item) =>
-        (item?.relatedStocks || []).some((stock) => (stock?.changePct || 0) < 0)
-      ).length,
-      // SWEEP-45: 持平 must MIRROR the positive/negative pattern — a correlation with ≥1 related stock
-      // whose delta is a REAL finite 0. The old `correlations.length` counted EVERY correlation as
-      // flat (including up/down ones, double-counted, and unknown-delta ones with no price) → a
-      // fabricated "持平 N" = total. `toNullableNumber === 0` excludes null/unknown.
-      flatCount: correlations.filter((item) =>
-        (item?.relatedStocks || []).some((stock) => toNullableNumber(stock?.changePct) === 0)
-      ).length,
+      totalStocks,
+      positiveCount,
+      negativeCount,
+      flatCount,
+      missingChangeCount,
     })
   }
 

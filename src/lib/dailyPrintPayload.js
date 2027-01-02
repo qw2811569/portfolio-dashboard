@@ -12,7 +12,6 @@ import {
   aggregateHoldingMetrics,
   isInvalidQtyLike,
   isMissingPriceLike,
-  isUnpricedAggregate,
 } from './holdingDisplayMetrics.js'
 import { calculateHoldingMarketValue } from './holdingMath.js'
 import { hasDayQuote, summarizeDayValuation } from './dayValuation.js'
@@ -26,7 +25,7 @@ import {
   sumExactTodayPnl,
   withTodayPnlCoverage,
 } from './dailyPnlAggregate.js'
-import { parseFormattedNumber, toNullableNumber } from './numericUtils.js'
+import { roundDecimal, parseFormattedNumber, toNullableNumber } from './numericUtils.js'
 
 /**
  * Daily print payload bridge · v2 handoff §3.7.
@@ -124,6 +123,7 @@ const AI_INSIGHT_MAX_CHARS = 20_000
  * @property {string} [todayPnlCoverageNote]
  * @property {number | null} [todayPnlMissingCount]
  * @property {number | null} totalVal
+ * @property {Record<string, number>} [wholeYuan]
  * @property {number} holdingsCount
  * @property {number} [missingPriceCount]
  * @property {number} [missingQtyCount]
@@ -301,16 +301,40 @@ function pickTopContributors(changes, count = 3) {
     }))
 }
 
+function resolveConfirmedHoldingQty(holding) {
+  if (isInvalidQtyLike(holding)) return null
+  const parsedQty = parseFormattedNumber(holding?.qty)
+  if (parsedQty != null) return parsedQty
+  if (
+    holding != null &&
+    typeof holding === 'object' &&
+    !Object.prototype.hasOwnProperty.call(holding, 'qty')
+  ) {
+    return 0
+  }
+  return null
+}
+
 function holdingMarketValue(holding) {
-  if (isMissingPriceLike(holding)) return 0
+  if (isInvalidQtyLike(holding) || isMissingPriceLike(holding)) return null
+  const hasExplicitValue =
+    holding != null &&
+    typeof holding === 'object' &&
+    Object.prototype.hasOwnProperty.call(holding, 'value') &&
+    holding.value !== undefined &&
+    holding.value !== null
   const explicit = parseFormattedNumber(holding?.value)
   if (explicit != null && explicit > 0) return explicit
+  const confirmedQty = resolveConfirmedHoldingQty(holding)
+  if (confirmedQty == null) return null
   const price = parseFormattedNumber(holding?.price)
-  const qty = parseFormattedNumber(holding?.qty)
-  if (price != null && qty != null && price > 0 && qty > 0) {
-    return calculateHoldingMarketValue(price, qty)
+  if (price != null && price > 0) {
+    if (confirmedQty <= 0) return 0
+    return calculateHoldingMarketValue(price, confirmedQty)
   }
-  return 0
+  if (hasExplicitValue && explicit == null) return null
+  if (confirmedQty <= 0) return 0
+  return null
 }
 
 function holdingIndustry(holding) {
@@ -580,9 +604,8 @@ function normalizeThemeNarrative(value) {
 }
 
 function formatSignedMoneyForNarrative(value) {
-  const number = toNullableNumber(value)
-  if (number == null) return '—'
-  const rounded = Math.round(number)
+  const rounded = roundDecimal(value, 0)
+  if (rounded == null) return '—'
   return `${rounded >= 0 ? '+' : ''}${rounded.toLocaleString('en-US')}`
 }
 
@@ -753,6 +776,23 @@ export function buildRollCallGroupTotals(rollCallRows) {
 }
 
 /**
+ * Prefer exact amounts when both sums match the cover. Rounding errors in different
+ * industries can cancel. Only a cover matching the stored sum alone needs legacy rows.
+ * @template {{ todayPnl: number | null, exactTodayPnl?: number | null }} T
+ * @param {T[]} rows
+ * @param {number | null} totalTodayPnl
+ */
+function reconcileRowsWithCover(rows, totalTodayPnl) {
+  if (totalTodayPnl == null) return rows
+  const exactTotal = sumExactTodayPnl(rows.map(rowExactTodayPnl)).total
+  if (exactTotal === totalTodayPnl) return rows
+  const storedTotal = sumExactTodayPnl(rows.map((row) => row.todayPnl)).total
+  return storedTotal === totalTodayPnl
+    ? rows.map((row) => ({ ...row, exactTodayPnl: row.todayPnl }))
+    : rows
+}
+
+/**
  * Mirror the renderer's `payload.changes` fallback when `rollCallRows` is empty so
  * `rollCallGroupTotals` always sums the exact same row source the P7 detail table renders.
  *
@@ -778,10 +818,7 @@ function buildChangeRollCallRowsForTotals(safeChanges, enrichedChanges, totalTod
       }
     })
     .filter((row) => row !== null)
-  const storedRowsTotal = sumExactTodayPnl(baseRows.map((row) => row.todayPnl)).total
-  return totalTodayPnl != null && storedRowsTotal != null && totalTodayPnl === storedRowsTotal
-    ? baseRows.map((row) => ({ ...row, exactTodayPnl: row.todayPnl }))
-    : baseRows
+  return reconcileRowsWithCover(baseRows, totalTodayPnl)
 }
 
 /**
@@ -888,10 +925,16 @@ function groupByIndustry(holdings) {
 }
 
 function quotedHoldingMarketValue(holding) {
-  if (isMissingPriceLike(holding) || !hasDayQuote(holding)) return 0
+  if (isInvalidQtyLike(holding) || isMissingPriceLike(holding) || !hasDayQuote(holding)) {
+    return null
+  }
   if (holding?.dayQuote?.current && holding.dayQuote.price != null) {
-    const qty = parseFormattedNumber(holding?.qty) ?? 0
-    return qty > 0 ? calculateHoldingMarketValue(holding.dayQuote.price, qty) : 0
+    const dayPrice = parseFormattedNumber(holding.dayQuote.price)
+    if (dayPrice == null || !(dayPrice > 0)) return null
+    const confirmedQty = resolveConfirmedHoldingQty(holding)
+    if (confirmedQty == null) return null
+    if (confirmedQty <= 0) return 0
+    return calculateHoldingMarketValue(dayPrice, confirmedQty)
   }
   return holdingMarketValue(holding)
 }
@@ -910,9 +953,9 @@ export function pickTopHolding(holdings, portfolioTotal) {
   let best = null
   let bestValue = 0
   for (const h of safeArray(holdings)) {
-    if (!hasDayQuote(h)) continue
+    if (isInvalidQtyLike(h) || !hasDayQuote(h)) continue
     const value = quotedHoldingMarketValue(h)
-    if (value > bestValue) {
+    if (value != null && value > bestValue) {
       best = h
       bestValue = value
     }
@@ -959,9 +1002,11 @@ export function buildIndustryAllocation(holdings, changesOrPaired, portfolioTota
   let rollCallIndex = 0
   for (const h of safeArray(holdings)) {
     const industry = holdingIndustry(h)
+    const invalidQty = isInvalidQtyLike(h)
     const missingPrice = isMissingPriceLike(h) || !hasDayQuote(h)
+    const uncomputable = invalidQty || missingPrice
     const code = String(h?.code || '').trim()
-    if (missingPrice && code) missingPriceCodes.add(code)
+    if (uncomputable && code) missingPriceCodes.add(code)
     const bucket = buckets.get(industry) || {
       industry,
       value: 0,
@@ -970,14 +1015,17 @@ export function buildIndustryAllocation(holdings, changesOrPaired, portfolioTota
       exactPnls: [],
     }
     bucket.count += 1
-    if (!missingPrice) {
-      bucket.value += quotedHoldingMarketValue(h)
-      bucket.pricedCount += 1
+    if (!uncomputable) {
+      const val = quotedHoldingMarketValue(h)
+      if (val != null) {
+        bucket.value += val
+        bucket.pricedCount += 1
+      }
     }
     if (code) {
       const row = rollCallRows[rollCallIndex]
       rollCallIndex += 1
-      if (!missingPrice && row) {
+      if (!uncomputable && row) {
         const exactPnl = rowExactTodayPnl(row)
         if (exactPnl != null) bucket.exactPnls.push(exactPnl)
       }
@@ -1046,16 +1094,17 @@ export function summarizeChangeCounts(changes) {
 function enrichChangeRows(changes, holdings, portfolioTotal, hideWeights = false) {
   const safeTotal =
     !hideWeights && Number.isFinite(portfolioTotal) && portfolioTotal > 0 ? portfolioTotal : 0
-  /** @type {Map<string, { value: number, industry: string, hasQuote: boolean }>} */
+  /** @type {Map<string, { value: number | null, industry: string, hasQuote: boolean }>} */
   const byCode = new Map()
   for (const h of safeArray(holdings)) {
     const code = String(h?.code || '').trim()
     if (!code) continue
-    const hasQuote = !isMissingPriceLike(h) && hasDayQuote(h)
+    const hasQuote = !isInvalidQtyLike(h) && !isMissingPriceLike(h) && hasDayQuote(h)
+    const value = hasQuote ? quotedHoldingMarketValue(h) : holdingMarketValue(h)
     byCode.set(code, {
-      value: hasQuote ? quotedHoldingMarketValue(h) : holdingMarketValue(h),
+      value,
       industry: holdingIndustry(h),
-      hasQuote,
+      hasQuote: hasQuote && value != null,
     })
   }
   return safeArray(changes).map((c) => {
@@ -1077,7 +1126,7 @@ function enrichChangeRows(changes, holdings, portfolioTotal, hideWeights = false
       weightPct:
         hideWeights || !meta.hasQuote || safeTotal <= 0
           ? null
-          : meta.value > 0
+          : meta.value != null && meta.value > 0
             ? (meta.value / safeTotal) * 100
             : 0,
     }
@@ -1329,9 +1378,9 @@ export function normalizeDailyPrintPayload(ctx) {
       ? isFiniteNumber(r.totalVal)
         ? r.totalVal
         : null
-      : isUnpricedAggregate(holdingAggregate)
+      : holdingAggregate.knownMarketValue == null
         ? null
-        : (providedTotalVal ?? holdingAggregate.pricedValue)
+        : (providedTotalVal ?? holdingAggregate.knownMarketValue)
   const { rows: rawRollCallRows, unmatchedChanges } = buildRollCallRowsWithUnmatched(
     effectiveHoldings,
     r.changes
@@ -1362,17 +1411,7 @@ export function normalizeDailyPrintPayload(ctx) {
     : isFixedReport
       ? (parseTodayPnl(fixedDayPnlItem?.rawValue) ?? reportTodayPnl)
       : reportTodayPnl
-  // Legacy reports saved totalTodayPnl as the sum of per-row rounded integers. Never alter a
-  // previously published cover total: whenever the stored cover total equals the sum of stored
-  // row integers, use each row's stored integer todayPnl so industry, theme sections, and
-  // roll-call group totals reconcile with the cover. Otherwise keep unrounded exactTodayPnl.
-  const storedRowsTotal = sumExactTodayPnl(
-    baseRollCallRows.map((row) => parseTodayPnl(row.todayPnl))
-  ).total
-  const rollCallRows =
-    totalTodayPnl != null && storedRowsTotal != null && totalTodayPnl === storedRowsTotal
-      ? baseRollCallRows.map((row) => ({ ...row, exactTodayPnl: parseTodayPnl(row.todayPnl) }))
-      : baseRollCallRows
+  const rollCallRows = reconcileRowsWithCover(baseRollCallRows, totalTodayPnl)
   // Fixed reports copy the report's own saved return % directly without touching live holdings.
   // Legacy AI reports call the same `summarizeDayValuation` entry that daily page and home use:
   // - live dayQuote-tagged holdings (`!safeCtx.isPastArchiveExport && hasDayQuoteTags`) read
@@ -1451,7 +1490,26 @@ export function normalizeDailyPrintPayload(ctx) {
       : buildChangeRollCallRowsForTotals(safeChanges, enrichedChanges, totalTodayPnl)
   const rollCallGroupTotals = isCompressed ? {} : buildRollCallGroupTotals(rollCallTotalsSource)
   const themeSections = isCompressed ? [] : buildThemeSections(rollCallRows, r)
+  const topContributors = isCompressed ? [] : pickTopContributors(r.changes)
+  // The static print script cannot import numericUtils. Keep raw amounts for ranking,
+  // weights and coverage, and send only the fractional amounts visible in this view.
+  const amounts = [totalVal, totalTodayPnl]
+  if (!isCompressed) {
+    for (const row of rollCallRows) amounts.push(row.todayPnl, row.cumulativePnl)
+    for (const row of enrichedChanges) amounts.push(row.todayPnl)
+    for (const row of topContributors) amounts.push(row.todayPnl)
+    for (const section of themeSections) amounts.push(section.groupContribution)
+    amounts.push(...Object.values(rollCallGroupTotals))
+  }
+  /** @type {Record<string, number>} */
+  const wholeYuan = {}
+  for (const amount of amounts) {
+    if (amount == null || Number.isInteger(amount)) continue
+    const rounded = roundDecimal(amount, 0)
+    if (rounded != null) wholeYuan[String(amount)] = rounded
+  }
   return {
+    ...(Object.keys(wholeYuan).length ? { wholeYuan } : {}),
     schemaVersion: PRINT_PAYLOAD_SCHEMA_VERSION,
     createdAtMs: now,
     expiresAtMs: now + PRINT_PAYLOAD_TTL_MS,
@@ -1495,7 +1553,7 @@ export function normalizeDailyPrintPayload(ctx) {
     rollCallRows: isCompressed ? [] : rollCallRows,
     rollCallGroupTotals,
     themeSections,
-    topContributors: isCompressed ? [] : pickTopContributors(r.changes),
+    topContributors,
     topHolding: isCompressed || hideWeights ? null : pickTopHolding(effectiveHoldings, totalVal),
     industryAllocation,
     changeSummary: isCompressed

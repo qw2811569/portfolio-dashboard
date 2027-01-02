@@ -1,12 +1,16 @@
 // @ts-check
-import { getHoldingMarketValue, getHoldingReturnPct, getHoldingUnrealizedPnl } from './holdings.js'
+import {
+  getHoldingReturnPct,
+  getHoldingUnrealizedPnl,
+  resolveHoldingMarketValue as resolveCanonicalHoldingMarketValue,
+} from './holdings.js'
 import {
   normalizeHoldingCode,
   pairDailyChanges,
   resolveRowExactTodayPnl,
 } from './dailyPnlAggregate.js'
 import { hasDayQuote, summarizeDayValuation } from './dayValuation.js'
-import { isMissingPriceLike } from './holdingDisplayMetrics.js'
+import { isInvalidQtyLike, isMissingPriceLike } from './holdingDisplayMetrics.js'
 import {
   parseFormattedNumber,
   roundDecimal,
@@ -94,15 +98,11 @@ function pickNullableNumber(row, keys = []) {
   return null
 }
 
-function pickFiniteNumber(row, keys = []) {
-  const number = pickNullableNumber(row, keys)
-  return Number.isFinite(number) ? number : null
-}
-
 function resolveHoldingMarketValue(holding = {}) {
-  const explicit = pickFiniteNumber(holding, ['marketValue', 'market', 'value'])
-  if (explicit != null && explicit >= 0) return explicit
-  return getHoldingMarketValue(holding)
+  return resolveCanonicalHoldingMarketValue(holding, {
+    fallbackFields: ['marketValue', 'market', 'value'],
+    minFallbackValue: 0,
+  })
 }
 
 function isIntradayHolding(holding = {}) {
@@ -269,6 +269,56 @@ export function collectDangerHoldings(holdings = []) {
   return collectStopLossTriggered(holdings)
 }
 
+/**
+ * Single canonical win/loss/flat/uncomputed classifier for a holding row.
+ * Excludes missing-price, invalid-qty, and (in cumulative mode, or when
+ * `requireDayQuoteInTodayMode` is true) stale-quote rows so `countWinsLosses`,
+ * `summarizeHoldingsGlance`, `holdingsFilters`, and `HoldingsAggregateOnlyPanel`
+ * all share one win/loss rule.
+ *
+ * @param {any} holding
+ * @param {{
+ *   metricMode?: string,
+ *   dailyReport?: Record<string, any> | null,
+ *   dailyChange?: Record<string, any> | null,
+ *   pnl?: number | null,
+ *   hasExplicitPnl?: boolean,
+ *   requireDayQuoteInTodayMode?: boolean,
+ * }} [options]
+ * @returns {'win' | 'loss' | 'flat' | 'uncomputed'}
+ */
+export function classifyHoldingWinLoss(holding, options = {}) {
+  const metricMode = options?.metricMode ?? HOLDINGS_GLANCE_METRIC_MODES.CUMULATIVE
+  const dailyMode = isDailyMode(metricMode)
+  const requireDayQuote = dailyMode ? Boolean(options?.requireDayQuoteInTodayMode) : true
+  if (
+    isInvalidQtyLike(holding) ||
+    isMissingPriceLike(holding) ||
+    (requireDayQuote && !hasDayQuote(holding))
+  ) {
+    return 'uncomputed'
+  }
+  let resolvedPnl
+  if (options?.hasExplicitPnl) {
+    resolvedPnl = parseFormattedNumber(options.pnl)
+  } else {
+    const metricOptions = Object.prototype.hasOwnProperty.call(options, 'dailyChange')
+      ? { dailyChange: options.dailyChange }
+      : null
+    const metric = resolveHoldingGlanceMetric(
+      holding,
+      options?.dailyReport ?? null,
+      metricMode,
+      metricOptions
+    )
+    resolvedPnl = parseFormattedNumber(metric?.pnl)
+  }
+  if (resolvedPnl == null) return 'uncomputed'
+  if (resolvedPnl > 0) return 'win'
+  if (resolvedPnl < 0) return 'loss'
+  return 'flat'
+}
+
 export function countWinsLosses(
   holdings = [],
   metricMode = HOLDINGS_GLANCE_METRIC_MODES.CUMULATIVE,
@@ -281,14 +331,13 @@ export function countWinsLosses(
     ? pairDailyChanges(safeHoldings, dailyReport?.changes).paired
     : null
   for (let i = 0; i < safeHoldings.length; i += 1) {
-    const metric = resolveHoldingGlanceMetric(
-      safeHoldings[i],
-      dailyReport,
+    const outcome = classifyHoldingWinLoss(safeHoldings[i], {
       metricMode,
-      pairedChanges ? { dailyChange: pairedChanges[i]?.change ?? null } : null
-    )
-    if (Number(metric.pnl) > 0) counts.wins += 1
-    else if (Number(metric.pnl) < 0) counts.losses += 1
+      dailyReport,
+      ...(pairedChanges ? { dailyChange: pairedChanges[i]?.change ?? null } : {}),
+    })
+    if (outcome === 'win') counts.wins += 1
+    else if (outcome === 'loss') counts.losses += 1
   }
   return counts
 }
@@ -302,10 +351,12 @@ function buildHoldingGlanceEntries({
 } = {}) {
   const safeHoldings = Array.isArray(holdings) ? holdings : []
   const rawTotal = toNullableNumber(portfolioTotalValue)
-  const totalValue =
-    rawTotal != null && rawTotal > 0
-      ? rawTotal
-      : safeHoldings.reduce((sum, holding) => sum + getHoldingMarketValue(holding), 0)
+  let derivedTotal = 0
+  for (const holding of safeHoldings) {
+    const mv = resolveHoldingMarketValue(holding)
+    if (mv != null && mv > 0) derivedTotal += mv
+  }
+  const totalValue = rawTotal != null && rawTotal > 0 ? rawTotal : derivedTotal
   const dailyMode = isDailyMode(metricMode)
   const pairedChanges = dailyMode
     ? pairDailyChanges(safeHoldings, dailyReport?.changes).paired
@@ -404,11 +455,22 @@ export function summarizeHoldingsGlance(
 
   const isFullyCovered = expectedCount > 0 && coveredCount === expectedCount
   const missingPriceCount = rows.filter((row) => isMissingPriceLike(row.holding)).length
+  let wins = 0
+  let losses = 0
+  for (const row of rows) {
+    const outcome = classifyHoldingWinLoss(row.holding, {
+      metricMode,
+      pnl: row.metric.pnl,
+      hasExplicitPnl: true,
+    })
+    if (outcome === 'win') wins += 1
+    else if (outcome === 'loss') losses += 1
+  }
 
   return {
     counts,
-    wins: counted.filter((row) => Number(row.metric.pnl) > 0).length,
-    losses: counted.filter((row) => Number(row.metric.pnl) < 0).length,
+    wins,
+    losses,
     dangerHolding: resolveDangerHolding(holdings),
     netPnl: hasAnyPnl ? netPnl : null,
     hasAnyPnl,

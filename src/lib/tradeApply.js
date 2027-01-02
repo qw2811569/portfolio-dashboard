@@ -525,6 +525,21 @@ export function isBuyTradeMissingFee(trade) {
   return parsedFee == null || parsedFee < 0
 }
 
+/**
+ * Return true when a trade is a buy whose `tax` cannot be parsed as a non-negative number
+ * (missing key, null, empty string, em-dash, boolean, or negative). Explicit `0` and comma-formatted
+ * values like `"1,353"` count as filled.
+ *
+ * @param {unknown} trade
+ * @returns {boolean}
+ */
+export function isBuyTradeMissingTax(trade) {
+  if (!trade || typeof trade !== 'object') return false
+  if (normalizeTradeAction(trade.action) !== '買進') return false
+  const parsedTax = parseFormattedNumber(trade.tax)
+  return parsedTax == null || parsedTax < 0
+}
+
 export function previewTradeApply({
   holdings = [],
   trades = [],
@@ -599,9 +614,15 @@ export function previewTradeApply({
   }, before)
   const saleSummary = summarizeSaleResults(appliedTrades)
   const missingBuyFeeCount = normalizedTrades.filter((trade) => isBuyTradeMissingFee(trade)).length
+  const missingBuyTaxCount = normalizedTrades.filter((trade) => isBuyTradeMissingTax(trade)).length
   const beforeByCode = new Map(before.map((holding) => [normalizeCodeKey(holding?.code), holding]))
   const afterByCode = new Map(after.map((holding) => [normalizeCodeKey(holding?.code), holding]))
-  const codes = Array.from(new Set([...beforeByCode.keys(), ...afterByCode.keys()])).sort()
+  const tradedCodes = new Set(
+    normalizedTrades.map((trade) => normalizeCodeKey(trade?.code)).filter(Boolean)
+  )
+  const codes = aggregateOnly
+    ? Array.from(tradedCodes).sort()
+    : Array.from(new Set([...beforeByCode.keys(), ...afterByCode.keys()])).sort()
 
   return {
     before,
@@ -615,6 +636,7 @@ export function previewTradeApply({
     realizedPnl: blockReasons.length > 0 ? null : saleSummary.realizedPnl,
     realizedUnknownCount: saleSummary.realizedUnknownCount,
     missingBuyFeeCount,
+    missingBuyTaxCount,
     warnings,
     errors,
     blockReasons,
@@ -622,23 +644,19 @@ export function previewTradeApply({
       .map((code) => {
         const prev = beforeByCode.get(code) || null
         const next = afterByCode.get(code) || null
-        // Audit Phase 3A R3 (Codex R2 P1) — corrupted holdings with
-        // `qty: true` / `value: true` previously showed `beforeQty: 1`
-        // / `beforeValue: 1` in trade preview via `Number(true) === 1`.
-        // Strict coercion now collapses boolean / null / 'N/A' to 0
-        // so preview reflects honest "missing data" not fake "1 share".
-        const prevQty = toNullableNumber(prev?.qty) ?? 0
-        const nextQty = toNullableNumber(next?.qty) ?? 0
+        if (isInvalidQtyLike(prev) || isInvalidQtyLike(next)) return null
+        const prevQty = parseFormattedNumber(prev?.qty) ?? 0
+        const nextQty = parseFormattedNumber(next?.qty) ?? 0
         // ROOT-A: distinguish an EMPTY/absent side (qty<=0 → genuinely $0) from a HELD position whose
         // price is unresolvable (qty>0 && value missing → null → preview card shows 「市值 —」). Keying off
         // value alone conflated them, so a brand-new buy's before side and a sold-out after side (both
-        // qty 0) showed 「市值 —」 instead of the correct 「市值 0」 (Codex R2 P1). A corrupt qty (`true`)
-        // collapses to 0 → empty side → $0, preserving the Audit-Phase-3A intent (no fake "1 share").
-        const sideValue = (row, qty) => (qty <= 0 ? 0 : toNullableNumber(row?.value))
+        // qty 0) showed 「市值 —」 instead of the correct 「市值 0」 (Codex R2 P1). Invalid qty rows are
+        // already blocked by detectTradeApplyWarnings and skipped above.
+        const sideValue = (row, qty) => (qty <= 0 ? 0 : parseFormattedNumber(row?.value))
         const prevValue = sideValue(prev, prevQty)
         const nextValue = sideValue(next, nextQty)
-        const beforeValue = prevValue == null ? null : Math.round(prevValue)
-        const afterValue = nextValue == null ? null : Math.round(nextValue)
+        const beforeValue = roundDecimal(prevValue, 0)
+        const afterValue = roundDecimal(nextValue, 0)
         // null === null (both missing) counts as "unchanged"; a missing↔priced flip is a real change.
         if (prevQty === nextQty && beforeValue === afterValue) return null
         return {

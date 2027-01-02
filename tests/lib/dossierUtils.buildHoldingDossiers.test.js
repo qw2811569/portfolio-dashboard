@@ -625,9 +625,10 @@ describe('dossierUtils - buildHoldingDossiers', () => {
       )
 
       expect(verbose).toContain('收盤價: 550 (+0.00%)')
-      expect(verbose).toContain('未實現損益: -0.3 (+0.00%)')
+      expect(verbose).toContain('未實現損益: 0 (+0.00%)')
       expect(compact).toContain('收盤:550(+0.00%)')
-      expect(compact).toContain('損益:-0.3(+0.00%)')
+      expect(compact).toContain('損益:0(+0.00%)')
+      expect(`${verbose}\n${compact}`).not.toMatch(/損益: ?-0/)
       expect(`${verbose}\n${compact}`).not.toContain('-0.00%')
     })
 

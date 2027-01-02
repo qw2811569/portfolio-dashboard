@@ -55,6 +55,7 @@ OCR 目標只走 broker observation／共用 writer，不呼叫 `updateTargetPri
 
 - `!isViewModeEnabled('showHoldingsRows', viewMode)`（`insider-compressed`）時，上傳成交頁仍開放記成交，但不得列出既有持股或上次上傳的個股代號與名稱：`TradeHoldingScope` 只顯示檔數與 `trade-holding-scope-aggregate-only`（「這個組合只看合計，不列現有持股明細。」），`TradeLastUploadCard` 不渲染 `trade-last-upload-codes`，`TradeWizard` 第二步提醒不透露持有股數、別檔代號／股名或最近價格（賣超寫「賣出股數比持有的多，套用時會被擋下」、代號不符寫「代號和股名對不起來，請核對」、價格差太多寫「和最近的價格差很多，請核對」，當沖順序提示留著但不寫股數），`TradeWizardStep3Preview` 股名只印本人輸入（沒打只印代號）、隱藏 `前：`／`後：`、變動股數與「新標的」標籤，確認鈕 `title` 同步遮罩，「實現損益」顯示「這個組合不列單筆損益」；擋下與核對判斷不變。這批會被擋下時，新總部位印「—」，小字寫「這批會被擋下，先不算」。
 
-## 契約 6 · 買進未填手續費揭露（PD-93 · 2027-01-01）
+## 契約 6 · 買進未填手續費、交易稅揭露（PD-93 · 2027-01-01；PD-107 · 2027-01-02 補交易稅）
 
 - **買進未填手續費揭露（A3）**：`isBuyTradeMissingFee`（`src/lib/tradeApply.js`）判斷「買進且 `fee` 無法由 `parseFormattedNumber` 讀出（缺欄、`null`、空字串、「—」）或小於 0」；填 `0` 或「1,353」皆視為有填（且 `previewTradeApply` 的 `fee`／`tax` 解析改用 `parseFormattedNumber`，與 `holdings.js` 一致）。第三步預覽（`TradeWizardStep3Preview`）於「部位變動預覽」上方、`lateBackfillNote` 之後以既有 `.trade-action-warning` 樣式顯示 `有 N 筆買進沒填手續費，均價沒算進去`（`aggregateOnly` 組合與被擋下批次亦顯示，只印筆數不印代號）。不改均價公式，不在持股資料或日誌多存任何欄位。
+- **買進未填手續費／交易稅摘要副註（PD-107）**：`isBuyTradeMissingTax`（`src/lib/tradeApply.js`）比照 `isBuyTradeMissingFee` 判斷買進 `tax` 缺值（填 `0` 也算有填）；第三步預覽在摘要格副註區（與賣出「沒扣賣出的手續費和交易稅」同位置、同口氣，selector `[data-testid="trade-preview-buy-fee-tax-note"]`）依實際缺漏欄位顯示「手續費、交易稅沒填，均價沒算進去」、「手續費沒填，均價沒算進去」或「交易稅沒填，均價沒算進去」，手續費與交易稅皆有填（含填 0）或無買進時不印。不改均價公式。

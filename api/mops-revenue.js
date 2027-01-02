@@ -15,6 +15,7 @@ import {
   normalizeFallbackReason,
   normalizeSourceProvenance,
 } from '../src/lib/dataAdapters/sourceAdapter.js'
+import { isoToRocYear, rocYmdToIso } from '../src/lib/rocDate.js'
 
 const MOPS_FAILED_FALLBACK_REASON = 'mops-failed'
 const MOPS_EMPTY_FALLBACK_REASON = 'mops-empty'
@@ -183,7 +184,7 @@ function parseHiddenInputValue(html = '', name = '') {
 function parseMopsDetailPeriod(html = '') {
   const match = String(html || '').match(/民國\s*(\d{2,3})\s*年\s*(\d{1,2})\s*月/)
   if (!match) return null
-  const year = Number(match[1]) + 1911
+  const year = Number.parseInt(rocYmdToIso(Number(match[1]), 1, 1).slice(0, 4), 10)
   const month = Number(match[2])
   if (!Number.isFinite(year) || !Number.isFinite(month)) return null
   return { year, month, period: formatRevenuePeriod(year, month) }
@@ -493,7 +494,7 @@ async function fetchMopsRevenueHtml({ code, year, month }) {
         const controller = new AbortController()
         const timer = setTimeout(() => controller.abort(), MOPS_FETCH_TIMEOUT_MS)
         const userAgent = USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)]
-        const rocYear = Number(year) - 1911
+        const rocYear = isoToRocYear(Number(year))
 
         try {
           const response = await fetch(MOPS_REVENUE_ENDPOINT, {

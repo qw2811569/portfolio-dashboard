@@ -674,11 +674,13 @@ export function buildPortfolioSnapshot(portfolioId, holdings, quotes, date, opti
   const normalizedHoldings = normalizeHoldings(effectiveHoldings, quotes)
   const trackedStocks = dedupeTrackedStocks(normalizedHoldings)
 
+  const rawTotalCost = getPortfolioCost(normalizedHoldings)
+
   return {
     portfolioId,
     date,
     totalValue: Math.round(getPortfolioValue(normalizedHoldings)),
-    totalCost: Math.round(getPortfolioCost(normalizedHoldings)),
+    totalCost: rawTotalCost == null ? null : Math.round(rawTotalCost),
     holdingsCount: normalizedHoldings.length,
     pricedCount: normalizedHoldings.filter((item) => Number(item?.price) > 0).length,
     missingPriceCount: normalizedHoldings.filter((item) => Number(item?.price) <= 0).length,

@@ -12,6 +12,7 @@ import {
   retryWithBackoff,
 } from '../../../api/_lib/retry-with-backoff.js'
 import { parseFormattedNumber, toNullableNumber } from '../numericUtils.js'
+import { rocYmdToIso } from '../rocDate.js'
 
 export const DEFAULT_OFFICIAL_TIMEOUT_MS = 6000
 
@@ -72,6 +73,11 @@ function toIsoDate(year, month, day) {
   return `${yyyy}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`
 }
 
+function toRocIsoDate(rocYear, month, day) {
+  const [yyyy, mm, dd] = rocYmdToIso(rocYear, month, day).split('-')
+  return toIsoDate(yyyy, mm, dd)
+}
+
 export function normalizeOfficialDate(value = '') {
   const raw = sanitizeText(value)
   if (!raw) return null
@@ -81,28 +87,30 @@ export function normalizeOfficialDate(value = '') {
 
   const rocTextMatch = raw.match(/民國\s*(\d{2,3})\D+(\d{1,2})\D+(\d{1,2})/)
   if (rocTextMatch) {
-    return toIsoDate(Number(rocTextMatch[1]) + 1911, rocTextMatch[2], rocTextMatch[3])
+    return toRocIsoDate(Number(rocTextMatch[1]), rocTextMatch[2], rocTextMatch[3])
   }
 
   const slashMatch = raw.match(/^(\d{2,4})\/(\d{1,2})\/(\d{1,2})$/)
   if (slashMatch) {
     const year = Number(slashMatch[1])
-    return toIsoDate(year > 1911 ? year : year + 1911, slashMatch[2], slashMatch[3])
+    return year > 1911
+      ? toIsoDate(year, slashMatch[2], slashMatch[3])
+      : toRocIsoDate(year, slashMatch[2], slashMatch[3])
   }
 
   const compact = raw.replace(/[/-]/g, '')
   if (/^\d{8}$/.test(compact)) {
     const year = Number(compact.slice(0, 4))
     if (year > 1911) return toIsoDate(year, compact.slice(4, 6), compact.slice(6, 8))
-    return toIsoDate(Number(compact.slice(0, 3)) + 1911, compact.slice(3, 5), compact.slice(5, 7))
+    return toRocIsoDate(Number(compact.slice(0, 3)), compact.slice(3, 5), compact.slice(5, 7))
   }
 
   if (/^\d{7}$/.test(compact)) {
-    return toIsoDate(Number(compact.slice(0, 3)) + 1911, compact.slice(3, 5), compact.slice(5, 7))
+    return toRocIsoDate(Number(compact.slice(0, 3)), compact.slice(3, 5), compact.slice(5, 7))
   }
 
   if (/^\d{6}$/.test(compact)) {
-    return toIsoDate(Number(compact.slice(0, 2)) + 1911, compact.slice(2, 4), compact.slice(4, 6))
+    return toRocIsoDate(Number(compact.slice(0, 2)), compact.slice(2, 4), compact.slice(4, 6))
   }
 
   return null

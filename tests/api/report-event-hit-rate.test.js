@@ -184,10 +184,6 @@ describe('PD-108 Group B (M4): HTML weekly report event hit rate and sections', 
   })
 
   async function weeklyReports(qty, cost, close, count = 1) {
-    const { valueHoldingsFromCloseSnapshot } =
-      await import('../../src/lib/closeSnapshotValuation.js')
-    const { buildWeeklyPdfDataFromViewModel, renderWeeklyReportText } =
-      await import('../../src/lib/weeklyExportAdapters.js')
     const holdings = ['2330', '2317'].slice(0, count).map((code) => ({
       code,
       name: code,
@@ -195,12 +191,21 @@ describe('PD-108 Group B (M4): HTML weekly report event hit rate and sections', 
       qty,
       cost,
     }))
+    return weeklyForRows(holdings, Object.fromEntries(holdings.map(({ code }) => [code, close])))
+  }
+
+  async function weeklyForRows(holdings, closes) {
+    const { valueHoldingsFromCloseSnapshot } =
+      await import('../../src/lib/closeSnapshotValuation.js')
+    const { buildWeeklyPdfDataFromViewModel, renderWeeklyReportText } =
+      await import('../../src/lib/weeklyExportAdapters.js')
+    const count = Object.keys(closes).length
     const snapshot = {
       date: '2026-12-23',
       asOf: '2026-12-23T13:30:00+08:00',
       basis: 'shioaji-raw',
       prices: Object.fromEntries(
-        holdings.map(({ code }) => [
+        Object.entries(closes).map(([code, close]) => [
           code,
           { close, ts: '2026-12-23T13:30:00+08:00', exchange: 'TSE' },
         ])
@@ -231,7 +236,7 @@ describe('PD-108 Group B (M4): HTML weekly report event hit rate and sections', 
     const model = {
       today: '2026/12/23',
       closePrice: { state: 'certified', snapshot },
-      holdingValuationNeed: 'needed',
+      holdingValuationNeed: holdings.length ? 'needed' : 'none',
       valuation: valueHoldingsFromCloseSnapshot(holdings, snapshot),
       watchlistRows: [],
       newsEvents: [],
@@ -252,6 +257,7 @@ describe('PD-108 Group B (M4): HTML weekly report event hit rate and sections', 
     [90, 10, 10.45, 1, 900, 941, 41, 941],
     [11, 10, 10.4, 2, 220, 229, 9, 114],
     [1, 10, 10.4, 1, 10, 10, 0, 10],
+    [1, 10.4, 10.4, 1, 10, 10, 0, 10],
     [90, 10.45, 10.45, 1, 941, 941, 0, 941],
   ])(
     'prints whole yuan for %i shares at cost %s and close %s',
@@ -268,6 +274,35 @@ describe('PD-108 Group B (M4): HTML weekly report event hit rate and sections', 
       expect(text).toContain('"未實現損益 ' + pnl + '"')
     }
   )
+
+  const held = { code: '2330', name: '2330', type: 'stock', qty: 90, cost: 10 }
+  const unknown = { ...held, cost: null }
+  const other = { ...held, code: '2317', name: '2317', qty: 3, cost: 11 }
+  const closes = { 2330: 10.45, 2317: 12 }
+  it.each([
+    ['missing cost', [unknown], closes, '—', '941'],
+    ['partial cost', [unknown, other], closes, '33（不含 1 檔缺成本）', '977'],
+    ['zero cost', [{ ...held, cost: 0 }], closes, '0', '941'],
+    ['missing price', [held], { 2317: 12 }, '—', '—'],
+    ['partial price', [held, other], { 2330: 10.45 }, '900', '941'],
+    ['empty', [], closes, null, null],
+    ['zero shares', [{ ...held, qty: 0 }], closes, '0', '0'],
+  ])('distinguishes weekly totals for %s', async (_, holdings, prices, basis, market) => {
+    const { html, text, exported } = await weeklyForRows(holdings, prices)
+    if (!holdings.length) {
+      expect(html).not.toContain('總成本：')
+    } else {
+      expect(html).toContain('總成本：' + basis + ' | 總市值：' + market + ' |')
+    }
+    for (const output of [text, exported]) {
+      if (!holdings.length) expect(output).toContain('本次無需持股收盤估值。')
+      else if (market === '—') expect(output).toContain('0/1 檔有收盤價，未計持股市值。')
+      else expect(output).toContain('持股市值：' + market)
+      if (basis === '—' && market !== '—') {
+        expect(output).toContain('未實現損益／報酬率無法計算（1 檔缺成本）')
+      }
+    }
+  })
 
   it.each([
     [100, 1e307, '—', '—'],

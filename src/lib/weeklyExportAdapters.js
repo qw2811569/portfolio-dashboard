@@ -54,6 +54,11 @@ function formatInvalidQtyLabels(aggregate) {
     .join('、')
 }
 
+// Snapshot coverage counts quotes, including quotes for sold positions.
+function hasValuedPosition(valuation) {
+  return valuation.coverage.priced > 0 && valuation.aggregate.knownMarketValue != null
+}
+
 function valuationSummary(model) {
   const showHoldingsRows = canShowHoldingsRows(model)
   const { eligible, priced } = model.valuation.coverage
@@ -66,7 +71,9 @@ function valuationSummary(model) {
         ? `（不含 ${aggregate.invalidQtyCount} 檔股數讀不到：${formatInvalidQtyLabels(aggregate)}）`
         : `（不含 ${aggregate.invalidQtyCount} 檔股數讀不到）`
       : ''
-  if (priced === 0) return `0/${eligible} 檔有收盤價，未計持股市值。${invalidQtySuffix}`
+  if (!hasValuedPosition(model.valuation)) {
+    return `${priced}/${eligible} 檔有收盤價，未計持股市值。${invalidQtySuffix}`
+  }
   const scope = priced < eligible ? `（僅含 ${priced} 檔）` : ''
   const pnl =
     aggregate.pnl == null
@@ -278,7 +285,7 @@ export function buildWeeklyPdfDataFromViewModel(model) {
   const definition = buildWeeklyPdfDefinition(data)
   const needsEstimate = model.holdingValuationNeed === 'needed'
   const canShow =
-    needsEstimate && !model.valuationUnavailable && model.valuation.coverage.priced > 0
+    needsEstimate && !model.valuationUnavailable && hasValuedPosition(model.valuation)
   const block = [
     provenance(model),
     valuationSummary(model),

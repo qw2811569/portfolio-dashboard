@@ -352,7 +352,6 @@ export function aggregateHoldingMetrics(holdings) {
   let pricedCount = 0
   let pricedValue = 0
   let costBasis = 0
-  let hasKnownHeldCost = false
   let pnl = 0
   let knownPnlCount = 0
   // SWEEP-44: the return-% numerator must cover the SAME set as its denominator (costBasis). A
@@ -377,6 +376,8 @@ export function aggregateHoldingMetrics(holdings) {
       invalidQtyHoldings.push(holding)
       continue
     }
+    // A sold position cannot establish a known P&L. Amount-only rows have no qty.
+    if (parseFormattedNumber(holding.qty) === 0) continue
     const missingCost = hasMissingHoldingCost(holding)
     if (isMissingPriceLike(holding)) {
       missingPriceCount += 1
@@ -398,7 +399,6 @@ export function aggregateHoldingMetrics(holdings) {
       missingCostHoldings.push(holding)
       continue
     }
-    if (parseFormattedNumber(holding.qty) > 0) hasKnownHeldCost = true
     const holdingPnl = getHoldingUnrealizedPnl(holding)
     pnl += holdingPnl
     knownPnlCount += 1
@@ -414,11 +414,10 @@ export function aggregateHoldingMetrics(holdings) {
   // Return on INVESTED capital: costed subset only. null when no costed cost basis (all-zero-cost
   // or empty) — never a fabricated 0 that reads as breakeven.
   const retPct = costBasis > 0 ? (costedPnl / costBasis) * 100 : null
-  // Empty rows (including sold positions) must not hide an unpriced holding.
   const knownMarketValue =
     (missingPriceCount > 0 || invalidQtyCount > 0) && !(pricedValue > 0) ? null : pricedValue
   const knownCostBasis =
-    knownMarketValue == null || (missingCostCount > 0 && !hasKnownHeldCost) ? null : costBasis
+    knownMarketValue == null || (missingCostCount > 0 && knownPnlCount === 0) ? null : costBasis
 
   return {
     pricedCount,

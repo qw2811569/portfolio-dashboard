@@ -221,6 +221,7 @@ export function computeHoldingsAggregate(holdings, options = {}) {
       ? summarizeDayValuation(safeHoldings).today.todayRetPct
       : null
   const cumulativeAggregate = useTodayMetrics ? null : aggregateHoldingMetrics(cumulativeReturnRows)
+  const hasKnownPnl = useTodayMetrics ? hasAnyPnl : cumulativeAggregate?.pnl != null
   const totalReturnPct = useTodayMetrics
     ? (dayValuationRetPct ??
       (todayPriorValueSum > 0
@@ -234,11 +235,7 @@ export function computeHoldingsAggregate(holdings, options = {}) {
     holdingCount: safeHoldings.length,
     totalValue,
     totalCost,
-    totalPnl:
-      !nothingQuoted &&
-      (hasAnyPnl || (!useTodayMetrics && missingCostCount === 0 && invalidQtyCount === 0))
-        ? totalPnl
-        : null,
+    totalPnl: !nothingQuoted && hasKnownPnl ? totalPnl : null,
     totalReturnPct: nothingQuoted ? null : totalReturnPct,
     missingPriceCount,
     missingCostCount,
@@ -311,15 +308,11 @@ export function HoldingsAggregateOnlyPanel({
     : aggregate.totalPnl == null
       ? '本日'
       : quoteDayWord(dailyReport?.marketDate || dailyReport?.date, '本日')
-  const allInvalidQty =
-    aggregate.holdingCount > 0 && aggregate.invalidQtyCount === aggregate.holdingCount
-  const allMissingOrInvalid =
-    aggregate.holdingCount > 0 &&
-    aggregate.missingPriceCount > 0 &&
-    aggregate.invalidQtyCount > 0 &&
-    aggregate.missingPriceCount + aggregate.invalidQtyCount === aggregate.holdingCount
   const hideAggregateNumbers =
-    isUnpricedAggregate(aggregate) || allInvalidQty || allMissingOrInvalid
+    isUnpricedAggregate(aggregate) ||
+    (aggregate.invalidQtyCount > 0 && aggregateHoldingMetrics(holdings).knownMarketValue == null)
+  const allInvalidQty = hideAggregateNumbers && aggregate.missingPriceCount === 0
+  const allMissingOrInvalid = hideAggregateNumbers && aggregate.invalidQtyCount > 0
   const tallyText = allInvalidQty
     ? `${aggregate.holdingCount} 檔部位 · 全部股數讀不到，賺虧分布無法計算`
     : allMissingOrInvalid

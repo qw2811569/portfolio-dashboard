@@ -915,7 +915,7 @@
     "file": "src/lib/promptTemplateCatalog.js",
     "expression": "totalVal = 0",
     "count": 1,
-    "reason": "畫面已經會講：〔src/lib/weeklyExportAdapters.js｜if (priced === 0) return `0/${eligible} 檔有收盤價，未計持股市值。${invalidQtySuffix}`〕 唯一正式呼叫端 weeklyExportAdapters.js:190-220 必傳 aggregate.pricedValue 不觸發 = 0 預設，且以 valuationSummary（weeklyExportAdapters.js:50-71）於全部缺價時寫明「0/N 檔有收盤價，未計持股市值」、於部分缺價時標註「（僅含 M 檔）」；promptTemplateCatalog.js:372-376,419-420 亦寫明持股市值無法計算。"
+    "reason": "畫面已經會講：〔src/lib/weeklyExportAdapters.js｜return `${priced}/${eligible} 檔有收盤價，未計持股市值。${invalidQtySuffix}`〕 正式呼叫端 weeklyExportAdapters.js 明傳 aggregate.knownMarketValue，null 不會觸發預設值。即使只有已賣完的列有收盤價，valuationSummary 也會說明未計市值。部分持股可估值時仍標示已計入檔數。"
   },
   {
     "file": "src/lib/promptTemplateCatalog.js",

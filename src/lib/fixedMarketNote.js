@@ -811,7 +811,8 @@ export function buildFixedMarketNote(input) {
     hasCloseMap && expectedCloseDate && closeDate && closeDate < expectedCloseDate
   )
   const taggedRows = tagDayQuotes(heldHoldings, priceCache)
-  const valuation = summarizeDayValuation(taggedRows)
+  // Invalid quantities still belong in valuation coverage, but not in quote or chip counts.
+  const valuation = summarizeDayValuation([...taggedRows, ...invalidQtyHoldings])
 
   const quotableRows = taggedRows.filter((row) => !isCashHolding(row))
   const chipsEligibleRows = quotableRows.filter(isChipsEligibleHolding)
@@ -1375,7 +1376,7 @@ export function buildFixedMarketNote(input) {
   if (closeIsWalkback) {
     missingItems.push(`缺少 ${expectedCloseMd} 收盤價，改用 ${closeMd} 收盤。`)
   }
-  if (heldHoldings.length === 0) {
+  if (heldHoldings.length === 0 && invalidQtyHoldings.length === 0) {
     missingItems.push('目前沒有持倉部位。')
   } else if (!hasCloseMap) {
     missingItems.push(`缺少 ${closeMd} 收盤價資料。`)

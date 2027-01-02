@@ -12,7 +12,6 @@ import {
   aggregateHoldingMetrics,
   isInvalidQtyLike,
   isMissingPriceLike,
-  isUnpricedAggregate,
 } from './holdingDisplayMetrics.js'
 import { calculateHoldingMarketValue } from './holdingMath.js'
 import { hasDayQuote, summarizeDayValuation } from './dayValuation.js'
@@ -777,6 +776,23 @@ export function buildRollCallGroupTotals(rollCallRows) {
 }
 
 /**
+ * Prefer exact amounts when both sums match the cover. Rounding errors in different
+ * industries can cancel. Only a cover matching the stored sum alone needs legacy rows.
+ * @template {{ todayPnl: number | null, exactTodayPnl?: number | null }} T
+ * @param {T[]} rows
+ * @param {number | null} totalTodayPnl
+ */
+function reconcileRowsWithCover(rows, totalTodayPnl) {
+  if (totalTodayPnl == null) return rows
+  const exactTotal = sumExactTodayPnl(rows.map(rowExactTodayPnl)).total
+  if (exactTotal === totalTodayPnl) return rows
+  const storedTotal = sumExactTodayPnl(rows.map((row) => row.todayPnl)).total
+  return storedTotal === totalTodayPnl
+    ? rows.map((row) => ({ ...row, exactTodayPnl: row.todayPnl }))
+    : rows
+}
+
+/**
  * Mirror the renderer's `payload.changes` fallback when `rollCallRows` is empty so
  * `rollCallGroupTotals` always sums the exact same row source the P7 detail table renders.
  *
@@ -802,10 +818,7 @@ function buildChangeRollCallRowsForTotals(safeChanges, enrichedChanges, totalTod
       }
     })
     .filter((row) => row !== null)
-  const storedRowsTotal = sumExactTodayPnl(baseRows.map((row) => row.todayPnl)).total
-  return totalTodayPnl != null && storedRowsTotal != null && totalTodayPnl === storedRowsTotal
-    ? baseRows.map((row) => ({ ...row, exactTodayPnl: row.todayPnl }))
-    : baseRows
+  return reconcileRowsWithCover(baseRows, totalTodayPnl)
 }
 
 /**
@@ -1365,9 +1378,9 @@ export function normalizeDailyPrintPayload(ctx) {
       ? isFiniteNumber(r.totalVal)
         ? r.totalVal
         : null
-      : isUnpricedAggregate(holdingAggregate)
+      : holdingAggregate.knownMarketValue == null
         ? null
-        : (providedTotalVal ?? holdingAggregate.pricedValue)
+        : (providedTotalVal ?? holdingAggregate.knownMarketValue)
   const { rows: rawRollCallRows, unmatchedChanges } = buildRollCallRowsWithUnmatched(
     effectiveHoldings,
     r.changes
@@ -1398,17 +1411,7 @@ export function normalizeDailyPrintPayload(ctx) {
     : isFixedReport
       ? (parseTodayPnl(fixedDayPnlItem?.rawValue) ?? reportTodayPnl)
       : reportTodayPnl
-  // Legacy reports saved totalTodayPnl as the sum of per-row rounded integers. Never alter a
-  // previously published cover total: whenever the stored cover total equals the sum of stored
-  // row integers, use each row's stored integer todayPnl so industry, theme sections, and
-  // roll-call group totals reconcile with the cover. Otherwise keep unrounded exactTodayPnl.
-  const storedRowsTotal = sumExactTodayPnl(
-    baseRollCallRows.map((row) => parseTodayPnl(row.todayPnl))
-  ).total
-  const rollCallRows =
-    totalTodayPnl != null && storedRowsTotal != null && totalTodayPnl === storedRowsTotal
-      ? baseRollCallRows.map((row) => ({ ...row, exactTodayPnl: parseTodayPnl(row.todayPnl) }))
-      : baseRollCallRows
+  const rollCallRows = reconcileRowsWithCover(baseRollCallRows, totalTodayPnl)
   // Fixed reports copy the report's own saved return % directly without touching live holdings.
   // Legacy AI reports call the same `summarizeDayValuation` entry that daily page and home use:
   // - live dayQuote-tagged holdings (`!safeCtx.isPastArchiveExport && hasDayQuoteTags`) read

@@ -298,7 +298,7 @@ export function formatHoldingDisplayValue(value, formatter, missingLabel = MISSI
  */
 export function formatPortfolioReturnPct(portfolio) {
   const missing = toNullableNumber(portfolio?.missingPriceCount) ?? 0
-  // SWEEP-6 (#15): both producers pass totalValue = aggregate.pricedValue (Σ market value of the
+  // SWEEP-6 (#15): both producers pass totalValue = aggregate.knownMarketValue (Σ market value of the
   // PRICED holdings). The old `missing >= holdingCount` used the RAW row count (incl. qty<=0 / sold
   // rows), so a portfolio with any non-held row escaped the guard and rendered a fabricated +0.0%.
   // Gate on priced value: no priced contribution (<=0) with >=1 missing price means every held
@@ -319,6 +319,8 @@ export function formatPortfolioReturnPct(portfolio) {
  * @property {number} pricedCount        how many holdings were valued into pricedValue
  * @property {number} pricedValue        Σ market value of holdings that HAVE a price
  * @property {number} costBasis          Σ cost basis of the priced holdings
+ * @property {number | null} knownMarketValue Display total, null if no held position could be valued
+ * @property {number | null} knownCostBasis Display cost of the priced subset, null if unknown
  * @property {number | null} pnl         Σ known unrealized P&L (null when every priced held row is missing-cost)
  * @property {number} costedPnl          Σ unrealized P&L of the COSTED subset (matches costBasis)
  * @property {number | null} retPct      portfolio return % of priced holdings, null if no cost basis
@@ -350,6 +352,7 @@ export function aggregateHoldingMetrics(holdings) {
   let pricedCount = 0
   let pricedValue = 0
   let costBasis = 0
+  let hasKnownHeldCost = false
   let pnl = 0
   let knownPnlCount = 0
   // SWEEP-44: the return-% numerator must cover the SAME set as its denominator (costBasis). A
@@ -395,6 +398,7 @@ export function aggregateHoldingMetrics(holdings) {
       missingCostHoldings.push(holding)
       continue
     }
+    if (parseFormattedNumber(holding.qty) > 0) hasKnownHeldCost = true
     const holdingPnl = getHoldingUnrealizedPnl(holding)
     pnl += holdingPnl
     knownPnlCount += 1
@@ -410,11 +414,18 @@ export function aggregateHoldingMetrics(holdings) {
   // Return on INVESTED capital: costed subset only. null when no costed cost basis (all-zero-cost
   // or empty) — never a fabricated 0 that reads as breakeven.
   const retPct = costBasis > 0 ? (costedPnl / costBasis) * 100 : null
+  // Empty rows (including sold positions) must not hide an unpriced holding.
+  const knownMarketValue =
+    (missingPriceCount > 0 || invalidQtyCount > 0) && !(pricedValue > 0) ? null : pricedValue
+  const knownCostBasis =
+    knownMarketValue == null || (missingCostCount > 0 && !hasKnownHeldCost) ? null : costBasis
 
   return {
     pricedCount,
     pricedValue,
     costBasis,
+    knownMarketValue,
+    knownCostBasis,
     pnl: knownPnlCount > 0 || (missingCostCount === 0 && invalidQtyCount === 0) ? pnl : null,
     // costedPnl matches the costBasis denominator (excludes zero-cost) — exposed so cross-portfolio
     // overview return can be aggregated with the SAME scope instead of re-deriving from total pnl.

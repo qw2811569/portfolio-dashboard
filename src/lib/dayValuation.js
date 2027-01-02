@@ -480,9 +480,7 @@ export function summarizeDayValuation(rows) {
     ...leftOut.map((row) => ({ ...row, price: null, integrityIssue: 'missing-price' })),
     ...invalidQtyRows,
   ])
-  const nothingPriced =
-    (leftOut.length > 0 && !(aggregate.pricedValue > 0)) ||
-    (invalidQtyRows.length > 0 && priced.length === 0 && quotedCount === 0)
+  const nothingPriced = aggregate.knownMarketValue == null
   // Cash has a value but no gain. On its own it must not turn an unknown P&L into 0.
   const nothingQuoted = (leftOut.length > 0 || invalidQtyRows.length > 0) && quotedCount === 0
   const hasToday = todayCount > 0
@@ -500,7 +498,7 @@ export function summarizeDayValuation(rows) {
     invalidQtyHoldings: invalidQtyRows,
     hasIncompleteMetrics: leftOut.length > 0 || invalidQtyRows.length > 0,
     isIntraday: quotedCount > 0 && intradayCount === quotedCount,
-    totalValue: nothingPriced ? null : aggregate.pricedValue,
+    totalValue: aggregate.knownMarketValue,
     totalPnl: nothingPriced || nothingQuoted ? null : aggregate.pnl,
     totalRetPct: nothingPriced || nothingQuoted ? null : aggregate.retPct,
     today: {

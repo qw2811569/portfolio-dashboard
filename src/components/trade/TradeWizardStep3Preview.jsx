@@ -163,7 +163,7 @@ export default function TradeWizardStep3Preview({
   const hidesBlockedTotal = aggregateOnly && Boolean(preview?.blockReasons?.length)
   const totalSum =
     afterRows && !hidesBlockedTotal
-      ? roundDecimal(aggregateHoldingMetrics(afterRows).pricedValue, 0)
+      ? roundDecimal(aggregateHoldingMetrics(afterRows).knownMarketValue, 0)
       : null
   const totalValue = totalSum == null ? '—' : `$${totalSum.toLocaleString()}`
   const totalSub =

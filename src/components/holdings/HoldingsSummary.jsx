@@ -15,8 +15,8 @@ const metricCard = {
  * Holdings Summary Metrics · 4-cell grid showing cost / value / count / today P&L.
  * @param {{
  *   holdings: any[],
- *   totalVal: number,
- *   totalCost: number,
+ *   totalVal: number | null,
+ *   totalCost: number | null,
  *   todayTotalPnl?: number,
  *   todayPnlHasPriceData?: boolean,
  *   todayPnlIsStale?: boolean,

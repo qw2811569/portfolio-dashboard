@@ -73,7 +73,7 @@ function valuationSummary(model) {
       ? // pnl 是 null 恰好是「有價的列全都缺成本」（aggregateHoldingMetrics），檔數同樣取自這個 aggregate
         `未實現損益／報酬率無法計算（${aggregate.missingCostCount} 檔缺成本）`
       : `未實現損益：${money(roundDecimal(aggregate.pnl, 0))}${aggregate.missingCostCount > 0 ? `（不含 ${aggregate.missingCostCount} 檔缺成本）` : ''}｜未實現報酬率：${returnText(aggregate)}`
-  return `持股市值：${money(roundDecimal(aggregate.pricedValue, 0))}${scope}｜${pnl}${invalidQtySuffix}`
+  return `持股市值：${money(roundDecimal(aggregate.knownMarketValue, 0))}${scope}｜${pnl}${invalidQtySuffix}`
 }
 
 /**
@@ -200,8 +200,8 @@ export function renderWeeklyReportText(model) {
     newsEvents: macroEvents,
     strategyBrain: showHoldingsRows ? model.strategyBrain : null,
     analysisHistory: showHoldingsRows ? model.analysisHistory : [],
-    totalCost: model.valuation.aggregate.costBasis,
-    totalVal: model.valuation.aggregate.pricedValue,
+    totalCost: model.valuation.aggregate.knownCostBasis,
+    totalVal: model.valuation.aggregate.knownMarketValue,
     totalPnl: model.valuation.aggregate.pnl,
     retPct: model.valuation.aggregate.retPct,
     resolveHoldingPrice: (row) => row.price,
@@ -269,7 +269,7 @@ export function buildWeeklyPdfDataFromViewModel(model) {
     ...model,
     newsEvents: macroEvents,
     holdings: model.valuation.rows,
-    totalVal: aggregate.pricedValue,
+    totalVal: aggregate.knownMarketValue,
     totalPnl: aggregate.pnl,
     retPct: aggregate.retPct,
     missingPriceCount: aggregate.missingPriceCount,
@@ -298,7 +298,7 @@ export function buildWeeklyPdfDataFromViewModel(model) {
     columns: [
       {
         text: canShow
-          ? `持股市值 ${money(roundDecimal(aggregate.pricedValue, 0))}`
+          ? `持股市值 ${money(roundDecimal(aggregate.knownMarketValue, 0))}`
           : needsEstimate
             ? '持股市值 無法計算'
             : '持股市值 不適用',

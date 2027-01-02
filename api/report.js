@@ -39,7 +39,6 @@ import {
   getHoldingDisplayMetric,
   formatHoldingDisplayValue,
   isInvalidQtyLike,
-  isUnpricedAggregate,
 } from '../src/lib/holdingDisplayMetrics.js'
 
 function esc(value) {
@@ -432,17 +431,18 @@ async function handler(req, res) {
       ].filter(Boolean)
       const noValuedNote = noValuedParts.length > 0 ? `（${noValuedParts.join('；')}）` : ''
 
-      const hasNoValuedHoldings =
-        isUnpricedAggregate(agg) ||
-        (agg.pricedCount === 0 && (agg.missingPriceCount > 0 || agg.invalidQtyCount > 0))
+      const costNote =
+        agg.knownCostBasis != null && agg.missingCostCount > 0
+          ? `（不含 ${agg.missingCostCount} 檔缺成本）`
+          : ''
 
       html += '<h2>投資組合總覽</h2>'
       // A8 / SWEEP-41: when zero holdings could be valued (all missing-price or all invalid-qty),
       // cost / market value / P&L / return are unknown — render '—', never a fabricated 0.
       // Preserve dual missing-price + missing-cost wording (`其中 N 檔也缺成本`).
-      html += hasNoValuedHoldings
+      html += agg.knownMarketValue == null
         ? `<p>總成本：— | 總市值：— | 損益：—（—）${noValuedNote}</p>`
-        : `<p>總成本：${money(agg.costBasis)} | 總市值：${money(agg.pricedValue)} | 損益：${signed(agg.pnl)}（${retText}）${missingNote}</p>`
+        : `<p>總成本：${money(agg.knownCostBasis)}${costNote} | 總市值：${money(agg.knownMarketValue)} | 損益：${signed(agg.pnl)}（${retText}）${missingNote}</p>`
       html += `<p>持股數：${rows.length} 檔</p>`
       if (noClose.length > 0) {
         html += `<p>以下 ${noClose.length} 檔在截至日無收盤價，未計入：${noClose.map(describeHoldingIdentity).join('、')}</p>`

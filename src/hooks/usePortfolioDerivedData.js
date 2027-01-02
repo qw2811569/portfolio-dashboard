@@ -1366,7 +1366,7 @@ export function usePortfolioDerivedData({
     [H, marketPriceCache, marketPriceSync, valuationClock]
   )
   const totalVal = aggregate.totalValue
-  const totalCost = aggregate.costBasis
+  const totalCost = aggregate.knownCostBasis
   const totalPnl = aggregate.totalPnl
   // Null means unknown (nothing quoted, or no costed basis). A real flat portfolio stays 0.
   const retPct = aggregate.totalRetPct
@@ -1474,7 +1474,7 @@ export function usePortfolioDerivedData({
         pendingEvents,
         pendingEventsCount: pendingEvents.length,
         totalValue: valuation.totalValue,
-        totalCost: valuation.costBasis,
+        totalCost: valuation.knownCostBasis,
         totalPnl: valuation.totalPnl,
         isIntraday: Boolean(valuation.isIntraday),
         // SWEEP-44: costed-subset P&L (matches totalCost) so the overview can aggregate return with
